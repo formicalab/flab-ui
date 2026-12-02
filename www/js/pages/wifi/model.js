@@ -17,6 +17,9 @@ const EDITABLE_MODES = ['ap', 'sta', 'mesh'];
 // The key of the option that names a wireless network: the SSID, or the Mesh ID of a mesh point.
 const nameKey = mode => (mode === 'mesh' ? 'mesh_id' : 'ssid');
 
+// An entry of a raw option list (`hostapd_options`) whose value the plugin hid: `sae_password=<redacted>`.
+const HIDDEN_ENTRY = /=<redacted>$/;
+
 //#region Reading
 
 // The page's data from the replies of `flab.radio status` (`hw`, the live state) and `flab.radio config` (`cfg`, the
@@ -222,6 +225,10 @@ function radioProblems(w, draft, errors, warnings) {
     for (const f of RADIO_FIELDS) {
       if (f.dynamic || !isShown(f, d, ctx) || !was(f.key)) continue;
       for (const e of fieldIssues(f, d[f.key], `${name}: ${f.label}`)) errors.push({ ...e, key: `${name}:${f.key}` });
+      // The router hides the value of a secret entry of a raw option list; writing the list back would store the marker as the secret.
+      if (f.type === 'list' && differs(f, normalize(f, base[f.key]), normalize(f, d[f.key])) && d[f.key].some(s => HIDDEN_ENTRY.test(s))) {
+        err(f.key, `${f.label} holds a secret that the router does not show, so this list cannot be saved as it is. Delete that entry (which removes the secret) or change the list in /etc/config/wireless.`);
+      }
     }
 
     // The values the hardware reports: a mode it does not list, a country the driver does not know. When it reported none the

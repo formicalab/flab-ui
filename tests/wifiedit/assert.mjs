@@ -37,6 +37,11 @@ check(Object.keys(iface(cfg, 'odd').secrets).sort().join() === 'api_token,note_s
 check(Object.values(iface(cfg, 'ap_2g').secrets).every(v => v === true) && !('key' in iface(cfg, 'ap_2g').values) && !('r0kh' in iface(cfg, 'ap_2g').values) && !('r1kh' in iface(cfg, 'ap_2g').values), 'a secret is only true, and its option is not among the values');
 const visible = iface(cfg, 'ap_2g').values;
 check(visible.wpa_psk_file === '/etc/hostapd.wpa_psk' && visible.ft_psk_generate_local === '0' && visible.r1_key_holder === 'AABBCC' && visible.nasid === 'AABBCC' && visible.pmk_r1_push === '1', 'options that only look like secrets (a file path, a key holder id, FT switches) are returned', j(visible));
+const radio0Opts = radio(cfg, 'radio0').values.hostapd_options;
+check(j(radio0Opts) === j(['vendor_elements=dd0a0017f206010103010000', 'sae_password=<redacted>', 'wpa_psk=<redacted>', 'Wpa_Passphrase=<redacted>', 'wpa_psk_file=/etc/hostapd.wpa_psk', 'sae_pwe=2', 'noeq']),
+  'a secret entry of hostapd_options keeps its name and loses its value (sae_password, wpa_psk, wpa_passphrase in any case or spacing); a path, a plain option and an entry without "=" are kept', j(radio0Opts));
+check(iface(cfg, 'ap_5g').values.hostapd_options === 'auth_server_shared_secret=<redacted>' && j(iface(cfg, 'sta_5g').values.supplicant_options) === j(['psk=<redacted>', 'proto=RSN']),
+  'the same for a single value and for supplicant_options', j([iface(cfg, 'ap_5g').values.hostapd_options, iface(cfg, 'sta_5g').values.supplicant_options]));
 for (const id of ['config', 'config-args', 'status']) {
   const text = j(main[id]);
   check(!text.includes('CANARY') && Object.values(SECRETS).every(s => !text.includes(s)), `${id}: no secret appears anywhere in the reply`, Object.values(SECRETS).filter(s => text.includes(s)).join());

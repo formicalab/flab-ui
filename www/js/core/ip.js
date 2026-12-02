@@ -1,5 +1,6 @@
 // IP address and CIDR parsing shared by the pages that compare, order or edit addresses (Routing, BGP, Interfaces, WireGuard).
-// Pure functions: no DOM and no network. Addresses become BigInt values so IPv4 and IPv6 are compared the same way.
+// Exports parseAddress, parseCidr, maskPrefix and formatAddress.
+// Pure functions: no DOM and no network. Addresses become BigInt values so IPv4 and IPv6 are compared the same way (a 128-bit address does not fit a Number).
 
 // An IPv4 address as a BigInt, or null when it is not one.
 function v4Value(text) {
@@ -25,7 +26,7 @@ function v6Value(text) {
   if (body.includes('::')) {
     const [head, rest] = body.split('::');
     const a = part(head), b = part(rest);
-    if (a.length + b.length > 7) return null;
+    if (a.length + b.length > 7) return null;   // "::" stands for at least one group
     groups = [...a, ...Array(8 - a.length - b.length).fill('0'), ...b];
   } else {
     groups = part(body);
@@ -38,6 +39,7 @@ function v6Value(text) {
 const BITS = { 4: 32, 6: 128 };
 
 // The prefix length of a dotted IPv4 netmask (255.255.255.0 gives 24), or null when it is not a contiguous mask.
+// The mask in binary must be ones followed by zeros (255.0.255.0 is refused).
 export function maskPrefix(text) {
   const a = parseAddress(text);
   if (a?.family !== 4) return null;
@@ -69,6 +71,7 @@ export function parseCidr(text, { family, mask = false, bare = 'host' } = {}) {
   }
   if (prefix == null) return { family: a.family, value: a.value, prefix, hasPrefix: false, size, network: a.value, last: a.value };
   const hostBits = BigInt(size - prefix);
+  // Clearing the host bits gives the first address of the prefix, setting them the last.
   const network = (a.value >> hostBits) << hostBits;
   return { family: a.family, value: a.value, prefix, hasPrefix: true, size, network, last: network | ((1n << hostBits) - 1n) };
 }
@@ -77,6 +80,7 @@ export function parseCidr(text, { family, mask = false, bare = 'host' } = {}) {
 export function formatAddress(family, value) {
   if (family === 4) return [24n, 16n, 8n, 0n].map(s => String((value >> s) & 0xffn)).join('.');
   const groups = Array.from({ length: 8 }, (_, i) => Number((value >> BigInt(112 - 16 * i)) & 0xffffn));
+  // The longest run of zero groups becomes "::" (RFC 5952: the first one when two are as long; a single zero group is written out).
   let best = { at: -1, len: 0 };
   for (let i = 0; i < 8;) {
     if (groups[i] !== 0) { i++; continue; }

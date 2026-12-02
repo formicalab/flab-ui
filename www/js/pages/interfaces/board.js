@@ -6,16 +6,20 @@
 // opening one, highlights everything connected to it (the cards it is built on and the cards built on it) and dims the rest, which works even
 // where the connectors are not drawn (narrow screens stack the lanes). The connectors are an SVG laid over the lanes, drawn after layout and
 // again whenever the board or a lane changes size. Every card wraps its text: nothing may overlap its neighbours at any width.
+// Tabler only: the lanes are grid columns (stacked below the xl breakpoint, where the connectors are not drawn), the cards are Tabler cards, the
+// highlighting is done with utility classes (the `nb-*` classes stay as hooks for the tests), the connectors take their colour from `text-*` classes
+// and the menu of the Device header is a Tabler dropdown.
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { badge, button } from '../../core/ui.js';
-import { disclosure } from '../../core/fold.js';
-import { fmtSpeed } from '../network/util.js';
+import { badge, button, trend } from '../../core/ui.js';
+import { fmtLine } from '../../core/format.js';
+import { fmtSpeed, newErrors, newFlaps, traffic } from '../network/util.js';
 import { related } from './boardmodel.js';
 import { poolText } from './panelmodel.js';
 
-// Which "details" blocks of the interface cards are open, kept across the redraw of every poll.
-const openDetails = new Set();
+// The layout classes the cards share: a row of icon, name and badges that wraps, and the small grey lines under it.
+const LINE = 'nb-line d-flex flex-wrap align-items-center gap-1 column-gap-2';
+const SUB = 'text-secondary small text-break nb-sub';
 
 const SVG = 'http://www.w3.org/2000/svg';
 // An SVG element with attributes.
@@ -49,24 +53,26 @@ function stateBadge(item) {
 function portCard(item) {
   const s = item.settings;
   return [
-    h('div', { className: 'nb-line' },
-      h('span', { className: `nb-pico ${item.up ? 'up' : 'idle'}`, title: item.up ? 'Link up' : 'No link' }, icon('ethernet', 14)), h('strong', { className: 'nb-name' }, item.name),
-      h('span', { className: 'muted small' }, item.up ? (item.speed ? fmtSpeed(item.speed) : 'link') : 'no link'),
-      item.role ? h('span', { className: 'muted small' }, item.role.toUpperCase()) : null,
+    h('div', { className: LINE },
+      h('span', { className: `nb-pico d-inline-flex flex-shrink-0 ${item.up ? 'text-success' : 'text-secondary opacity-75'}`, title: item.up ? 'Link up' : 'No link' }, icon('ethernet', 14)), h('strong', { className: 'nb-name text-break' }, item.name),
+      h('span', { className: 'text-secondary small' }, item.up ? (item.speed ? fmtSpeed(item.speed) : 'link') : 'no link'),
+      item.role ? h('span', { className: 'text-secondary small' }, item.role.toUpperCase()) : null,
       s ? badge(s.removed ? 'settings removed' : s.isNew ? 'new settings' : 'settings', s.removed ? 'danger' : 'info', 'This port has device settings (MTU, MAC address, speed, flow control)') : null),
-    ...(item.hw ?? []).map(line => h('div', { className: 'muted small nb-sub nb-hw' }, line)),
+    ...(item.hw ?? []).map(line => h('div', { className: `${SUB} nb-hw` }, line)),
+    item.up ? liveLine(item, item.devName) : null,
   ];
 }
 
-// The chip of a Wi-Fi or mesh interface inside its radio: a link to the Wi-Fi radios page, where it is configured.
+// The chip of a Wi-Fi or mesh interface inside its radio: a small card that links to the Wi-Fi radios page, where it is configured.
 function wifiChip(item) {
   const href = '#radios';
   const what = [item.kind === 'mesh' ? 'mesh' : item.mode, item.ssid && item.ssid !== item.name ? item.name : null].filter(Boolean).join(' · ');
   const title = [`${item.name} on ${item.radio ?? 'a radio'}`, item.enabled === false ? 'disabled' : null, 'opens the Wi-Fi radios page'].filter(Boolean).join(' · ');
-  return h('a', { className: 'nb-chip', href, title },
-    h('span', { className: `dot ${item.up ? 'up' : 'idle'}` }),
-    h('span', { className: 'nb-chip-text' }, h('strong', {}, item.ssid ?? item.name),
-      h('span', { className: 'muted small' }, what), item.enabled === false ? badge('disabled') : null));
+  return h('a', { className: 'nb-chip nb-card card card-sm bg-surface-secondary', href, title },
+    h('div', { className: 'card-body p-2 d-flex align-items-start gap-2' },
+      h('span', { className: `status-dot flex-shrink-0 mt-1 ${item.up ? 'status-green' : 'status-secondary'}` }),
+      h('span', { className: 'd-flex flex-column text-break' }, h('strong', {}, item.ssid ?? item.name),
+        h('span', { className: 'text-secondary small' }, what), item.enabled === false ? badge('disabled') : null)));
 }
 
 // The card of a radio, a container of its wireless interfaces: the Wi-Fi icon (green when it is up), name, band and state, its hardware, and under them the
@@ -74,12 +80,32 @@ function wifiChip(item) {
 function radioCard(item, chips) {
   const state = !item.enabled ? badge('disabled') : item.up ? null : badge('down', 'danger');
   return [
-    h('div', { className: 'nb-line' },
-      h('span', { className: `nb-pico ${item.up && item.enabled ? 'up' : 'idle'}`, title: item.up ? 'Radio up' : 'Radio down' }, icon('wifi', 14)), h('strong', { className: 'nb-name' }, item.name),
-      item.band ? h('span', { className: 'muted small' }, bandText(item.band)) : null, item.phy ? h('span', { className: 'muted small' }, item.phy) : null, state),
-    ...(item.hw ?? []).map(line => h('div', { className: 'muted small nb-sub nb-hw' }, line)),
-    h('div', { className: 'nb-radio-ifs' }, chips.length ? chips : h('div', { className: 'muted small' }, 'no interface configured')),
+    h('div', { className: LINE },
+      h('span', { className: `nb-pico d-inline-flex flex-shrink-0 ${item.up && item.enabled ? 'text-success' : 'text-secondary opacity-75'}`, title: item.up ? 'Radio up' : 'Radio down' }, icon('wifi', 14)), h('strong', { className: 'nb-name text-break' }, item.name),
+      item.band ? h('span', { className: 'text-secondary small' }, bandText(item.band)) : null, item.phy ? h('span', { className: 'text-secondary small' }, item.phy) : null, state),
+    ...(item.hw ?? []).map(line => h('div', { className: `${SUB} nb-hw` }, line)),
+    h('div', { className: 'nb-radio-ifs vstack gap-2 mt-2' }, chips.length ? chips : h('div', { className: 'text-secondary small' }, 'no interface configured')),
   ];
+}
+
+// The tinted round icon that starts the header of an interface, device or zone card; its colour is the state of the item.
+const ico = (name, tone) => h('span', { className: `avatar avatar-xs flex-shrink-0 bg-${tone}-lt text-${tone}` }, icon(name, 14));
+const tone = item => (item.removed ? 'danger' : item.isNew ? 'info' : item.kind === 'interface' ? (item.running ? (item.up ? 'success' : item.pending ? 'warning' : 'danger') : 'secondary') : item.up === true ? 'success' : item.up === false ? 'danger' : 'secondary');
+
+// The live line of a card whose device carries traffic: the rate in each direction with a small trend of the two together, and a mark for the link changes and
+// errors seen since the page was opened. `name` is the device (an interface card uses the device netifd runs it on); nothing until the rates are known.
+function liveLine(item, name) {
+  if (!name) return null;
+  const { rx = [], tx = [], rxNow, txNow } = traffic(name);
+  const flaps = item.runtime ? newFlaps(item.runtime) : 0;
+  const errors = item.runtime ? newErrors(item.runtime) : 0;
+  if (rxNow == null && txNow == null && !flaps && !errors) return null;
+  const total = rx.map((v, i) => v + (tx[i] ?? 0));
+  return h('div', { className: 'nb-rate d-flex flex-wrap align-items-center gap-1 column-gap-2 text-secondary small mt-1' },
+    h('span', { className: 'text-nowrap' }, icon('arrow-down', 12), ' ', fmtLine(rxNow), '  ', icon('arrow-up', 12), ' ', fmtLine(txNow)),
+    flaps ? badge(`+${flaps} flap${flaps === 1 ? '' : 's'}`, 'warning', 'The link went down and up since this page was opened') : null,
+    errors ? badge(`${errors} error${errors === 1 ? '' : 's'}`, 'danger', 'Errors counted on the device since this page was opened') : null,
+    total.length >= 3 ? h('span', { className: 'ms-auto', style: 'width: 4.5rem' }, trend(total, { min: 0, height: '1.25rem', label: `Traffic of ${name}` })) : null);
 }
 
 // The card of a device: icon, name, type, state and a line saying what it is.
@@ -90,9 +116,10 @@ function deviceCard(item) {
     : item.type === 'vlan' ? `VLAN ${item.vid || '?'} on ${item.parent || '?'}`
       : item.type === 'unknown' ? 'The router does not describe this device' : item.settingsOnly ? `settings of ${item.name || 'a device'}` : `${item.sectionType} device`;
   return [
-    h('div', { className: 'nb-line' }, icon(item.type === 'bridge' ? 'diagram-2' : 'ethernet', 14),
-      h('strong', { className: 'nb-name' }, item.name || (item.type === 'bridge' ? 'New bridge' : item.type === 'vlan' ? 'New VLAN device' : 'New device')), badge(type, 'info'), stateBadge(item)),
-    h('div', { className: 'muted small nb-sub' }, line),
+    h('div', { className: LINE }, ico(item.type === 'bridge' ? 'diagram-2' : 'ethernet', tone(item)),
+      h('strong', { className: 'nb-name text-break' }, item.name || (item.type === 'bridge' ? 'New bridge' : item.type === 'vlan' ? 'New VLAN device' : 'New device')), badge(type, 'info'), stateBadge(item)),
+    h('div', { className: SUB }, line),
+    item.up ? liveLine(item, item.devName) : null,
   ];
 }
 
@@ -100,34 +127,30 @@ function deviceCard(item) {
 // stays attached to the last group.
 const breakable = text => String(text).split(/(?<=:)/).flatMap((part, i) => (i ? [h('wbr'), part] : [part]));
 
-// The addresses block and details of an interface card: addresses and gateway always, the rest behind "details" when there is any.
+// The addresses block of an interface card: addresses, gateway and DNS, then the routes netifd installed for it and the IPv6 prefixes (the last two in `nb-details`, which
+// the compact density leaves out).
 function addressLines(item) {
   const all = [...item.v4, ...item.v6];
   const dnsText = item.dns.join(', ');
-  const inline = dnsText && dnsText.length <= 40;
-  const more = [dnsText && !inline ? ['DNS', dnsText] : null, ...item.routes.map(r => ['route', r]), ...item.prefixes.map(p => ['prefix', p])].filter(Boolean);
-  const line = (label, v) => h('div', { className: 'muted small nb-sub' }, `${label} `, h('span', { className: 'mono' }, breakable(v)));
-  const details = more.length ? disclosure({
-    cls: 'nb-details', summaryCls: 'small muted', summary: `details (${more.length})`, open: openDetails.has(item.id),
-    onToggle: open => { if (open) openDetails.add(item.id); else openDetails.delete(item.id); },
-    body: more.map(([k, v]) => line(k, v)),
-  }) : null;
+  const line = (label, v) => h('div', { className: SUB }, `${label} `, h('span', { className: 'font-monospace text-break' }, breakable(v)));
+  const more = [...item.routes.map(r => ['route', r]), ...item.prefixes.map(p => ['prefix', p])];
   return [
-    all.length ? h('div', { className: 'nb-addrs' }, all.map(a => h('div', { className: 'mono small' }, breakable(a)))) : null,
+    all.length ? h('div', { className: 'mt-1' }, all.map(a => h('div', { className: 'font-monospace small text-break' }, breakable(a)))) : null,
     item.gateway ? line('gateway', item.gateway) : null,
-    inline ? line('DNS', dnsText) : null,
-    details,
+    dnsText ? line('DNS', dnsText) : null,
+    more.length ? h('div', { className: 'nb-details vstack' }, more.map(([k, v]) => line(k, v))) : null,
   ];
 }
 
 // The card of an interface: name, protocol and state, what it sits on, its protocol device, addresses.
 function interfaceCard(item) {
   return [
-    h('div', { className: 'nb-line' }, icon('diagram-3', 14), h('strong', { className: 'nb-name' }, item.name),
+    h('div', { className: LINE }, ico('diagram-3', tone(item)), h('strong', { className: 'nb-name text-break' }, item.name),
       badge(item.protoText, 'info'), stateBadge(item), item.noProto ? badge('no protocol', 'warning', 'netifd ignores all settings of an interface without a protocol and its device stays down') : null),
-    item.deviceText ? h('div', { className: 'muted small nb-sub' }, item.deviceText) : h('div', { className: 'muted small nb-sub' }, item.protoDevice ? 'no device below it' : 'no device'),
-    item.protoDevice ? h('div', { className: 'nb-proto small' }, h('span', { className: 'nb-pdev mono' }, item.protoDevice.name),
-      h('span', { className: 'muted' }, item.protoDevice.label ? `${item.protoDevice.label}${item.protoDevice.shared ? ' (shared)' : ''}` : item.protoDevice.shared ? 'shared' : 'protocol device')) : null,
+    item.deviceText ? h('div', { className: SUB }, item.deviceText) : h('div', { className: SUB }, item.protoDevice ? 'no device below it' : 'no device'),
+    item.protoDevice ? h('div', { className: 'nb-proto d-flex flex-wrap align-items-center gap-1 column-gap-2 small mt-1' }, h('span', { className: 'badge badge-outline font-monospace text-break' }, item.protoDevice.name),
+      h('span', { className: 'text-secondary' }, item.protoDevice.label ? `${item.protoDevice.label}${item.protoDevice.shared ? ' (shared)' : ''}` : item.protoDevice.shared ? 'shared' : 'protocol device')) : null,
+    item.up ? liveLine(item, item.live?.l3_device ?? item.live?.device) : null,
     addressLines(item),
   ];
 }
@@ -142,72 +165,75 @@ function zoneCard(item) {
       d.v6 && d.v6 !== 'disabled' ? badge(`DHCPv6 ${d.v6}`) : null,
       d.ra && d.ra !== 'disabled' ? badge(`RA ${d.ra}`) : null,
     ] : [];
-    return h('div', { className: 'nb-net' }, h('span', { className: 'mono small' }, n), chips);
+    return h('div', { className: 'd-flex flex-wrap align-items-center gap-1 column-gap-2' }, h('span', { className: 'font-monospace small text-break' }, n), h('span', { className: 'badge-list' }, chips));
   });
   return [
-    h('div', { className: 'nb-line' }, icon('shield-check', 14), h('strong', { className: 'nb-name' }, item.name),
+    h('div', { className: LINE }, ico('shield-check', 'primary'), h('strong', { className: 'nb-name text-break' }, item.name),
       z ? badge(z.input === 'ACCEPT' ? 'open to the router' : 'closed to the router', z.input === 'ACCEPT' ? 'success' : 'info') : null, z?.masq ? badge('NAT', 'info', 'Masquerading: the zone\'s traffic leaves with the router\'s address') : null),
-    z ? h('div', { className: 'muted small nb-sub' }, `to the router ${POLICY[z.input] ?? z.input} · from it ${POLICY[z.output] ?? z.output} · between its networks ${POLICY[z.forward] ?? z.forward}`) : h('div', { className: 'muted small nb-sub' }, 'These interfaces are in no firewall zone.'),
-    z ? h('div', { className: 'muted small nb-sub' }, z.forwards?.length ? `may forward to ${z.forwards.join(', ')}` : 'forwards to no other zone') : null,
-    h('div', { className: 'nb-nets' }, nets),
+    z ? h('div', { className: SUB }, `to the router ${POLICY[z.input] ?? z.input} · from it ${POLICY[z.output] ?? z.output} · between its networks ${POLICY[z.forward] ?? z.forward}`) : h('div', { className: SUB }, 'These interfaces are in no firewall zone.'),
+    z ? h('div', { className: SUB }, z.forwards?.length ? `may forward to ${z.forwards.join(', ')}` : 'forwards to no other zone') : null,
+    h('div', { className: 'nb-nets vstack gap-2 mt-2' }, nets),
   ];
 }
 
 //#endregion
 
-// A menu button: a button that shows `entries` ([{ label, hint, onclick }]) in a small list under it; the list closes after a choice, on a click
-// elsewhere and on Escape.
+// A menu button: a Tabler dropdown that shows `entries` ([{ label, hint, onclick }]) under the button; it closes after a choice, on a click elsewhere and
+// on Escape (Bootstrap's dropdown handles all three, and marks the Escape as handled so the drawer stays open).
 function menuButton(label, iconName, entries, disabled) {
-  const list = h('div', { className: 'nb-menu', role: 'menu', hidden: true });
-  const toggle = h('button', { type: 'button', className: 'btn btn-sm btn-outline-secondary', disabled, ariaHasPopup: 'menu' }, icon(iconName), label, icon('chevron-down', 12));
-  // Closes the list and removes the document listeners.
-  const close = () => { list.hidden = true; document.removeEventListener('click', outside, true); document.removeEventListener('keydown', onKey, true); };
-  // A click outside the menu closes it; once the board has been redrawn, the stale listener removes itself.
-  const outside = e => { if (!wrap.isConnected || !wrap.contains(e.target)) close(); };
-  // Escape closes the menu and keeps the drawer open; once the board has been redrawn the stale listener only removes itself and leaves the key alone.
-  const onKey = e => {
-    if (!wrap.isConnected) return close();
-    if (e.key === 'Escape') { e.preventDefault(); close(); toggle.focus(); }
-  };
+  const toggle = h('button', { type: 'button', className: 'btn btn-sm btn-outline-secondary dropdown-toggle', disabled }, icon(iconName), label);
+  toggle.setAttribute('data-bs-toggle', 'dropdown');
+  toggle.setAttribute('aria-expanded', 'false');
+  const list = h('div', { className: 'nb-menu dropdown-menu dropdown-menu-end', style: 'min-width: 17rem' });
   for (const e of entries) {
-    list.append(h('button', { type: 'button', className: 'nb-menu-item', role: 'menuitem', onclick: () => { close(); e.onclick(); } },
-      h('strong', {}, e.label), h('span', { className: 'muted small' }, e.hint)));
+    list.append(h('button', { type: 'button', className: 'nb-menu-item dropdown-item text-wrap', onclick: e.onclick },
+      h('div', {}, h('strong', {}, e.label), h('span', { className: 'd-block text-secondary small' }, e.hint))));
   }
-  toggle.addEventListener('click', () => {
-    if (!list.hidden) return close();
-    list.hidden = false;
-    document.addEventListener('click', outside, true);
-    document.addEventListener('keydown', onKey, true);
-  });
-  const wrap = h('div', { className: 'nb-menu-wrap' }, toggle, list);
-  return wrap;
+  return h('div', { className: 'nb-menu-wrap dropdown' }, toggle, list);
 }
 
 // The header of a lane: its title, one line saying what it holds, and an optional action.
-const laneHead = (title, sub, action) => h('div', { className: 'nb-lane-head' }, h('div', {}, h('h2', {}, title), h('div', { className: 'muted small' }, sub)), action ?? null);
+const laneHead = (title, sub, action) => h('div', { className: 'nb-lane-head d-flex align-items-start justify-content-between gap-2' },
+  h('div', { className: 'flex-fill text-break' }, h('h2', { className: 'h3 mb-0' }, title), h('div', { className: 'text-secondary small' }, sub)), action ? h('div', { className: 'flex-shrink-0' }, action) : null);
 
 // An empty lane says so.
-const none = text => h('div', { className: 'muted small nb-none' }, text);
+const none = text => h('div', { className: 'text-secondary small py-2' }, text);
+
+// The classes of the connectors: the colour (`text-*`, drawn as currentColor) and how bright they are. A connector of the highlighted chain is
+// primary and full; with a chain highlighted the others step back; a zone connector is fainter than the rest.
+const edgeClass = (kind, hl, focused) => `${hl ? 'nb-hl text-primary' : `text-secondary ${focused ? 'opacity-25' : kind === 'zone' ? 'opacity-50' : 'opacity-75'}`}`;
 
 // Builds the board node. `opts`: board (boardmodel.js), selected (the id of the open item or null), onOpen(item), and for an editable page
-// `actions` { canEdit, addDevice(kind), addNetwork() }. The node has a `select(id)` method that changes the selection without a redraw.
-export function boardView({ board, selected = null, onOpen, actions = null }) {
+// `actions` { canEdit, addDevice(kind), addNetwork() }, and `view` { text, problems, compact }: what to show (see applyView). The node has a `select(id)` method that changes the selection
+// without a redraw and a `setView(view)` method that changes what is shown.
+export function boardView({ board, selected = null, onOpen, actions = null, view: initialView = {} }) {
   const els = new Map();
+  let view = { text: '', problems: false, compact: false, ...initialView };
   let chosen = selected;
   let hovered = null;
   // Opens a card: an interface, a device or a zone in the drawer, a port or a radio on the page of that hardware.
   const open = item => { if (item.kind === 'port') location.hash = '#network'; else if (item.kind === 'radio') location.hash = '#radios'; else onOpen(item); };
 
   // Makes a card of `item` with `kids`; a click or Enter opens it (unless it is a link or a control inside the card). A card that holds other cards (a radio)
-  // takes the focus only for itself, not for what is inside it.
+  // takes the focus only for itself, not for what is inside it. A new item has Tabler's dashed card; a removed one is struck through and faded.
   const card = (item, kind, ...kids) => {
-    const el = h('div', { className: `nb-card nb-${kind}${item.removed ? ' nb-removed' : ''}${item.isNew ? ' nb-new' : ''}`, tabIndex: 0, role: 'button' }, kids);
+    const el = h('div', { className: `nb-card nb-${kind}${item.removed ? ' nb-removed' : ''}${item.isNew ? ' nb-new card-dashed' : ''} card card-sm cursor-pointer`, ...(kind === 'interface' || kind === 'device' || kind === 'zone' ? {} : { tabIndex: 0, role: 'button' }) },
+      h('div', { className: `card-body p-2${item.removed ? ' opacity-75' : ''}` }, kids));
+    if (item.removed) el.querySelector('.nb-name')?.classList.add('text-decoration-line-through');
+    // A card that opens in the drawer says so with a button at the end of its header: the gear for the settings of what can be edited, the info icon for a summary only.
+    if (kind === 'interface' || kind === 'device' || kind === 'zone') {
+      const settings = Boolean(actions?.canEdit) && kind !== 'zone';
+      const label = `${settings ? 'Settings' : 'Details'} of ${item.name || 'this item'}`;
+      const opener = h('button', { type: 'button', className: 'btn btn-sm btn-icon btn-ghost-secondary ms-auto flex-shrink-0', title: label, onclick: () => onOpen(item) }, icon(settings ? 'gear' : 'info-circle', 16));
+      opener.setAttribute('aria-label', label);
+      el.querySelector('.nb-line')?.append(opener);
+    }
     const own = e => kind !== 'radio' || e.target === el;
     el.dataset.id = item.id;
     if (item.kind === 'port') el.title = 'Opens the Ethernet ports page';
     else if (item.kind === 'radio') el.title = 'Opens the Wi-Fi radios page';
     els.set(item.id, el);
-    el.addEventListener('click', e => { if (!e.target.closest('a, button, summary, input')) open(item); });
+    el.addEventListener('click', e => { if (!e.target.closest('a, button, input')) open(item); });
     el.addEventListener('keydown', onActivate(() => open(item)));
     el.addEventListener('mouseenter', () => { hovered = item.id; paint(); });
     el.addEventListener('mouseleave', () => { hovered = null; paint(); });
@@ -218,7 +244,6 @@ export function boardView({ board, selected = null, onOpen, actions = null }) {
   // A chip (Wi-Fi) is a link: it takes part in the highlighting like a card. Leaving it for its radio highlights the radio again.
   const chip = (item, parent = null) => {
     const el = wifiChip(item);
-    el.classList.add('nb-card');
     el.dataset.id = item.id;
     els.set(item.id, el);
     el.addEventListener('mouseenter', () => { hovered = item.id; paint(); });
@@ -226,53 +251,66 @@ export function boardView({ board, selected = null, onOpen, actions = null }) {
     return el;
   };
 
+  // A lane: a column of the board (the four stack below the xl breakpoint). The outer lanes have no padding on the board's edge.
+  const lane = (name, edge, head, body) => h('section', { className: `nb-lane nb-lane-${name} col-12 col-xl-3 d-flex flex-column gap-3${edge}` }, head, h('div', { className: 'vstack gap-2' }, body));
+
   // Lane 1: the Ethernet ports, then the radios, each a container of its Wi-Fi interfaces.
   const groups = board.lanes.ports.map(g => (g.radio
-    ? h('div', { className: 'nb-group' }, card(g.radio, 'radio', radioCard(g.radio, g.items.map(i => chip(i, g.radio.id)))))
-    : h('div', { className: 'nb-group' },
-      h('div', { className: 'nb-group-head' }, h('strong', {}, g.title), g.band ? h('span', { className: 'muted small' }, bandText(g.band)) : null,
-        g.up === false ? h('span', { className: 'muted small' }, 'down') : null, g.enabled === false ? badge('disabled') : null),
+    ? h('div', { className: 'nb-group vstack gap-2' }, card(g.radio, 'radio', radioCard(g.radio, g.items.map(i => chip(i, g.radio.id)))))
+    : h('div', { className: 'nb-group vstack gap-2' },
+      h('div', { className: 'd-flex flex-wrap align-items-baseline gap-1 column-gap-2' }, h('strong', {}, g.title), g.band ? h('span', { className: 'text-secondary small' }, bandText(g.band)) : null,
+        g.up === false ? h('span', { className: 'text-secondary small' }, 'down') : null, g.enabled === false ? badge('disabled') : null),
       g.items.map(i => (i.kind === 'port' ? card(i, 'port', portCard(i)) : chip(i))))));
-  const lanePorts = h('section', { className: 'nb-lane nb-lane-ports' },
-    laneHead('Ports and radios', 'Network devices: Ethernet ports and Wi-Fi'), h('div', { className: 'nb-cards' }, groups.length ? groups : none('No ports reported.')));
+  const lanePorts = lane('ports', ' ps-xl-0', laneHead('Ports and radios', 'Network devices: Ethernet ports and Wi-Fi'), groups.length ? groups : none('No ports reported.'));
 
   // Lane 2: bridge and VLAN devices.
   const deviceAction = actions ? menuButton('Device', 'plus-lg', [
     { label: 'Bridge', hint: 'Joins ports into one Layer 2 network.', onclick: () => actions.addDevice('bridge') },
     { label: 'VLAN device', hint: 'The frames of one VLAN tag of a port or bridge.', onclick: () => actions.addDevice('8021q') },
   ], !actions.canEdit) : null;
-  const laneDevices = h('section', { className: 'nb-lane nb-lane-devices' },
-    laneHead('Devices', 'Bridge and VLAN devices carry frames', deviceAction),
-    h('div', { className: 'nb-cards' }, board.lanes.devices.length ? board.lanes.devices.map(d => card(d, 'device', deviceCard(d))) : none('No bridge or VLAN devices: an interface can sit on a port directly.')));
+  const laneDevices = lane('devices', '', laneHead('Devices', 'Bridge and VLAN devices carry frames', deviceAction),
+    board.lanes.devices.length ? board.lanes.devices.map(d => card(d, 'device', deviceCard(d))) : none('No bridge or VLAN devices: an interface can sit on a port directly.'));
 
   // Lane 3: interfaces.
   const netAction = actions ? button('Network', 'plus-lg', () => actions.addNetwork(), 'btn-outline-secondary', { disabled: !actions.canEdit }) : null;
-  const laneInterfaces = h('section', { className: 'nb-lane nb-lane-interfaces' },
-    laneHead('Interfaces', 'IP configuration: a protocol and addresses on one device', netAction),
-    h('div', { className: 'nb-cards' }, board.lanes.interfaces.length ? board.lanes.interfaces.map(i => card(i, 'interface', interfaceCard(i))) : none('No interfaces.')));
+  const laneInterfaces = lane('interfaces', '', laneHead('Interfaces', 'IP configuration: a protocol and addresses on one device', netAction),
+    board.lanes.interfaces.length ? board.lanes.interfaces.map(i => card(i, 'interface', interfaceCard(i))) : none('No interfaces.'));
 
   // Lane 4: zones and services (read only).
-  const laneZones = h('section', { className: 'nb-lane nb-lane-zones' },
-    laneHead('Zones and services', 'Firewall zones, DHCP and router advertisements (read only)',
-      h('div', { className: 'nb-links small' }, h('a', { href: '#firewall' }, 'Firewall'), h('a', { href: '#dhcp' }, 'DHCP'))),
-    h('div', { className: 'nb-cards' }, board.lanes.zones.length ? board.lanes.zones.map(z => card(z, 'zone', zoneCard(z))) : none('No firewall zones.')));
+  const laneZones = lane('zones', ' pe-xl-0', laneHead('Zones and services', 'Firewall zones, DHCP and router advertisements (read only)',
+    h('div', { className: 'd-flex gap-2 small' }, h('a', { href: '#firewall' }, 'Firewall'), h('a', { href: '#dhcp' }, 'DHCP'))),
+  board.lanes.zones.length ? board.lanes.zones.map(z => card(z, 'zone', zoneCard(z))) : none('No firewall zones.'));
 
-  const lanes = h('div', { className: 'nb-lanes' }, lanePorts, laneDevices, laneInterfaces, laneZones);
-  const svg = svgEl('svg', { class: 'nb-svg', 'aria-hidden': 'true' });
-  const root = h('div', { className: 'nb' }, svg, lanes);
+  // The lanes are the columns of a row without outer margins; the gap between them is where the connectors run.
+  const lanes = h('div', { className: 'row mx-0 gx-0 gx-xl-5 gy-4 position-relative z-1' }, lanePorts, laneDevices, laneInterfaces, laneZones);
+  const svg = svgEl('svg', { class: 'nb-svg d-none d-xl-block position-absolute top-0 start-0 pe-none', style: 'overflow: visible', 'aria-hidden': 'true' });
+  const root = h('div', { className: 'nb position-relative' }, svg, lanes);
 
-  // Marks the cards and connectors related to the hovered (else the selected) item, and dims the others.
+  // Marks the cards and connectors related to the hovered (else the selected) item, and dims the others: related and selected cards get the primary border
+  // (the selected one also its tint), unrelated ones fade while a chain is highlighted (not the chips of a radio that fades as a whole).
   function paint() {
     const focus = hovered ?? chosen;
     const rel = focus && els.has(focus) ? related(board, focus) : null;
     root.classList.toggle('nb-focus', Boolean(rel));
+    // A radio is related when it or one of its interfaces is.
+    const isRel = id => Boolean(rel?.ids.has(id) || board.items.get(id)?.children?.some(c => rel?.ids.has(c)));
     for (const [id, el] of els) {
-      // A radio is related when it or one of its interfaces is.
-      el.classList.toggle('nb-rel', Boolean(rel?.ids.has(id) || board.items.get(id)?.children?.some(c => rel?.ids.has(c))));
+      const item = board.items.get(id);
+      const on = isRel(id), sel = id === chosen;
+      const parent = el.parentElement.closest('.nb-card')?.dataset.id;
+      el.classList.toggle('nb-rel', on);
       el.classList.toggle('nb-self', id === focus);
-      el.classList.toggle('nb-sel', id === chosen);
+      el.classList.toggle('nb-sel', sel);
+      el.classList.remove('border-primary', 'border-info', 'border-danger');
+      el.classList.add(...[on || sel ? 'border-primary' : item?.removed ? 'border-danger' : item?.isNew ? 'border-info' : null].filter(Boolean));
+      el.classList.toggle('bg-primary-lt', sel);
+      el.classList.toggle('opacity-50', Boolean(rel) && !on && !(parent && !isRel(parent)));
     }
-    for (const p of svg.querySelectorAll('[data-edge]')) p.classList.toggle('nb-hl', Boolean(rel?.edges.has(p.dataset.edge)));
+    for (const p of svg.querySelectorAll('[data-edge]')) {
+      const hl = Boolean(rel?.edges.has(p.dataset.edge));
+      p.setAttribute('class', `${p.tagName === 'path' ? 'nb-edge' : 'nb-end'} nb-edge-${p.dataset.kind} ${edgeClass(p.dataset.kind, hl, Boolean(rel))}`);
+      if (p.tagName === 'path') p.setAttribute('stroke-width', hl ? '2.5' : '1.5');
+    }
   }
 
   // A point of a card's edge, relative to the board: the middle of its right or left side.
@@ -291,7 +329,7 @@ export function boardView({ board, selected = null, onOpen, actions = null }) {
     svg.setAttribute('height', String(box.height));
     for (const e of board.edges) {
       const a = els.get(e.from), b = els.get(e.to);
-      if (!a || !b) continue;
+      if (!a || !b || a.closest('.d-none') || b.closest('.d-none')) continue;
       const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
       let d, p1, p2;
       if (rb.left > ra.right - 4) {
@@ -305,8 +343,10 @@ export function boardView({ board, selected = null, onOpen, actions = null }) {
         const bulge = 26;
         d = `M${p1[0]},${p1[1]} C${p1[0] - bulge},${p1[1]} ${p2[0] - bulge},${p2[1]} ${p2[0]},${p2[1]}`;
       }
-      const path = svgEl('path', { d, class: `nb-edge nb-edge-${e.kind}`, 'data-edge': e.id });
-      svg.append(path, svgEl('circle', { cx: p1[0], cy: p1[1], r: 3, class: 'nb-end', 'data-edge': e.id }), svgEl('circle', { cx: p2[0], cy: p2[1], r: 3, class: 'nb-end', 'data-edge': e.id }));
+      const dashed = e.kind === 'rides' || e.kind === 'tunlink' ? { 'stroke-dasharray': '5 4' } : {};
+      const mark = { 'data-edge': e.id, 'data-kind': e.kind };
+      svg.append(svgEl('path', { d, fill: 'none', stroke: 'currentColor', ...dashed, ...mark }),
+        svgEl('circle', { cx: p1[0], cy: p1[1], r: 3, fill: 'currentColor', ...mark }), svgEl('circle', { cx: p2[0], cy: p2[1], r: 3, fill: 'currentColor', ...mark }));
     }
     paint();
     return true;
@@ -326,6 +366,40 @@ export function boardView({ board, selected = null, onOpen, actions = null }) {
   document.fonts?.ready.then(schedule);
   schedule();
   paint();
+
+  // A thing that is wrong now: an interface or device that is down or has no protocol, a radio or wireless interface that is enabled but not up.
+  const isProblem = item => (item.kind === 'interface' ? Boolean(item.noProto) || (!item.isNew && !item.removed && !(item.running && item.up))
+    : item.kind === 'device' ? item.up === false
+      : item.kind === 'radio' ? Boolean(item.enabled) && !item.up
+        : item.kind === 'wifi' || item.kind === 'mesh' ? item.enabled !== false && !item.up : false);
+  // The parts of a card that only the detailed view shows.
+  const DETAIL = '.nb-hw, .nb-details, .nb-proto, .nb-nets, .nb-rate';
+
+  // Shows what the view asks for: with a filter text or "problems only", the cards that match and the cards connected to them (so a chain stays whole), the others hidden;
+  // in the compact density the hardware lines, the routes and prefixes, the protocol devices and the zone's networks are left out. The connectors follow the visible cards.
+  function applyView() {
+    const text = view.text.trim().toLowerCase();
+    let shown = null;
+    if (text || view.problems) {
+      shown = new Set();
+      for (const [id, el] of els) {
+        const item = board.items.get(id);
+        if (!item || el.classList.contains('nb-chip')) continue;
+        if ((!text || el.textContent.toLowerCase().includes(text)) && (!view.problems || isProblem(item))) for (const r of related(board, id).ids) shown.add(r);
+        if (item.children?.some(c => { const child = board.items.get(c); return child && (!text || els.get(c)?.textContent.toLowerCase().includes(text)) && (!view.problems || isProblem(child)); })) shown.add(id);
+      }
+    }
+    for (const [id, el] of els) if (!el.classList.contains('nb-chip')) el.classList.toggle('d-none', Boolean(shown) && !shown.has(id));
+    for (const g of root.querySelectorAll('.nb-group')) g.classList.toggle('d-none', Boolean(shown) && !g.querySelector('.nb-card:not(.d-none)'));
+    for (const el of root.querySelectorAll(DETAIL)) el.classList.toggle('d-none', view.compact);
+    root.querySelector('.nb-empty')?.remove();
+    if (shown && !shown.size) lanes.before(h('div', { className: 'nb-empty text-secondary py-3' }, 'Nothing on the board matches.'));
+    schedule();
+  }
+  applyView();
+
+  // Changes what is shown (the filter text, problems only, the compact density) without redrawing the board.
+  root.setView = next => { view = { ...view, ...next }; applyView(); };
 
   // Changes the open item (null for none): highlights its chain without redrawing the board.
   root.select = id => { chosen = id; paint(); };

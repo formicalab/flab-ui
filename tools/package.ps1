@@ -945,7 +945,7 @@ function Get-FeedProblems {
     $mentions = { param($Pattern) @([regex]::Matches($MakefileText, $Pattern) | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique) }
     $words = { param($Calls, $Group) @($Calls | ForEach-Object { $_.Groups[$Group].Value -split '\s+' } | Where-Object { $_ }) }
     $backend = [regex]::Matches($MakefileText, 'Install/FlabBackend,\$\(1\),([^,]*),([^)]*)\)')
-    $frontend = [regex]::Matches($MakefileText, 'Install/FlabFrontend,\$\(1\),([^,]*),([^,]*),([^)]*)\)')
+    $frontend = [regex]::Matches($MakefileText, 'Install/FlabFrontend,\$\(1\),([^,]*),([^)]*)\)')
     $defined = & $mentions '(?m)^define Package/flab-ui-mod-([a-z0-9-]+)\s*$'
     $built = & $mentions 'BuildPackage,flab-ui-mod-([a-z0-9-]+)\)'
     $meta = [regex]::Match($MakefileText, '(?s)define Package/flab-ui\r?\n(.*?)\r?\nendef').Groups[1].Value
@@ -960,9 +960,9 @@ function Get-FeedProblems {
         @('page folder (www/js/pages/*/)', (& $fromPaths '^www/js/pages/([^/]+)/'),
             @((@(& $mentions 'www/js/pages/([A-Za-z0-9_-]+)/') + @(& $words $frontend 1)) | Sort-Object -Unique)),
         @('stylesheet (www/css/*.css)', (& $fromPaths '^www/css/([A-Za-z0-9_-]+\.css)$'),
-            @((@(& $mentions 'www/css/([A-Za-z0-9_-]+\.css)') + @(& $words $frontend 2)) | Sort-Object -Unique)),
+            @(& $mentions 'www/css/([A-Za-z0-9_-]+\.css)' | Sort-Object -Unique)),
         @('module manifest (www/modules/*.json)', (& $fromPaths '^www/modules/([A-Za-z0-9_-]+)\.json$'),
-            @(& $words $frontend 3 | Sort-Object -Unique)),
+            @(& $words $frontend 2 | Sort-Object -Unique)),
         @('module package (flab-ui-mod-*) of a manifest', (& $fromPaths '^www/modules/([A-Za-z0-9_-]+)\.json$'), $defined),
         @('module package that is built', $defined, $built),
         @('module package that the flab-ui metapackage depends on', $defined, $depended)

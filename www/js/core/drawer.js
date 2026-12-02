@@ -3,7 +3,10 @@
 // the body, a footer that stays in view. Unlike a modal dialog it does not dim the page or trap the focus: the page stays usable and visible
 // beside it (the page decides what to highlight there). Bootstrap's JavaScript is not used (it is not vendored). One drawer is open at a time;
 // opening another one closes the first. It closes with its close button, with Escape (unless a dialog is open above it) and when the page
-// route changes, because a drawer belongs to the page that opened it. The styles are in css/drawer.css.
+// route changes, because a drawer belongs to the page that opened it. It takes an entry of the browser's history (core/backnav.js): the Back button closes it
+// instead of leaving the page. It starts below what the shell pins as the page's navigation (the top row and the menu, or the top row alone where the menu
+// is not pinned), so the Refresh button, the bell and the menu stay usable; the title, stat cards and content beside it make room for it on a wide screen.
+// The styles are in css/app.css.
 //
 // openDrawer({ title, subtitle?, icon?, body, footer?, onClose? }) returns { el, isOpen, setTitle, setBody, setFooter, close }:
 //   title, subtitle  strings; setTitle(title, subtitle) replaces both
@@ -12,11 +15,12 @@
 //   footer           a node or a list of nodes, always visible below the body (setFooter replaces them; empty hides the footer)
 //   onClose          called once, however the drawer was closed (button, Escape, close(), a route change, another drawer replacing it)
 import { h } from './dom.js';
+import { dropEntry, pushEntry, retargetEntry } from './backnav.js';
 import { closeButton } from './ui.js';
 
 // How many drawers were opened, to give each title a unique id for aria-labelledby.
 let opened = 0;
-// The drawer that is open now, as { handle, teardown }, or null.
+// The drawer that is open now, as { handle, teardown, entry } (entry: its history entry), or null.
 let current = null;
 
 // Whether a key press should close the drawer: Escape, not already handled by a control (a menu or a dialog that took it), not part of
@@ -28,22 +32,48 @@ export function closesOnKey({ key, defaultPrevented = false, isComposing = false
 // Normalizes a footer argument (a node, a list of nodes or nothing) to a flat list of nodes.
 export const footerNodes = footer => [footer ?? []].flat(Infinity).filter(n => n != null && n !== false);
 
+// The distance from the top of the window to the bottom of the navigation the shell keeps in sight there: the menu under the top row where the block sticks, else the top row.
+function pinnedBottom() {
+  const pin = document.querySelector('.fl-pin');
+  const sticky = pin && getComputedStyle(pin).position === 'sticky';
+  const anchor = sticky ? document.querySelector('.fl-menu') : document.querySelector('header.navbar');
+  return Math.max(0, Math.round(anchor?.getBoundingClientRect().bottom ?? 0));
+}
+
+// Keeps the drawer below the pinned block while it is open: the block changes height with the window and with the page (a banner appears, the stat cards wrap).
+// Returns what stops it.
+function followPinned(el) {
+  const place = () => el.style.setProperty('--fl-drawer-top', `${pinnedBottom()}px`);
+  place();
+  const watch = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null;
+  for (const node of document.querySelectorAll('.fl-pin, .fl-menu, header.navbar')) watch?.observe(node);
+  // Where the top row is not pinned it scrolls away, and the drawer rises with it.
+  window.addEventListener('resize', place);
+  window.addEventListener('scroll', place, { passive: true });
+  return () => { watch?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place); };
+}
+
 // Opens the drawer (see the header for the shape) and returns its handle.
 export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}) {
-  current?.teardown();
+  // A drawer that replaces another takes over its history entry.
+  const inherited = current?.entry ?? null;
+  current?.teardown({ keepEntry: true });
   const titleId = `fl-drawer-title-${++opened}`;
-  const titleNode = h('h2', { className: 'offcanvas-title fs-5 fl-drawer-title', id: titleId }, title ?? '');
-  const subNode = h('div', { className: 'muted small fl-drawer-sub' }, subtitle ?? '');
-  const bodyBox = h('div', { className: 'offcanvas-body fl-drawer-body' }, body);
-  const footBox = h('div', { className: 'fl-drawer-foot' }, footerNodes(footer));
+  const titleNode = h('h2', { className: 'offcanvas-title fs-5 fw-semibold fl-drawer-title', id: titleId }, title ?? '');
+  const subNode = h('div', { className: 'text-secondary small fl-drawer-sub' }, subtitle ?? '');
+  const bodyBox = h('div', { className: 'offcanvas-body overflow-x-hidden text-break fl-drawer-body' }, body);
+  const footBox = h('div', { className: 'd-flex flex-wrap align-items-center gap-2 px-4 py-2 border-top bg-surface fl-drawer-foot' }, footerNodes(footer));
   const closeBtn = closeButton(() => handle.close(), 'Close', { title: 'Close (Esc)' });
+  icon?.classList.add('flex-shrink-0', 'mt-1', 'text-primary');
   const el = h('aside', { className: 'offcanvas offcanvas-end fl-drawer', tabIndex: -1 },
-    h('div', { className: 'offcanvas-header fl-drawer-head' }, icon ?? null, h('div', { className: 'fl-drawer-titles' }, titleNode, subNode), closeBtn),
+    h('div', { className: 'offcanvas-header align-items-start gap-2 border-bottom fl-drawer-head' }, icon ?? null, h('div', { className: 'flex-fill min-width-0 text-break fl-drawer-titles' }, titleNode, subNode), closeBtn),
     bodyBox, footBox);
   el.setAttribute('aria-labelledby', titleId);
   el.setAttribute('role', 'complementary');
+  // d-flex would override the hidden attribute, so the footer is shown and hidden with d-none.
+  const showFoot = on => { footBox.classList.toggle('d-none', !on); footBox.classList.toggle('d-flex', on); };
   subNode.hidden = !subtitle;
-  footBox.hidden = !footBox.childNodes.length;
+  showFoot(footBox.childNodes.length > 0);
 
   let alive = true;
   // Escape closes the drawer, unless something above it (a dialog, a menu) is dealing with the key.
@@ -53,12 +83,15 @@ export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}
   document.addEventListener('keydown', onKey);
   window.addEventListener('hashchange', onRoute);
   // Removes the drawer from the page and calls onClose once.
-  const teardown = () => {
+  // keepEntry: another drawer takes over the history entry; fromHistory: the Back button already removed it.
+  const teardown = opts => {
     if (!alive) return;
     alive = false;
+    if (!opts?.keepEntry && !opts?.fromHistory) dropEntry(entry);
     document.removeEventListener('keydown', onKey);
     window.removeEventListener('hashchange', onRoute);
     document.body.classList.remove('fl-drawer-open');
+    unfollow();
     el.remove();
     if (current?.handle === handle) current = null;
     onClose?.();
@@ -81,14 +114,16 @@ export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}
     setFooter(nodes) {
       const list = footerNodes(nodes);
       footBox.replaceChildren(...list);
-      footBox.hidden = !list.length;
+      showFoot(list.length > 0);
     },
     close: teardown,
-    // The scrolling part, for a page that keeps the position across redraws.
-    bodyEl: bodyBox,
   };
-  current = { handle, teardown };
-  document.body.append(el);
+  const entry = inherited ?? pushEntry(() => teardown({ fromHistory: true }));
+  if (inherited) retargetEntry(entry, () => teardown({ fromHistory: true }));
+  current = { handle, teardown, entry };
+  // Inside the pinned block of the shell, so that it stacks with the top row: above the title and stat cards, below the menus (the bell's) that drop over it.
+  (document.querySelector('.fl-pin') ?? document.body).append(el);
+  const unfollow = followPinned(el);
   document.body.classList.add('fl-drawer-open');
   // The slide-in runs when the class is added after the first layout.
   requestAnimationFrame(() => el.classList.add('show'));

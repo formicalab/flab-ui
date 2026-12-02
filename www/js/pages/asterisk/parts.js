@@ -1,0 +1,54 @@
+// Small presentational pieces shared by the views of the Asterisk page, all made of Tabler components: status dots, chips (badges), the fact list
+// (datagrid), titled blocks, tables, cards, the sections layout, the direction of a call and the "wire" between two nodes of a diagram (a Tabler
+// progress bar, animated while media flows).
+import { h } from '../../core/dom.js';
+import { icon } from '../../core/icons.js';
+import { badge, cardHead, datagrid } from '../../core/ui.js';
+import { createSections } from '../../core/sections.js';
+import { DIRECTION_TEXT } from './callsmodel.js';
+import { state } from './state.js';
+
+const DOT = { success: 'status-green', warning: 'status-yellow', danger: 'status-red', info: 'status-azure' };
+
+// A colored dot for a badge kind (success | warning | danger | info, anything else is grey), with the text as its tooltip.
+export const dot = (kind, title = '') => h('span', { className: `status-dot ${DOT[kind] ?? 'status-secondary'} me-1`, title });
+
+// A chip: a tinted badge for a kind, an outline badge for a plain value.
+export const chip = (text, kind = '', title = '') => kind ? badge(text, kind, title) : h('span', { className: 'badge badge-outline', title }, text);
+
+// A wrapping row of chips.
+export const chips = (nodes, cls = '') => h('div', { className: `badge-list ${cls}`.trim() }, nodes);
+
+// Label/value pairs as Tabler's datagrid; `width` is the least width of a column. Null rows are skipped.
+export const facts = (rows, width = '12rem') => datagrid(rows, { width, padding: '1rem' });
+
+// A titled block of a side panel.
+export const block = (title, ...body) => h('div', { className: 'mb-4' }, h('div', { className: 'subheader mb-2' }, title), ...body);
+
+// A table that scrolls sideways inside its card. `heads` are labels or [label, tooltip]; `body` is the tbody (or several), `cls` adds table classes.
+export const dataTable = (heads, body, cls = '') => h('div', { className: 'table-responsive' }, h('table', { className: `table table-vcenter card-table ast-table ${cls}`.trim() },
+  h('thead', {}, h('tr', {}, heads.map(c => [c].flat()).map(([text, tip]) => h('th', { title: tip ?? '' }, text)))), body));
+
+// A card the way Tabler's cards do it: a header (an icon, the title, a line under it, buttons at the right), then the body nodes.
+export const acard = (iconName, title, body, { subtitle = null, end = null, cls = '' } = {}) => h('div', { className: `card ${cls}`.trim() },
+  cardHead({ iconName, title, subtitle, end }), ...[body].flat(Infinity).filter(Boolean));
+
+// The parts of a tab as Tabler's settings layout (core/sections.js): they are listed at the left and the one picked is on show. `key` names the tab in
+// `state.sec`, which keeps the choice across the redraw of every poll; `items` are { id, title, iconName, blurb, group }; `build(layout)` fills the panels
+// (layout.panelOf(id, ...nodes)). `footer` is a node under the list.
+export function sectioned(key, label, items, build, { current = state.sec[key], footer = null, onPick = null } = {}) {
+  const layout = createSections({ prefix: `ast-${key}`, label, items, current, onPick: id => { state.sec[key] = id; onPick?.(id); }, footer });
+  build(layout);
+  return h('div', { className: `ast-${key}-sections` }, layout.build());
+}
+
+const DIRECTION_ICON = { in: 'arrow-down', out: 'arrow-up', internal: 'arrow-left-right' };
+const DIRECTION_CLASS = { in: 'text-success', out: 'text-azure', internal: 'text-secondary' };
+
+// The direction of a call: an arrow and the word, colored.
+export const directionTag = dir => h('span', { className: `ast-dir ${dir} ${DIRECTION_CLASS[dir]} text-nowrap` }, icon(DIRECTION_ICON[dir]), ' ', DIRECTION_TEXT[dir]);
+
+// A line between two nodes of a diagram: a Tabler progress bar. `live` animates it (media flows), `held` shows a striped amber bar (on hold), else it is empty.
+export const wire = (kind = '') => h('div', { className: `ast-wire progress progress-sm w-100 ${kind}`.trim() },
+  kind === 'live' ? h('div', { className: 'progress-bar progress-bar-indeterminate' })
+    : kind === 'held' ? h('div', { className: 'progress-bar progress-bar-striped bg-warning w-100' }) : null);

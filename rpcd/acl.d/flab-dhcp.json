@@ -1,16 +1,17 @@
 {
   "flab": {
-    "description": "flab-ui DHCP page: odhcpd leases and announcements and dnsmasq's lease file (read), the dhcp config and the globals section of the network config (the server DUID) through staged uci edits with automatic rollback",
+    "description": "flab-ui DHCP page: odhcpd leases and announcements and dnsmasq's lease file (read), the dhcp config through staged uci edits with automatic rollback, and the globals section of the network config (the server DUID), read through flab.network config and edited through staged uci edits (uci get is granted for dhcp only: the network config holds secrets)",
     "read": {
       "ubus": {
         "dhcp": ["ipv4leases", "ipv6leases", "ipv6ra"],
         "file": ["read"],
+        "flab.network": ["config"],
         "uci": ["get", "changes"]
       },
       "file": {
         "/tmp/*.leases": ["read"]
       },
-      "uci": ["dhcp", "network"]
+      "uci": ["dhcp"]
     },
     "write": {
       "ubus": {

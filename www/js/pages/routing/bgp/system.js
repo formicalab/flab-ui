@@ -1,20 +1,22 @@
-// Health findings, BIRD protocol list, daemon details and memory use.
+// Health findings, BIRD protocol list, daemon details and memory use. Tabler's cards, tables, badges and progress bars.
 
 import { h } from '../../../core/dom.js';
 import { icon } from '../../../core/icons.js';
-import { badge, card, kv, chip, meter, muted } from '../../../core/ui.js';
+import { badge, card, datagrid, muted } from '../../../core/ui.js';
 import { fmtBytes, fmtNum, fmtSpan } from '../../../core/format.js';
-import { peerDot } from './util.js';
+import { bar, badgeButton, subtitle } from '../parts.js';
+import { peerLabel } from './util.js';
 import { reviewConfig, configOf, findBlock } from './configmodel.js';
 import { localRoutesTable } from './announced.js';
 import { flowView } from './flow.js';
 import { showFilterSource } from './config.js';
 
-// A protocol with this many routes of its own or fewer shows them open at first (the page remembers what the user folds).
+// A protocol with this many routes of its own or fewer shows them open at first (the page remembers what the user hides).
 const LOCAL_OPEN_MAX = 8;
 
-// Icon per finding level (the levels produced by flab.bgp.uc: good, info, warn, bad).
+// Icon per finding level (the levels produced by flab.bgp.uc: good, info, warn, bad) and its Tabler text color.
 const LEVEL_ICON = { good: 'check-circle', info: 'info-circle', warn: 'exclamation-triangle', bad: 'x-circle' };
+const LEVEL_TEXT = { good: 'text-success', info: 'text-info', warn: 'text-warning', bad: 'text-danger' };
 
 // How many prefixes use each peer as an installed (active) next hop: shows how traffic is spread.
 function nextHopShare(data) {
@@ -22,16 +24,16 @@ function nextHopShare(data) {
   if (!total) return null;
   const installed = new Map();
   for (const r of data.paths) if (r.in_kernel) installed.set(r.peer, (installed.get(r.peer) ?? 0) + 1);
-  return h('div', { className: 'share' },
-    h('h3', { className: 'sec-title' }, 'Active next hops per peer'),
+  return h('div', { className: 'share card-body border-top vstack gap-2' },
+    h('div', { className: 'subheader' }, 'Active next hops per peer'),
     data.peers.map(p => {
       const active = installed.get(p.name) ?? 0;
-      return h('div', { className: 'share-row' },
-        h('span', { className: 'peer-label' }, peerDot(data, p.name), p.name),
-        meter(active, total, active ? 'good' : 'weak'),
-        h('span', { className: 'mv', title: 'Prefixes for which this peer is an installed next hop' }, `${active} / ${total}`));
+      return h('div', { className: 'row g-2 align-items-center' },
+        h('div', { className: 'col-12 col-sm-4' }, peerLabel(data, p.name)),
+        h('div', { className: 'col-8 col-sm-5' }, bar(active, total, active ? 'success' : 'danger', `${p.name}: prefixes with an installed next hop`)),
+        h('div', { className: 'col-4 col-sm-3 text-end small text-secondary', title: 'Prefixes for which this peer is an installed next hop' }, `${active} / ${total}`));
     }),
-    h('div', { className: 'muted small' }, 'Prefixes whose traffic can leave through each peer (equal-cost multipath).'));
+    h('div', { className: 'text-secondary small' }, 'Prefixes whose traffic can leave through each peer (equal-cost multipath).'));
 }
 
 // Health card: the backend's findings list (data.findings, computed server-side) and the review of the configuration file
@@ -40,10 +42,12 @@ export function healthCard(data) {
   const f = [...data.findings, ...reviewConfig(data)];
   const bad = f.filter(x => x.level === 'bad').length, warn = f.filter(x => x.level === 'warn').length;
   const verdict = bad ? badge(`${bad} problem${bad > 1 ? 's' : ''}`, 'danger') : warn ? badge(`${warn} warning${warn > 1 ? 's' : ''}`, 'warning') : badge('Healthy', 'success');
-  return card([icon('activity'), 'Health', verdict],
-    h('div', {},
-      h('ul', { className: 'findings' }, f.length ? f.map(x => h('li', { className: x.level }, icon(LEVEL_ICON[x.level] ?? 'info-circle', 17), h('span', {}, x.text))) : h('li', { className: 'info' }, 'No findings.')),
-      nextHopShare(data)),
+  return card([icon('activity', 20), 'Health', verdict],
+    [h('div', { className: 'card-body' },
+      h('ul', { className: 'findings list-unstyled vstack gap-2 mb-0' }, f.length
+        ? f.map(x => h('li', { className: `${x.level} d-flex align-items-start gap-2` }, h('span', { className: `${LEVEL_TEXT[x.level] ?? 'text-info'} flex-shrink-0 d-inline-flex pt-1` }, icon(LEVEL_ICON[x.level] ?? 'info-circle', 17)), h('span', {}, x.text)))
+        : h('li', { className: 'info text-secondary' }, 'No findings.'))),
+    nextHopShare(data)],
     'h-100');
 }
 
@@ -56,7 +60,7 @@ function routesText(ch) {
 // One line per channel; the address family prefixes the numbers when a protocol has several.
 function channelLines(p, text) {
   if (!p.channels.length) return muted('–');
-  return h('div', {}, p.channels.map(ch => h('div', {}, p.channels.length > 1 ? h('small', { className: 'muted' }, `${ch.afi} `) : null, text(ch))));
+  return h('div', {}, p.channels.map(ch => h('div', {}, p.channels.length > 1 ? h('small', { className: 'text-secondary' }, `${ch.afi} `) : null, text(ch))));
 }
 
 // What an import or export filter does, in words, for the protocol `p`: the direction's meaning, then what this filter says. A named
@@ -115,52 +119,54 @@ export function protocolsCard(data, state, rerender) {
   const config = configOf(data.config);
   // Badge kind for a protocol state: only "up" is healthy.
   const stateKind = s => s === 'up' ? 'success' : 'warning';
-  // One filter chip (ACCEPT good, REJECT fair, named filters neutral, none as a dash) with its explanation as the tooltip.
+  // One filter badge (ACCEPT green, REJECT amber, named filters blue, none as a dash) with its explanation as the tooltip. A named
+  // filter the file defines is a button that jumps to its source.
   const filterChip = (p, dir, name) => {
     if (!name) return muted('–');
     const { text, block } = filterHelp(p, dir, name, config);
-    const kind = name === 'ACCEPT' ? 'good' : name === 'REJECT' ? 'fair' : 'info';
-    if (!block || !state) return chip(name, kind, text);
-    return h('button', {
-      type: 'button', className: `alg-chip ${kind} cfg-chip-link`, title: `${text} Click to see it in the configuration.`,
-      onclick: () => showFilterSource(state, rerender, name, block),
-    }, name);
+    const kind = name === 'ACCEPT' ? 'success' : name === 'REJECT' ? 'warning' : 'info';
+    if (!block || !state) return badge(name, kind, text);
+    const button = badgeButton(name, `${text} Click to see it in the configuration.`, () => showFilterSource(state, rerender, name, block), kind);
+    button.classList.add('cfg-chip-link');
+    return button;
   };
-  const filterChips = (p, ch) => h('span', { className: 'chips' }, filterChip(p, 'in', ch.input_filter), filterChip(p, 'out', ch.output_filter));
+  const filterChips = (p, ch) => h('span', { className: 'badge-list' }, filterChip(p, 'in', ch.input_filter), filterChip(p, 'out', ch.output_filter));
   // The routes of the protocols that are not BGP (direct, static, ...) belong under the row of the protocol that made them. A protocol
   // with few routes starts open; the choice is kept in the page state across the redraws of the poll.
   const known = new Set(data.protocols.map(p => p.name));
   const localOf = name => data.local.filter(r => r.protocol === name);
   const orphans = data.local.filter(r => !known.has(r.protocol));
   const isOpen = (name, count) => state?.protoOpen?.get(name) ?? count <= LOCAL_OPEN_MAX;
-  // The name cell: a button that folds the protocol's routes when it has any. Every name starts at the same place: a protocol without
+  // The name cell: a button that hides or shows the protocol's routes when it has any. Every name starts at the same place: a protocol without
   // routes gets a blank where the arrow would be, so none looks like a child of the row above.
   const nameCell = (p, local) => {
-    if (!local.length) return h('span', { className: 'bgp-fold bgp-nofold' }, h('span', { className: 'bgp-fold-gap' }), h('b', {}, p.name));
+    if (!local.length) return h('span', { className: 'btn border-0 p-0 text-reset text-nowrap d-inline-flex align-items-center gap-1', style: 'min-height: 0; pointer-events: none' }, h('span', { className: 'flex-shrink-0 invisible' }, icon('chevron-right', 14)), h('b', {}, p.name));
     const open = isOpen(p.name, local.length);
     return h('button', {
-      type: 'button', className: 'bgp-fold', ariaExpanded: String(open), id: `bgp-proto-${p.name}`,
+      type: 'button', className: 'btn btn-link border-0 p-0 text-reset text-decoration-none text-nowrap d-inline-flex align-items-center gap-1', ariaExpanded: String(open), style: 'min-height: 0', id: `bgp-proto-${p.name}`,
       title: `${open ? 'Hide' : 'Show'} the ${local.length} route${local.length === 1 ? '' : 's'} of ${p.name}`,
       onclick: () => { state.protoOpen.set(p.name, !open); rerender(); },
-    }, icon(open ? 'chevron-down' : 'chevron-right', 14), h('b', {}, p.name), h('span', { className: 'muted small' }, ` ${local.length} route${local.length === 1 ? '' : 's'}`));
+    }, icon(open ? 'chevron-down' : 'chevron-right', 14), h('b', {}, p.name), h('span', { className: 'text-secondary small fw-normal' }, ` ${local.length} route${local.length === 1 ? '' : 's'}`));
   };
+  // The cell under a protocol's row that holds its routes: a tinted band across the table.
+  const subRow = (...kids) => h('tr', { className: 'bgp-sub' }, h('td', { colSpan: 8, className: 'bg-surface-secondary py-2 pe-0 ps-4' }, ...kids));
   // The row of one protocol, followed by its routes when it has some and they are shown.
   const rowsOf = p => {
     const local = localOf(p.name);
     const row = h('tr', { id: `bgp-row-${p.name}` },
       h('td', {}, nameCell(p, local)),
       h('td', {}, h('span', { title: [TYPE_HELP[p.proto], TYPE_NOTE[p.proto]].filter(Boolean).join(' ') }, p.proto)),
-      h('td', { className: 'mono' }, (p.table ?? [...new Set(p.channels.map(c => c.table).filter(Boolean))].join(', ')) || '–'),
-      h('td', {}, badge(p.state, stateKind(p.state)), p.info ? ' ' : null, p.info ? h('small', { className: 'muted' }, p.info) : null),
+      h('td', { className: 'font-monospace' }, (p.table ?? [...new Set(p.channels.map(c => c.table).filter(Boolean))].join(', ')) || '–'),
+      h('td', {}, badge(p.state, stateKind(p.state)), p.info ? ' ' : null, p.info ? h('small', { className: 'text-secondary' }, p.info) : null),
       h('td', {}, p.since),
       h('td', {}, channelLines(p, routesText)),
       h('td', {}, channelLines(p, ch => ch.preference ?? '–')),
       h('td', {}, channelLines(p, ch => filterChips(p, ch))));
-    return local.length && isOpen(p.name, local.length) ? [row, h('tr', { className: 'bgp-sub' }, h('td', { colSpan: 8 }, localRoutesTable(local)))] : [row];
+    return local.length && isOpen(p.name, local.length) ? [row, subRow(localRoutesTable(local))] : [row];
   };
   const rows = data.protocols.flatMap(rowsOf);
   // Routes whose protocol BIRD no longer lists (it went away between two commands): kept visible rather than dropped.
-  if (orphans.length) rows.push(h('tr', { className: 'bgp-sub' }, h('td', { colSpan: 8 }, h('div', { className: 'muted small' }, 'Routes of protocols that are not listed:'), localRoutesTable(orphans))));
+  if (orphans.length) rows.push(subRow(h('div', { className: 'text-secondary small' }, 'Routes of protocols that are not listed:'), localRoutesTable(orphans)));
   // Column headings with a tooltip each: what the column means is not obvious from the name.
   const heads = [
     ['Name', 'The protocol instance as named in the configuration'],
@@ -174,32 +180,31 @@ export function protocolsCard(data, state, rerender) {
   ];
   // The kinds of protocol this router runs, in the order the table lists them, each with what it is for.
   const kinds = [...new Set(data.protocols.map(p => p.proto))];
-  const legend = h('div', { className: 'bgp-legend small' },
+  const legend = h('div', { className: 'bgp-legend card-body border-bottom small vstack gap-2' },
     h('div', {}, h('b', {}, 'Type: '), 'what each protocol on this router is for.'),
-    h('dl', { className: 'bgp-types' }, kinds.flatMap(k => [h('dt', {}, chip(k, '')),
-      h('dd', { className: 'muted' }, TYPE_HELP[k] ?? 'No description available.', TYPE_NOTE[k] ? [' ', h('span', { className: 'bgp-note' }, TYPE_NOTE[k])] : null)])),
+    h('dl', { className: 'bgp-types row g-2 mb-0' }, kinds.flatMap(k => [h('dt', { className: 'col-sm-2 col-xxl-1 fw-normal' }, badge(k, '')),
+      h('dd', { className: 'col-sm-10 col-xxl-11 mb-0 text-secondary' }, TYPE_HELP[k] ?? 'No description available.', TYPE_NOTE[k] ? [' ', h('span', { className: 'bgp-note text-decoration-underline' }, TYPE_NOTE[k])] : null)])),
     h('div', {}, h('b', {}, 'Routes of a protocol: '), 'a protocol that made routes of its own (Direct, Static, ...) has an arrow before its name: open it to see them, with the device each points at and whether the kernel has it. The routes learned from the BGP sessions are in ', h('b', {}, 'Learned routes'), ' below; the Routes column counts them all.'),
-    h('div', {}, h('b', {}, 'Filters (in · out): '), 'the first chip is the ', h('b', {}, 'import'), ' filter of the protocol\'s channel to its routing table, the second the ', h('b', {}, 'export'), ' filter; the diagram above shows where each one sits and what BIRD does when the file names none. What a BGP peer is sent is decided by that peer\'s own export filter, not by the other protocols\' chips. Hover a chip for what it does.'),
-    h('div', { className: 'bgp-legend-row' }, chip('ACCEPT', 'good'), h('span', { className: 'muted' }, 'every route passes'),
-      chip('REJECT', 'fair'), h('span', { className: 'muted' }, 'no route passes'),
-      chip('name', 'info'), h('span', { className: 'muted' }, 'a filter of the configuration file: its rules accept, change or reject routes one by one (a click shows its source)'),
-      muted('–'), h('span', { className: 'muted' }, 'no filter on that side')));
-  return card([icon('hdd-stack'), 'BIRD protocols', h('span', { className: 'sub' }, `${data.protocols.length} instances · ${data.local.length} local route${data.local.length === 1 ? '' : 's'}`)],
-    h('div', {},
-      flowView(data, state, rerender),
+    h('div', {}, h('b', {}, 'Filters (in · out): '), 'the first badge is the ', h('b', {}, 'import'), ' filter of the protocol\'s channel to its routing table, the second the ', h('b', {}, 'export'), ' filter; the diagram above shows where each one sits and what BIRD does when the file names none. What a BGP peer is sent is decided by that peer\'s own export filter, not by the other protocols\' badges. Hover a badge for what it does.'),
+    h('div', { className: 'd-flex flex-wrap align-items-center gap-2' }, badge('ACCEPT', 'success'), h('span', { className: 'text-secondary' }, 'every route passes'),
+      badge('REJECT', 'warning'), h('span', { className: 'text-secondary' }, 'no route passes'),
+      badge('name', 'info'), h('span', { className: 'text-secondary' }, 'a filter of the configuration file: its rules accept, change or reject routes one by one (a click shows its source)'),
+      muted('–'), h('span', { className: 'text-secondary' }, 'no filter on that side')));
+  return card([icon('hdd-stack', 20), 'BIRD protocols', subtitle(`${data.protocols.length} instances · ${data.local.length} local route${data.local.length === 1 ? '' : 's'}`)],
+    [flowView(data, state, rerender),
       legend,
-      h('div', { className: 'table-responsive' }, h('table', { className: 'table table-hover' },
+      h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover' },
         h('thead', {}, h('tr', {}, heads.map(([c, tip]) => h('th', { title: tip }, c)))),
-        h('tbody', {}, rows)))));
+        h('tbody', {}, rows)))]);
 }
 
 // BIRD daemon facts; `started` and `reconfigured` are epoch seconds shown in the browser's locale.
 export function daemonCard(data) {
   const d = data.daemon;
-  return card([icon('cpu'), 'BIRD daemon'], h('div', { className: 'card-body' }, kv([
+  return card([icon('cpu', 20), 'BIRD daemon'], h('div', { className: 'card-body' }, datagrid([
     ['Status', badge(d.state ?? 'unknown', d.state === 'up and running' ? 'success' : 'warning')],
     ['Version', `BIRD ${d.version ?? '?'}`],
-    ['Router ID', h('span', { className: 'mono' }, d.router_id ?? '–')],
+    ['Router ID', h('span', { className: 'font-monospace' }, d.router_id ?? '–')],
     ['Hostname', d.hostname ?? '–'],
     ['Uptime', d.uptime ? fmtSpan(d.uptime) : '–'],
     ['Started', d.started ? new Date(d.started * 1000).toLocaleString() : '–'],
@@ -217,12 +222,13 @@ export function memoryCard(data) {
   const rows = data.memory.filter(m => m.overhead != null);
   const max = Math.max(1, ...rows.filter(m => m.name !== 'Total').map(m => m.effective + m.overhead));
   const total = data.memory.find(m => m.name === 'Total');
-  return card([icon('cpu'), 'BIRD memory', total ? h('span', { className: 'sub' }, `${fmtBytes(total.effective)} in use`) : null],
-    h('div', { className: 'card-body' }, h('div', { className: 'membars' }, rows.map(m => h('div', { className: `membar ${m.name === 'Total' ? 'total' : ''}` },
-      h('div', { className: 'ml' }, m.name),
-      h('div', { className: 'track', title: `${fmtBytes(m.effective)} used · ${fmtBytes(m.overhead)} overhead` },
-        m.name === 'Total' ? null : [h('i', { className: 'eff', style: `width:${barPercent(m.effective, max)}%` }), h('i', { className: 'ovh', style: `width:${barPercent(m.overhead, max)}%` })]),
-      h('div', { className: 'mv' }, `${fmtBytes(m.effective)} + ${fmtBytes(m.overhead)}`)))),
-    h('div', { className: 'muted small mt-2' }, 'Bars show used memory plus allocator overhead.')),
+  return card([icon('cpu', 20), 'BIRD memory', total ? subtitle(`${fmtBytes(total.effective)} in use`) : null],
+    h('div', { className: 'card-body' }, h('div', { className: 'vstack gap-2' }, rows.map(m => h('div', { className: `membar row g-2 align-items-center${m.name === 'Total' ? ' fw-semibold border-top pt-2' : ''}` },
+      h('div', { className: 'col-6 col-sm-3' }, m.name),
+      h('div', { className: 'col-12 col-sm-5 order-3 order-sm-2', title: `${fmtBytes(m.effective)} used · ${fmtBytes(m.overhead)} overhead` },
+        m.name === 'Total' ? null : h('div', { className: 'progress progress-sm', role: 'progressbar', ariaLabel: `${m.name}: used memory and allocator overhead` },
+          h('div', { className: 'progress-bar bg-primary', style: `width:${barPercent(m.effective, max)}%` }), h('div', { className: 'progress-bar bg-primary opacity-50', style: `width:${barPercent(m.overhead, max)}%` }))),
+      h('div', { className: 'col-6 col-sm-4 order-2 order-sm-3 text-end small text-secondary' }, `${fmtBytes(m.effective)} + ${fmtBytes(m.overhead)}`)))),
+    h('div', { className: 'text-secondary small mt-2' }, 'Bars show used memory plus allocator overhead.')),
     'h-100');
 }

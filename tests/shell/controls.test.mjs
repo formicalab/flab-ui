@@ -1,4 +1,4 @@
-// Shared command-bar controls: accessibility and keyboard behavior of the segmented tab strip.
+// Shared command-bar controls: the drop-down that offers the views of a page.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -21,9 +21,7 @@ class Element {
     this.attributes[name] = String(value);
   }
 
-  querySelector(selector) {
-    if (selector === '[aria-selected="true"]')
-      return this.children.find(child => child.ariaSelected === 'true');
+  querySelector() {
     return null;
   }
 
@@ -41,30 +39,33 @@ test('DNS tabs have stable navigation routes', () => {
   assert.equal(routeForTab('dynamic'), '#ddns');
 });
 
-test('tabs expose one active tab, a panel relation and arrow/Home/End keyboard navigation', async () => {
+test('the views are a labelled drop-down: one choice per view, the current one selected, hidden below two views', () => {
   const state = { tab: 'resolver' };
+  const views = tabsControl(state, 'tab', () => {});
+  views.setOptions([['resolver', 'Resolver']]);
+  assert.equal(views.node.hidden, true);
+  views.setOptions([['resolver', 'Resolver'], null, ['dynamic', 'Dynamic DNS']]);
+
+  assert.equal(views.node.tag, 'select');
+  assert.equal(views.node.ariaLabel, 'View');
+  assert.equal(views.node.hidden, false);
+  assert.deepEqual(views.node.children.map(child => child.tag), ['option', 'hr', 'option']);
+  assert.equal(views.node.value, 'resolver');
+});
+
+test('a choice changes the state and tells the page; a view that is gone falls back to the first; go() chooses like a click', () => {
+  const state = { tab: 'dynamic' };
   const changed = [];
-  const tabs = tabsControl(state, 'tab', value => changed.push(value));
-  tabs.setOptions([['resolver', 'Resolver'], ['dynamic', 'Dynamic DNS'], ['other', 'Other']]);
+  const views = tabsControl(state, 'tab', value => changed.push(value));
+  views.setOptions([['resolver', 'Resolver'], ['other', 'Other']]);
+  assert.equal(state.tab, 'resolver', 'the selection falls back to the first view');
 
-  assert.equal(tabs.node.role, 'tablist');
-  assert.equal(tabs.node.ariaLabel, 'Views');
-  assert.deepEqual(tabs.node.children.map(button => [button.tabIndex, button.ariaSelected, button.ariaControls]),
-    [[0, 'true', 'page-content'], [-1, 'false', 'page-content'], [-1, 'false', 'page-content']]);
+  views.node.onchange({ target: { value: 'other' } });
+  assert.deepEqual([state.tab, changed], ['other', ['other']]);
+  views.node.onchange({ target: { value: 'other' } });
+  assert.deepEqual(changed, ['other'], 'choosing the current view again does nothing');
 
-  const active = tabs.node.children[0];
-  let prevented = false;
-  active.onkeydown({ key: 'ArrowRight', preventDefault: () => { prevented = true; } });
-  await new Promise(resolve => queueMicrotask(resolve));
-  assert.equal(prevented, true);
-  assert.equal(state.tab, 'dynamic');
-  assert.equal(changed.at(-1), 'dynamic');
-  assert.equal(globalThis.focused, tabs.node.children[1]);
-
-  tabs.node.children[1].onkeydown({ key: 'End', preventDefault() {} });
-  assert.equal(state.tab, 'other');
-  tabs.node.children[2].onkeydown({ key: 'Home', preventDefault() {} });
-  assert.equal(state.tab, 'resolver');
-  tabs.node.children[0].onkeydown({ key: 'ArrowLeft', preventDefault() {} });
-  assert.equal(state.tab, 'other', 'left wraps to the final tab');
+  assert.equal(views.go('resolver'), true);
+  assert.deepEqual([state.tab, changed.at(-1), views.node.value], ['resolver', 'resolver', 'resolver']);
+  assert.equal(views.go('nope'), false);
 });

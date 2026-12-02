@@ -29,7 +29,7 @@ const CFG = () => ({
 // The command line procd reports for the daemon of that config (the subnets are what the interface names resolved to).
 const COMMAND = () => ['/usr/sbin/nlbwmon', '-o', '/var/lib/nlbwmon', '-b', '524288', '-i', '24h', '-r', '30s', '-p', '/usr/share/nlbwmon/protocols', '-G', '10', '-I', '1', '-L', '10000', '-Z', '-s', '192.168.1.0/24', '-s', '192.168.1.1/24', '-s', 'fd92:cdf9:fb3f::1/60'];
 const SVC = (over = {}) => ({ nlbwmon: { instances: { instance1: { running: true, pid: 8345, command: COMMAND(), ...over } } } });
-const dir = (over = {}) => ({ ok: true, path: '/var/lib/nlbwmon', resolved: '/tmp/lib/nlbwmon', exists: true, is_dir: true, blocked: false, mount: '/tmp', fstype: 'tmpfs', device: 'tmpfs', readonly: false, kind: 'volatile', total: 2, generated: 1794600000, files: [{ name: '20261101.db.gz', size: 11564, mtime: 1794592800 }, { name: '20261001.db.gz', size: 9000, mtime: 1792000000 }], ...over });
+const dir = (over = {}) => ({ ok: true, path: '/var/lib/nlbwmon', linked: true, exists: true, is_dir: true, blocked: false, mount: '/tmp', fstype: 'tmpfs', device: 'tmpfs', readonly: false, kind: 'volatile', total: 2, generated: 1794600000, files: [{ name: '20261101.db.gz', size: 11564, mtime: 1794592800 }, { name: '20261001.db.gz', size: 9000, mtime: 1792000000 }], ...over });
 const LIVE = () => ({
   status: { nlbw: true, nlbwmon_running: true },
   svc: SVC(),
@@ -223,7 +223,7 @@ check(check_(() => {}, data({ ...CFG(), b: { '.type': 'nlbwmon', '.name': 'b' } 
 //#region What the router says about the paths
 console.log('\n== paths ==');
 let dd = data();
-dd.probes.dir['/mnt/usb/x'] = { ok: true, path: '/mnt/usb/x', resolved: '/mnt/usb/x', exists: false, is_dir: true, blocked: false, kind: 'storage', fstype: 'ext4', device: '/dev/sda1', mount: '/mnt/usb', total: 0, files: [], generated: 1 };
+dd.probes.dir['/mnt/usb/x'] = { ok: true, path: '/mnt/usb/x', linked: false, exists: false, is_dir: true, blocked: false, kind: 'storage', fstype: 'ext4', device: '/dev/sda1', mount: '/mnt/usb', total: 0, files: [], generated: 1 };
 p = check_(v => { v.database_directory = '/mnt/usb/x'; }, dd);
 check(p.errors.length === 0, 'a directory that does not exist yet on a writable disk is fine', j(p.errors));
 dd.probes.dir['/rom/x'] = { ok: true, path: '/rom/x', kind: 'readonly', fstype: 'squashfs', blocked: false };
@@ -248,7 +248,7 @@ let fx = m.effects(d0, dr0);
 check(/nlbwmon is counting 3 subnets now: 192\.168\.1\.0\/24, 192\.168\.1\.1\/24, fd92:cdf9:fb3f::1\/60\. Networks of this router: lan, wan, wan6\./.test(fx.local_network.text), 'the networks show what the running daemon counts', fx.local_network?.text);
 check(fx.database_interval.text === 'The running period would be 2026-11-01 to 2026-11-30 (day 14 of 30); the next one starts 2026-12-01.', 'the accounting window', fx.database_interval?.text);
 check(/4 finished periods stored \(2026-10-01, 2026-09-01, 2026-08-01, 2026-07-01\) besides the running one\. Nothing is deleted at the next start: 10 periods may be kept/.test(fx.database_generations.text) && fx.database_generations.kind === 'info', 'the stored periods against the number to keep', fx.database_generations?.text);
-check(/\/var\/lib\/nlbwmon is \/tmp\/lib\/nlbwmon\. On tmpfs \(RAM\): no flash wear, but the history is lost at every reboot\. It holds 2 database files \(20\.1 KiB\), the latest written 2 hours ago\./.test(fx.database_directory.text) && fx.database_directory.kind === 'warn', 'the directory: where it really is, the kind of storage, the files and the last write', fx.database_directory?.text);
+check(/\/var\/lib\/nlbwmon is reached through a link\. On tmpfs \(RAM\): no flash wear, but the history is lost at every reboot\. It holds 2 database files \(20\.1 KiB\), the latest written 2 hours ago\./.test(fx.database_directory.text) && fx.database_directory.kind === 'warn', 'the directory: that a link is on the way, the kind of storage, the files and the last write', fx.database_directory?.text);
 check(fx.commit_interval.text === 'Written every 1 day: at most once a day. After a crash or power loss up to 1 day of counts are lost, and the file is in RAM anyway.', 'the commit interval', fx.commit_interval?.text);
 check(fx.refresh_interval.text === 'The counters of open connections are read every 30 seconds (120 times an hour).', 'the refresh interval', fx.refresh_interval?.text);
 check(fx.database_limit.text === 'At most 10,000 entries, roughly 976.6 KiB of RAM when full (0.2% of this router\'s memory).', 'the entry limit in RAM', fx.database_limit?.text);

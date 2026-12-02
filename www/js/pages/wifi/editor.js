@@ -28,12 +28,17 @@ async function waitForRadios(targets) {
   }
 }
 
+// The page's reaction to the Show button of a change or an error in the review (radios/index.js sets it): it puts the section on show and opens the panel of the
+// radio or network the key (`radio0:channel`, `if:<id>:ssid`) belongs to.
+export const hooks = { jump: () => {} };
+
 // The draft, the review banner, saving and discarding, shared with the other editing pages (core/editpage.js). What it edits
 // is the radios and the wireless networks. It reads back through the plugin, never `uci get`, because the config holds the Wi-Fi keys.
 export const editor = createEditor({
   config: CONFIG,
   readAfter: () => ubus('flab.radio', 'config'),
   model: { draftFrom, changesOf, isDirty, problems, plan },
+  jump: key => hooks.jump(key),
   verify: async (base, draft, after) => {
     checkApplied(base, draft, after);
     await waitForRadios(upTargets(base, draft, after));

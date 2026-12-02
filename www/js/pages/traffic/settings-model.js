@@ -73,7 +73,7 @@ export function readNlbw(cfg, live = {}) {
 }
 
 // The form value of a field on the router: a boolean (the default when absent), a list, or a string ('' = not set).
-export const currentValue = (field, data) => valueOf(field, data.values[field.key]);
+const currentValue = (field, data) => valueOf(field, data.values[field.key]);
 
 // What the options mean to the init script: an absent or empty option takes its default. Returns { <key>: string | boolean |
 // string[] } for the raw options `values` (strings are trimmed).
@@ -572,7 +572,7 @@ export function effects(data, draft) {
   if (info?.ok) {
     const [words, kind] = storageWords(info);
     const parts = [];
-    if (info.resolved !== info.path.replace(/\/+$/, '')) parts.push(`${info.path} is ${info.resolved}.`);
+    if (info.linked) parts.push(`${info.path} is reached through a link.`);
     if (!info.exists) parts.push('The directory does not exist yet: nlbwmon creates it.');
     parts.push(words);
     if (info.total) parts.push(`It holds ${plural(info.total, 'database file')} (${fmtSize(info.files.reduce((n, f) => n + (f.size ?? 0), 0))}), the latest written ${info.files[0].mtime != null && info.generated != null ? fmtAgo(info.files[0].mtime, info.generated) : 'at an unknown time'}.`);

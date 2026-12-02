@@ -1,15 +1,15 @@
 // Logs page (route #logs): the system log (logd, `logread`) and the kernel log (`dmesg`), read through the
-// flab.logs plugin, which parses the lines and redacts values that look like secrets. The newest entries are
+// flab.logs plugin, and a Sign-ins view (who is signed in and the recent web and SSH sign-ins and failures, access.js), which parses the lines and redacts values that look like secrets. The newest entries are
 // at the bottom; the view follows new entries while it is scrolled to the bottom and stays put when the
 // user scrolls up. Filtering (text, severity, source) is done in the browser on the loaded tail; the number
 // of lines and the log to read are requested from the router.
 import { h } from '../../core/dom.js';
-import { icon } from '../../core/icons.js';
 import { ubus } from '../../core/ubus.js';
 import { saveFile } from '../../core/download.js';
-import { badge, button, card, emptyState, muted, tile, tiles } from '../../core/ui.js';
-import { searchControl, selectControl, pauseControl, refreshControl } from '../../core/controls.js';
+import { badge, button, cardHead, emptyState, muted, statCard, statCards } from '../../core/ui.js';
+import { searchControl, selectControl, pauseControl } from '../../core/controls.js';
 import { fmtNum, fmtSpan } from '../../core/format.js';
+import { accessView } from './access.js';
 import { LEVELS, filterEntries, fmtClock, levelClass, levelKind, originOf, priorityOf, programsOf, summarize, toText } from './entries.js';
 
 // Filters and the paused flag live here so they survive the redraw on every poll. Select values are strings,
@@ -26,14 +26,15 @@ let loaded = [];
 
 // What each log is, shown above the entries.
 const SOURCE_TEXT = {
-  system: ['System log (logread)', 'Messages from every daemon and from the kernel, kept by logd in a ring buffer in RAM; the oldest lines are overwritten when it is full.'],
-  kernel: ['Kernel log (dmesg)', 'The kernel ring buffer: drivers, network devices, Wi-Fi and hardware events. Times are seconds since boot converted to clock time.'],
+  system: ['System log (logread)', 'Messages from every daemon and from the kernel, kept by logd in a ring buffer in RAM; the oldest lines are overwritten when it is full.', 'journal-text'],
+  kernel: ['Kernel log (dmesg)', 'The kernel ring buffer: drivers, network devices, Wi-Fi and hardware events. Times are seconds since boot converted to clock time.', 'cpu'],
 };
 
-// Reads the log selected in the command bar; the router returns the last `lines` entries.
+// Reads the log selected in the command bar; the router returns the last `lines` entries. The sign-ins view reads flab.system access instead.
 async function load() {
   // Read the selection once: the filters can change while the request is on its way.
   const { source, lines } = state;
+  if (source === 'access') return { source, access: await ubus('flab.system', 'access') };
   const data = await ubus('flab.logs', 'read', { source, lines: +lines });
   return { entries: Array.isArray(data[source]) ? data[source] : [], source, limit: data.limit, generated: data.generated };
 }
@@ -49,32 +50,38 @@ function download() {
   saveFile(`${state.source}-log.txt`, toText(filterEntries(loaded, state)));
 }
 
-// The four summary tiles: entries shown, errors, warnings, and how recent the newest entry is.
+// The four summary stat cards: entries shown, errors, warnings, and how recent the newest entry is.
 function summary({ entries, limit, generated }, shown) {
   const sum = summarize(entries);
   const filtered = shown.length !== entries.length;
-  return tiles(
-    tile('Entries shown', `${fmtNum(shown.length)} / ${fmtNum(entries.length)}`, filtered ? 'matching the filter' : `the newest ${fmtNum(limit)} lines at most`),
-    tile('Errors', fmtNum(sum.errors), 'severity err or worse in this tail', sum.errors ? 'text-danger' : ''),
-    tile('Warnings', fmtNum(sum.warnings), 'severity warning in this tail', sum.warnings ? 'text-warning' : ''),
-    tile('Newest entry', sum.newest != null ? `${fmtSpan(Math.max(0, generated - sum.newest))} ago` : '–', sum.newest != null ? fmtClock(sum.newest) : 'no timestamped entry'));
+  return statCards(
+    statCard('Entries shown', `${fmtNum(shown.length)} / ${fmtNum(entries.length)}`, filtered ? 'matching the filter' : `the newest ${fmtNum(limit)} lines at most`, { iconName: 'list-ul' }),
+    statCard('Errors', fmtNum(sum.errors), 'severity err or worse in this tail', { iconName: 'x-circle', tone: sum.errors ? 'danger' : 'secondary', valueClass: sum.errors ? 'text-danger' : '' }),
+    statCard('Warnings', fmtNum(sum.warnings), 'severity warning in this tail', { iconName: 'exclamation-triangle', tone: sum.warnings ? 'warning' : 'secondary', valueClass: sum.warnings ? 'text-warning' : '' }),
+    statCard('Newest entry', sum.newest != null ? `${fmtSpan(Math.max(0, generated - sum.newest))} ago` : '–', sum.newest != null ? fmtClock(sum.newest) : 'no timestamped entry', { iconName: 'clock' }));
 }
+
+// Tabler's table row tints for the severities that need attention; the other levels stay plain (the level badge says enough).
+const TINT = { 'lv-err': 'table-danger', 'lv-warn': 'table-warning', 'lv-debug': 'text-secondary', 'lv-none': 'text-secondary fst-italic' };
 
 // One log line as a table row, tinted by severity.
 function row(e) {
-  return h('tr', { className: levelClass(e.level) },
-    h('td', { className: 'log-time', title: e.uptime != null ? `${e.uptime.toFixed(3)} s after boot` : '' }, fmtClock(e.t)),
+  const level = levelClass(e.level);
+  return h('tr', { className: `${level} ${TINT[level] ?? ''}`.trim() },
+    h('td', { className: 'text-nowrap text-secondary', title: e.uptime != null ? `${e.uptime.toFixed(3)} s after boot` : '' }, fmtClock(e.t)),
     h('td', {}, e.severity ? badge(e.severity, levelKind(e.level), priorityOf(e)) : ''),
-    h('td', { className: 'log-origin', title: originOf(e) }, originOf(e) || muted('–')),
-    h('td', { className: 'log-msg' }, e.message));
+    h('td', { className: 'log-origin text-truncate', title: originOf(e) }, originOf(e) || muted('–')),
+    h('td', { className: 'text-break', style: 'white-space: pre-wrap' }, e.message));
 }
 
-// The scrollable table of entries; remembers the scroll position and keeps following the newest entry.
+// The scrollable table of entries; remembers the scroll position and keeps following the newest entry. The headings stay in sight while the
+// entries scroll (Tabler's sticky header); the first three columns have fixed widths.
 function logPane(shown) {
-  const table = h('table', { className: 'log-table' },
-    h('thead', {}, h('tr', {}, ['Time', 'Level', 'Source', 'Message'].map(c => h('th', {}, c)))),
+  const widths = ['8.5rem', '6.2rem', '12rem', ''];
+  const table = h('table', { className: 'log-table table table-sm table-vcenter card-table font-monospace', style: 'table-layout: fixed' },
+    h('thead', { className: 'sticky-top' }, h('tr', {}, ['Time', 'Level', 'Source', 'Message'].map((c, i) => h('th', { className: 'bg-surface', style: widths[i] ? `width: ${widths[i]}` : '' }, c)))),
     h('tbody', {}, shown.map(row)));
-  pane = h('div', { className: 'log-pane', onscroll: () => {
+  pane = h('div', { className: 'log-pane overflow-auto', style: 'max-height: calc(100vh - 28rem); min-height: 14rem', onscroll: () => {
     scroll.top = pane.scrollTop;
     scroll.stick = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
   } }, table);
@@ -83,49 +90,61 @@ function logPane(shown) {
   return pane;
 }
 
-// The legend above the entries: what this log is and how to read the view.
-function legend(source) {
-  const [title, text] = SOURCE_TEXT[source];
-  return h('div', { className: 'muted small log-legend' },
-    h('p', {}, h('b', {}, `${title}: `), text),
-    h('p', {}, h('b', {}, 'Levels: '), 'emerg, alert, crit and err are errors; warning, notice, info and debug follow in decreasing urgency. Use the level filter to hide the noise.'),
-    h('p', {}, 'The newest entry is at the bottom and the view follows it while you stay there; scroll up to read older entries (Newest jumps back). Values that look like passwords or keys are replaced with <redacted> before they leave the router.'));
-}
+// What this log is, above the entries: always shown, one line.
+const lead = source => h('div', { className: 'log-legend card-body border-bottom text-secondary small py-2' }, SOURCE_TEXT[source][1]);
 
+// How to read the view, under the entries: the levels as the badges the rows use, then how the view follows the newest entry.
+function footer() {
+  const level = (kind, name, text) => h('span', { className: 'd-inline-flex align-items-center gap-2' }, badge(name, kind), text);
+  return h('div', { className: 'card-footer text-secondary small vstack gap-2' },
+    h('div', { className: 'd-flex flex-wrap align-items-center gap-3' }, h('b', {}, 'Levels'),
+      level('danger', 'err', 'emerg, alert, crit and err: errors'), level('warning', 'warning', 'needs a look'), level('info', 'notice', 'normal but notable'), level('', 'info', 'info and debug: the rest, in decreasing urgency')),
+    h('div', {}, 'Use the level filter to hide the noise. The newest entry is at the bottom and the view follows it while you stay there; scroll up to read older entries (Newest jumps back). Values that look like passwords or keys are replaced with <redacted> before they leave the router.'));
+}
 export default {
   interval: 5000,
-  css: 'css/logs.css',
   isPaused: () => state.paused,
 
   load,
 
   controls({ rerender, reload }) {
     const source = selectControl(state, 'source', () => { scroll.stick = true; reload(); }, 'Which log to read');
-    source.setOptions([['system', 'System log'], ['kernel', 'Kernel log']]);
+    // It switches what the page shows, so it sits beside the title like a tab strip.
+    source.node.classList.add('cmd-view');
+    source.setOptions([['system', 'System log'], ['kernel', 'Kernel log'], ['access', 'Sign-ins']]);
     const level = selectControl(state, 'level', rerender, 'Hide entries below this severity');
     level.setOptions(LEVELS.map(([key, label]) => [key, label]));
     const program = selectControl(state, 'program', rerender, 'Show one source only');
     program.setOptions([['all', 'All sources']]);
     const lines = selectControl(state, 'lines', () => { scroll.stick = true; reload(); }, 'How many of the newest lines to load');
     lines.setOptions(['200', '500', '1000', '2000'].map(n => [n, `${n} lines`]));
+    // The filters, the line count and the log buttons are for the two logs; the sign-ins view has none of them.
+    const search = searchControl(state, 'q', rerender, 'Filter log…');
+    const newest = button('Newest', 'arrow-down', jumpToNewest), save = button('Download', 'download', download);
+    const logOnly = [search, level.node, program.node, lines.node, newest, save];
     return {
-      nodes: [source.node, searchControl(state, 'q', rerender, 'Filter log…'), level.node, program.node, lines.node,
-        button('Newest', 'arrow-down', jumpToNewest), button('Download', 'download', download), pauseControl(state), refreshControl(reload)],
+      nodes: [source.node, ...logOnly, pauseControl(state)],
       // The source filter lists the programs present in the loaded tail; it resets when the selection disappears.
-      update(data) { program.setOptions([['all', 'All sources'], ...programsOf(data.entries).map(p => [p, p])]); },
+      update(data) {
+        for (const node of logOnly) node.hidden = data.source === 'access';
+        if (data.source !== 'access') program.setOptions([['all', 'All sources'], ...programsOf(data.entries).map(p => [p, p])]);
+      },
     };
   },
 
   view(data) {
+    if (data.source === 'access') return accessView(data.access);
     loaded = data.entries;
     const shown = filterEntries(data.entries, state);
     const [title] = SOURCE_TEXT[data.source];
     if (!data.entries.length) return [summary(data, shown), emptyState('The log is empty.')];
     return [
       summary(data, shown),
-      card([icon('journal-text'), h('span', {}, title), h('span', { className: 'sub' }, `${fmtNum(shown.length)} of ${fmtNum(data.entries.length)} entries · oldest first`)],
-        h('div', {}, legend(data.source),
-          shown.length ? logPane(shown) : h('div', { className: 'card-body muted' }, 'No entries match the filter.'))),
+      h('div', { className: 'card overflow-hidden' },
+        cardHead({ iconName: SOURCE_TEXT[data.source][2], title, subtitle: `${fmtNum(shown.length)} of ${fmtNum(data.entries.length)} entries · oldest first` }),
+        lead(data.source),
+        shown.length ? logPane(shown) : h('div', { className: 'card-body text-secondary' }, 'No entries match the filter.'),
+        footer()),
     ];
   },
 };

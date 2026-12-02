@@ -3,8 +3,9 @@
 import { h } from '../../../core/dom.js';
 import { parseAddress } from '../../../core/ip.js';
 
-// Number of distinct peer color classes (pc-0..pc-5 in css/bgp.css).
-const PALETTE_SIZE = 6;
+// The peer palette: Tabler's colors (bg-*, text-*, border-*), one per slot. The `pc-N` class of a peer is only a hook.
+const PALETTE = ['blue', 'green', 'purple', 'orange', 'cyan', 'pink'];
+const PALETTE_SIZE = PALETTE.length;
 
 //#region peer colors
 // A peer keeps its color while it exists: slots are assigned on first sight (lowest least-used slot) and
@@ -30,10 +31,16 @@ function syncColors(data) {
   }
 }
 
-// CSS class (pc-N) of a peer's color; stable while the peer exists (see syncColors).
+// Hook class (pc-N) of a peer's color slot; stable while the peer exists (see syncColors).
 export const peerClass = (data, name) => { syncColors(data); return `pc-${slots.get(name) ?? 0}`; };
-// Small colored dot that matches the peer's color everywhere it is listed.
-export const peerDot = (data, name) => h('span', { className: `peer-dot ${peerClass(data, name)}` });
+// The Tabler color name (blue, green, ...) of a peer, for its bg-*, text-* and border-* utilities.
+export const peerColor = (data, name) => { syncColors(data); return PALETTE[slots.get(name) ?? 0]; };
+// Small colored square (Tabler's `legend`) that matches the peer's color everywhere it is listed.
+export const peerDot = (data, name) => h('span', { className: `legend flex-shrink-0 bg-${peerColor(data, name)} ${peerClass(data, name)}` });
+// A peer's name next to its color square (the label of a table cell or a selector).
+export const peerLabel = (data, name, ...rest) => h('span', { className: 'd-inline-flex align-items-center gap-2 text-nowrap', title: name }, peerDot(data, name), name, ...rest);
+// The status dot of a session or lane: green (pulsing) when it is up, red when it is down.
+export const stateDot = up => h('span', { className: `status-dot status-${up ? 'green status-dot-animated' : 'red'}` });
 // Display title of a peer: its description, or the protocol name when it has none.
 export const peerTitle = p => p.description || p.name;
 
@@ -80,20 +87,22 @@ export const cmpPrefix = (a, b) => {
 export const firstAddress = text => String(text ?? '').split(/\s+/)[0] ?? '';
 //#endregion
 
-// AS path as chips; consecutive repeats (prepending) collapse into "65520 ×2".
+// AS path as badges (green for a direct neighbor, amber when the path crosses other networks); consecutive repeats (prepending)
+// collapse into "65520 ×2".
 export function asPath(path) {
-  if (!path.length) return h('span', { className: 'muted' }, 'empty');
+  if (!path.length) return h('span', { className: 'text-secondary' }, 'empty');
   const runs = [];
   for (const a of path) {
     const last = runs.at(-1);
     if (last && last.as === a) last.n++; else runs.push({ as: a, n: 1 });
   }
+  const transit = path.length > 1;
   const nodes = [];
   runs.forEach((r, i) => {
-    if (i) nodes.push(h('span', { className: 'as-sep' }, '›'));
-    nodes.push(h('span', { className: 'as-chip', title: r.n > 1 ? `AS${r.as} appears ${r.n} times (path prepending)` : `AS${r.as}` }, r.n > 1 ? `${r.as} ×${r.n}` : r.as));
+    if (i) nodes.push(h('span', { className: 'text-secondary' }, '›'));
+    nodes.push(h('span', { className: `as-chip badge ${transit ? 'bg-warning-lt' : 'bg-success-lt'}`, title: r.n > 1 ? `AS${r.as} appears ${r.n} times (path prepending)` : `AS${r.as}` }, r.n > 1 ? `${r.as} ×${r.n}` : r.as));
   });
-  return h('span', { className: `as-path ${path.length > 1 ? 'transit' : 'direct'}`, title: `${path.length} AS hop${path.length === 1 ? '' : 's'}` }, nodes);
+  return h('span', { className: `as-path d-inline-flex flex-wrap align-items-center gap-1 ${transit ? 'transit' : 'direct'}`, title: `${path.length} AS hop${path.length === 1 ? '' : 's'}` }, nodes);
 }
 
 // "0,12076" -> "0:12076", "65515, 1, 2" -> "65515:1:2".

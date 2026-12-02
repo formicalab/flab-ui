@@ -1,28 +1,29 @@
 // The editors of the Wi-Fi radios page: the settings of a radio and its wireless networks (access points, client networks and mesh points), built from the
 // option tables in schema.js through core/forms.js and edited in place in the page's draft (see model.js). Nothing is saved here: every edit
-// goes through `edit.touched()`, which refreshes the review banner, and saving is the page's.
+// goes through `edit.touched()`, which refreshes the review banner, and saving is the page's. The forms are shown in the side panel of the page (core/drawer.js), one Tabler tab per group of options.
 //
 // `edit` connects the editors to the page:
 //   wifi       the model's data (readWifi)         draft     the form's draft
 //   canEdit    whether the controls may be used     inputs    receives each control under its error key (see problems())
 //   touched()  called after every edit              redraw()  redraws the page (after a change that adds or removes controls)
 import { h } from '../../core/dom.js';
-import { icon } from '../../core/icons.js';
 import { badge, button, muted } from '../../core/ui.js';
 import { fieldRow } from '../../core/forms.js';
-import { disclosure } from '../../core/fold.js';
-import { ENCRYPTIONS, IFACE_FIELDS, IFACE_GROUPS, RADIO_FIELDS, RADIO_GROUPS, encryptionLabel } from './schema.js';
-import { addIface, encryptionOffered, ifaceCtx, ifaceList, ifaceTitle, isShown, radioCtx, removeIface, restoreIface } from './model.js';
+import { ENCRYPTIONS, IFACE_FIELDS, IFACE_GROUPS, RADIO_FIELDS, RADIO_GROUPS } from './schema.js';
+import { encryptionOffered, ifaceCtx, ifaceTitle, isShown, radioCtx, removeIface, restoreIface } from './model.js';
 
 //#region State and helpers
 
-// Which blocks and groups are open, kept across redraws: id to open or closed. A group the page was not told about starts as its
-// table says.
-const opened = new Map();
+// The tab open in each form, kept across redraws: form id to tab key.
+const tabState = new Map();
 
 // The options whose value changes which other controls are shown or what a control offers, so changing one redraws the page.
 const RADIO_REDRAWS = new Set(['htmode', 'disabled']);
 const IFACE_REDRAWS = new Set(['encryption', 'ieee80211r', 'macfilter', 'eap_type', 'time_advertisement']);
+
+// The controls in their columns of a row (a wide one, such as a text area or a list of check boxes, takes the whole row); `extra` is a node shown full width under them.
+const columns = (controls, extra = null) => h('div', { className: 'row g-3' },
+  controls.map(c => h('div', { className: c.classList.contains('wide') || c.classList.contains('set-check') ? 'col-12' : 'col-12 col-sm-6' }, c)), extra ? h('div', { className: 'col-12' }, extra) : null);
 
 //#endregion
 
@@ -92,55 +93,79 @@ function networkControl(edit, f, id, values, off) {
   const known = edit.wifi.networks;
   const names = [...known, ...list.filter(n => !known.includes(n))];
   const boxes = names.map(n => {
-    const box = h('input', { className: 'form-check-input', type: 'checkbox', checked: list.includes(n), disabled: !edit.canEdit || off,
+    const box = h('input', { className: 'form-check-input float-none m-0', type: 'checkbox', checked: list.includes(n), disabled: !edit.canEdit || off,
       onchange: e => {
         const at = list.indexOf(n);
         if (e.target.checked && at < 0) list.push(n);
         else if (!e.target.checked && at >= 0) list.splice(at, 1);
         edit.touched();
       } });
-    return h('label', { className: 'form-check wf-net' }, box, h('span', {}, n, known.includes(n) ? null : badge('not in the network config', 'warning')));
+    return h('label', { className: 'form-check wf-net d-flex align-items-center gap-2 m-0 p-0' }, box, h('span', {}, n, known.includes(n) ? null : badge('not in the network config', 'warning')));
   });
-  const row = h('div', { className: 'wf-nets' }, boxes.length ? boxes : muted('The router has no network interfaces.'));
+  // The list sits in a box like a control, which turns red when the draft has an error on it.
+  const row = h('div', { className: 'wf-nets form-control h-auto d-flex flex-wrap gap-2 gap-md-3' }, boxes.length ? boxes : muted('The router has no network interfaces.'));
   edit.inputs[id] = row;
-  return h('div', { className: 'set-field wide' }, h('label', { className: 'form-label' }, f.label), row, f.hint ? h('div', { className: 'muted small set-hint' }, f.hint) : null);
+  return h('div', { className: 'set-field wide' }, h('label', { className: 'form-label' }, f.label), row, f.hint ? h('div', { className: 'text-secondary small set-hint' }, f.hint) : null);
 }
 
-// One group of controls in a collapsible block, remembered open or closed under `id`; `extra` is a node shown full width under the controls.
-function group(g, id, controls, extra) {
-  return disclosure({ cls: 'fl-disclosure-bar wf-group', summary: g.title, open: opened.get(id) ?? Boolean(g.open), onToggle: open => opened.set(id, open),
-    body: h('div', { className: 'wf-group-body' }, h('p', { className: 'muted small' }, g.legend), h('div', { className: 'set-fields' }, controls), extra) });
+// The pane of one group of options: its legend and the controls; `extra` is a node shown full width under the controls.
+const groupPane = (g, controls, extra) => h('div', { className: 'vstack gap-3' }, h('p', { className: 'text-secondary mb-0' }, g.legend), columns(controls, extra));
+
+// Tabs (Tabler nav-tabs) over panes [{ key, title, node }], the open one remembered under `id` so a redraw keeps it. A pane that holds a control with an error is opened
+// by revealTab().
+function tabbed(id, panes) {
+  const links = new Map(), nodes = new Map();
+  let current = panes.some(p => p.key === tabState.get(id)) ? tabState.get(id) : panes[0].key;
+  const show = key => {
+    current = key;
+    tabState.set(id, key);
+    for (const [k, link] of links) { link.classList.toggle('active', k === key); link.setAttribute('aria-selected', String(k === key)); nodes.get(k).hidden = k !== key; }
+  };
+  const nav = h('ul', { className: 'nav nav-tabs', role: 'tablist' }, panes.map(p => {
+    const link = h('button', { type: 'button', className: 'nav-link', role: 'tab', onclick: () => show(p.key) }, p.title);
+    links.set(p.key, link);
+    return h('li', { className: 'nav-item', role: 'presentation' }, link);
+  }));
+  const body = panes.map(p => {
+    const pane = h('div', { className: 'wf-pane pt-3', role: 'tabpanel' }, p.node);
+    pane.reveal = () => show(p.key);
+    nodes.set(p.key, pane);
+    return pane;
+  });
+  show(current);
+  return h('div', { className: 'wf-tabs' }, nav, body);
 }
+
+// Makes sure the control `el` can be seen: opens the tab that holds it. Passed to the editor's markErrors for a control that has an error.
+export const revealTab = el => { for (let p = el.closest('.wf-pane'); p; p = p.parentElement?.closest('.wf-pane')) p.reveal?.(); };
 
 //#endregion
 
 //#region Radio settings
 
-// The "Radio settings" block of the radio card of `name`: the Radio group (whether the radio is on, its mode and width, country and power, and under them the
-// channel: `channels` is the node the card built, the picker the draft is edited through or a plain strip when the login may not write; the mode decides which
-// channels fit), and the rates and advanced options, in collapsible groups. The summary line shows the configured mode, country and power, the only place the card shows
-// them besides the live figures.
-export function radioSettings(name, edit, channels) {
+// The names of the tabs of a radio's groups.
+const RADIO_TABS = { general: 'Channel', rates: 'Rates', advanced: 'Advanced' };
+
+// The settings form of the radio of `name`, in tabs: the Channel tab holds whether the radio is on, its mode and width, country and power, and under them the channel
+// (`channels` is the node the page built: the picker the draft is edited through, or a plain strip when the login may not write; the mode decides which channels fit),
+// then the rates and the advanced options, one tab each, and under the tabs what the file identifies the radio by.
+export function radioForm(name, edit, channels) {
   const w = edit.wifi;
   const r = w.radios.find(x => x.name === name);
   const d = edit.draft.radios[name];
   const ctx = radioCtx(r);
-  const groups = RADIO_GROUPS.map(g => {
+  const panes = RADIO_GROUPS.map(g => {
     const fields = RADIO_FIELDS.filter(f => f.group === g.id && isShown(f, d, ctx));
-    return fields.length ? group(g, `radio:${name}:${g.id}`, fields.map(f => control(edit, radioField(w, r, f), `${name}:${f.key}`, d, false, RADIO_REDRAWS)), g.id === 'general' ? channels : null) : null;
-  });
-  const id = `radio:${name}`;
-  return disclosure({ cls: 'wf-block', open: opened.get(id) ?? false, onToggle: open => opened.set(id, open),
-    summary: [icon('gear'), h('strong', {}, 'Radio settings'), d.disabled ? badge('disabled', 'warning') : null,
-      muted(`${d.htmode || 'default mode'} · ${d.country || 'default country'}${d.txpower ? ` · ${d.txpower} dBm` : ''}`)],
-    body: h('div', { className: 'wf-block-body' }, identity(r), groups) });
+    return fields.length ? { key: g.id, title: RADIO_TABS[g.id] ?? g.title, node: groupPane(g, fields.map(f => control(edit, radioField(w, r, f), `${name}:${f.key}`, d, false, RADIO_REDRAWS)), g.id === 'general' ? channels : null) } : null;
+  }).filter(Boolean);
+  return h('div', { className: 'vstack gap-3 wf-panel' }, tabbed(`radio:${name}`, panes), identity(r));
 }
 
 // The read-only identification of a radio, as the file holds it (the driver type, the phy, the MAC address, the device path and the band, which are detected
 // by themselves and should not be changed), or nothing when the file holds none of them.
 function identity(r) {
   const rows = ['type', 'phy', 'radio', 'macaddr', 'path', 'band'].filter(k => r.values?.[k] != null && r.values[k] !== '').map(k => `${k} ${r.values[k]}`);
-  return rows.length ? h('p', { className: 'muted small mono' }, `Identified by: ${rows.join(' · ')}. These are detected by themselves and are not edited here.`) : null;
+  return rows.length ? h('p', { className: 'text-secondary font-monospace mb-0' }, `Identified by: ${rows.join(' · ')}. These are detected by themselves and are not edited here.`) : null;
 }
 
 //#endregion
@@ -150,53 +175,37 @@ function identity(r) {
 // The words of the mode badge of a network.
 export const MODE_BADGE = { ap: 'access point', sta: 'client', mesh: 'mesh' };
 
-// The editor of one wireless network (`i`, an entry of ifaceList): a collapsible block with its settings in groups, a button to
-// remove it (or to take the removal back), and its state in the summary. `live` is what the page knows about the running interface,
-// { badges, body }: badges for the summary line (clients, peers) and a node shown above the settings (what the interface is doing now).
-function ifaceEditor(i, edit, live) {
+// The names of the tabs of a network's groups.
+const IFACE_TABS = { basic: 'Settings', mesh: 'Mesh', enterprise: 'Enterprise', security: 'Security', clients: 'Clients', roaming: 'Roaming' };
+
+// The settings form of one wireless network (`i`, an entry of ifaceList) for the side panel: its groups as tabs (Settings first, then Security, Clients and the
+// others that apply), a Status tab with what the interface is doing now (`live`, { badges, body }), and in the footer the button that removes it (or takes the
+// removal back). Returns { body, footer }.
+export function ifacePanel(i, edit, live) {
   const w = edit.wifi;
   const v = edit.draft.ifaces[i.id];
   const ctx = ifaceCtx(w, i, v);
   const off = i.removed;
   const title = ifaceTitle(i, v);
-  const groups = IFACE_GROUPS.map(g => {
+  const panes = [];
+  for (const g of IFACE_GROUPS) {
     const fields = IFACE_FIELDS.filter(f => f.group === g.id && isShown(f, v, ctx));
-    if (!fields.length) return null;
+    if (!fields.length) continue;
     const controls = fields.map(f => (f.key === 'network'
       ? networkControl(edit, ifaceField(w, i, v, f), `if:${i.id}:network`, v, off)
       : control(edit, ifaceField(w, i, v, f), `if:${i.id}:${f.key}`, v, off, IFACE_REDRAWS)));
-    return g.id === 'basic' ? h('div', { className: 'set-fields wf-basic' }, controls) : group(g, `if:${i.id}:${g.id}`, controls);
-  });
-  const state = i.isNew ? badge('new', 'info', 'not saved yet') : i.removed ? badge('to be removed', 'danger')
-    : v.disabled ? badge('disabled') : i.live ? (i.live.up ? badge('running', 'success') : badge('not running', 'danger')) : null;
+    panes.push({ key: g.id, title: IFACE_TABS[g.id] ?? g.title, node: groupPane(g, controls) });
+  }
+  if (live?.body && !off) panes.push({ key: 'status', title: 'Status', node: live.body });
   const what = i.mode === 'mesh' ? 'mesh point' : 'network';
-  const actions = off
-    ? h('div', { className: 'wf-actions' }, muted(`"${title}" is removed when you save.`), button('Undo', 'arrow-counterclockwise', () => { restoreIface(edit.draft, i.id); edit.touched(); edit.redraw(); }))
-    : h('div', { className: 'wf-actions' },
-      muted(i.isNew ? `Not saved yet. It is added as the section "${i.name}".` : `The wifi-iface section "${i.section}"${i.anonymous ? ' (unnamed)' : ''}.`),
+  const footer = off
+    ? [muted(`"${title}" is removed when you save.`), button('Undo', 'arrow-counterclockwise', () => { restoreIface(edit.draft, i.id); edit.touched(); edit.redraw(); })]
+    : [muted(i.isNew ? `Not saved yet. It is added as the section "${i.name}".` : `The wifi-iface section "${i.section}"${i.anonymous ? ' (unnamed)' : ''}.`),
       button(i.isNew ? `Discard ${what}` : `Remove ${what}`, 'trash', () => { removeIface(edit.draft, i.id); edit.touched(); edit.redraw(); }, 'btn-outline-secondary',
-        { disabled: !edit.canEdit, title: `Remove the ${what} ${title}` }));
-  const id = `if:${i.id}`;
-  return disclosure({ cls: `wf-iface${i.isNew ? ' wf-new' : ''}`, open: opened.get(id) ?? i.isNew, onToggle: open => opened.set(id, open),
-    summary: [icon(i.mode === 'mesh' ? 'diagram-2' : 'wifi'), h('strong', {}, title), badge(MODE_BADGE[i.mode] ?? i.mode),
-      badge(encryptionLabel(v.encryption || 'none'), /^$|^none$/.test(v.encryption) ? 'danger' : ''), state, ...(live?.badges ?? [])],
-    body: h('div', { className: `wf-iface-body${off ? ' wf-dim' : ''}` }, off ? null : live?.body, groups, actions) });
-}
-
-// The editors of the wireless networks of radio `name`, one block per network (`liveOf(i)` gives the live part of each, see ifaceEditor), and the
-// buttons that add an access point, a client network or a mesh point to it. A network of another mode (ad hoc, monitor) is left alone.
-export function networksEditor(name, edit, liveOf = () => null) {
-  const w = edit.wifi;
-  const mine = ifaceList(w, edit.draft).filter(i => i.device === name);
-  const others = w.ifaces.filter(i => i.device === name && !i.editable);
-  const add = (label, mode) => {
-    return button(label, 'plus-lg', () => { opened.set(`if:${addIface(w, edit.draft, name, mode)}`, true); edit.touched(); edit.redraw(); }, 'btn-outline-secondary', { disabled: !edit.canEdit });
-  };
-  return h('div', { className: 'wf-nets-editor' },
-    mine.length ? mine.map(i => ifaceEditor(i, edit, liveOf(i))) : muted('No access point, client network or mesh point is configured on this radio.'),
-    others.length ? h('p', { className: 'muted small' }, `Not editable here: ${others.map(i => `${i.section} (${i.mode})`).join(', ')}.`) : null,
-    h('div', { className: 'wf-addbar' }, add('Add access point', 'ap'), add('Add client network', 'sta'), add('Add mesh point', 'mesh'),
-      h('span', { className: 'muted small' }, 'A client network makes this router join another network, as a repeater or an uplink does; a mesh point joins the 802.11s mesh of the other nodes.')));
+        { disabled: !edit.canEdit, title: `Remove the ${what} ${title}` })];
+  const form = h('div', { className: 'vstack gap-3 wf-panel' }, off ? muted(`"${title}" is removed when you save.`) : tabbed(`if:${i.id}`, panes));
+  if (off) form.classList.add('opacity-50');
+  return { body: form, footer };
 }
 
 //#endregion

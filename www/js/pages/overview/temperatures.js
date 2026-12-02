@@ -1,8 +1,7 @@
 // Hardware temperature presentation: friendly names, health levels and the sensor grid.
 
 import { h } from '../../core/dom.js';
-import { icon } from '../../core/icons.js';
-import { badge, card } from '../../core/ui.js';
+import { badge, cardHead, ring } from '../../core/ui.js';
 
 // Health thresholds in °C. A sensor is also "hot" once it reaches its own throttle or critical limit.
 const WARM = 75;
@@ -36,27 +35,12 @@ export function sensorLevel(s) {
 
 // Word for a temperature level.
 const levelText = lvl => ({ good: 'Normal', fair: 'Warm', weak: 'Hot' }[lvl]);
-// Badge kind for a temperature level (good/fair/weak).
-const levelBadge = lvl => ({ good: 'success', fair: 'warning', weak: 'danger' }[lvl]);
+// Tabler color (for text-* and bg-* classes) for a temperature level.
+const levelColor = { good: 'success', fair: 'warning', weak: 'danger' };
 // The sensor with the highest temperature, or null when none reports one.
 export const hottest = sensors => readable(sensors).reduce((a, s) => (!a || s.temp > a.temp ? s : a), null);
 // Temperature in °C with one decimal, "–" without a reading.
 export const fmtTemp = t => t == null ? '–' : `${t.toFixed(1)} °C`;
-
-// Horizontal bar scaled to the critical limit (else max, else 125 °C) with tick marks for the throttle,
-// max and critical limits. A mark at or past the scale end is omitted; max is skipped when it equals critical.
-function gauge(s, lvl) {
-  const limit = s.crit ?? s.max ?? 125;
-  // A temperature as a position on the bar, clamped to 0-100 percent of the scale.
-  const pct = v => Math.min(100, Math.max(0, v / limit * 100));
-  const marks = [];
-  if (s.throttle != null) marks.push(['throttle', s.throttle, 'warn']);
-  if (s.max != null && s.max !== s.crit) marks.push(['max', s.max, 'bad']);
-  if (s.crit != null) marks.push(['critical', s.crit, 'bad']);
-  return h('div', { className: `gauge ${lvl}` }, h('div', { className: 'track' },
-    h('div', { className: 'fill', style: `width:${pct(s.temp)}%` }),
-    ...marks.filter(([, v]) => v < limit).map(([label, v, cls]) => h('i', { className: `mark ${cls}`, style: `left:${pct(v)}%`, title: `${label} ${v} °C` }))));
-}
 
 // The limits a sensor reports as one line, e.g. "throttle 80 °C · critical 110 °C".
 function limitsText(s) {
@@ -67,31 +51,42 @@ function limitsText(s) {
   return parts.join(' · ') || 'no limits reported';
 }
 
-// One sensor tile: name, level badge, temperature, gauge and limits.
+// One sensor as a compact tile: a small ring with the temperature in the middle (filled to the sensor's limit, in the color of its level) and its name and what it
+// is beside it. The tiles share the row and wrap, so five sensors fit on one line of a wide screen. The limits are in the tooltip.
 function sensorTile(s) {
   const lvl = sensorLevel(s);
   const label = sensorLabel(s);
-  return h('div', { className: 'sensor' },
-    h('div', { className: 'sensor-head' }, h('b', {}, label.title), badge(levelText(lvl), levelBadge(lvl))),
-    h('div', { className: `sensor-temp ${lvl}` }, fmtTemp(s.temp)),
-    gauge(s, lvl),
-    h('div', { className: 'muted small' }, label.sub),
-    h('div', { className: 'muted small' }, limitsText(s)));
+  const limit = s.crit ?? s.max ?? 125;
+  return h('div', { className: 'd-flex align-items-center gap-3', style: 'flex: 1 1 13rem; min-width: 0', title: limitsText(s) },
+    h('span', { className: 'flex-shrink-0' }, ring(s.temp / limit * 100, { label: `${Math.round(s.temp)}°`, cls: `text-${levelColor[lvl]}`, size: 64, stroke: 5, title: `${label.title}: ${fmtTemp(s.temp)} of ${limit} °C` })),
+    h('div', { style: 'min-width: 0' }, h('div', { className: 'fw-medium text-truncate' }, label.title), h('div', { className: 'text-secondary small text-truncate' }, label.sub)));
 }
 
-// The temperature card from a flab.sensors status reply: the sensor grid plus a footer with throttling
+// The Temperatures card from a flab.sensors status reply: the sensor grid plus a footer with throttling
 // state (a cooling device with cur > 0 is active), the CPU zone's trip points and the cooling devices.
 export function temperatureCard(data) {
   const zoneTrips = data.sensors.find(s => s.kind === 'zone' && s.trips?.length);
   const throttled = data.cooling.filter(c => c.cur > 0);
+  const sensors = readable(data.sensors);
 
-  const footer = h('div', { className: 'sensor-foot muted small' },
+  const footer = h('div', { className: 'card-footer d-flex flex-wrap align-items-center gap-2 text-secondary' },
     throttled.length
       ? badge(`Throttling: ${throttled.map(c => `${c.type} ${c.cur}/${c.max}`).join(', ')}`, 'warning')
       : badge(data.cooling.length ? 'No thermal throttling' : 'No cooling devices', 'success'),
     zoneTrips ? h('span', {}, `CPU trip points: ${[...zoneTrips.trips].sort((a, b) => a.temp - b.temp).map(t => `${t.type} ${t.temp} °C`).join(' · ')} · policy ${zoneTrips.policy ?? '–'}`) : null,
     data.cooling.length ? h('span', {}, `Cooling devices: ${data.cooling.map(c => `${c.type} (${c.cur}/${c.max})`).join(', ')} · passive only, no fan reported`) : null);
 
-  return card([icon('activity'), 'Temperatures'],
-    h('div', { className: 'card-body' }, h('div', { className: 'sensor-grid' }, readable(data.sensors).map(sensorTile)), footer));
+  return h('div', { className: 'card' },
+    cardHead({ iconName: 'thermometer-half', title: 'Temperatures', subtitle: `${sensors.length} sensor${sensors.length === 1 ? '' : 's'}; the ring fills towards each sensor's limit` }),
+    h('div', { className: 'card-body d-flex flex-wrap gap-4' }, sensors.length ? sensors.map(sensorTile) : h('span', { className: 'text-secondary' }, 'No sensor reports a temperature.')),
+    footer);
+}
+
+// The figure of the Temperature stat card: the hottest sensor, how it is named and whether the router throttles, or null when no sensor reports a reading.
+export function temperatureSummary(data) {
+  const top = hottest(data.sensors);
+  if (!top) return null;
+  const lvl = sensorLevel(top);
+  const throttled = (data.cooling ?? []).some(c => c.cur > 0);
+  return { text: fmtTemp(top.temp), tone: levelColor[lvl], note: `${sensorLabel(top).title} · ${throttled ? 'throttling' : levelText(lvl)}` };
 }

@@ -1,0 +1,75 @@
+// The overview of the IPsec page: one row per connection with its state, remote gateway, tunnels, live rate, next rekey and security grade. A row opens the
+// connection's section (the page decides how, and gives the move its history entry). The search box and the state filter are in the card.
+import { h, onActivate } from '../../core/dom.js';
+import { badge, button, cardHead, mono, muted, GRADE_KIND } from '../../core/ui.js';
+import { fmtBps, fmtSpan } from '../../core/format.js';
+import { stateKind } from './names.js';
+import { series, latest } from './rates.js';
+import { connTitle, stateBadges } from './connection.js';
+
+// What the state filter offers, as [value, label] pairs.
+export const STATES = [['all', 'All connections'], ['up', 'Established'], ['down', 'Down']];
+
+// Whether a connection passes the state filter and the search text: every word must appear in its name, state, remote addresses, remote ID or child names.
+function passes(conn, { q, filter }) {
+  if (filter === 'up' && conn.state !== 'ESTABLISHED') return false;
+  if (filter === 'down' && conn.state === 'ESTABLISHED') return false;
+  const hay = [conn.name, conn.state, conn.config.remote_addrs.join(' '), conn.ike?.remote_host, conn.ike?.remote_id, ...conn.children.map(x => x.name)].join(' ').toLowerCase();
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every(t => hay.includes(t));
+}
+
+// The live rate of a connection: the browser-measured rates of its tunnels added up, or null before two samples exist.
+function rateOf(conn) {
+  let rx = 0, tx = 0, any = false;
+  for (const child of conn.children) {
+    const r = latest(series(conn, child));
+    if (r.rx != null) { rx += r.rx; tx += r.tx; any = true; }
+  }
+  return any ? { rx, tx } : null;
+}
+
+// The soonest rekey of the IKE SA and of the tunnels, in seconds, or null.
+const nextRekey = conn => {
+  const times = [conn.ike?.rekey_time, ...conn.children.flatMap(c => c.sas.map(sa => sa.rekey_time))].filter(t => t != null);
+  return times.length ? Math.min(...times) : null;
+};
+
+// The tunnels of a connection as badges: the child name, green when installed.
+const tunnels = conn => conn.children.length
+  ? h('div', { className: 'badge-list' }, conn.children.map(c => badge(c.sas.length ? c.name : `${c.name} · not installed`, c.sas.length ? 'success' : 'danger', c.sas.length ? 'Tunnel installed' : 'No child SA is installed')))
+  : muted('none');
+
+// One connection's row.
+function row(conn, open) {
+  const cfg = conn.config;
+  const remote = conn.ike ? `${conn.ike.remote_host}:${conn.ike.remote_port}` : cfg.remote_addrs[0] ?? '%any';
+  const rate = rateOf(conn);
+  const rekey = nextRekey(conn);
+  const go = () => open(conn);
+  return h('tr', { className: 'ipsec-row cursor-pointer', tabIndex: 0, title: `Show everything about ${connTitle(conn)}`, onclick: go, onkeydown: onActivate(go) },
+    h('td', {}, h('div', { className: 'fw-bold' }, connTitle(conn)), h('div', { className: 'badge-list mt-1' }, stateBadges(conn, false))),
+    h('td', {}, badge(conn.state, stateKind(conn.state))),
+    h('td', {}, mono(remote)),
+    h('td', {}, tunnels(conn)),
+    h('td', { className: 'text-end text-nowrap' }, rate ? [h('div', {}, `↓ ${fmtBps(rate.rx)}`), h('div', { className: 'text-secondary' }, `↑ ${fmtBps(rate.tx)}`)] : muted('–')),
+    h('td', { className: 'text-end text-nowrap' }, rekey != null ? fmtSpan(rekey) : muted('–')),
+    h('td', {}, h('span', { className: `badge bg-${GRADE_KIND[conn.rating.grade] ?? 'secondary'}-lt`, title: `Security score ${conn.rating.score}/100` }, `${conn.rating.grade} · ${conn.rating.score}`)),
+    h('td', { className: 'text-end' }, button('', 'chevron-right', e => { e.stopPropagation(); go(); }, 'btn-icon btn-ghost-secondary', { title: `Show everything about ${connTitle(conn)}`, ariaLabel: `Show everything about ${connTitle(conn)}` })));
+}
+
+// The card. `all` is every connection, `controls` the search box and the state selector (their state survives the redraws of the poll), `open(conn)` shows a connection's section.
+export function overviewCard(all, { search, filter }, state, open) {
+  const shown = all.filter(c => passes(c, state));
+  const up = all.filter(c => c.state === 'ESTABLISHED').length;
+  const body = shown.length
+    ? shown.map(c => row(c, open))
+    : [h('tr', {}, h('td', { colSpan: 8, className: 'text-secondary' }, all.length ? 'No connection matches the filter.' : 'No IPsec connections are configured. Add them in /etc/config/swanctl.'))];
+  return h('div', { className: 'card' },
+    cardHead({ iconName: 'shield-lock', title: 'IPsec connections', subtitle: `${shown.length} of ${all.length} shown · ${up} established` }),
+    h('div', { className: 'card-body border-bottom d-flex flex-wrap align-items-center gap-2' },
+      h('div', { className: 'flex-grow-1', style: 'min-width: 14rem; max-width: 28rem' }, search), filter.node),
+    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover', style: 'min-width: 52rem' },
+      h('thead', {}, h('tr', {}, ['Connection', 'State', 'Remote gateway', 'Tunnels', 'Live rate', 'Next rekey', 'Grade', ''].map((t, i) => h('th', { className: i === 4 || i === 5 ? 'text-end' : '' }, t)))),
+      h('tbody', {}, body))),
+    h('p', { className: 'card-footer text-secondary mb-0' }, 'Each row is one IKE SA with its tunnels (child SAs). Click a row, or its arrow, for the IKE and tunnel details, the traffic and the score. Live rates are measured in this browser between polls.'));
+}

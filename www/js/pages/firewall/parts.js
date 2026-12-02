@@ -1,23 +1,40 @@
-// Small pieces the Firewall page shares: the icon buttons of a table row, the badge that says an item has unsaved changes, the enable switch
-// and the fold of a group of fields.
-import { h } from '../../core/dom.js';
-import { disclosure } from '../../core/fold.js';
+// Small pieces the Firewall page shares: the icon buttons of a table row, the clickable row, the badge that says an item has unsaved changes, the
+// enable switch and the heading of a group of fields. Tabler's components only: buttons, badges, the form switch and the subheader.
+import { h, onActivate } from '../../core/dom.js';
+import { icon } from '../../core/icons.js';
 import { badge, button } from '../../core/ui.js';
 
-// A small icon-only button with its name as the tooltip and accessible label.
+// A small icon-only button (Tabler's `btn-icon`) with its name as the tooltip and accessible label.
 export const iconButton = (name, label, onclick, disabled = false) =>
-  button('', name, onclick, 'btn-outline-secondary fw-act', { title: label, ariaLabel: label, disabled });
+  h('button', { type: 'button', className: 'btn btn-icon btn-sm btn-ghost-secondary', title: label, ariaLabel: label, disabled, onclick }, icon(name, 20));
 
-// A fold of a group of fields (the card of the global settings, a section of a dialog): the legend, then the fields. `opened` maps the
-// group's `id` to whether it is open, so the choice survives a redraw; `open` is the state of a group that was never toggled.
-export const fieldGroup = (opened, id, { title, legend, open }, fields) => disclosure({
-  cls: 'fl-disclosure-bar fw-group', summary: title, open: opened.get(id) ?? Boolean(open), onToggle: o => opened.set(id, o),
-  body: h('div', { className: 'fw-group-body' }, h('p', { className: 'muted small' }, legend), h('div', { className: 'set-fields' }, fields)),
-});
+// The cogwheel of a row: it opens the side panel with every option of the item.
+export const settingsButton = (label, onclick, disabled = false) => iconButton('gear', label, onclick, disabled);
 
-// The button that adds an item to a list, at the right of a card's header; disabled for a login that may not write.
-export const addButton = (label, onclick, canEdit) =>
-  h('span', { className: 'fw-card-actions' }, button(label, 'plus-lg', onclick, 'btn-outline-secondary', { disabled: !canEdit }));
+// A group of fields (a part of the global settings, a part of a side panel) under its own heading: a subheader, the legend, then the fields. With
+// `columns` the fields are laid out in a row of columns (the wide settings panel); otherwise one under the other (the narrow side panel).
+export function fieldSection({ title, legend }, fields, { columns = false } = {}) {
+  if (columns) for (const f of fields) f.classList.add(...(f.classList.contains('wide') || f.classList.contains('full') ? ['col-12'] : ['col-md-6', 'col-xl-4']));
+  return h('section', { className: 'vstack gap-3' },
+    h('div', {}, h('div', { className: 'subheader' }, title), legend ? h('p', { className: 'text-secondary small mb-0 mt-1' }, legend) : null),
+    columns ? h('div', { className: 'row g-3' }, fields) : fields);
+}
+
+// The class of a row's <tr> in a table of items: dimmed when disabled, struck through when it is to be removed, marked while its side panel is open.
+export const rowClass = (item, active) => [item.enabled ? '' : 'opacity-50', item.removed ? 'opacity-50 text-decoration-line-through table-danger' : item.pending === 'new' ? 'table-info' : '', active ? 'table-active' : ''].filter(Boolean).join(' ');
+
+// Makes a table row open the item's side panel when it is clicked (a click on a button, a switch or a link inside it does what that control does) or
+// when Enter is pressed on it.
+export function clickableRow(tr, open) {
+  tr.classList.add('cursor-pointer');
+  tr.tabIndex = 0;
+  tr.addEventListener('click', e => { if (!e.target.closest('button, a, input, label, select')) open(); });
+  tr.addEventListener('keydown', onActivate(open));
+  return tr;
+}
+
+// The button that adds an item to a list, for the actions of a card's header; disabled for a login that may not write.
+export const addButton = (label, onclick, canEdit) => button(label, 'plus-lg', onclick, 'btn-outline-primary', { disabled: !canEdit });
 
 // The badge of an item that was changed in the form and not saved yet ('new', 'edited' or 'removed'); nothing for an item as the router has it.
 export function pendingBadge(item) {
@@ -27,6 +44,6 @@ export function pendingBadge(item) {
   return null;
 }
 
-// The on/off switch of an item: `onchange(checked)` runs when it is clicked.
-export const enableSwitch = (checked, label, onchange, disabled) => h('label', { className: 'form-check form-switch fw-switch', title: label },
+// The on/off switch of an item (Tabler's form switch): `onchange(checked)` runs when it is clicked.
+export const enableSwitch = (checked, label, onchange, disabled) => h('label', { className: 'form-check form-switch m-0 d-inline-flex align-middle', title: label },
   h('input', { className: 'form-check-input', type: 'checkbox', role: 'switch', checked, disabled, ariaLabel: label, onchange: e => onchange(e.target.checked) }));

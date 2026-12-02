@@ -1,9 +1,15 @@
 {
   "flab": {
-    "description": "flab-ui Logs page (system log and kernel log, read-only)",
+    "description": "flab-ui Logs page (system log, kernel log and sign-ins, read-only)",
     "read": {
       "ubus": {
-        "flab.logs": ["read"]
+        "flab.logs": [
+          "read"
+        ],
+        "flab.system": [
+          "access",
+          "signin"
+        ]
       }
     },
     "write": {}

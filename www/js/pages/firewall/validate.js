@@ -313,7 +313,7 @@ export function problems(data, draft, ctx = {}) {
   return { errors, warnings };
 }
 
-// The errors and warnings of one item's working copy in its dialog, as [{ key, index?, text, level }] (the field keys are the ones of the
+// The errors and warnings of one item's working copy in its side panel, as [{ key, index?, text, level }] (the field keys are the ones of the
 // option table). `draft` is the page's draft; the item with id `id` (null for a new one) is taken as having the values `values`. An
 // interface that a zone's form takes from another zone is not a problem there: accepting the form moves it.
 export function itemProblems(key, id, values, draft, data) {

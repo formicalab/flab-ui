@@ -1,4 +1,4 @@
-// What a zone, a rule, a port forward or a forwarding does, in plain words, for the tables, the dialogs and the review list. Pure functions of
+// What a zone, a rule, a port forward or a forwarding does, in plain words, for the tables, the side panels and the review list. Pure functions of
 // the form values (see edit.js), so they are unit-tested on their own.
 
 // A zone reference in a sentence: "*" is any zone.

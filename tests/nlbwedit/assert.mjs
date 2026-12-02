@@ -31,16 +31,16 @@ check(!JSON.stringify(acl).includes('"file"') && !JSON.stringify(acl).includes('
 console.log('\n== the directory ==');
 let r = out('ram').dir;
 check(out('ram').ok === true && out('ram').protocols === null && r.ok && r.path === '/var/lib/nlbwmon', 'only what was asked for is described');
-check(r.resolved === '/tmp/lib/nlbwmon' && r.exists && r.is_dir && !r.blocked, 'a link is resolved (/var is /tmp) and the directory exists', j(r));
+check(r.linked === true && !('resolved' in r) && r.exists && r.is_dir && !r.blocked, 'a link on the path is reported (/var is /tmp) without saying where it points, and the directory exists', j(r));
 check(r.mount === '/tmp' && r.fstype === 'tmpfs' && r.kind === 'volatile', 'a directory on tmpfs is volatile', j(r));
 check(j(r.files.map(f => f.name)) === j(['20261101.db.gz', '20261001.db.gz']) && r.total === 2, 'only database files are listed, newest period first (notes.txt, 2026-10.db and a .tmp file are not)', j(r.files));
 check(r.files[0].size === 11564 && r.files[0].mtime === 1794582001, 'a file has its size and its last write', j(r.files[0]));
 r = out('trailing-slash').dir;
-check(r.exists && r.total === 2 && r.resolved === '/tmp/lib/nlbwmon', 'a trailing slash does not matter', j(r));
+check(r.exists && r.total === 2 && r.linked === true, 'a trailing slash does not matter', j(r));
 r = out('usb-existing').dir;
 check(r.kind === 'storage' && r.fstype === 'ext4' && r.device === '/dev/sda1' && r.mount === '/mnt/usb' && r.total === 1 && r.files[0].name === '20260901.db', 'a directory on a USB disk is storage, with its device and the file in it', j(r));
 r = out('usb-missing').dir;
-check(!r.exists && !r.blocked && r.resolved === '/mnt/usb/nlbw-new/deeper' && r.kind === 'storage' && r.mount === '/mnt/usb' && r.files.length === 0, 'a directory that does not exist yet takes the filesystem of the nearest one that does', j(r));
+check(!r.exists && !r.blocked && r.linked === false && r.kind === 'storage' && r.mount === '/mnt/usb' && r.files.length === 0, 'a directory that does not exist yet takes the filesystem of the nearest one that does', j(r));
 r = out('flash-etc').dir;
 check(!r.exists && r.kind === 'flash' && r.fstype === 'overlay' && r.mount === '/', 'a new directory under /etc is on the overlay: flash', j(r));
 r = out('readonly-rom').dir;
@@ -54,11 +54,11 @@ check(r.exists && !r.is_dir && r.blocked && r.files.length === 0, 'a path that i
 r = out('below-a-file').dir;
 check(!r.exists && r.blocked, 'a path below a file cannot be created', j(r));
 r = out('root').dir;
-check(r.ok && r.resolved === '/' && r.kind === 'flash', 'the root directory is described', j(r));
+check(r.ok && r.linked === false && r.kind === 'flash', 'the root directory is described', j(r));
 r = out('many-files').dir;
 check(r.total === 120 && r.files.length === 100 && r.files.every((f, i, a) => i === 0 || a[i - 1].name > f.name), 'more than 100 database files: 100 are listed, newest first, and the real count is given', `${r.total} ${r.files.length}`);
 r = out('no-mounts').dir;
-check(r.ok && r.kind === 'unknown' && r.mount === null && r.resolved === '/data/nlbwmon', 'without /proc/mounts the kind is unknown and the answer still comes', j(r));
+check(r.ok && r.kind === 'unknown' && r.mount === null && r.linked === false, 'without /proc/mounts the kind is unknown and the answer still comes', j(r));
 r = out('longest').dir;
 check(r.ok === true, 'a path of 126 characters is the longest accepted');
 r = out('too-long').dir;
@@ -82,7 +82,7 @@ for (let i = 0; i < REFUSED.length; i++) {
   const bad = j(REFUSED[i]).slice(0, 40);
   const d = out(`refused-dir-${i}`).dir;
   const f = out(`refused-file-${i}`).protocols;
-  check(d.ok === false && !('files' in d) && !('resolved' in d) && f.ok === false && !('size' in f), `refused as directory and as file: ${bad}`, j([d, f]).slice(0, 200));
+  check(d.ok === false && !('files' in d) && !('resolved' in d) && !('linked' in d) && f.ok === false && !('size' in f), `refused as directory and as file: ${bad}`, j([d, f]).slice(0, 200));
 }
 check(CASES.length >= 19 && REFUSED.length >= 20, 'the suite tries every case and at least 20 refused paths');
 
@@ -90,7 +90,7 @@ console.log('\n== the real router (read only) ==');
 const real = out('real');
 const word = name => fs.readFileSync(path.join(work, 'out', name), 'utf8').trim();
 const rd = real.dir;
-check(real.ok && rd.ok && rd.path.startsWith('/') && rd.resolved.startsWith('/') && !rd.resolved.includes('//') && ['volatile', 'flash', 'readonly', 'storage', 'unknown'].includes(rd.kind), 'the router answers for its own database directory', j(rd).slice(0, 300));
+check(real.ok && rd.ok && rd.path.startsWith('/') && typeof rd.linked === 'boolean' && !('resolved' in rd) && ['volatile', 'flash', 'readonly', 'storage', 'unknown'].includes(rd.kind), 'the router answers for its own database directory', j(rd).slice(0, 300));
 check(rd.exists === true && rd.is_dir === true && rd.blocked === false && typeof rd.mount === 'string' && typeof rd.fstype === 'string', 'which exists and sits on a known mount', j(rd).slice(0, 300));
 const fstype = word('real-fstype.txt');
 check(['tmpfs', 'ramfs'].includes(fstype) === (rd.kind === 'volatile'), `the kind agrees with the filesystem type /proc/mounts gives (${fstype} is ${rd.kind})`, `${fstype} ${rd.kind}`);

@@ -8,6 +8,7 @@ import { AuthError, can, ubus } from '../../core/ubus.js';
 import { openDialog } from '../../core/modal.js';
 import { badge, button, spinner } from '../../core/ui.js';
 import { fmtSpeed } from './util.js';
+import { IN_VIEW } from './parts.js';
 
 // What the page hands over: its redraw and its reload (a call that finds the session ended reloads, which shows the sign-in screen).
 export const hooks = { rerender: () => {}, reload: () => {} };
@@ -56,7 +57,7 @@ function confirm(p) {
       h('p', {}, p.carrier
         ? `The PHY drops the link on ${p.name} for several seconds while it runs, so everything that uses this port is interrupted. If your connection to the router comes through ${p.name}, this page stops answering until the link is back.`
         : `${p.name} has no link, so nothing is interrupted. Without a cable (or without a device at the far end) every pair reads open.`),
-      h('p', { className: 'muted small' }, 'Not every PHY driver supports the test; if this one does not, you are told and the button goes away.')),
+      h('p', { className: 'text-secondary small' }, 'Not every PHY driver supports the test; if this one does not, you are told and the button goes away.')),
     footer: [
       button('Cancel', 'x-lg', () => dialog.close()),
       button('Run the test', 'tools', () => { dialog.close(); run(p); }, 'btn-primary'),
@@ -93,18 +94,18 @@ function summary(p, pairs) {
 export function cablePanel(p) {
   const t = tests.get(p.name);
   if (!t) return null;
-  const close = button('Close', 'x-lg', () => { tests.delete(p.name); hooks.rerender(); }, 'btn-outline-secondary cable-btn');
+  const close = button('Close', 'x-lg', () => { tests.delete(p.name); hooks.rerender(); }, 'btn-outline-secondary cable-btn ms-auto');
   let body;
-  if (t.phase === 'running') body = h('div', { className: 'muted d-flex align-items-center gap-2' }, spinner('Testing cable'), 'Testing the cable…');
+  if (t.phase === 'running') body = h('div', { className: 'text-secondary d-flex align-items-center gap-2' }, spinner('Testing cable'), 'Testing the cable…');
   else if (!t.result?.ok) body = h('div', { className: 'text-danger' }, icon('x-circle'), ` ${t.result?.error ?? 'The test failed.'}`);
   else {
-    body = h('div', {},
-      h('table', { className: 'table table-sm diag-table' }, h('tbody', {}, t.result.pairs.map(x => {
+    body = h('div', { className: 'vstack gap-2' },
+      h('table', { className: 'table table-sm table-vcenter mb-0' }, h('tbody', {}, t.result.pairs.map(x => {
         const [kind, meaning] = CODES[x.code] ?? ['', ''];
-        return h('tr', {}, h('td', {}, h('strong', {}, `Pair ${x.pair}`)), h('td', {}, badge(x.code, kind)),
-          h('td', { className: 'muted small' }, x.length_m != null ? `fault at about ${x.length_m} m` : meaning));
+        return h('tr', {}, h('td', { className: 'fw-semibold text-nowrap' }, `Pair ${x.pair}`), h('td', {}, badge(x.code, kind)),
+          h('td', { className: 'text-secondary small' }, x.length_m != null ? `fault at about ${x.length_m} m` : meaning));
       }))),
-      h('div', { className: 'muted small' }, summary(p, t.result.pairs)));
+      h('div', { className: 'text-secondary small' }, summary(p, t.result.pairs)));
   }
-  return h('div', { className: 'diag cable-panel' }, h('div', { className: 'diag-head' }, icon('tools'), h('span', {}, `Cable test of ${p.name}`), close), body);
+  return h('div', { className: 'diag cable-panel vstack gap-2 p-3 text-wrap', style: IN_VIEW }, h('div', { className: 'd-flex align-items-center gap-2' }, icon('tools'), h('span', {}, `Cable test of ${p.name}`), close), body);
 }

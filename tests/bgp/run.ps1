@@ -24,12 +24,17 @@ Base URL of the deployed UI (used by -Browser).
 
 .PARAMETER Browser
 Also run the live-update browser test.
+
+.PARAMETER KeepWork
+Keep the local work folder (the plugin outputs and the browser test's node modules) after the run, so the browser test
+can be repeated by hand. The folder is %TEMP%\flab-bgp-test.
 #>
 [CmdletBinding()]
 param(
     [string]$Router = 'root@openwrt.lab.formicalab.casa',
     [string]$Url = 'https://openwrt.lab.formicalab.casa/flab/',
-    [switch]$Browser
+    [switch]$Browser,
+    [switch]$KeepWork
 )
 
 Set-StrictMode -Version Latest
@@ -152,5 +157,5 @@ finally {
     # Always remove the router-side work folder and the local one, even after a failure.
     Remove-TestSession -Router $Router -Sid $sid
     ssh $Router "rm -rf $remote" 2>$null
-    Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not $KeepWork) { Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue }
 }

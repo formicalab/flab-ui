@@ -1,11 +1,7 @@
-// Follows the OS light/dark preference through Bootstrap's color-mode attribute.
-
-const scheme = matchMedia('(prefers-color-scheme: dark)');
-// Sets the theme attribute from the current preference.
-const apply = () => document.documentElement.setAttribute('data-bs-theme', scheme.matches ? 'dark' : 'light');
-
-// Applies the preference now and again whenever the OS setting changes.
-export function initTheme() {
-  scheme.addEventListener('change', apply);
-  apply();
+// The color mode is Tabler's. vendor/tabler-theme.min.js reads it (from the `tabler-theme` key of localStorage, else the OS's preference) and
+// sets data-bs-theme on <html> before the first paint. This switches it at run time the way Tabler's own switcher does
+// (https://docs.tabler.io/ui/getting-started/color-modes): set the attribute, remember the choice.
+export function setTheme(mode) {
+  document.documentElement.setAttribute('data-bs-theme', mode);
+  try { localStorage.setItem('tabler-theme', mode); } catch { /* the choice then lasts until the page is closed */ }
 }

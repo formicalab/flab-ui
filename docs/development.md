@@ -16,24 +16,31 @@ Example: an `ntp` page.
      in its `uci` read (and write) lists, like `flab-settings.json`.
    - Prefer direct data sources, and rpcd's own `uci`, `system` and
      `service` objects where they are enough: no plugin is needed for those.
-2. **Frontend.** Create `www/js/pages/ntp.js` (or an `ntp/` folder with `index.js` plus helpers):
+2. **Frontend.** Create the page folder `www/js/pages/ntp/` with an `index.js` that default-exports the page object (plus helper
+   modules next to it):
    ```js
-   import { ubus } from '../core/ubus.js';
-   import { card, table } from '../core/ui.js';
+   import { ubus } from '../../core/ubus.js';
+   import { card, table } from '../../core/ui.js';
    export default {
      interval: 10000,
      load: () => ubus('flab.ntp', 'status'),
      view: data => [card('Servers', table(['Server', 'Offset'], data.servers.map(s => [s.name, s.offset])))],
    };
    ```
-   Add `css: 'css/ntp.css'` and the file if the page needs its own styles.
-3. **Register.** A base page gets an entry in `basePages` in `www/js/pages/index.js` (a dynamic importer, the id, label and
-   icon); a feature page gets an entry in a `www/modules/<feature>.json` manifest instead (`id`, `label`, `icon`, `order`,
-   `module: "./ntp/index.js"`). Do not statically import page implementations into the registry; the order is the navigation order.
-4. **Icons.** If you need a new icon, paste its `<path>` markup from icons.getbootstrap.com into the
-   `PATHS` map in `core/icons.js`.
-5. **Tests.** Add the plugin to `$plugins` in `tests/network/run.ps1`, scenarios to `tests/network/mkfx.mjs`,
-   assertions to `assert.mjs` and a browser section to `live.mjs` (or extend the suite that fits best).
+   Build the page from Tabler's classes and utilities; the few rules Tabler has no class for are in `www/css/app.css`, the app's only stylesheet. The full page contract (`controls`, `isPaused`,
+   `onRefresh`, the registry fields) is in the header of `www/js/pages/index.js`.
+3. **Register.** A base page gets an entry in `basePages` in `www/js/pages/index.js` (`id`, `label`, `icon` and a `resolve`
+   function that dynamically imports `./<folder>/index.js`); a feature page gets an entry in a `www/modules/<feature>.json` manifest
+   instead (`id`, `label`, `icon`, `order`, `module: "./ntp/index.js"`; the module path must be `./<folder>/index.js`, or the entry is ignored).
+   A new feature page also needs a place in the menu table `menuGroups` of `pages/index.js` (it lands under "More" otherwise) and, for the
+   package, a module in the feed Makefile that installs its manifest (`tools/package.ps1 -Action Cut` checks that the feed installs every
+   file of the tree). Do not statically import page implementations into the registry; the order is the navigation order.
+4. **Icons.** If you need a new icon, add one line to `tools/icons.json` (the name the page uses, and the Tabler Icons outline icon behind it,
+   see tabler.io/icons) and run `node tools/gen-icons.mjs <unpacked @tabler/icons package>` to regenerate `www/vendor/tabler-icons.svg`.
+5. **Tests.** Give the page its own `tests/<page>/` folder with a `run.ps1` like the existing ones (for example `tests/ipsec/` or
+   `tests/traffic/`: unit tests of the model, a `mkfx.mjs` that builds fixtures, `harness.uc` and `assert.mjs` that run the plugin on the router,
+   and a `live.mjs` browser pass), or add the plugin to `$plugins` in `tests/network/run.ps1`, scenarios to `tests/network/mkfx.mjs`,
+   assertions to `assert.mjs` and a browser section to `live.mjs`. Pure `*.test.mjs` files are picked up by `node tests/run-pure.mjs`.
 6. **Install and test** with `tools/package.ps1`: `-Action Sync` copies `www/` (and with `-Backend` `rpcd/`) to the router
    in about a second, `-Action Deploy` builds and installs the real apk; every file in `rpcd/` and `www/` is picked up
    automatically (see [Package script](package.md#package-script)).

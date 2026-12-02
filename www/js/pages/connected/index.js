@@ -1,230 +1,325 @@
-// The Connected devices view of Devices and Interfaces: Ethernet devices learned through bridge ports and Wi-Fi clients,
-// grouped by SSID. The search applies to both; the radio selector only filters Wi-Fi. Data comes from flab.network and
-// flab.wifi. A MAC learned on a wired port can be behind an attached unmanaged switch, so the UI says "through port".
-// This module is not a page of its own: pages/interfaces/index.js hosts it (its load, view, command-bar nodes and pause rule).
+// The Connected devices view of Devices and Interfaces: every device that is connected now, Wi-Fi clients and Ethernet devices, in one Tabler table to read at a glance (the
+// device, its addresses, what it is connected through, the link, the security of a Wi-Fi client, how long and how much) and a side panel (Tabler's offcanvas, core/drawer.js) with the
+// details of the one you open (all its addresses, the link in numbers, what its Wi-Fi security means in words) and what you can do with it (send it away, ask it to move to another
+// radio). A MAC learned on a wired port can be behind an attached unmanaged switch, so the UI says "through port". Data comes from flab.network and flab.wifi. This module is
+// not a page of its own: pages/interfaces/index.js hosts it (its load, view, command-bar nodes and pause rule).
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { ubus, optional } from '../../core/ubus.js';
-import { badge, button, card, emptyState, tile, tiles, muted, GRADE_KIND, SECURITY_KIND } from '../../core/ui.js';
-import { disclosure } from '../../core/fold.js';
+import { AuthError, can, ubus, optional } from '../../core/ubus.js';
+import { openDialog } from '../../core/modal.js';
+import { openDrawer } from '../../core/drawer.js';
+import { alert, badge, button, card, datagrid, datagridItem, emptyState, muted, statCard, statCards, GRADE_KIND, SECURITY_KIND } from '../../core/ui.js';
 import { searchControl, selectControl } from '../../core/controls.js';
-import { fmtRate, ipNum } from '../../core/format.js';
+import { fmtBytes, fmtDur, fmtRate, ipNum } from '../../core/format.js';
+
+//#region Signal
+
 // Badge color for a client's signal strength in dBm: >= -50 strong, >= -70 usable, below that weak.
 const SIGNAL_KIND = s => s == null ? '' : s >= -50 ? 'success' : s >= -70 ? 'warning' : 'danger';
+// The bars and the words use their own, finer steps (excellent / good / fair / weak): the usual rule of thumb for Wi-Fi RSSI.
 const signalBars = s => s == null ? 0 : s >= -50 ? 4 : s >= -65 ? 3 : s >= -75 ? 2 : s >= -85 ? 1 : 0;
 const signalLabel = s => s == null ? 'Signal unavailable' : s >= -50 ? 'Excellent' : s >= -65 ? 'Good' : s >= -75 ? 'Fair' : s >= -85 ? 'Weak' : 'Very weak';
+// Four bars of growing height, lit up to the signal level in the color of its strength, and the value in dBm.
 const signalMeter = signal => {
   const count = signalBars(signal);
-  return h('span', {
-    className: `cc-signal ${SIGNAL_KIND(signal)}`,
-    title: `${signalLabel(signal)}${signal == null ? '' : `, ${signal} dBm`}`,
-    ariaLabel: `${signalLabel(signal)}${signal == null ? '' : `, ${signal} dBm`}`,
-  },
-  h('span', { className: 'cc-signal-bars', 'aria-hidden': 'true' },
-    [1, 2, 3, 4].map(level => h('i', { className: level <= count ? 'on' : '' }))),
-  signal == null ? 'N/A' : `${signal} dBm`);
+  const kind = SIGNAL_KIND(signal);
+  const text = `${signalLabel(signal)}${signal == null ? '' : `, ${signal} dBm`}`;
+  return h('span', { className: `d-inline-flex align-items-center gap-2 text-nowrap ${kind ? `text-${kind}` : 'text-secondary'}`, title: text, ariaLabel: text },
+    h('span', { className: 'd-inline-flex align-items-end gap-1', ariaHidden: 'true' },
+      [1, 2, 3, 4].map(level => h('i', { className: `d-block rounded-1 ${level <= count ? `bg-${kind || 'secondary'}` : 'bg-secondary-lt'}`, style: `width: 3px; height: ${1 + 3 * level}px` }))),
+    signal == null ? 'N/A' : `${signal} dBm`);
 };
 
-// Filter text, selected radio ('all' or a radio name) and table sort: module-level so they survive the redraw on every poll.
-const state = { q: '', radio: 'all', sort: { key: 'signal', dir: -1 } };
-const openClientDetails = new Set();
+//#endregion
 
-// A fixed-width monospace cell that is cut with an ellipsis; the full text is the tooltip.
-const clip = (text, title) => h('span', { className: 'mono clip', title: title || text }, text);
+//#region State and jumps
 
-// Each column pairs a header with a width (% of the fixed table layout, so every SSID table aligns),
-// a sort key extractor and a cell renderer.
-const COLS = [
-  { key: 'mac', label: 'MAC address', w: 10, sort: c => c.mac, cell: c => h('span', { className: 'mono' }, c.mac) },
-  { key: 'ipv4', label: 'IPv4', w: 8, sort: c => ipNum(c.ipv4), cell: c => c.ipv4 || muted('N/A') },
-  { key: 'ipv6', label: 'IPv6', w: 14, sort: c => c.ipv6[0] || '', cell: c => !c.ipv6.length ? muted('N/A')
-    : clip(c.ipv6[0] + (c.ipv6.length > 1 ? ` (+${c.ipv6.length - 1})` : ''), c.ipv6.join('\n')) },
-  { key: 'hostname', label: 'Hostname', w: 9, sort: c => (c.hostname || '').toLowerCase(), cell: c => c.hostname || muted('Unknown') },
-  { key: 'signal', label: 'Signal', w: 7, sort: c => c.signal ?? -999, cell: c => signalMeter(c.signal) },
-  { key: 'standard', label: 'Wi-Fi std', w: 6, sort: c => c.standard || '', cell: c => c.standard || muted('Unknown') },
-  { key: 'width', label: 'BW', w: 5, sort: c => c.width ?? 0, cell: c => c.width ? `${c.width} MHz` : '–' },
-  { key: 'bitrate', label: 'Bitrate (↑/↓ Mbit/s)', w: 11, sort: c => Math.max(c.tx ?? 0, c.rx ?? 0), cell: c => `↑${fmtRate(c.tx)} / ↓${fmtRate(c.rx)}` },
-  { key: 'security', label: 'Security', w: 10, sort: c => c.security, cell: c => badge(c.security, SECURITY_KIND(c.security)) },
-  { key: 'details', label: 'Details', w: 14, wrap: true, sort: c => c.akm || '', cell: c => h('span', {},
-    c.akm ? h('span', { className: 'chip' }, `AKM: ${c.akm}`) : null,
-    c.sae_group != null ? h('span', { className: 'chip' }, `SAE-Grp: ${c.sae_group}`) : null,
-    c.cipher ? h('span', { className: 'chip' }, `Cipher: ${c.cipher}`) : null,
-    c.pmf != null ? h('span', { className: 'chip' }, `PMF: ${c.pmf}`) : null,
-    !c.akm && !c.cipher ? '–' : null) },
-  { key: 'score', label: 'Score', w: 6, sort: c => c.rating?.score ?? -1, cell: c => !c.rating ? muted('N/A')
-    : badge(`${c.rating.grade} (${c.rating.score}${c.rating.partial ? '*' : ''})`, GRADE_KIND[c.rating.grade],
-      c.rating.partial ? 'Some fields were unavailable; neutral defaults were used' : '') },
-];
+// Filter text, what is shown ('all', 'wired', 'wifi' or a radio name), one network of a radio (`iface`, its interface name, from a link on the Wi-Fi radios page) and the table
+// sort: module-level so they survive the redraw on every poll. `panel` is the device whose details are open (its key) with the drawer's handle.
+const state = { q: '', radio: 'all', iface: null, sort: { key: 'name', dir: 1 } };
+const panel = { key: null, handle: null };
 
-// True when every whitespace-separated search term occurs (case-insensitive) in one of the client's
-// searchable fields or its SSID; an empty query matches everything.
-function matches(c, ssid, q) {
-  if (!q) return true;
-  const hay = [c.mac, c.ipv4, ...c.ipv6, c.hostname, ssid, c.security, c.akm, c.cipher, c.standard].join(' ').toLowerCase();
-  return q.toLowerCase().split(/\s+/).every(t => hay.includes(t));
+// A jump from another page (the Wi-Fi radios page's client counts): the view shows one radio, or one network of it. `jumped` tells the page of the views to open this one, once.
+let jumped = false;
+function showClientsOf(radio, iface = null) {
+  state.radio = radio ?? 'all';
+  state.iface = iface;
+  state.q = '';
+  jumped = true;
+}
+export const takeJump = () => { const was = jumped; jumped = false; return was; };
+
+// The link that opens the Connected devices view for a radio or one of its networks; `label` is what it shows (a badge or text).
+export function clientsLink(radio, iface, label, cls = '', title = 'Show these devices in Devices and Interfaces') {
+  return h('a', { href: '#interfaces', className: cls, title, onclick: () => showClientsOf(radio, iface) }, label);
 }
 
+// The page's reload and redraw functions, handed over by the host, and the outcome of the last disconnect or move, shown above the table until dismissed.
+let reloadPage = () => {};
+let redraw = () => {};
+let outcome = null;
+
+//#endregion
+
+//#region Devices
+
+// Every connected device as one list: { kind: 'wifi' | 'wired', key, name, ... }. A Wi-Fi client carries its radio and its network (`iface`); mesh points and their peers are on the
+// Wi-Fi radios page.
+function devicesOf(data) {
+  const out = [];
+  for (const r of data.clients?.radios ?? [])
+    for (const i of r.interfaces.filter(x => x.mode !== 'mesh'))
+      for (const c of i.clients) out.push({ ...c, kind: 'wifi', key: `wifi:${c.mac}`, radio: r, iface: i });
+  for (const w of data.wired?.clients ?? []) out.push({ ...w, kind: 'wired', key: `wired:${w.mac}` });
+  for (const d of out) { d.name = d.hostname || 'Unknown device'; d.ipv6_prefixes ??= []; }
+  return out;
+}
+
+// Whether a device is shown: the filter text (every word must match one of its fields) and what the selector and a jump limit the view to.
+function shown(d) {
+  if (state.iface && d.iface?.ifname !== state.iface) return false;
+  if (state.radio === 'wired' && d.kind !== 'wired') return false;
+  if (state.radio === 'wifi' && d.kind !== 'wifi') return false;
+  if (!['all', 'wired', 'wifi'].includes(state.radio) && d.radio?.name !== state.radio) return false;
+  if (!state.q) return true;
+  const hay = [d.name, d.mac, d.ipv4, ...d.ipv6, ...d.ipv6_prefixes, d.port, d.bridge, d.iface?.ssid, d.radio?.name, d.radio?.band, d.security, d.akm, d.cipher, d.standard].filter(Boolean).join(' ').toLowerCase();
+  return state.q.toLowerCase().split(/\s+/).every(t => hay.includes(t));
+}
+
+// The color of a band's badge, by its label.
+const BAND_COLOR = { '2.4 GHz': 'orange', '5 GHz': 'azure', '6 GHz': 'purple' };
+const bandBadge = r => h('span', { className: `badge bg-${BAND_COLOR[r.band] ?? 'secondary'}-lt text-nowrap` }, `${r.name} · ${r.band ?? '?'}`);
+
+// The words of a link speed in Mbit/s.
+const speedText = mbit => (mbit == null ? null : mbit >= 1000 ? `${mbit / 1000} Gbit/s` : `${mbit} Mbit/s`);
+
+// The cell of a device, as in Tabler's users table: an avatar (azure for Wi-Fi) and the name over its MAC address.
+const deviceCell = d => h('div', { className: 'd-flex py-1 align-items-center' },
+  h('span', { className: `avatar me-2 bg-${d.kind === 'wifi' ? 'azure' : 'secondary'}-lt` }, icon(d.kind === 'wifi' ? 'wifi' : 'ethernet', 20)),
+  h('div', { className: 'flex-fill', style: 'min-width: 0' },
+    h('div', { className: 'fw-medium text-truncate', style: 'max-width: 16rem' }, d.hostname || muted('Unknown device')),
+    h('div', { className: 'text-secondary small font-monospace' }, d.mac)));
+
+// The columns: header, the value the sort uses and the cell.
+const COLS = [
+  { key: 'name', label: 'Device', sort: d => d.name.toLowerCase(), cell: deviceCell },
+  { key: 'address', label: 'Address', sort: d => ipNum(d.ipv4), cell: d => h('div', {}, d.ipv4 || muted('no address'),
+    d.ipv6.length || d.ipv6_prefixes.length ? h('div', { className: 'text-secondary small', title: [...d.ipv6, ...d.ipv6_prefixes].join('\n') },
+      [d.ipv6.length ? `${d.ipv6.length} IPv6` : null, d.ipv6_prefixes.length ? `${d.ipv6_prefixes.length} prefix${d.ipv6_prefixes.length === 1 ? '' : 'es'}` : null].filter(Boolean).join(' · ')) : null) },
+  { key: 'via', label: 'Connected through', sort: d => (d.kind === 'wifi' ? `1 ${d.radio.name}` : `0 ${d.port}`), cell: d => (d.kind === 'wifi'
+    ? h('div', {}, bandBadge(d.radio), h('div', { className: 'text-secondary small text-truncate', style: 'max-width: 14rem' }, d.iface.ssid || 'hidden network'))
+    : h('div', {}, h('span', { className: 'badge bg-secondary-lt text-uppercase' }, d.port), h('div', { className: 'text-secondary small' }, d.bridge ?? ''))) },
+  { key: 'link', label: 'Link', sort: d => (d.kind === 'wifi' ? d.signal ?? -999 : -1000), cell: d => (d.kind === 'wifi'
+    ? h('div', {}, signalMeter(d.signal), h('div', { className: 'text-secondary small' }, [d.standard, d.width ? `${d.width} MHz` : null].filter(Boolean).join(' · ') || 'unknown'))
+    : h('div', {}, speedText(d.speed) ?? muted('link unavailable'), d.duplex ? h('div', { className: 'text-secondary small' }, `${d.duplex} duplex`) : null)) },
+  { key: 'security', label: 'Security', sort: d => d.security ?? '', cell: d => (d.kind === 'wifi' && d.security ? badge(d.security, SECURITY_KIND(d.security)) : muted('–')) },
+  { key: 'session', label: 'Connected', sort: d => d.connected ?? -1, cell: d => (d.kind === 'wifi' && d.connected != null
+    ? h('div', {}, fmtDur(d.connected), h('div', { className: 'text-secondary small text-nowrap' }, `↓ ${fmtBytes(d.rx_bytes)} ↑ ${fmtBytes(d.tx_bytes)}`)) : muted('–')) },
+];
+
 // Copy of `list` ordered by the active column of `state.sort` (dir 1 ascending, -1 descending).
-function sortClients(list) {
-  const col = COLS.find(c => c.key === state.sort.key);
+function sorted(list) {
+  const col = COLS.find(c => c.key === state.sort.key) ?? COLS[0];
   return [...list].sort((a, b) => {
     const x = col.sort(a), y = col.sort(b);
     return (x < y ? -1 : x > y ? 1 : 0) * state.sort.dir;
   });
 }
 
-// Table of one SSID's clients with the shared COLS layout; clicking a header sets or reverses the sort
-// and calls `rerender` to redraw from the cached data.
-function clientTable(clients, rerender) {
-  // Clickable column headers; the active sort column shows an arrow for its direction.
+// The table of the devices; a click on a header sorts, a click on a row opens its details.
+function deviceTable(list) {
   const head = COLS.map(col => {
     const active = state.sort.key === col.key;
-    return h('th', {
-      className: 'sortable', title: 'Sort',
-      onclick: () => {
-        state.sort = { key: col.key, dir: active ? -state.sort.dir : 1 };
-        rerender();
-      },
-    }, col.label, active ? (state.sort.dir > 0 ? ' ▲' : ' ▼') : '');
+    return h('th', {}, h('button', { type: 'button', className: `table-sort${active ? (state.sort.dir > 0 ? ' asc' : ' desc') : ''}`, title: 'Sort',
+      onclick: () => { state.sort = { key: col.key, dir: active ? -state.sort.dir : 1 }; redraw(); } }, col.label));
   });
-  return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-hover fixed-grid' },
-    h('colgroup', {}, COLS.map(col => h('col', { style: `width:${col.w}%` }))),
-    h('thead', {}, h('tr', {}, head)),
-    h('tbody', {}, clients.length
-      ? sortClients(clients).map(c => h('tr', {}, COLS.map(col => h('td', { className: col.wrap ? 'wrap' : '' }, col.cell(c)))))
-      : h('tr', {}, h('td', { colSpan: COLS.length, className: 'muted' }, 'No clients connected')))));
-}
-
-// Help text for the legend: [heading, explanations] for the AKM, cipher/PMF and score columns.
-const LEGEND = [
-  ['AKM (Authentication & Key Management)', [
-    'SAE = WPA3 (password not sent, resistant to offline attacks, forward secrecy)',
-    'FT-SAE = WPA3 with Fast Transition (802.11r roaming)',
-    'PSK = WPA2 (traditional, vulnerable to offline dictionary attacks); PSK-SHA256 = enhanced hashing',
-    'FT-xxx = Fast Transition add-on (802.11r), e.g. FT-PSK = WPA2 + fast roaming']],
-  ['Encryption & security', [
-    'SAE-Grp: 19 = 256-bit (standard), 20 = 384-bit (high), 21 = 521-bit (maximum)',
-    'Cipher: CCMP = AES (standard), GCMP = AES-GCM (WPA3 preferred)',
-    'PMF: 0 = disabled (weak), 1 = enabled/required (strong, mandatory for WPA3)']],
-  ['Security score', [
-    'A+ excellent, A very good, B good, C fair, D weak',
-    '* means unavailable fields used neutral defaults']],
-];
-
-function wiredMatches(client, q) {
-  if (!q) return true;
-  const hay = [client.port, client.mac, client.ipv4, ...client.ipv6, client.hostname, client.bridge].join(' ').toLowerCase();
-  return q.toLowerCase().split(/\s+/).every(term => hay.includes(term));
-}
-
-const SVG = 'http://www.w3.org/2000/svg';
-function svgEl(tag, attrs = {}) {
-  const el = document.createElementNS(SVG, tag);
-  for (const [key, value] of Object.entries(attrs)) el.setAttribute(key, value);
-  return el;
-}
-
-function wiredDevice(client) {
-  const address = [client.ipv4, ...client.ipv6.slice(0, 1)].filter(Boolean).join(' · ');
-  return h('div', { className: 'cc-device' },
-    h('div', { className: 'cc-device-icon' }, icon('laptop', 20)),
-    h('div', { className: 'cc-device-body' },
-      h('strong', {}, client.hostname || 'Unknown device'),
-      h('span', { className: 'cc-device-address' }, address || 'No address learned'),
-      h('span', { className: 'mono small' }, client.mac),
-      client.ipv6.length > 1 ? h('span', { className: 'muted small', title: client.ipv6.join('\n') }, `+${client.ipv6.length - 1} more IPv6`) : null));
-}
-
-// One physical-port card connected to each device learned through it with cubic SVG curves. The FDB intentionally
-// does not claim that a device is directly plugged in: several devices may share a port behind another switch.
-function connectedTopology(source, devices, renderDevice, cls = '') {
-  const deviceNodes = devices.map(renderDevice);
-  const deviceGroup = h('div', { className: `cc-devices ${cls}` }, ...deviceNodes);
-  const svg = svgEl('svg', { class: 'cc-wires', 'aria-hidden': 'true' });
-  const row = h('div', { className: `cc-wire-row ${cls}` }, svg, source, deviceGroup);
-
-  let queued = false;
-  const draw = () => {
-    if (!row.isConnected) return;
-    svg.replaceChildren();
-    if (getComputedStyle(svg).display === 'none') return;
-    const bounds = row.getBoundingClientRect();
-    svg.setAttribute('width', String(bounds.width));
-    svg.setAttribute('height', String(bounds.height));
-    const sourceBounds = source.getBoundingClientRect();
-    const p1 = [sourceBounds.right - bounds.left, sourceBounds.top + sourceBounds.height / 2 - bounds.top];
-    for (const node of deviceNodes) {
-      const target = node.getBoundingClientRect();
-      const p2 = [target.left - bounds.left, target.top + target.height / 2 - bounds.top];
-      const dx = Math.max(24, (p2[0] - p1[0]) / 2);
-      const d = `M${p1[0]},${p1[1]} C${p1[0] + dx},${p1[1]} ${p2[0] - dx},${p2[1]} ${p2[0]},${p2[1]}`;
-      svg.append(svgEl('path', { d, class: 'cc-wire' }),
-        svgEl('circle', { cx: p1[0], cy: p1[1], r: 3, class: 'cc-endpoint' }),
-        svgEl('circle', { cx: p2[0], cy: p2[1], r: 3, class: 'cc-endpoint' }));
-    }
-  };
-  const schedule = () => {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(() => { queued = false; draw(); });
-  };
-  let seen = false;
-  const observer = new ResizeObserver(() => {
-    if (row.isConnected) seen = true;
-    else if (seen) { observer.disconnect(); return; }
-    schedule();
+  const rows = sorted(list).map(d => {
+    const open = panel.key === d.key;
+    const details = h('button', { type: 'button', className: `btn btn-sm ${open ? 'btn-primary' : 'btn-outline-secondary'} cc-details-btn`, title: `Details of ${d.name}`, onclick: () => toggle(d.key) },
+      icon('info-circle', 16, 'me-1'), 'Details', icon(open ? 'chevron-left' : 'chevron-right', 16, 'ms-1'));
+    details.setAttribute('aria-expanded', String(open));
+    return h('tr', { id: `dev-${d.key.replace(/[^a-z0-9]+/gi, '-')}`, className: open ? 'table-active' : '', style: 'cursor: pointer',
+      onclick: e => { if (!e.target.closest('button, a')) toggle(d.key); } },
+    COLS.map(col => h('td', {}, col.cell(d))), h('td', { className: 'text-end' }, details));
   });
-  observer.observe(row);
-  observer.observe(deviceGroup);
-  document.fonts?.ready.then(schedule);
-  schedule();
-  return row;
+  return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table cc-table' },
+    h('thead', {}, h('tr', {}, head, h('th', {}))), h('tbody', {}, rows)));
 }
 
-function wiredTopology(clients) {
-  const byPort = new Map();
-  for (const client of clients) {
-    if (!byPort.has(client.port)) byPort.set(client.port, []);
-    byPort.get(client.port).push(client);
+//#endregion
+
+//#region Actions on a Wi-Fi client
+
+// Asks the plugin to send `client` on the access point `iface` away, and keeps what came back for the notice. `ban` is a number of seconds or null.
+async function sendAway(iface, client, ban) {
+  const who = client.hostname || client.mac;
+  try {
+    const reply = await ubus('flab.wifi', 'disconnect', { ifname: iface.ifname, mac: client.mac, ...(ban ? { ban } : {}) });
+    outcome = reply?.ok
+      ? { kind: 'success', text: `${who} was disconnected from ${iface.ssid || iface.ifname}${ban ? ` and cannot reconnect for ${ban >= 60 ? `${Math.round(ban / 60)} minute${ban >= 120 ? 's' : ''}` : `${ban} seconds`}` : '. It can reconnect at once'}.` }
+      : { kind: 'danger', text: `${who} could not be disconnected: ${reply?.error ?? 'the router refused'}` };
+  } catch (e) {
+    if (e instanceof AuthError) { location.reload(); return; }
+    outcome = { kind: 'danger', text: `${who} could not be disconnected: ${e.message}` };
   }
-  const root = h('div', { className: 'cc-wired' });
-  for (const [port, devices] of byPort) {
-    const portNode = h('div', { className: 'cc-port' },
-      icon('ethernet', 28),
-      h('div', {}, h('strong', {}, port), h('span', { className: 'small muted' }, devices[0].speed ? `${devices[0].speed} Mbit/s${devices[0].duplex ? ` · ${devices[0].duplex}` : ''}` : 'link unavailable')));
-    root.append(connectedTopology(portNode, devices, wiredDevice));
+  reloadPage();
+}
+
+// The confirmation before a device is sent away, with the choice of keeping it off for a while.
+function confirmAway(iface, client) {
+  const who = client.hostname || client.mac;
+  const ban = h('select', { className: 'form-select' },
+    [['', 'Let it reconnect at once'], ['60', 'Keep it off for 1 minute'], ['300', 'Keep it off for 5 minutes'], ['3600', 'Keep it off for 1 hour']].map(([v, t]) => h('option', { value: v }, t)));
+  const dialog = openDialog({
+    title: `Disconnect ${who}?`,
+    body: h('div', { className: 'vstack gap-3' },
+      h('p', { className: 'mb-0' }, `${who} (${client.mac}) is sent away from ${iface.ssid || iface.ifname}. Most devices reconnect within seconds, so this is mostly for forcing a device to re-associate (to roam, or to pick up a changed setting).`),
+      h('div', {}, h('label', { className: 'form-label' }, 'After it is disconnected'), ban),
+      h('p', { className: 'text-secondary small mb-0' }, 'Keeping a device off only lasts until the access point restarts, and it applies to this network on this radio: the device can still join another network or radio of the router.')),
+    footer: [
+      button('Cancel', 'x-lg', () => dialog.close()),
+      button('Disconnect', 'user-x', () => { dialog.close(); sendAway(iface, client, ban.value ? +ban.value : null); }, 'btn-primary'),
+    ],
+  });
+}
+
+// The access points of the same network (SSID) on the other radios, as [{ ifname, radio, band }]: where a device of `iface` on `radio` can be asked to move.
+function targetsOf(all, radio, iface) {
+  if (iface.mode !== 'ap' || !iface.ssid) return [];
+  return (all ?? []).filter(r => r.name !== radio.name)
+    .flatMap(r => r.interfaces.filter(x => x.mode === 'ap' && x.ssid === iface.ssid && x.ifname).map(x => ({ ifname: x.ifname, radio: r.name, band: r.band ?? r.name })));
+}
+
+// Asks `client` on the access point `iface` to move to `target` with a BSS transition request. `force` is a number of seconds after which the router sends the device
+// away if it has not moved, or null. The page reads the clients again at once and after a few seconds, when the device has had time to move.
+async function sendOver(iface, client, target, force) {
+  const who = client.hostname || client.mac;
+  try {
+    const reply = await ubus('flab.wifi', 'steer', { ifname: iface.ifname, target: target.ifname, mac: client.mac, ...(force ? { force } : {}) });
+    outcome = reply?.ok
+      ? { kind: 'success', text: `${who} was asked to move to ${target.band} (${target.radio}). The device decides: it usually moves within a few seconds${force ? `, and is sent away after ${force} seconds if it has not` : ''}.` }
+      : { kind: 'danger', text: `${who} could not be asked to move: ${reply?.error ?? 'the router refused'}` };
+  } catch (e) {
+    if (e instanceof AuthError) { location.reload(); return; }
+    outcome = { kind: 'danger', text: `${who} could not be asked to move: ${e.message}` };
   }
-  return root;
+  reloadPage();
+  setTimeout(reloadPage, 6000);
 }
 
-function wirelessDevice(client) {
-  return h('div', { className: 'cc-device' },
-    h('div', { className: 'cc-device-icon' }, icon('laptop', 20)),
-    h('div', { className: 'cc-device-body' },
-      h('div', { className: 'cc-device-title' },
-        h('strong', {}, client.hostname || 'Unknown device'),
-        client.security ? badge(client.security, SECURITY_KIND(client.security)) : null),
-      h('span', { className: 'cc-device-address' }, client.ipv4 || client.ipv6[0] || 'No address learned'),
-      h('span', { className: 'mono small' }, client.mac),
-      h('span', { className: 'cc-device-radio' }, signalMeter(client.signal),
-        client.standard ? h('span', {}, ` · ${client.standard}`) : null)));
+// The confirmation before a device is asked to move, with how hard to push.
+function confirmOver(iface, client, target) {
+  const who = client.hostname || client.mac;
+  const force = h('select', { className: 'form-select' },
+    [['', 'Only ask: the device decides'], ['10', 'Ask, and send it away after 10 seconds if it has not moved'], ['30', 'Ask, and send it away after 30 seconds if it has not moved']].map(([v, t]) => h('option', { value: v }, t)));
+  const dialog = openDialog({
+    title: `Move ${who} to ${target.band}?`,
+    body: h('div', { className: 'vstack gap-3' },
+      h('p', { className: 'mb-0' }, `${who} (${client.mac}) is asked to move from ${iface.ifname} to ${target.ifname} (${target.radio}, ${target.band}), the same network on the other radio. The request is an 802.11v BSS transition: a device that supports it normally roams within seconds, without losing its connection.`),
+      h('div', {}, h('label', { className: 'form-label' }, 'If it does not move'), force),
+      h('p', { className: 'text-secondary small mb-0' }, 'Not every device obeys: some ignore the request and stay where they are. Sending it away makes it reconnect, and it may choose this radio again.')),
+    footer: [
+      button('Cancel', 'x-lg', () => dialog.close()),
+      button('Ask to move', 'arrows-exchange', () => { dialog.close(); sendOver(iface, client, target, force.value ? +force.value : null); }, 'btn-primary'),
+    ],
+  });
 }
 
-function wirelessTopology(iface, radio, clients) {
-  const source = h('div', { className: 'cc-port cc-access-point' },
-    icon('wifi', 28),
-    h('div', {},
-      h('strong', {}, iface.ssid || 'Hidden SSID'),
-      h('span', { className: 'small muted' }, `${radio.name} · ${radio.band ?? '?'}`)));
-  return connectedTopology(source, clients, wirelessDevice, 'cc-wifi');
+//#endregion
+
+//#region The details panel
+
+// What the values of a Wi-Fi client's security mean, in words.
+const AKM_WORDS = {
+  SAE: 'WPA3: the password is not sent, resistant to offline attacks, forward secrecy', 'FT-SAE': 'WPA3 with fast transition (802.11r roaming)',
+  PSK: 'WPA2: the traditional shared password, open to offline dictionary attacks', 'PSK-SHA256': 'WPA2 with stronger hashing', 'FT-PSK': 'WPA2 with fast transition (802.11r roaming)',
+  OWE: 'encryption without a password (opportunistic)', '802.1X': 'each user authenticates against a RADIUS server',
+};
+const CIPHER_WORDS = { CCMP: 'AES, the standard', GCMP: 'AES-GCM, preferred for WPA3', 'GCMP-256': 'AES-GCM with a 256-bit key', 'CCMP-256': 'AES with a 256-bit key', TKIP: 'old and weak' };
+const SAE_GROUP_WORDS = { 19: '256-bit, the standard', 20: '384-bit, high', 21: '521-bit, maximum' };
+const PMF_WORDS = { 0: 'disabled, weak', 1: 'enabled, strong', 2: 'required, mandatory for WPA3' };
+const GRADE_WORDS = { 'A+': 'excellent', A: 'very good', B: 'good', C: 'fair', D: 'weak' };
+
+// A Tabler datagrid of [label, value, note] items; an item without a value is left out.
+const grid = items => datagrid(items.map(i => i && datagridItem(i[0], i[1], { note: i[2] })), { width: '12rem', padding: '1rem' });
+
+// A titled part of the panel.
+const part = (title, body) => h('div', {}, h('div', { className: 'subheader mb-2' }, title), body);
+
+// The panel of one device: where it is, what the link is like, what its security means, and the actions (the footer).
+function deviceDetail(d, all) {
+  const addresses = part('Addresses', grid([['MAC address', h('span', { className: 'font-monospace' }, d.mac)], ['IPv4', d.ipv4 ?? 'none learned'],
+    ['IPv6', d.ipv6.length ? h('div', { className: 'font-monospace small' }, d.ipv6.map(a => h('div', {}, a))) : 'none learned', 'from the neighbor table and the DHCPv6 leases'],
+    ['Delegated prefixes', d.ipv6_prefixes.length ? h('div', { className: 'font-monospace small' }, d.ipv6_prefixes.map(a => h('div', {}, a))) : null, 'DHCPv6 prefix delegation: the device hands these out to its own network']]));
+  if (d.kind === 'wired') {
+    return { body: h('div', { className: 'vstack gap-4' }, addresses,
+      part('Connection', grid([['Through port', h('span', { className: 'text-uppercase' }, d.port), 'Learned from the bridge forwarding table: the device may be behind a switch attached to this port.'],
+        ['Bridge', d.bridge], ['Port link', speedText(d.speed), d.duplex ? `${d.duplex} duplex` : null]]))), footer: [] };
+  }
+  const i = d.iface;
+  const rating = d.rating ? h('span', {}, badge(`${d.rating.grade} · ${d.rating.score}${d.rating.partial ? '*' : ''}`, GRADE_KIND[d.rating.grade]), ` ${GRADE_WORDS[d.rating.grade] ?? ''}`) : null;
+  const body = h('div', { className: 'vstack gap-4' }, addresses,
+    part('Connection', grid([['Network', i.ssid || 'hidden network'], ['Radio', bandBadge(d.radio), `channel ${d.radio.channel}${d.radio.htmode ? ` · ${d.radio.htmode}` : ''}`], ['Interface', h('span', { className: 'font-monospace' }, i.ifname)],
+      ['Connected for', d.connected != null ? fmtDur(d.connected) : null], ['Traffic', d.rx_bytes != null ? `↓ ${fmtBytes(d.rx_bytes)} ↑ ${fmtBytes(d.tx_bytes)}` : null, 'received from and sent to the device']])),
+    part('Link', grid([['Signal', signalMeter(d.signal), signalLabel(d.signal)], ['Wi-Fi standard', d.standard], ['Channel width', d.width ? `${d.width} MHz` : null],
+      ['Bit rate', d.tx != null || d.rx != null ? `↑ ${fmtRate(d.tx)} / ↓ ${fmtRate(d.rx)} Mbit/s` : null, 'transmit / receive']])),
+    part('Security', grid([['Protection', d.security ? badge(d.security, SECURITY_KIND(d.security)) : null],
+      ['Key management', d.akm, AKM_WORDS[d.akm]], ['Cipher', d.cipher, CIPHER_WORDS[d.cipher]],
+      ['Protected frames (PMF)', d.pmf != null ? String(d.pmf) : null, PMF_WORDS[d.pmf]], ['SAE group', d.sae_group != null ? String(d.sae_group) : null, SAE_GROUP_WORDS[d.sae_group]],
+      ['Security score', rating, d.rating?.partial ? '* some values were unavailable, neutral defaults were used' : null]])));
+  const footer = [];
+  if (i.ifname && can('flab.wifi', 'disconnect')) {
+    for (const t of targetsOf(all, d.radio, i)) footer.push(button(`Move to ${t.band}`, 'arrows-exchange', () => confirmOver(i, d, t), 'btn-outline-secondary', { title: `Ask ${d.name} to roam to ${t.radio} (${t.band})` }));
+    footer.push(button('Disconnect', 'user-x', () => confirmAway(i, d), 'btn-outline-secondary', { title: `Send ${d.name} away from this network` }));
+  }
+  return { body, footer };
 }
 
-// The filter box and the radio selector of the command bar, built once; the host shows them only on this view.
+// Opens the panel of a device, or closes it when it is the open one.
+function toggle(key) {
+  if (panel.key === key) closePanel(true); else { panel.key = key; redraw(); }
+}
+
+// Closes the panel and forgets the device; `again` redraws the view to unmark the row. The host calls it without when the view is left.
+export function closePanel(again = false) {
+  const handle = panel.handle;
+  panel.key = panel.handle = null;
+  handle?.close();
+  if (again) redraw();
+}
+
+// Shows the open device in the side panel: opens it, or rebuilds the content of the open one. A device that left closes it.
+function syncPanel(devices, all) {
+  const d = panel.key ? devices.find(x => x.key === panel.key) : null;
+  if (!d) {
+    const handle = panel.handle;
+    panel.key = panel.handle = null;
+    handle?.close();
+    return;
+  }
+  const { body, footer } = deviceDetail(d, all);
+  const sub = [d.mac, d.kind === 'wifi' ? `${d.radio.name} · ${d.radio.band ?? '?'}` : `port ${d.port}`].join(' · ');
+  if (panel.handle?.isOpen()) {
+    panel.handle.setTitle(d.name, sub);
+    panel.handle.setBody(body);
+    panel.handle.setFooter(footer);
+  } else {
+    const handle = openDrawer({
+      title: d.name, subtitle: sub, icon: icon(d.kind === 'wifi' ? 'wifi' : 'ethernet', 20), body, footer,
+      // Closing by any way (the button, Escape, a route change) forgets the device and unmarks its row.
+      onClose: () => { if (panel.handle === handle) { panel.key = panel.handle = null; redraw(); } },
+    });
+    panel.handle = handle;
+  }
+}
+
+//#endregion
+
+// The filter box and the selector of the view, built once (so a keystroke that redraws the view keeps the focus) and put in the line over the table.
 let filters = null;
 let radioSelect = null;
 
 export const connected = {
-  css: ['css/connected.css'],
   // Nothing on this view holds unsaved input; the host adds the Pause button.
   isPaused: () => false,
 
@@ -237,93 +332,68 @@ export const connected = {
     return { clients, wired };
   },
 
-  // The filter box and the radio dropdown, as one command-bar node (hidden until the view is shown, see setActive).
+  // Builds the filter box and the selector (they are part of the view's content, see view).
   attach(rerender) {
-    radioSelect = selectControl(state, 'radio', rerender, 'Radio');
-    filters = h('span', { className: 'cc-filters', style: 'display: none' }, searchControl(state, 'q', rerender, 'Filter devices…'), radioSelect.node);
-    return filters;
+    radioSelect = selectControl(state, 'radio', rerender, 'Show');
+    const search = searchControl(state, 'q', rerender, 'Filter devices…');
+    search.style.width = '20rem';
+    search.style.maxWidth = '100%';
+    filters = h('div', { className: 'cc-filters d-flex flex-wrap align-items-center gap-2' }, search, radioSelect.node);
   },
 
-  // Shows the filters on this view only.
-  setActive(on) { if (filters) filters.style.display = on ? 'flex' : 'none'; },
+  // The host's reload function, for the view to read the clients again after a disconnect.
+  bindReload(reload) { reloadPage = reload; },
 
-  // The radio dropdown follows radios that appear or disappear.
+  // The selector follows radios that appear or disappear.
   update(data) {
-    radioSelect?.setOptions([['all', 'All radios'], ...(data.clients?.radios ?? []).map(r => [r.name, `${r.name} (${r.band ?? '?'})`])]);
+    radioSelect?.setOptions([['all', 'All devices'], ['wired', 'Ethernet'], ['wifi', 'All Wi-Fi'], ...(data.clients?.radios ?? []).map(r => [r.name, `${r.name} (${r.band ?? '?'})`])]);
+    if (radioSelect) radioSelect.node.value = state.radio;
+    const box = filters?.querySelector('input');
+    if (box) box.value = state.q;
   },
 
-  // Summary tiles, one Ethernet card, then one client card per radio interface (SSID) and the Wi-Fi legend.
-  // Client counts and averages cover all radios, regardless of the radio selector.
+  // Stat cards, the notices, the line with the filter, then the card with the table of the devices; the panel of the open device is drawn last.
   view(data, rerender) {
+    redraw = rerender;
     const all = data.clients?.radios ?? null;
-    const wiredAll = data.wired?.clients ?? [];
-    if (!all && !wiredAll.length) return [emptyState('No connected-device backend is available on this router.')];
+    const devices = devicesOf(data);
+    if (!all && !devices.length) return [emptyState('No connected-device backend is available on this router.')];
 
-    // Mesh interfaces and their peers are on the Wi-Fi radios page.
-    const ifsOf = r => r.interfaces.filter(i => i.mode !== 'mesh');
-    const radios = (all ?? []).filter(r => state.radio === 'all' || r.name === state.radio);
-    const clientsAll = (all ?? []).flatMap(r => ifsOf(r).flatMap(i => i.clients));
-    const wired = wiredAll.filter(client => wiredMatches(client, state.q));
-    const signals = clientsAll.map(c => c.signal).filter(s => s != null);
+    const wifi = devices.filter(d => d.kind === 'wifi'), wired = devices.filter(d => d.kind === 'wired');
+    const signals = wifi.map(d => d.signal).filter(s => s != null);
     const avg = signals.length ? Math.round(signals.reduce((a, b) => a + b, 0) / signals.length) : null;
-    const wpa3 = clientsAll.filter(c => /WPA3|OWE/.test(c.security)).length;
-    const weak = clientsAll.filter(c => c.rating && ['C', 'D'].includes(c.rating.grade)).length;
+    const wpa3 = wifi.filter(d => /WPA3|OWE/.test(d.security)).length;
+    const perBand = (all ?? []).map(r => `${wifi.filter(d => d.radio.name === r.name).length} on ${r.band ?? r.name}`).join(' · ');
+    const summary = statCards(
+      statCard('Connected devices', devices.length, `${wifi.length} wireless · ${wired.length} Ethernet`, { iconName: 'laptop', tone: 'primary' }),
+      statCard('Wi-Fi', wifi.length, perBand || 'no radio', { iconName: 'wifi', tone: 'azure' }),
+      statCard('Ethernet', wired.length, `${new Set(wired.map(d => d.port)).size} learned ports`, { iconName: 'ethernet', tone: 'secondary' }),
+      statCard('Average signal', avg == null ? '–' : `${avg} dBm`, avg == null ? 'no Wi-Fi client' : signalLabel(avg).toLowerCase(), { iconName: 'activity', tone: avg == null ? 'secondary' : SIGNAL_KIND(avg) || 'primary' }),
+      statCard('WPA3 clients', `${wpa3} / ${wifi.length}`, 'SAE or OWE', { iconName: 'shield-lock', tone: 'success' }));
+    // Five cards share one row from the extra-large breakpoint.
+    summary.classList.remove('row-cols-xxl-6');
+    summary.classList.add('row-cols-xl-5');
 
-    const summary = tiles(
-      tile('Connected devices', clientsAll.length + wiredAll.length, `${clientsAll.length} wireless · ${wiredAll.length} Ethernet`),
-      tile('Ethernet devices', wiredAll.length, `${new Set(wiredAll.map(c => c.port)).size} learned ports`),
-      ...(all ?? []).map(r => tile(`${r.name} · ${r.band ?? '?'}`,
-        ifsOf(r).reduce((n, i) => n + i.clients.length, 0), `channel ${r.channel}${r.htmode ? ' · ' + r.htmode : ''}`)),
-      tile('Average signal', avg == null ? '–' : `${avg} dBm`, 'across all clients'),
-      tile('WPA3 clients', `${wpa3} / ${clientsAll.length}`, 'SAE or OWE'),
-      tile('Need attention', weak, 'security grade C or D', weak ? 'text-warning' : ''));
-
-    const wiredGroup = wired.length ? card(
-      [h('span', {}, 'Ethernet'), badge('bridge FDB'), h('span', { className: 'sub' }, 'Learned through each physical port; devices can be behind an attached switch'),
-        h('span', { className: 'ms-auto' }, badge(`${wired.length} device${wired.length === 1 ? '' : 's'}`, 'info'))],
-      h('div', { className: 'card-body cc-ethernet-body' }, wiredTopology(wired)), 'cc-summary-card') : null;
-    const wirelessGroups = [];
-    for (const r of radios) {
-      for (const i of ifsOf(r)) {
-        const clients = i.clients.filter(c => matches(c, i.ssid ?? '', state.q));
-        if (state.q && !clients.length) continue;
-        wirelessGroups.push(h('section', { className: 'cc-wifi-group' },
-          h('div', { className: 'cc-wifi-group-head' },
-            h('span', {}, i.ssid || 'Hidden'), badge(i.mode), badge(i.security, SECURITY_KIND(i.security)),
-            h('span', { className: 'sub' }, `${i.ifname ?? 'N/A'} · ${r.name} ${r.band ?? ''} · ch ${r.channel}`),
-            h('span', { className: 'ms-auto' }, badge(`${clients.length} client${clients.length === 1 ? '' : 's'}`, 'info'))),
-          h('div', {},
-            clients.length ? wirelessTopology(i, r, clients) : emptyState('No clients connected'),
-            clients.length ? disclosure({
-              cls: 'cc-client-details',
-              summary: 'Client details',
-              body: clientTable(clients, rerender),
-              open: openClientDetails.has(`${r.name}:${i.ifname ?? i.ssid ?? ''}`),
-              onToggle: open => {
-                const key = `${r.name}:${i.ifname ?? i.ssid ?? ''}`;
-                if (open) openClientDetails.add(key);
-                else openClientDetails.delete(key);
-              },
-            }) : null)));
-      }
-    }
-    const legend = clientsAll.length ? h('div', { className: 'legend card card-body' },
-      h('div', { className: 'fw-semibold' }, 'Wi-Fi legend'),
-      h('div', { className: 'row mt-2' }, LEGEND.map(([title, items]) => h('div', { className: 'col-md-4' },
-        h('div', { className: 'fw-semibold' }, title), h('ul', {}, items.map(t => h('li', {}, t))))))) : null;
-    const wifiGroup = wirelessGroups.length ? card(
-      [icon('wifi', 20), h('span', {}, 'Wi-Fi devices'),
-        h('span', { className: 'sub' }, `${clientsAll.length} associated client${clientsAll.length === 1 ? '' : 's'} across ${wirelessGroups.length} network${wirelessGroups.length === 1 ? '' : 's'}`)],
-      h('div', { className: 'card-body' }, legend, ...wirelessGroups), 'cc-wifi-card') : null;
-    const groups = [wiredGroup, wifiGroup].filter(Boolean);
-    if (!groups.length) groups.push(emptyState('No matching devices', button('Clear filters', 'x-lg', () => {
-      state.q = '';
-      state.radio = 'all';
-      if (filters) filters.querySelector('input').value = '';
-      radioSelect?.node && (radioSelect.node.value = 'all');
-      rerender();
-    })));
-
-    return [summary, ...groups].filter(Boolean);
+    const list = devices.filter(shown);
+    const notice = outcome ? alert(outcome.kind, outcome.kind === 'success' ? 'check-circle' : 'x-circle', null, outcome.text,
+      button('', 'x-lg', () => { outcome = null; rerender(); }, 'btn-ghost-secondary', { title: 'Dismiss', ariaLabel: 'Dismiss' })) : null;
+    const only = state.iface ? alert('info', 'info-circle', null, `Showing only the devices of ${state.iface}.`,
+      button('Show all', 'x-lg', () => { state.iface = null; rerender(); }, 'btn-outline-secondary btn-sm')) : null;
+    const head = h('span', { className: 'd-flex flex-wrap align-items-center gap-2' }, icon('laptop', 20), h('span', {}, 'Devices'),
+      badge(list.length === devices.length ? String(devices.length) : `${list.length} of ${devices.length}`, 'info'));
+    const tools = h('div', { className: 'cc-toolbar d-flex flex-wrap align-items-center justify-content-between gap-2' },
+      h('div', { className: 'text-secondary' }, 'Click a device to see its addresses, link and security. A device on a port can be behind a switch attached to it.'), filters);
+    const body = list.length ? deviceTable(list)
+      : emptyState(devices.length ? 'No matching devices' : 'No device is connected', devices.length ? button('Clear filters', 'x-lg', () => {
+        state.q = '';
+        state.radio = 'all';
+        state.iface = null;
+        if (filters) filters.querySelector('input').value = '';
+        if (radioSelect) radioSelect.node.value = 'all';
+        rerender();
+      }) : null);
+    const page = [summary, notice, only, tools, card(head, body, 'cc-card')].filter(Boolean);
+    syncPanel(devices, all);
+    return page;
   },
 };

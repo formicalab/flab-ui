@@ -165,15 +165,27 @@ function redact_data(text, counter) {
 	return text;
 }
 
-// A whole configuration file with the secrets hidden: the value of `password`, `secret` and the like, and what redact_data() hides in
-// dialplan lines. Only the text inside a line changes, so line numbers stay valid. Returns { text, count }.
-function redact_config(text) {
+// A whole configuration file with the secrets hidden: the value of `password`, `secret` and the like, even in a line that is commented out (an old
+// secret is still a secret) or written as UCI (`option password 'x'`), the PIN of every mailbox line of voicemail.conf (`100 => 1234,Name,mail`), and what
+// redact_data() hides in dialplan lines. Only the text inside a line changes, so line numbers stay valid. `name` is the file's name. Returns { text, count }.
+function redact_config(text, name) {
 	let counter = { n: 0 };
+	let voicemail = match(name ?? '', /^voicemail[A-Za-z0-9_.-]*\.conf$/) != null;
 	let lines = split(text, '\n');
 	for (let i = 0; i < length(lines); i++) {
-		let m = match(lines[i], /^([ \t]*)([A-Za-z0-9_.-]+)([ \t]*=>?[ \t]*)(.*)$/);
-		if (m && secret_name(m[2]) && trim(m[4]) != '' && trim(m[4]) != '<redacted>') {
+		let m = match(lines[i], /^([ \t]*[;#]*[ \t]*)([A-Za-z0-9_.-]+)([ \t]*=>?[ \t]*)(.*)$/);
+		let u = match(lines[i], /^([ \t]*[;#]*[ \t]*)(option|list)([ \t]+)([A-Za-z0-9_.-]+)([ \t]+)(.*)$/);
+		let v = voicemail ? match(lines[i], /^([ \t]*[;#]*[ \t]*[A-Za-z0-9_.-]+[ \t]*=>[ \t]*)([^,]*)(.*)$/) : null;
+		if (u && secret_name(u[4]) && trim(u[6]) != '' && trim(u[6]) != "'<redacted>'") {
+			lines[i] = `${u[1]}${u[2]}${u[3]}${u[4]}${u[5]}'<redacted>'`;
+			counter.n++;
+		}
+		else if (m && secret_name(m[2]) && trim(m[4]) != '' && trim(m[4]) != '<redacted>') {
 			lines[i] = `${m[1]}${m[2]}${m[3]}<redacted>`;
+			counter.n++;
+		}
+		else if (v && trim(v[2]) != '' && trim(v[2]) != '<redacted>') {
+			lines[i] = `${v[1]}<redacted>${v[3]}`;
 			counter.n++;
 		}
 		else {
@@ -654,7 +666,7 @@ function config(request, reloaded) {
 	if (!file)
 		return { error: 'The file cannot be read.' };
 	let truncated = length(file.text) > MAX_CONFIG;
-	let hidden = redact_config(truncated ? substr(file.text, 0, MAX_CONFIG) : file.text);
+	let hidden = redact_config(truncated ? substr(file.text, 0, MAX_CONFIG) : file.text, entry.name);
 	return { name: entry.name, key: entry.key, path: entry.path, size: file.size, mtime: file.mtime, changed: entry.changed,
 		truncated, redacted: hidden.count, text: hidden.text, files, reloaded };
 }
@@ -689,7 +701,7 @@ function findings(s) {
 	if (length(errors))
 		push(out, { level: 'warn', text: `${length(errors)} error${length(errors) == 1 ? '' : 's'} in the Asterisk log in the last 24 hours; the latest: ${errors[length(errors) - 1].text}` });
 	if (index(s.cdr?.backends ?? [], 'csv') < 0)
-		push(out, { level: 'warn', text: 'No CDR backend writes the call history: install asterisk-cdr-csv (the Calls tab stays empty without it) and restart Asterisk.' });
+		push(out, { level: 'warn', text: 'No CDR backend writes the call history: install asterisk-cdr-csv (the recent calls stay empty without it) and restart Asterisk.' });
 	if (!s.pjsip_loaded) 		push(out, { level: 'info', text: 'The PJSIP channel driver is not loaded, so there is nothing to show about SIP.' });
 	else if (!length(sum.registrations_list) && !length(sum.endpoints_list))
 		push(out, { level: 'info', text: 'PJSIP is loaded but no endpoint or registration is configured.' });

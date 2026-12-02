@@ -1,5 +1,19 @@
-// Application shell: navigation pane, command bar, hash routing and the refresh loop.
-// Pages are plain modules registered in js/pages/index.js (see the contract documented there).
+// Application shell: the frame around every page, hash routing, the refresh loop and the session handling. Built the way Tabler documents a
+// horizontal layout (https://docs.tabler.io/ui/layout/page-layouts, navbars, page-headers). Exports start() and watchSession(), called by main.js.
+//   #app > .page > .fl-pin       everything above the cards, pinned as one block on a roomy screen (css/app.css)
+//          > header.navbar       the top row: router identity, uptime and load, the time of the last refresh, Pause and Refresh, the theme switch,
+//                                the bell with the pending configuration changes, and the user menu
+//          > header.fl-menu      the menu row: the pages grouped in drop-downs (core pages/index.js buildMenu), kept on one line by nav-overflow
+//          > .page-header        the page title (with its group above it), the view selector beside it and the page's other controls at the right
+//          > .pinned             the review banner (.fl-banner) of an editing page, then the stat cards of the page (.fl-summary)
+//        > .page-wrapper > main#content > .page-body > #page-content   the page's cards, one full-width column each
+// Why .fl-pin: on a roomy screen (md and up, at least 700px high) the whole block sticks, so the title, the controls and the errors of a form stay in
+// sight. On a smaller screen it would cover too much of the page: .fl-pin then dissolves, only the top row sticks (data-bs-navbar="sticky" on <html>)
+// and the review banner sticks by itself right under it. A pinned part with nothing visible in it takes no room (css/app.css).
+// Pages are plain modules registered in js/pages/index.js, which documents the page contract (interval, load, view, controls, isPaused, onRefresh).
+// The shell owns the controls that every page has, and sorts a page's controls into slots by their class: `cmd-pause` goes to the top row, `set-bar`
+// (the review banner of core/forms.js) to the banner slot and, with its pending edits, to the bell, `cmd-view` and `cmd-left` beside the title, and the
+// rest to the right of it. The Refresh button is the shell's own (a page's `onRefresh` runs with it).
 
 import { h, byId } from './dom.js';
 import { icon } from './icons.js';
@@ -7,42 +21,245 @@ import { ubus, hasSession, logout, clearSession, sessionStatus, sessionNotice, A
 import { showLogin } from './login.js';
 import { ensureCurrent } from './freshness.js';
 import { button, card, spinner } from './ui.js';
-import { basePages, installedPages, aliases } from '../pages/index.js';
+import { fmtDur } from './format.js';
+import { uci } from './uci.js';
+import { setTheme } from './theme.js';
+import { basePages, installedPages, aliases, buildMenu, groupName } from '../pages/index.js';
 
-// Module-level state: the refresh interval of the open page, a function that refreshes the open page (for the
-// tab becoming visible again), the number of the current route (a route that was superseded while it awaited the
-// router must not install itself), the last `system board` reply and the stylesheets already added to <head>.
+// Module-level state: the timer that polls the open page; `refresh`, which polls it when the tab becomes visible again (a poll, so it respects
+// Pause); `reloadNow`, the shell's Refresh button (always applied); the number of the current route (a route that was superseded while it
+// awaited the router must not install itself); the last `system board` reply; whether the cache check ran; the stylesheets already added
+// to <head>; the registered pages (the base ones until the installed modules are known) and whether they were read.
 let timer = null;
 let refresh = null;
+let reloadNow = null;
 let routeNo = 0;
 let board = null;
 let freshnessChecked = false;
-const loadedCss = new Set();
 let pages = basePages;
 let modulesLoaded = false;
-
-// Page-specific stylesheets are loaded once, the first time the page is opened. `css` may be one path or a list.
-function ensureCss(hrefs) {
-  for (const href of [].concat(hrefs ?? [])) {
-    if (!href || loadedCss.has(href)) continue;
-    loadedCss.add(href);
-    document.head.append(h('link', { rel: 'stylesheet', href }));
-  }
-}
-
-// The topmost line of the command bar on every page: the title on the left; on the right the Pause and Refresh
-// buttons (where the page has them) followed by the "Updated" timestamp.
-const topRow = (heading, buttons, stamp) =>
-  h('div', { className: 'cmd-top' }, heading, h('div', { className: 'cmd-actions' }, ...buttons, stamp));
+// The shell (see buildShell); null until the first page is shown, and replaced after a sign-in screen took the mount point.
+let shell = null;
 
 // The first registered page opens when the URL has no hash.
 const defaultPageId = basePages[0].id;
 
-// Renders the page named by the URL hash (shell, navigation, command bar) and starts its refresh loop.
+// h() sets properties, which most data-* and aria-* attributes do not have: set those as attributes.
+const withAttrs = (node, attrs) => {
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  return node;
+};
+
+//#region shell
+// A menu bar link's content: the icon and the title.
+const navContent = (iconName, label) => [
+  h('span', { className: 'nav-link-icon' }, icon(iconName, 20)),
+  h('span', { className: 'nav-link-title' }, label)];
+
+// The menu: a group with one page is a link, a group with several is a drop-down. Returns the <ul>, and fills `links` with what shows
+// each page as the open one.
+function buildMenuBar(menu, links) {
+  const items = menu.map(group => {
+    if (group.items.length === 1 && !group.dropdown) {
+      const [page] = group.items;
+      const a = h('a', { className: 'nav-link', href: `#${page.id}` }, navContent(page.icon, page.label));
+      const li = h('li', { className: 'nav-item' }, a);
+      links.push({ id: page.id, mark: on => { li.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); } });
+      return li;
+    }
+    const toggle = withAttrs(h('a', { className: 'nav-link dropdown-toggle', href: '#', role: 'button' }, navContent(group.icon, group.name)),
+      { 'data-bs-toggle': 'dropdown', 'data-bs-auto-close': 'outside', 'aria-haspopup': 'true', 'aria-expanded': 'false' });
+    const li = h('li', { className: 'nav-item dropdown' }, toggle);
+    const entries = group.items.map(page => {
+      const a = h('a', { className: 'dropdown-item', href: `#${page.id}` }, icon(page.icon, 20, 'dropdown-item-icon'), page.label);
+      links.push({ id: page.id, mark: on => { a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); li.classList.toggle('active', on); } });
+      return a;
+    });
+    li.append(h('div', { className: 'dropdown-menu' }, entries));
+    // A drop-down group is lit while one of its pages is open: cleared here, set again by the page's own mark().
+    links.push({ id: null, mark: () => li.classList.remove('active') });
+    return li;
+  });
+  return h('ul', { className: 'navbar-nav' }, items);
+}
+
+// One of the two links of the theme switch (Tabler's markup: the one for the mode not in use is shown, .hide-theme-dark and
+// .hide-theme-light do the hiding). The href is Tabler's own ?theme= link, which works without this script.
+const themeLink = (mode, title, iconName, hide) => {
+  const a = h('a', { href: `?theme=${mode}`, className: `nav-link px-0 ${hide}`, title }, icon(iconName, 24));
+  a.setAttribute('aria-label', title);
+  a.onclick = event => { event.preventDefault(); setTheme(mode); };
+  return a;
+};
+
+// Builds the frame once: the top row, the menu row, the page header and the page body. A route only fills the slots in it.
+function buildShell(menu) {
+  const links = [];
+  const uptime = h('span', {}, '–');
+  const load = h('span', {});
+  const stamp = h('span', {});
+  // One readout of the top row: an icon and its value, all in the same size and color; the row spaces them apart.
+  const readout = (iconName, value, title, cls = 'd-inline-flex') => h('span', { className: `${cls} align-items-center gap-2 text-nowrap`, title }, icon(iconName, 16, 'icon-inline text-secondary'), value);
+  const pauseSlot = h('div', {});
+  // The class is the hook the browser tests use for the refresh button; the shell owns the one button for every page.
+  const refreshBtn = h('button', { type: 'button', className: 'btn btn-primary btn-sm cmd-refresh', onclick: () => reloadNow?.() },
+    icon('arrow-clockwise', 16), h('span', { className: 'd-none d-lg-inline ms-1' }, 'Refresh'));
+  refreshBtn.setAttribute('aria-label', 'Refresh');
+  const hostname = h('div', { className: 'fw-semibold' }, 'OpenWrt');
+  const model = h('div', { className: 'text-secondary small' });
+
+  // The bell: the configuration changes that are waiting. Its badge counts the unsaved edits of the page (red when one has an error) and blinks, and the menu
+  // holds them with the buttons to discard or save them (the editors' review, core/forms.js reviewBanner); a dot alone says changes are staged in the
+  // session but not applied.
+  const dot = h('span', { className: 'badge bg-red text-red-fg badge-blink position-absolute', hidden: true });
+  const pendingText = h('div', { className: 'text-secondary' }, 'Nothing is pending.');
+  const draftHost = h('div', { className: 'vstack gap-3' });
+  const bellLink = withAttrs(h('a', { className: 'nav-link px-0 position-relative', href: '#', role: 'button' }, icon('bell', 24), dot),
+    { 'data-bs-toggle': 'dropdown', 'data-bs-auto-close': 'outside', 'aria-label': 'Show pending changes', 'aria-expanded': 'false' });
+  const bell = h('div', { className: 'nav-item dropdown' },
+    bellLink,
+    h('div', { className: 'dropdown-menu dropdown-menu-arrow dropdown-menu-end dropdown-menu-card', style: 'width: min(28rem, calc(100vw - 1.5rem))' },
+      h('div', { className: 'card' },
+        h('div', { className: 'card-header' }, h('h2', { className: 'card-title' }, 'Configuration changes')),
+        h('div', { className: 'card-body vstack gap-3', style: 'max-height: 70vh; overflow-y: auto' }, draftHost, pendingText))));
+  // The unsaved edits of the open page and the changes staged in the session, as the bell shows them.
+  const bellState = { staged: 0, editors: [] };
+  const paintBell = () => {
+    const count = bellState.editors.reduce((n, e) => n + e.pendingState.count, 0);
+    const invalid = bellState.editors.some(e => e.pendingState.invalid);
+    dot.hidden = !count && !bellState.staged;
+    dot.textContent = count ? String(count) : '';
+    dot.classList.toggle('badge-blink', Boolean(count));
+    // Staged changes alone are a dot, unsaved edits a number.
+    dot.setAttribute('style', `top: .1rem; right: -.35rem; font-size: .65rem; ${count ? 'min-width: 1.1rem; padding: .1rem .3rem' : 'min-width: .55rem; height: .55rem; padding: 0'}`);
+    bellLink.setAttribute('aria-label', count ? `Show pending changes: ${count} unsaved${invalid ? ', with errors' : ''}` : 'Show pending changes');
+    pendingText.hidden = Boolean(count) && !bellState.staged;
+    pendingText.textContent = bellState.staged
+      ? `${bellState.staged} staged change${bellState.staged === 1 ? '' : 's'} in this session, not applied yet.`
+      : 'Nothing is pending.';
+  };
+
+  const user = h('div', { className: 'nav-item dropdown' },
+    withAttrs(h('a', { className: 'nav-link d-flex lh-1 text-reset p-0', href: '#' },
+      h('span', { className: 'avatar avatar-sm' }, icon('person', 20)),
+      h('div', { className: 'd-none d-xl-block ps-2' }, h('div', {}, 'root'), h('div', { className: 'mt-1 small text-secondary' }, 'Administrator'))),
+      { 'data-bs-toggle': 'dropdown', 'aria-label': 'Open user menu' }),
+    h('div', { className: 'dropdown-menu dropdown-menu-end dropdown-menu-arrow' },
+      h('button', { type: 'button', className: 'dropdown-item', onclick: signOut }, icon('box-arrow-right', 20, 'dropdown-item-icon'), 'Sign out')));
+
+  const topRow = h('header', { className: 'navbar navbar-expand-md d-print-none' },
+    h('div', { className: 'container-fluid' },
+      withAttrs(h('button', { type: 'button', className: 'navbar-toggler' }, h('span', { className: 'navbar-toggler-icon' })),
+        { 'data-bs-toggle': 'collapse', 'data-bs-target': '#navbar-menu', 'aria-controls': 'navbar-menu', 'aria-expanded': 'false', 'aria-label': 'Toggle primary navigation' }),
+      h('div', { className: 'navbar-brand navbar-brand-autodark pe-0 pe-md-3' },
+        h('a', { href: `#${defaultPageId}`, className: 'd-flex align-items-center gap-2', ariaLabel: 'Overview' },
+          h('span', { className: 'avatar avatar-sm bg-primary text-white' }, icon('router', 20)),
+          h('div', { className: 'lh-sm' }, hostname, model))),
+      h('div', { className: 'navbar-nav flex-row order-md-last align-items-center' },
+        h('div', { className: 'd-none d-md-flex align-items-center column-gap-4 me-4 text-nowrap' },
+          readout('clock', uptime, 'How long the router has been running', 'd-none d-lg-inline-flex'),
+          readout('activity', load, 'Load average over the last minute', 'd-none d-lg-inline-flex'),
+          readout('clock-history', stamp, 'When this page last read the router')),
+        h('div', { className: 'd-flex align-items-center gap-2 me-3' }, pauseSlot, refreshBtn),
+        h('div', { className: 'd-none d-md-flex' },
+          h('div', { className: 'nav-item' },
+            themeLink('dark', 'Enable dark mode', 'moon', 'hide-theme-dark'),
+            themeLink('light', 'Enable light mode', 'sun', 'hide-theme-light'))),
+        // Always shown, also on a phone: it is where the unsaved edits are saved or discarded.
+        h('div', { className: 'd-flex me-3' }, bell),
+        user)));
+
+  const menuNav = withAttrs(h('nav', {}, buildMenuBar(menu, links)), { 'aria-label': 'Primary', 'data-bs-toggle': 'nav-overflow' });
+  menuNav.className = 'nav-overflow';
+  const menuRow = h('header', { className: 'fl-menu navbar-expand-md d-print-none' },
+    h('div', { className: 'collapse navbar-collapse', id: 'navbar-menu' },
+      h('div', { className: 'navbar' }, h('div', { className: 'container-fluid' }, menuNav))));
+
+  const pretitle = h('div', { className: 'page-pretitle' });
+  const title = h('h2', { className: 'page-title' });
+  const actions = h('div', { className: 'btn-list' });
+  // Beside the title: the tab strip of the page (and a control that switches the view), which stay where they are from tab to tab.
+  const views = h('div', { className: 'btn-list flex-nowrap' });
+  // Everything above the page's cards is pinned as one block: the top row, the menu, the title with the page's own controls, and the
+  // review banner and stat cards of the page (see the header, and .fl-pin in css/app.css).
+  const banner = h('div', { className: 'fl-banner pb-2' });
+  const summary = h('div', { className: 'pb-3' });
+  const results = h('div', { id: 'page-content', className: 'row row-cards' });
+
+  const root = h('div', { className: 'page' },
+    h('div', { className: 'fl-pin' },
+      topRow, menuRow,
+      h('div', { className: 'page-header d-print-none pt-4 pb-4' }, h('div', { className: 'container-fluid' },
+        h('div', { className: 'row g-2 align-items-center' },
+          h('div', { className: 'col-auto' }, pretitle, title),
+          h('div', { className: 'col-auto d-print-none ms-md-5' }, views),
+          h('div', { className: 'col-auto ms-auto d-print-none' }, actions)))),
+      h('div', { className: 'container-fluid pinned' }, banner, summary)),
+    h('div', { className: 'page-wrapper' },
+      h('main', { id: 'content', className: 'd-flex flex-column flex-fill' },
+        h('div', { className: 'page-body' }, h('div', { className: 'container-fluid' }, results)))));
+  byId('app').replaceChildren(root);
+
+  // The menu is built after the page loaded, so Tabler's own start-up has not seen it: the overflow handling is started here.
+  const overflow = globalThis.tabler?.NavOverflow?.getOrCreateInstance(menuNav);
+
+  return {
+    root, pauseSlot, pretitle, title, actions, views, banner, summary, results, stamp,
+    // Router identity in the brand block.
+    setBoard: b => { hostname.textContent = b?.hostname ?? 'OpenWrt'; model.textContent = b?.model ?? ''; },
+    // Uptime and load, and the pending-changes bell.
+    setStatus: ({ info, pending }) => {
+      if (info && Number.isFinite(info.uptime)) {
+        uptime.textContent = `Up ${fmtDur(info.uptime)}`;
+        load.textContent = Number.isFinite(info.load?.[0]) ? `Load ${(info.load[0] / 65536).toFixed(2)}` : '';
+      }
+      if (pending != null) { bellState.staged = pending; paintBell(); }
+    },
+    // The editors of the open page (their review banners): their pending edits go into the bell, and the bell follows them.
+    setEditors: nodes => {
+      for (const e of bellState.editors) e.removeEventListener('flab:pending', paintBell);
+      bellState.editors = nodes;
+      for (const e of nodes) e.addEventListener('flab:pending', paintBell);
+      draftHost.replaceChildren(...nodes.map(e => e.pendingBox));
+      paintBell();
+    },
+    // Marks the open page in the menu and closes the menu that a narrow screen opened.
+    markActive: id => {
+      for (const l of links) l.mark(false);
+      for (const l of links) if (l.id === id) l.mark(true);
+      menuRow.firstElementChild.classList.remove('show');
+      overflow?.update?.();
+    },
+  };
+}
+
+// The shell, built the first time, again when the sign-in screen has replaced it, and again when the installed modules turned out to be
+// other than the ones its menu was built from (module discovery failed on the first route and worked on a later one).
+function ensureShell() {
+  if (!shell || !shell.root.isConnected || shell.builtFor !== pages) shell = { ...buildShell(buildMenu(pages)), builtFor: pages };
+  return shell;
+}
+
+// Reads the uptime and the staged changes for the top row. Called after a page load, and at most every 10 s, so that a paused page
+// also stops the traffic and the session can end for inactivity as before.
+let statusAt = 0;
+async function updateStatus() {
+  if (Date.now() - statusAt < 10_000) return;
+  statusAt = Date.now();
+  const [info, pending] = await Promise.all([ubus('system', 'info').catch(() => null), uci.pending().catch(() => null)]);
+  shell?.setStatus({ info, pending });
+}
+
+// What goes into the page body: each node of a page in a full-width column of the card row.
+const columns = nodes => nodes.map(node => h('div', { className: 'col-12' }, node));
+//#endregion
+
+// Renders the page named by the URL hash (shell, menu, page header) and starts its refresh loop.
 // Runs on start and on every hashchange; shows the login form first when there is no session.
 async function route() {
   clearInterval(timer);
   refresh = null;
+  reloadNow = null;
   const mine = ++routeNo;
   // Invalidate pending imports and requests even when this navigation opens login or redirects an alias.
   const current = () => mine === routeNo;
@@ -71,7 +288,7 @@ async function route() {
   if (Object.hasOwn(aliases, wanted)) { location.replace(`#${aliases[wanted]}`); return; }
   const entry = pages.find(p => p.id === wanted) ?? pages[0];
 
-  // The board info feeds the navigation header on every page, and is read on every route so a renamed router
+  // The board info feeds the brand block on every page, and is read on every route so a renamed router
   // shows its new hostname; failing to read it is not fatal (the last reply stays).
   try {
     const fresh = await ubus('system', 'board');
@@ -81,53 +298,60 @@ async function route() {
   }
   if (!current()) return;
 
-  // Pages marked nav: 'bottom' (Settings) sit under the spacer with Sign out; the rest fill the main list.
-  const active = p => p.id === (entry.navId ?? entry.id);
-  const link = p => h('a', {
-    href: `#${p.id}`,
-    className: `nav-link-fl ${active(p) ? 'active' : ''}`,
-    ariaCurrent: active(p) ? 'page' : null,
-  }, icon(p.icon), p.label);
-  const nav = h('nav', { className: 'nav-pane', ariaLabel: 'Main navigation' },
-    h('div', { className: 'brand' }, h('strong', {}, board ? board.hostname : 'OpenWrt'), h('span', {}, board ? board.model : '')),
-    ...pages.filter(p => !p.nav).map(link),
-    h('div', { className: 'nav-spacer' }),
-    ...pages.filter(p => p.nav === 'bottom').map(link),
-    h('button', { type: 'button', className: 'nav-link-fl', onclick: signOut }, icon('box-arrow-right'), 'Sign out'));
-
-  const results = h('main', { id: 'page-content' }, h('div', { className: 'text-center muted p-5' }, spinner('Loading page…')));
-  const stamp = h('span', { className: 'cmd-stamp muted small' });
-  const cmdbar = h('header', { className: 'cmdbar' }, topRow(h('h1', {}, entry.title ?? entry.label), [], stamp));
-  byId('app').replaceChildren(h('div', { className: 'shell' }, nav, h('div', { className: 'content' }, cmdbar, results)));
+  const ui = ensureShell();
+  ui.setBoard(board);
+  ui.markActive(entry.navId ?? entry.id);
+  // A route without a menu link of its own (the Dynamic DNS tab) is in the group of the page that highlights it.
+  ui.pretitle.textContent = groupName(pages, entry.navId ? pages.find(p => p.id === entry.navId) ?? entry : entry) ?? '';
+  ui.title.textContent = entry.title ?? entry.label;
+  ui.actions.replaceChildren();
+  ui.views.replaceChildren();
+  ui.setEditors([]);
+  ui.pauseSlot.replaceChildren();
+  ui.banner.replaceChildren();
+  ui.summary.replaceChildren();
+  ui.results.replaceChildren(...columns([h('div', { className: 'text-center text-secondary p-5' }, spinner('Loading page…'))]));
+  const results = ui.results;
 
   let module;
   try {
     module = await entry.resolve();
   } catch (e) {
     if (!current()) return;
-    results.replaceChildren(card(null, h('div', { className: 'card-body text-danger', role: 'alert' },
+    results.replaceChildren(...columns([card(null, h('div', { className: 'card-body text-danger', role: 'alert' },
       `Unable to load ${entry.label}. Check your connection, then retry or reload the browser. `,
       button('Retry', null, route, 'btn-outline-secondary'),
-      h('div', { className: 'small' }, e.message))));
+      h('div', { className: 'small' }, e.message)))]));
     return;
   }
   if (!current()) return;
   entry.activate?.(module);
   const page = module.default;
-  ensureCss(page.css);
   let data = null;
 
   const ctl = page.controls ? page.controls({ rerender, reload: () => load() }) : { nodes: [] };
-  if (ctl.nodes.some(node => node?.role === 'tablist')) results.setAttribute('role', 'tabpanel');
-  const heading = h('h1', {}, entry.title ?? entry.label);
-  const summarySlot = h('div', { className: 'fl-summary-slot' });
-  // Summary tiles sit above command controls on every page; individual pages keep only their detailed content.
-  const isLead = node => node?.classList?.contains('cmd-pause') || node?.classList?.contains('cmd-refresh');
-  cmdbar.replaceChildren(topRow(heading, ctl.nodes.filter(isLead), stamp), summarySlot, ...ctl.nodes.filter(node => !isLead(node)));
-  const drawSummaries = (summaries = []) => summarySlot.replaceChildren(...summaries);
+  // Pause belongs to the top row (the Refresh there is the shell's own, and a page's `onRefresh` hook runs with it). The review
+  // banner of an editing page (set-bar) is not a control: its errors and outcome go to their own sticky slot above the page, and its pending edits to the bell.
+  const isPause = node => node?.classList?.contains('cmd-pause');
+  const isBanner = node => node?.classList?.contains('set-bar');
+  ui.pauseSlot.replaceChildren(...ctl.nodes.filter(isPause));
+  ui.banner.replaceChildren(...ctl.nodes.filter(isBanner));
+  ui.setEditors(ctl.nodes.filter(isBanner));
+  // The page's views (its first tabsControl) and a control that switches what the page shows (cmd-view) sit beside the title and stay there from tab to tab; the controls
+  // that change with the tab (filters, selectors, a second choice of views) are at the right.
+  const controls = ctl.nodes.filter(node => !isPause(node) && !isBanner(node));
+  const firstView = controls.find(node => node?.classList?.contains('cmd-view'));
+  // A control marked `cmd-left` (the Asterisk reload buttons) follows the view drop-down beside the title.
+  const isLeft = node => node === firstView || node?.classList?.contains('cmd-left');
+  ui.views.replaceChildren(...controls.filter(node => node === firstView), ...controls.filter(node => node !== firstView && isLeft(node)));
+  ui.actions.replaceChildren(...controls.filter(node => !isLeft(node)));
+  // The stat cards (statCards() of core/ui.js, marked fl-summary) a page returns from view() are lifted out of the card column into the pinned
+  // block, so they stay in sight above the page's other cards.
+  const drawSummaries = (summaries = []) => ui.summary.replaceChildren(...summaries);
   // Redraws the page from the last data without polling; controls call it so filter changes apply instantly.
   function rerender() {
     if (!current() || !data) return;
+    // The redraw replaces every node, so the focused field (and the caret in it) is put back afterwards: a filter box keeps working while typing.
     const active = document.activeElement;
     const selection = active && typeof active.selectionStart === 'number'
       ? { start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection }
@@ -135,7 +359,7 @@ async function route() {
     const nodes = [page.view(data, rerender)].flat(Infinity).filter(Boolean);
     const summaries = nodes.filter(node => node?.classList?.contains('fl-summary'));
     drawSummaries(summaries);
-    results.replaceChildren(...nodes.filter(node => !node?.classList?.contains('fl-summary')));
+    results.replaceChildren(...columns(nodes.filter(node => !node?.classList?.contains('fl-summary'))));
     if (active?.isConnected) {
       active.focus({ preventScroll: true });
       if (selection && typeof active.setSelectionRange === 'function')
@@ -150,6 +374,7 @@ async function route() {
   // started an edit or pressed Pause): redrawing then would rebuild the form under the user and take the focus away.
   // The next poll after the page is unpaused refreshes it; an explicit reload (a save, Refresh) is always applied.
   let requests = 0;
+  // Whether a request is running; a poll is not started on top of one.
   let loading = false;
   // One poll cycle: fetches the page data and redraws, unless a newer request or a navigation superseded it.
   async function load(polled = false) {
@@ -163,38 +388,43 @@ async function route() {
       data = fresh;
       ctl.update?.(data);
       rerender();
-      stamp.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+      ui.stamp.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+      updateStatus();
     } catch (e) {
       if (!current() || n !== requests) return;
       if (e instanceof AuthError) return expire();
       if (polled && page.isPaused?.()) return;
       drawSummaries();
-      results.replaceChildren(card(null, h('div', { className: 'card-body text-danger' }, e.message)));
+      results.replaceChildren(...columns([card(null, h('div', { className: 'card-body text-danger' }, e.message))]));
     } finally {
       if (n === requests) loading = false;
     }
   }
+  reloadNow = () => { page.onRefresh?.(); return load(); };
 
   await load();
   if (!current()) return;
   // Pages may suspend polling (Pause button) without stopping the timer. A poll is also skipped while the previous
   // one is still running and while the tab is in the background; the tab refreshes as soon as it is shown again.
   const due = () => !loading && !document.hidden && !page.isPaused?.();
-  // A page may give its period as a function (re-read before each poll): a timeout that schedules the next one, which `clearInterval` ends too.
+  // A page may give its period as a function (re-read before each poll): a chain of timeouts, the newest in `timer`, which `clearInterval` ends too.
   if (typeof page.interval === 'function') {
     const next = () => { timer = setTimeout(() => { if (due()) load(true); next(); }, page.interval()); };
     next();
   } else {
     timer = setInterval(() => { if (due()) load(true); }, page.interval);
   }
+  // The tab came back to the foreground (see start()): poll at once rather than wait for the next tick, unless a poll is running or the page is paused.
   refresh = () => { if (!loading && !page.isPaused?.()) load(true); };
 }
 
-// Stops polling, drops the stored session and returns to the login form with an explanation.
+// Stops polling, drops the stored session and returns to the login form with an explanation. Bumping routeNo makes every route and
+// request still in flight give up instead of drawing over the sign-in screen.
 function expire() {
   ++routeNo;
   clearInterval(timer);
   refresh = null;
+  reloadNow = null;
   clearSession();
   hideNotice();
   showLogin(route, 'Session expired');
@@ -206,6 +436,7 @@ async function signOut(message) {
   const mine = ++routeNo;
   clearInterval(timer);
   refresh = null;
+  reloadNow = null;
   hideNotice();
   const { destroyed, idleLeftS } = await logout();
   if (mine !== routeNo) return;
@@ -213,7 +444,7 @@ async function signOut(message) {
     : `Signed out in this browser, but the router could not be reached to end the session. It ends by itself after about ${Math.max(1, Math.ceil(idleLeftS / 60))} minutes without activity.`);
 }
 
-// The session notice: a fixed bar outside the page (the shell is rebuilt on every route). A session that is only
+// The session notice: a fixed bar outside the page (so a redraw of the page does not touch it). A session that is only
 // close to its idle limit offers "Stay signed in", which makes a cheap call; one that nears its maximum age cannot
 // be extended, so the user is told to finish.
 let notice = null;
@@ -223,7 +454,7 @@ function showNotice(info) {
     ? `This session reaches its maximum age in ${info.seconds} s. Finish your work; you will have to sign in again.`
     : `You will be signed out in ${info.seconds} s because of inactivity.`;
   if (!notice) {
-    notice = h('div', { className: 'session-notice alert alert-warning', role: 'alert' });
+    notice = h('div', { className: 'alert alert-warning position-fixed bottom-0 start-50 translate-middle-x z-3 mb-3 d-flex align-items-center gap-3 session-notice', style: 'max-width: calc(100vw - 2rem)', role: 'alert' });
     document.body.append(notice);
   }
   notice.replaceChildren(h('span', {}, text), info.kind === 'idle' ? button('Stay signed in', null, stayAlive, 'btn-warning') : null);
@@ -256,7 +487,8 @@ export function start() {
   route();
 }
 
-// Starts the periodic session check (the notice and the maximum age). Separate from start(), which owns the refresh timer.
+// Starts the periodic session check (the notice and the maximum age). Separate from start(), which owns the refresh timer; it runs also on the
+// sign-in screen, where checkSession() finds no session and does nothing. Every 5 s is often enough for a warning that comes 60 s ahead.
 export function watchSession() {
   setInterval(checkSession, 5000);
 }

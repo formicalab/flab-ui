@@ -1,20 +1,30 @@
-// Reusable presentational components. Every page composes its UI from these building blocks.
+// Reusable presentational components; every page composes its UI from these building blocks. Markup follows Tabler's documented components
+// (the links are given where a component is not obvious). Groups: badge/alert/muted/mono/spinner (inline), card/cardHead/statCard/statCards/emptyState/healthBanner
+// (cards and summaries), table, datagrid/datagridItem/extraOptions (labelled facts), button/closeButton/linkButton, trend/ring (Tabler sparklines), accordion/accordionItem (a foldable part).
 
 import { h } from './dom.js';
 import { icon } from './icons.js';
 
-// Soft pill. kind: '' | success | warning | danger | info. Bootstrap supplies the component sizing and pill shape;
-// the project only overrides the semantic colors to keep the Fluent theme in both color schemes.
-export const badge = (text, kind = '', title = '') => h('span', { className: `badge rounded-pill fl-badge ${kind}`.trim(), title }, text);
+// Soft pill. kind: '' | success | warning | danger | info. Tabler's "light" badge variants give the tint in both color schemes.
+const BADGE = { success: 'bg-success-lt', warning: 'bg-warning-lt', danger: 'bg-danger-lt', info: 'bg-info-lt' };
+export const badge = (text, kind = '', title = '') => h('span', { className: `badge ${BADGE[kind] ?? 'bg-secondary-lt'}`, title }, text);
 
-// Algorithm / value chip colored by strength level: good | fair | weak | info
-export const chip = (text, lvl = '', title = '') => h('span', { className: `alg-chip ${lvl}`, title }, text);
+// A Tabler alert, marked up as in the docs (https://docs.tabler.io/ui/components/alert): the icon, then a heading (optional) and the
+// description. `kind` is success, info, warning or danger; `actions` (optional) are buttons under the text; `props` sets other properties
+// (an id, a role); `className` adds utilities (the page's columns already space the alerts, so there is no bottom margin by default).
+export const alert = (kind, iconName, heading, description, actions, { className = 'mb-0', ...props } = {}) =>
+  h('div', { className: `alert alert-${kind} ${className}`, role: 'alert', ...props },
+    h('div', { className: 'alert-icon' }, icon(iconName, 24, 'alert-icon')),
+    h('div', {},
+      heading ? h('h3', { className: 'alert-heading' }, heading) : null,
+      h('div', { className: 'alert-description' }, description),
+      actions ? h('div', { className: 'btn-list mt-2' }, actions) : null));
 
 // Dimmed inline text for placeholders such as "none" or "not available".
-export const muted = text => h('span', { className: 'muted' }, text);
+export const muted = text => h('span', { className: 'text-secondary' }, text);
 
 // Monospace inline text for addresses, keys, names and other identifiers.
-export const mono = text => h('span', { className: 'mono' }, text);
+export const mono = text => h('span', { className: 'font-monospace' }, text);
 
 // Bootstrap loading indicator with a screen-reader label. Visible status text, when present, is supplied by a sibling.
 export const spinner = (text = 'Loading…', extra = '') => h('span', { className: `spinner-border spinner-border-sm ${extra}`.trim(), role: 'status' },
@@ -26,26 +36,91 @@ export const GRADE_KIND = { 'A+': 'success', A: 'success', B: 'info', C: 'warnin
 // Badge color of a wireless security label; shared so connected-device views do not depend on the radio UI module.
 export const SECURITY_KIND = s => /WPA3|OWE/.test(s) ? 'success' : /WPA2/.test(s) ? 'warning' : /Open|WEP|^WPA-/.test(s) ? 'danger' : '';
 
-// A card with an optional header row and a body (any node or list of nodes); `extra` adds CSS classes.
-export const card = (header, body, extra = '') => h('div', { className: `card ${extra}` },
-  header ? h('div', { className: 'card-header' }, header) : null, body);
+// A card with an optional header row and a body (any node or list of nodes); `extra` adds CSS classes. `actions` (optional) go at the
+// right of the header in Tabler's `card-actions`, for the buttons of the card.
+export const card = (header, body, extra = '', actions = null) => h('div', { className: `card ${extra}` },
+  header ? h('div', { className: 'card-header' },
+    h('h3', { className: 'card-title d-flex align-items-center gap-2' }, header),
+    actions ? h('div', { className: 'card-actions' }, actions) : null) : null, body);
 
-// KPI tile used in summary rows.
-export const tile = (label, value, sub, valueClass = '') => h('div', { className: 'col' },
-  h('div', { className: 'card tile h-100' }, h('div', { className: 'card-body' },
-    h('div', { className: 'label' }, label),
-    h('div', { className: `value ${valueClass}` }, value),
-    sub ? h('div', { className: 'sub' }, sub) : null)));
+// The header of a card the way Tabler's cards do it: an avatar with an icon in the colour of `tone`, the title with an optional subtitle
+// beneath, and `end` (a badge, buttons, a tab group) at the right.
+export const cardHead = ({ iconName, tone = 'primary', title, subtitle = null, end = null }) => h('div', { className: 'card-header' },
+  h('span', { className: `avatar avatar-sm bg-${tone}-lt text-${tone} me-3 flex-shrink-0` }, icon(iconName, 20)),
+  h('div', { className: 'flex-fill min-width-0' }, h('h3', { className: 'card-title text-break' }, title), subtitle ? h('div', { className: 'card-subtitle text-break' }, subtitle) : null),
+  end ? h('div', { className: 'card-actions d-flex align-items-center flex-wrap gap-2' }, end) : null);
 
-// Row of KPI tiles (see tile) in a responsive grid.
-export const tiles = (...t) => h('div', { className: 'row fl-summary row-cols-2 row-cols-md-3 row-cols-xl-4 row-cols-xxl-6 g-3' }, t);
+// One section of a Tabler accordion (https://docs.tabler.io/ui/components/accordion): a header button that folds the body away, with the
+// chevron of `.accordion-button-toggle`. `title` is a node or a list of nodes, `iconName` an optional leading icon, `body` a node or a list of
+// nodes. `open` is the initial state; `onToggle(open)` lets the page remember the choice across redraws. Put the items in an `accordion()`.
+// With `parent` (the id of the accordion) opening a section closes the others; without it each section folds on its own.
+export function accordionItem({ id, title, iconName = null, body, open = false, onToggle, parent = null }) {
+  const button = h('button', { type: 'button', className: `accordion-button${open ? '' : ' collapsed'}` },
+    iconName ? h('span', { className: 'accordion-button-icon' }, icon(iconName, 24)) : null, title,
+    h('span', { className: 'accordion-button-toggle' }, icon('chevron-down', 24)));
+  button.setAttribute('data-bs-toggle', 'collapse');
+  button.setAttribute('data-bs-target', `#${id}`);
+  button.setAttribute('aria-expanded', String(open));
+  button.setAttribute('aria-controls', id);
+  const panel = h('div', { id, className: `accordion-collapse collapse${open ? ' show' : ''}` }, h('div', { className: 'accordion-body' }, body));
+  if (parent) panel.setAttribute('data-bs-parent', `#${parent}`);
+  // The events bubble, so a section nested in this one must not be taken for it.
+  panel.addEventListener('shown.bs.collapse', e => { if (e.target === panel) onToggle?.(true); });
+  panel.addEventListener('hidden.bs.collapse', e => { if (e.target === panel) onToggle?.(false); });
+  return h('div', { className: 'accordion-item bg-surface' }, h('h3', { className: 'accordion-header' }, button), panel);
+}
+
+// The accordion that holds the sections from accordionItem(); the chevron is at the start of the header (Tabler's `accordion-inverted`).
+// `tabs` spaces the sections apart with a full border each (`accordion-tabs`, for settings), `id` is what a section's `parent` refers to.
+export const accordion = (items, { id = null, tabs = false } = {}) => h('div', { className: `accordion accordion-inverted${tabs ? ' accordion-tabs' : ''}`, ...(id ? { id } : {}) }, items);
+
+// One figure as Tabler's stat card: an avatar with an icon on the left, the label above the value and a line of context beneath. `tone` is a Tabler
+// color name (the avatar's tint); `valueClass` colors the value. Its `tile`, `label`, `value` and `sub` classes are hooks of the browser tests.
+// (`sub` also gets a tooltip with its text, since a long one is cut off.)
+export const statCard = (label, value, sub, { iconName = null, tone = 'primary', valueClass = '' } = {}) => h('div', { className: 'col' },
+  h('div', { className: 'card card-sm tile' }, h('div', { className: 'card-body' }, h('div', { className: 'row align-items-center g-3 flex-nowrap' },
+    iconName ? h('div', { className: 'col-auto' }, h('span', { className: `avatar bg-${tone}-lt text-${tone}` }, icon(iconName, 20))) : null,
+    h('div', { className: 'col min-width-0' },
+      h('div', { className: 'subheader label' }, label),
+      h('div', { className: `h2 mb-0 value ${valueClass}`.trim() }, value),
+      sub ? h('div', { className: 'text-secondary small sub text-truncate', title: typeof sub === 'string' ? sub : '' }, sub) : null)))));
+
+// A row of stat cards (see statCard), marked `fl-summary` so that the shell lifts it into the pinned block above the page's cards (core/app.js). One
+// column each: one on a phone, two on a small screen; then all in one row up to four cards, three per row for five or six (one row of six on an extra-wide
+// screen) and for more than six three per row (four on an extra-wide screen).
+export const statCards = (...cards) => h('div', { className: `row row-deck row-cards fl-summary row-cols-1 row-cols-sm-2 ${cards.length > 6 ? 'row-cols-lg-3 row-cols-xxl-4' : cards.length > 4 ? 'row-cols-lg-3 row-cols-xxl-6' : `row-cols-xl-${Math.max(2, cards.length)}`}` }, cards);
 
 // Simple table: cols are labels, rows are arrays of nodes or strings.
-export const table = (cols, rows) => h('div', { className: 'table-responsive' }, h('table', { className: 'table table-hover' },
+export const table = (cols, rows) => h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover' },
   h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, c)))),
   h('tbody', {}, rows.length
     ? rows.map(r => h('tr', {}, r.map(c => h('td', {}, c))))
-    : h('tr', {}, h('td', { colSpan: cols.length, className: 'muted' }, 'Nothing to show')))));
+    : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, 'Nothing to show')))));
+
+// One entry of Tabler's datagrid (https://docs.tabler.io/ui/components/datagrid): a small title over the content, which breaks long words so that a key
+// or an address wraps instead of overflowing. `tooltip` is the title attribute, `note` a dimmed line under the content and `wide` makes the entry take
+// a whole row. It is null when the content is null, undefined or empty, so a fact that is not known leaves its place out.
+export const datagridItem = (title, content, { tooltip, wide, note } = {}) => (content == null || content === '' ? null
+  : h('div', { className: 'datagrid-item', ...(tooltip ? { title: tooltip } : {}), ...(wide ? { style: 'grid-column: 1 / -1' } : {}) },
+    h('div', { className: 'datagrid-title' }, title),
+    h('div', { className: 'datagrid-content text-break' }, content, note ? h('div', { className: 'text-secondary small' }, note) : null)));
+
+// Tabler's datagrid: titled values in as many columns as fit. `rows` are [label, content, wide] (see datagridItem) or entries already made with
+// datagridItem; a null row and one without content are left out. `width` is the least width of a column (--tblr-datagrid-item-width), `padding` the
+// space around the entries (--tblr-datagrid-padding) and `cls` adds classes.
+export const datagrid = (rows, { width, padding, cls = '' } = {}) => {
+  const style = [width && `--tblr-datagrid-item-width: ${width}`, padding && `--tblr-datagrid-padding: ${padding}`].filter(Boolean).join('; ');
+  return h('div', { className: `datagrid ${cls}`.trim(), ...(style ? { style } : {}) },
+    rows.map(row => (Array.isArray(row) ? datagridItem(row[0], row[1], { wide: row[2] }) : row)));
+};
+
+// The options of a section that a page has no control for, read only, as a description list under a note that names the `file`. `rows` are [key, value]
+// pairs; there is nothing (null) when there are none. `cls` is the page's hook class.
+export const extraOptions = (rows, file, cls = '') => (rows.length
+  ? h('div', { className: `${cls} border-top pt-3`.trim() },
+    h('p', { className: 'text-secondary small mb-2' }, `Other options in this section of ${file}. This page has no control for them; change them in the file.`),
+    h('dl', { className: 'row mb-0' }, rows.flatMap(([k, v]) => [h('dt', { className: 'col-sm-4 col-xl-3 font-monospace fw-normal' }, k), h('dd', { className: 'col-sm-8 col-xl-9 font-monospace' }, v)])))
+  : null);
 
 // Small button with an optional leading icon. `cls` picks a Bootstrap variant and may add page classes; `props` sets
 // other element properties. An icon-only button needs a title or ariaLabel.
@@ -65,64 +140,54 @@ export const closeButton = (onclick, label = 'Close', props = {}) =>
 export const linkButton = (label, onclick, props = {}, cls = '') =>
   h('button', { type: 'button', className: `btn btn-link btn-sm p-0 ${cls}`.trim(), ...props, onclick }, label);
 
-// Label/value list. rows: [label, node|string] pairs; null rows are skipped.
-export const kv = rows => h('dl', { className: 'kv' },
-  rows.filter(Boolean).flatMap(([k, v]) => [h('dt', {}, k), h('dd', {}, v)]));
-
-// Titled block inside a card body.
-export const section = (title, ...body) => h('div', { className: 'blk' }, h('h3', {}, title), ...body);
-
-// Elapsed/remaining lifetime bar. `rekeyIn` marks the soft limit, `expiresIn` (optional) the hard limit.
-export function lifebar({ elapsed, rekeyIn, expiresIn }) {
-  const end = expiresIn != null ? elapsed + expiresIn : elapsed + (rekeyIn ?? 0);
-  // A value as a percentage of the bar's full length, clamped to 0-100.
-  const pct = v => end > 0 ? Math.min(100, Math.max(0, v / end * 100)) : 0;
-  const value = pct(elapsed);
-  const marker = rekeyIn != null && expiresIn != null ? h('i', { className: 'mark', style: `left:${pct(elapsed + rekeyIn)}%` }) : null;
-  return h('div', { className: 'progress lifebar', role: 'progressbar', ariaLabel: 'Lifetime elapsed',
-    ariaValueMin: '0', ariaValueMax: '100', ariaValueNow: String(Math.round(value)) },
-  h('div', { className: 'progress-bar', style: `width:${value}%` }), marker);
+// A trend line with Tabler's sparkline (https://docs.tabler.io/ui/components/sparkline): the numbers go in data attributes and Tabler draws the
+// SVG. It is made by hand here because the page is built after Tabler's own start-up, which only draws the sparklines already on the page.
+// `min` and `max` fix the scale (percentages share one); `cls` sets the color (a text-* class); `label` is what a screen reader hears.
+export function trend(values, { min, max, label, cls = 'text-primary', height = '4.5rem' } = {}) {
+  // Too few points make no line; the page polls, so the line appears after a few readings.
+  if (values.length < 3) return h('div', { className: 'text-secondary small' }, 'measuring…');
+  const el = h('span', { className: `sparkline ${cls}` });
+  el.setAttribute('data-bs-toggle', 'sparkline');
+  el.setAttribute('data-bs-values', values.map(v => v.toFixed(1)).join(','));
+  el.setAttribute('data-bs-fill', 'auto');
+  if (min != null) el.setAttribute('data-bs-min', String(min));
+  if (max != null) el.setAttribute('data-bs-max', String(max));
+  el.setAttribute('aria-label', label ?? 'Trend');
+  el.setAttribute('style', `--tblr-sparkline-width: 100%; --tblr-sparkline-height: ${height}`);
+  globalThis.tabler?.Sparkline?.getOrCreateInstance(el);
+  return el;
 }
 
-// Horizontal score meter; lvl colors the fill (good | fair | weak).
-export const meter = (score, max, lvl) => {
-  const value = Math.min(100, Math.max(0, max ? score / max * 100 : 0));
-  return h('div', { className: `progress meter ${lvl}`, role: 'progressbar', ariaLabel: 'Score',
-    ariaValueMin: '0', ariaValueMax: '100', ariaValueNow: String(Math.round(value)) },
-  h('div', { className: 'progress-bar', style: `width:${value}%` }));
-};
-
-// Inline SVG line chart. series: [{ values: number[], cls }]; all series share one scale.
-export function sparkline(series, { width = 160, height = 36, max: fixedMax } = {}) {
-  // Two points would draw a misleading diagonal, so wait for a few samples.
-  if (series.every(s => s.values.length < 3)) return h('div', { className: 'spark-empty muted small', style: `width:${width}px` }, 'measuring…');
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-  svg.setAttribute('class', 'spark');
-  svg.setAttribute('preserveAspectRatio', 'none');
-  // A fixed `max` (e.g. 100 for percentages) keeps the scale stable; otherwise all series share the data maximum.
-  const max = fixedMax ?? Math.max(1, ...series.flatMap(s => s.values));
-  for (const { values, cls } of series) {
-    if (values.length < 2) continue;
-    const pts = values.map((v, i) => `${(i / (values.length - 1) * width).toFixed(1)},${(height - 2 - v / max * (height - 4)).toFixed(1)}`);
-    const line = document.createElementNS(ns, 'polyline');
-    line.setAttribute('points', pts.join(' '));
-    line.setAttribute('class', cls);
-    svg.append(line);
-  }
-  return svg;
+// A ring gauge with Tabler's sparkline of type circle: `value` is a share of 100 drawn as the ring, `label` is what is printed in the middle ('auto' is
+// the percentage, any other text is printed as is), `cls` a text-* color, `size` the box in px. Made by hand like trend(), for the same reason.
+export function ring(value, { label = 'auto', cls = 'text-primary', size = 96, stroke = 6, title = 'Gauge' } = {}) {
+  const el = h('span', { className: `sparkline sparkline-lg sparkline-square ${cls}` });
+  el.setAttribute('data-bs-toggle', 'sparkline');
+  el.setAttribute('data-bs-type', 'circle');
+  el.setAttribute('data-bs-values', String(Math.min(100, Math.max(0, Number(value) || 0)).toFixed(1)));
+  el.setAttribute('data-bs-label', label);
+  el.setAttribute('data-bs-width', String(size));
+  el.setAttribute('data-bs-height', String(size));
+  el.setAttribute('aria-label', title);
+  el.setAttribute('style', `--tblr-sparkline-width: ${size}px; --tblr-sparkline-height: ${size}px; --tblr-sparkline-stroke-width: ${stroke}; --tblr-sparkline-label-font-size: ${Math.round(size / 4.2)}px`);
+  globalThis.tabler?.Sparkline?.getOrCreateInstance(el);
+  return el;
 }
 
-// A card holding one muted sentence and an optional next action, shown when a page has nothing to list.
+// A card holding Tabler's empty state (https://docs.tabler.io/ui/components/empty): a sentence and an optional next action, shown when a page has
+// nothing to list.
 export const emptyState = (text, action = null) =>
-  h('div', { className: 'card' }, h('div', { className: 'empty-state card-body' }, h('div', { className: 'muted' }, text), action));
+  h('div', { className: 'card' }, h('div', { className: 'card-body' }, h('div', { className: 'empty' },
+    h('div', { className: 'empty-icon' }, icon('info-circle', 24)),
+    h('p', { className: 'empty-title' }, text),
+    action ? h('div', { className: 'empty-action' }, action) : null)));
 
-// A banner listing what needs attention ({ level: 'bad' | 'warn' | 'info', text }), or a green all-clear.
+// A Tabler alert listing what needs attention ({ level: 'bad' | 'warn' | 'info', text }), or a green all-clear. The `net-health` class and the
+// level are kept as hooks for the browser tests.
 export function healthBanner(list, okText) {
-  if (!list.length) return h('div', { className: 'alert alert-success net-health ok', role: 'status' }, icon('check-circle'), okText);
+  if (!list.length) return alert('success', 'check-circle', null, okText, null, { className: 'mb-0 net-health ok', role: 'status' });
   const worst = list.some(f => f.level === 'bad') ? 'bad' : list.some(f => f.level === 'warn') ? 'warn' : 'info';
   const variant = { bad: 'danger', warn: 'warning', info: 'info' }[worst];
-  return h('div', { className: `alert alert-${variant} net-health ${worst}`, role: 'alert' },
-    h('ul', {}, list.map(f => h('li', { className: f.level }, icon(f.level === 'bad' ? 'x-circle' : f.level === 'warn' ? 'exclamation-triangle' : 'info-circle'), f.text))));
+  return alert(variant, worst === 'bad' ? 'x-circle' : worst === 'warn' ? 'exclamation-triangle' : 'info-circle', null,
+    h('ul', { className: 'alert-list' }, list.map(f => h('li', { className: f.level }, f.text))), null, { className: `mb-0 net-health ${worst}` });
 }

@@ -1,5 +1,5 @@
 // Pure model of the DNS page: what the reply of flab.dns status means. No DOM access, unit-tested in
-// tests/dns/model.test.mjs. The tiles, the findings, the forwarders (grouped and filtered), the activity rows and the
+// tests/dns/model.test.mjs. The summary cards, the findings, the forwarders (grouped and filtered), the activity rows and the
 // configuration fields are all worked out here; the view only draws them.
 import { fmtNum, fmtSpan } from '../../core/format.js';
 import { valueOf } from '../../core/fields.js';
@@ -75,7 +75,7 @@ export const subject = data => data.engine ?? data.configured ?? null;
 
 //#endregion
 
-//#region Tiles
+//#region Summary cards
 
 // Queries answered in total: Unbound counts them; dnsmasq's total is what it forwarded plus what it answered itself.
 function totalQueries(data) {
@@ -156,7 +156,7 @@ function upstreamCounts(data) {
   return { defaults: defaults.length, wan: wan.length, total: all.size };
 }
 
-// DNSSEC as { text, sub, kind } for the tile: Validating, Off, Not supported, or unknown.
+// DNSSEC as { text, sub, kind } for its summary card: Validating, Off, Not supported, or unknown.
 function dnssecInfo(data) {
   const d = data.dnssec ?? {};
   if (!subject(data) || d.supported == null) return { text: '–', sub: 'no resolver', kind: '' };
@@ -165,7 +165,7 @@ function dnssecInfo(data) {
   return { text: 'Off', sub: 'answers are not checked', kind: 'off' };
 }
 
-// The six summary tiles as [{ label, value, sub, cls }], from the reply (any engine, or none).
+// The six summary cards as [{ label, value, sub, cls }], from the reply (any engine, or none).
 export function summary(data) {
   const e = data.engine;
   const name = engineName(e ?? data.configured);
@@ -417,8 +417,8 @@ export function configFields(data) {
   return configAreas(data).flatMap(a => a.sections.flatMap(s => s.fields));
 }
 
-// The same, in areas: [{ id, title, legend, open, sections: [{ title, fields }], count, summary }] for the areas that have
-// options. `count` is how many options an area holds and `summary` a line about its state, for when it is folded. The options
+// The same, in areas: [{ id, title, legend, sections: [{ title, fields }], count, summary }] for the areas that have
+// options. `count` is how many options an area holds and `summary` a line about its state, for its subtitle. The options
 // the tables do not know form a last area, "Other options".
 export function configAreas(data) {
   const e = subject(data);
@@ -426,17 +426,17 @@ export function configAreas(data) {
   const draft = Object.fromEntries(known.map(f => [f.key, valueOf(f, data.config?.[f.key])]));
   const areas = (e === 'unbound' ? UNBOUND_AREAS : e === 'dnsmasq' ? DNSMASQ_AREAS : []).map(a => {
     const sections = a.sections.map(s => ({ title: s.title, fields: s.keys.map(k => known.find(f => f.key === k)).filter(Boolean) })).filter(s => s.fields.length);
-    return { id: a.id, title: a.title, legend: a.legend, open: Boolean(a.open), sections, count: sections.reduce((n, s) => n + s.fields.length, 0), summary: areaSummary(e, a.id, known, draft) };
+    return { id: a.id, title: a.title, legend: a.legend, sections, count: sections.reduce((n, s) => n + s.fields.length, 0), summary: areaSummary(e, a.id, known, draft) };
   });
   const placed = new Set(areas.flatMap(a => a.sections.flatMap(s => s.fields.map(f => f.key))));
   const strays = known.filter(f => !placed.has(f.key));
   const unknown = Object.entries(data.config ?? {}).filter(([key]) => !known.some(f => f.key === key))
     .map(([key, value]) => ({ key, type: Array.isArray(value) ? 'list' : 'string', label: key, hint: '', unknown: true }));
   const rest = [...strays, ...unknown];
-  return [...areas, ...(rest.length ? [{ id: 'other', title: 'Other options', legend: 'Options of this section that the page has no description for.', open: false, sections: [{ title: '', fields: rest }], count: rest.length, summary: '' }] : [])];
+  return [...areas, ...(rest.length ? [{ id: 'other', title: 'Other options', legend: 'Options of this section that the page has no description for.', sections: [{ title: '', fields: rest }], count: rest.length, summary: '' }] : [])];
 }
 
-// A line about the state of an area, shown beside its title so a folded area still says something: the port, the interfaces
+// A line about the state of an area, shown under its title in the panel and the list of sections: the port, the interfaces
 // and the monitoring for General, the switches that matter for Security and privacy, nothing for the others.
 function areaSummary(engine, id, fields, draft) {
   // The field of this area with the given key.

@@ -17,7 +17,6 @@ export function openTab(tab) {
 
 export default {
   interval: 10000,
-  css: ['css/forms.css', 'css/dns.css', 'css/ddns.css'],
   isPaused: () => live.paused || (page().isPaused?.() ?? false),
 
   async load() {

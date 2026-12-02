@@ -5,7 +5,7 @@
 import { h } from '../../../core/dom.js';
 import { icon } from '../../../core/icons.js';
 import { AuthError, can, ubus } from '../../../core/ubus.js';
-import { button, mono, spinner } from '../../../core/ui.js';
+import { alert, button, mono, spinner } from '../../../core/ui.js';
 import { openDialog } from '../../../core/modal.js';
 
 // What the actions are called, their icon, whether they interrupt the session (they get a red button), what they do in words and what
@@ -34,14 +34,14 @@ const ACTIONS = {
 };
 
 // Whether the protocol was disabled with `disable`: BIRD lists it as down and its session has no state.
-export const isDisabled = p => p.protocol_state === 'down';
+const isDisabled = p => p.protocol_state === 'down';
 
 // Runs the action after the user confirmed in a dialog, shows BIRD's answer in the same dialog, and refreshes the page behind it.
 // `state` is the page state (its `reload` polls again).
-export function openActionDialog(p, action, state) {
+function openActionDialog(p, action, state) {
   const a = ACTIONS[action];
   const body = h('div', {}, a.text.map(t => h('p', {}, t)),
-    h('p', { className: 'muted small' }, 'Peer ', mono(p.name), p.neighbor ? [' · ', mono(p.neighbor)] : null, p.neighbor_as != null ? ` · AS ${p.neighbor_as}` : ''));
+    h('p', { className: 'text-secondary small' }, 'Peer ', mono(p.name), p.neighbor ? [' · ', mono(p.neighbor)] : null, p.neighbor_as != null ? ` · AS ${p.neighbor_as}` : ''));
   const cancel = button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary', { id: 'bgp-act-cancel' });
   const go = button(a.label, a.icon, () => perform(), a.danger ? 'btn-danger' : 'btn-primary', { id: 'bgp-act-go' });
   const dialog = openDialog({ title: `${a.label} ${p.name}?`, subtitle: p.description, body, footer: [cancel, go], staticBackdrop: true });
@@ -60,11 +60,11 @@ export function openActionDialog(p, action, state) {
       error = e.message;
     }
     const ok = reply?.ok === true;
-    dialog.setBody(h('div', { className: `cfg-check ${ok ? 'ok' : 'bad'}`, role: 'status', id: 'bgp-act-outcome' },
-      icon(ok ? 'check-circle' : 'x-circle', 17),
-      h('div', {}, h('strong', {}, ok ? `${a.label}: done.` : `${a.label} failed.`),
-        reply?.output ? h('pre', { className: 'cfg-output' }, reply.output) : null,
-        !ok ? h('div', { className: 'text-danger' }, error ?? reply?.error ?? 'No answer from the router.') : null)));
+    dialog.setBody(alert(ok ? 'success' : 'danger', ok ? 'check-circle' : 'x-circle', ok ? `${a.label}: done.` : `${a.label} failed.`,
+      h('div', {},
+        reply?.output ? h('pre', { className: 'font-monospace small text-body bg-body-secondary rounded p-2 mt-2 mb-0 overflow-auto', style: 'max-height: 22rem' }, reply.output) : null,
+        !ok ? h('div', { className: 'mt-2' }, error ?? reply?.error ?? 'No answer from the router.') : null),
+      null, { className: `cfg-check ${ok ? 'ok' : 'bad'} mb-0`, role: 'status', id: 'bgp-act-outcome' }));
     dialog.setFooter(button('Close', 'x-lg', () => dialog.close(), 'btn-outline-secondary', { id: 'bgp-act-close' }));
     state.reload();
     // A session needs a moment to close or open; poll again once more when it has.
@@ -79,7 +79,7 @@ export function peerActions(p, state) {
   const disabled = isDisabled(p);
   const established = p.state === 'Established';
   const offered = Object.entries(ACTIONS).filter(([, a]) => a.needs === 'disabled' ? disabled : !disabled);
-  return h('div', { className: 'btn-group btn-group-sm bgp-actions', role: 'group', ariaLabel: `Actions for ${p.name}` },
+  return h('div', { className: 'btn-group btn-group-sm', role: 'group', ariaLabel: `Actions for ${p.name}` },
     offered.map(([key, a]) => h('button', {
       type: 'button', className: 'btn btn-outline-secondary', id: `bgp-${p.name}-${key}`,
       title: a.needs === 'established' && !established ? `${a.title} (the session is not Established)` : a.title,

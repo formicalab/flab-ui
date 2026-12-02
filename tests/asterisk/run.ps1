@@ -56,6 +56,7 @@ $methods = [ordered]@{
     'config'            = @('config', '{}')
     'config.pjsip'      = @('config', '{"file":"pjsip.conf"}')
     'config.extensions' = @('config', '{"file":"extensions.conf"}')
+    'config.voicemail'  = @('config', '{"file":"voicemail.conf"}')
     'endpoint'          = @('endpoint', '{"name":"Vodafone"}')
     'calls'             = @('calls', '{}')
     'active'            = @('active', '{}')

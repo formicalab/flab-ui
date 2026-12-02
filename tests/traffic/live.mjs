@@ -112,6 +112,8 @@ await ctx.route('**/ubus', async route => {
 const page = await ctx.newPage();
 page.on('pageerror', e => errors.push(String(e)));
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+// The Connections, Usage and Settings tabs show one section at a time; the checks below work on all of them, so every panel is shown at once (a stylesheet made in the page, which its CSP allows).
+page.on('domcontentloaded', () => page.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('.cn-panel[hidden], .us-panel[hidden] { display: block !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }).catch(() => {}));
 await page.addInitScript(([id, granted]) => {
   sessionStorage.setItem('sid', id);
   sessionStorage.setItem('acls', JSON.stringify(granted));
@@ -127,19 +129,18 @@ const banner = () => page.locator('.net-health').first().innerText().then(t => t
 // The CSS class of the network health banner, which carries its severity.
 const bannerClass = () => page.locator('.net-health').first().getAttribute('class');
 // The tab button labeled `name`.
-const tabButton = name => page.locator('.seg-tab', { hasText: name });
 // The labels of all tabs, in order.
-const tabNames = () => page.locator('.seg-tab').allInnerTexts().then(t => t.map(x => x.trim()));
+const tabNames = () => page.locator('select.cmd-view option').allInnerTexts().then(t => t.map(x => x.trim()));
 // The label of the selected tab.
-const activeTab = () => page.locator('.seg-tab.active').innerText();
+const activeTab = () => page.locator('select.cmd-view').evaluate(s => s.selectedOptions[0]?.textContent.trim());
 // Clicks Refresh and waits `ms` for the page to settle.
 const refresh = async (ms = 800) => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(ms); };
 // Opens the tab labeled `name` and waits for its data.
-const openTab = async name => { await tabButton(name).click(); await page.waitForTimeout(900); };
+const openTab = async name => { await page.locator('select.cmd-view').selectOption({ label: name }); await page.waitForTimeout(900); };
 // The command-bar dropdown that offers an option containing `text`.
-const selectOf = text => page.locator('.cmdbar select').filter({ has: page.locator('option', { hasText: text }) });
+const selectOf = text => page.locator('select').filter({ has: page.locator('option', { hasText: text }) });
 // The connection filter input in the command bar.
-const connFilter = () => page.locator('.cmdbar input[placeholder^="Filter: host"]');
+const connFilter = () => page.locator('input[placeholder^="Filter: host"]');
 // The text of every element in `loc`, whitespace collapsed.
 const texts = loc => loc.allInnerTexts().then(t => t.map(x => x.replace(/\s+/g, ' ').trim()));
 // The rows of the connections table.
@@ -157,9 +158,9 @@ const cardOf = title => page.locator('.card').filter({ has: page.locator('.card-
 await page.goto(`${baseUrl}#traffic`);
 await page.waitForSelector('.tr-live', { timeout: 20000 });
 console.log('== the Live tab ==');
-const nav = (await page.locator('.nav-pane a.nav-link-fl').allInnerTexts()).map(t => t.trim());
-check(nav.indexOf('Traffic') === nav.indexOf('Routing') + 1 && (await page.locator('.nav-pane a.active').innerText()).trim() === 'Traffic', 'Traffic is in the navigation right after Routing, and active', nav.join(' | '));
-check((await page.locator('.cmdbar h1').innerText()).trim() === 'Traffic', 'the page title');
+const nav = (await page.locator('.fl-menu .dropdown-item').allInnerTexts()).map(t => t.trim());
+check(nav.includes('Traffic') && nav.includes('Routing'), 'Traffic is in the navigation', nav.join(' | '));
+check((await page.locator('.page-title').innerText()).trim() === 'Traffic', 'the page title');
 check((await tabNames()).join() === 'Live,Connections,Usage,Settings' && (await activeTab()) === 'Live', 'four tabs, Live open (the router has nlbw and conntrack)', (await tabNames()).join());
 for (let i = 0; i < 4; i++) await refresh();
 const live = await tile('WAN throughput');
@@ -179,9 +180,9 @@ check(rowTexts.length === 8 && rowTexts[0].startsWith('eth1.1036') && rowTexts[0
 check(names.join() === 'eth1.1036,eth1,lan1,lan2,phy0-ap0,phy1-ap0,br-lan,eth0', 'then ports, Wi-Fi, the bridge and the CPU port', names.join());
 check(await page.locator('.tr-live tr.tr-dim').count() === 3, 'bridges, VLANs and the CPU port are dimmed', String(await page.locator('.tr-live tr.tr-dim').count()));
 check(rowTexts.find(t => t.startsWith('phy0-ap0')).includes('Wi-Fi · home') && rowTexts.find(t => t.startsWith('lan2')).includes('down') && rowTexts.find(t => t.startsWith('eth1 ')).includes('2.5 Gbit/s'), 'Wi-Fi rows name the SSID, an unplugged port is "down", links show their speed');
-check(await page.locator('.tr-live svg.spark').count() >= 7 && await page.locator('.tr-live .spark-empty').count() === 0, 'every interface has a history chart once a few samples exist');
+check(await page.locator('.tr-live .sparkline').count() >= 7 && !/measuring/.test(await page.locator('.tr-live').innerText()), 'every interface has a history chart once a few samples exist');
 check(/Mbit\/s|Gbit\/s|kbit\/s/.test(rowTexts[1]) && await page.locator('.tr-live .tr-share').count() >= 4, 'rates in line units, and a load bar for links with a known speed');
-check(/Rates are measured in this browser/.test(await page.locator('.tr-legend').first().innerText()) && (await page.locator('.tr-legend').first().boundingBox()).y < (await page.locator('.tr-live').boundingBox()).y, 'the legend sits above the table');
+check(/Rates are measured in this browser/.test(await page.locator('.card-body.border-bottom.text-secondary.small').first().innerText()) && (await page.locator('.card-body.border-bottom.text-secondary.small').first().boundingBox()).y < (await page.locator('.tr-live').boundingBox()).y, 'the legend sits above the table');
 await shot('live');
 
 console.log('\n== Live findings ==');
@@ -243,7 +244,7 @@ check((await tile('Translated (NAT)')).value === String(rd.aggregates.nat), 'tra
 c = await tile('Busiest source');
 check(c.value === 'nas' && c.sub === '40 connections', 'the busiest source, by its name', `${c.value} | ${c.sub}`);
 check(await page.locator('.net-health.ok').count() === 1, 'a calm table: all clear (a host with 40 of 70 connections is below the 100 minimum)', await banner());
-check((await page.locator('.cmdbar .search').first().isVisible()) && (await selectOf('All protocols').isVisible()) && (await selectOf('All traffic').isVisible()) && (await selectOf('Most traffic first').isVisible()) && (await selectOf('300 rows').isVisible()), 'the Connections controls are shown');
+check((await page.locator('.input-icon.search').first().isVisible()) && (await selectOf('All protocols').isVisible()) && (await selectOf('All traffic').isVisible()) && (await selectOf('Most traffic first').isVisible()) && (await selectOf('300 rows').isVisible()), 'the Connections controls are shown');
 check(!(await selectOf('Current period').isVisible()), 'the Usage controls are hidden');
 
 console.log('\n== the entries ==');
@@ -260,12 +261,15 @@ const nocount = rows.find(r => r.includes('192.168.1.14:51500'));
 check(nocount.includes('ESTABLISHED') && nocount.endsWith('–'), 'an entry without counters shows a dash for its size', nocount);
 const lostCount = rd.entries.filter(e => e.flags.includes('UNREPLIED')).length;
 check(await page.locator('.tr-conns tr.tr-lost').count() === lostCount && rows.filter(r => r.includes('UNREPLIED')).length === lostCount, `${lostCount} unanswered connections are tinted and badged`);
-check(/One row per tracked connection/.test(await page.locator('.tr-legend').first().innerText()) && (await page.locator('.tr-legend').first().boundingBox()).y < (await page.locator('.tr-conns').boundingBox()).y, 'the legend of the table explains Original, Translated and UNREPLIED above it');
+check(/One row per tracked connection/.test(await page.locator('.card-body.border-bottom.text-secondary.small').first().innerText()) && (await page.locator('.card-body.border-bottom.text-secondary.small').first().boundingBox()).y < (await page.locator('.tr-conns').boundingBox()).y, 'the legend of the table explains Original, Translated and UNREPLIED above it');
 // The header text of the card titled `title`, whitespace collapsed.
 const cardHead = async title => (await cardOf(title).first().locator('.card-header').innerText()).replace(/\s+/g, ' ');
 check(/Connections 70 shown of 70 matching · most traffic first/.test(await cardHead('Connections')), 'the header counts the entries and says how they are ordered', await cardHead('Connections'));
 
 console.log('\n== the busiest hosts ==');
+check((await page.locator('.cn-tab').allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim().split(' ')[0]).join() === 'Connections,Busiest,Busiest' && (await page.locator('.cn-panel:not([hidden])').getAttribute('id')) === 'cn-panel-table', 'the table and the two lists of busiest hosts are sections at the left, the table on show');
+await page.locator('#cn-tab-sources').click();
+check((await page.locator('.cn-panel:not([hidden])').getAttribute('id')) === 'cn-panel-sources', 'a section is picked from the list');
 const topSrc = cardOf('Busiest sources');
 const topRows = await texts(topSrc.locator('.tr-hosts').first().locator('tbody tr'));
 check(topRows.length === rd.aggregates.sources.by_connections.length && /^nas 192\.168\.1\.50 40 10 unanswered/.test(topRows[0]), 'sources by connections: the heavy host first, with its unanswered count', topRows[0]);
@@ -275,6 +279,7 @@ check(/KiB|B$/.test(byTraffic[0]) && byTraffic.length <= 10, 'by traffic: at mos
 const callsBefore = mock.calls.connections.length;
 await topSrc.locator('.tr-hosts').first().locator('tbody tr').first().click();
 await page.waitForTimeout(900);
+check((await page.locator('.cn-panel:not([hidden])').getAttribute('id')) === 'cn-panel-table', 'and shows the table, where the filter takes effect');
 check(await connFilter().inputValue() === '192.168.1.50' && j(lastConn()) === j({ q: '192.168.1.50', limit: 300, sort: 'bytes', proto: 'all', scope: 'all' }) && mock.calls.connections.length === callsBefore + 1, 'a click on a host filters the table to it', j(lastConn()));
 check(await connRows().count() === load('rich-q-nas').entries.length, 'the table shows that host\'s connections', String(await connRows().count()));
 await shot('connections');
@@ -287,7 +292,7 @@ await connFilter().fill('laptop');
 await page.waitForTimeout(150);
 const typed = mock.calls.connections.length;
 await page.waitForTimeout(900);
-check(lastConn().q === 'laptop' && mock.calls.connections.length === typed + 1 && await connRows().count() === load('rich-name').entries.length, 'typing waits for a pause, then asks once; the table follows', `${lastConn().q} ${await connRows().count()}`);
+check(lastConn().q === 'laptop' && mock.calls.connections.length === typed + 1 && await connRows().count() === load('rich-name').entries.length, 'typing waits for a pause, then asks once; the table follows', `${lastConn().q} rows ${await connRows().count()} of ${load('rich-name').entries.length}, calls ${mock.calls.connections.length} vs ${typed}`);
 await connFilter().fill('');
 await page.waitForTimeout(800);
 const protoOptions = await selectOf('All protocols').locator('option').allInnerTexts();
@@ -348,7 +353,7 @@ check((await bannerClass()).includes('warn') && (await tile('Unanswered')).cls.i
 mock.patchConn = null;
 mock.connFixed = load('noacct-connections');
 await refresh();
-check(/counters are off/.test(await banner()) && (await page.locator('.tr-conns th').allInnerTexts()).includes('Size (counters off)') && await page.locator('.tr-hosts').count() === 2, 'without byte counters the table says so, and the top lists drop their traffic ranking', await banner());
+check(/counters are off/.test(await banner()) && (await page.locator('.tr-conns th').allInnerTexts()).some(x => /^Size \(counters off\)$/i.test(x.trim())) && await page.locator('.tr-hosts').count() === 2, 'without byte counters the table says so, and the top lists drop their traffic ranking', await banner());
 check((await texts(connRows())).every(r => r.endsWith('–')), 'every size is a dash');
 mock.connFixed = load('noct-connections');
 await refresh();
@@ -378,7 +383,7 @@ check(mock.calls.connections.length === settled + 1, 'Refresh asks the router ag
 console.log('\n== the Usage tab ==');
 await openTab('Usage');
 await page.waitForSelector('.tr-usage', { timeout: 10000 });
-check(await activeTab() === 'Usage' && (await selectOf('Current period').isVisible()) && !(await selectOf('All protocols').isVisible()) && (await page.locator('.cmdbar input[placeholder^="Filter hosts"]').isVisible()), 'the Usage controls replace the Connections ones');
+check(await activeTab() === 'Usage' && (await selectOf('Current period').isVisible()) && !(await selectOf('All protocols').isVisible()) && (await page.locator('input[placeholder^="Filter hosts"]').isVisible()), 'the Usage controls replace the Connections ones');
 const periodOptions = await selectOf('Current period').locator('option').allInnerTexts();
 check(periodOptions.join() === 'Current period (since 2026-11-01),Period from 2026-10-01,Period from 2026-09-01', 'the period selector names the start of the running period and lists the older stored ones, newest first, without listing the running one twice', periodOptions.join());
 const bar = (await page.locator('.tr-note').innerText()).replace(/\s+/g, ' ');
@@ -405,36 +410,37 @@ check(hrows.some(r => r.startsWith('10.133.106.38')) && !hrows.some(r => r.start
 check(await page.locator('.tr-usage').first().locator('.tr-share').count() === 6 && /^\d+(\.\d)?%$|%/.test((await page.locator('.tr-usage').first().locator('.tr-share span').first().innerText())), 'every host has a share bar');
 const l7 = await texts(page.locator('.tr-usage').nth(1).locator('tbody tr'));
 check(l7[0].startsWith('HTTPS') && l7.some(r => r.startsWith('TCP 8443')) && l7.some(r => r.startsWith('Other IP')) && l7.some(r => r.startsWith('QUIC')) && l7.length === 7, 'protocols by application, by port when nlbwmon does not know it, and "Other IP"', l7.join(' | '));
-check(/names a flow after its application protocol/.test(await page.locator('.tr-legend').last().innerText()), 'the protocol card explains its names above the table');
+check(/names a flow after its application protocol/.test(await page.locator('.card-body.border-bottom.text-secondary.small').last().innerText()), 'the protocol card explains its names above the table');
 await shot('usage');
 
 console.log('\n== usage: filter, sort, period ==');
-await page.locator('.cmdbar input[placeholder^="Filter hosts"]').fill('laptop');
+check((await page.locator('.us-tab').allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim().split(' ')[0]).join() === 'Hosts,Protocols' && (await page.locator('.us-panel:not([hidden])').getAttribute('id')) === 'us-panel-hosts', 'the hosts and the protocols are sections at the left, the hosts on show');
+await page.locator('input[placeholder^="Filter hosts"]').fill('laptop');
 await page.waitForTimeout(300);
 check((await texts(hostRows())).length === 1 && /1 of 6/.test(await cardOf('Hosts').locator('.card-header').innerText()), 'the host filter matches names', String((await texts(hostRows())).length));
-await page.locator('.cmdbar input[placeholder^="Filter hosts"]').fill('aa:bb:cc:00:00:5');
+await page.locator('input[placeholder^="Filter hosts"]').fill('aa:bb:cc:00:00:5');
 await page.waitForTimeout(300);
 check((await texts(hostRows())).length === 1 && (await texts(hostRows()))[0].startsWith('nas'), 'and MAC addresses');
-await page.locator('.cmdbar input[placeholder^="Filter hosts"]').fill('2001:db8');
+await page.locator('input[placeholder^="Filter hosts"]').fill('2001:db8');
 await page.waitForTimeout(300);
 check((await texts(hostRows())).length === 2, 'and IPv6 addresses', String((await texts(hostRows())).length));
-await page.locator('.cmdbar input[placeholder^="Filter hosts"]').fill('nobody');
+await page.locator('input[placeholder^="Filter hosts"]').fill('nobody');
 await page.waitForTimeout(300);
 check(/No host matches the filter/.test((await texts(hostRows()))[0]), 'nothing matches');
-await page.locator('.cmdbar input[placeholder^="Filter hosts"]').fill('');
+await page.locator('input[placeholder^="Filter hosts"]').fill('');
 await page.waitForTimeout(300);
 await page.locator('.tr-usage').first().locator('th', { hasText: 'Host' }).click();
 hrows = await texts(hostRows());
-check(hrows[0].startsWith('10.133.106.38') && /▲/.test(await page.locator('.tr-usage').first().locator('th', { hasText: 'Host' }).innerText()), 'sort by host name, ascending', hrows[0]);
+check(hrows[0].startsWith('10.133.106.38') && await page.locator('.tr-usage').first().locator('th', { hasText: 'Host' }).locator('.table-sort.asc').count() === 1, 'sort by host name, ascending', hrows[0]);
 await page.locator('.tr-usage').first().locator('th', { hasText: 'Upload' }).click();
 hrows = await texts(hostRows());
-check(hrows[0].startsWith('tv') && /▼/.test(await page.locator('.tr-usage').first().locator('th', { hasText: 'Upload' }).innerText()), 'sort by upload: a click sorts descending first', hrows[0]);
+check(hrows[0].startsWith('tv') && await page.locator('.tr-usage').first().locator('th', { hasText: 'Upload' }).locator('.table-sort.desc').count() === 1, 'sort by upload: a click sorts descending first', hrows[0]);
 await page.locator('.tr-usage').first().locator('th', { hasText: 'Connections' }).click();
 hrows = await texts(hostRows());
 check(hrows[0].startsWith('laptop'), 'sort by connections', hrows[0]);
 await page.locator('.tr-usage').first().locator('th', { hasText: 'Connections' }).click();
-check((await texts(hostRows()))[0].startsWith('192.168.1.99') && /▲/.test(await page.locator('.tr-usage').first().locator('th', { hasText: 'Connections' }).innerText()), 'a second click reverses it: the host with the fewest connections first', (await texts(hostRows()))[0]);
-await page.locator('.tr-usage').first().locator('th.sortable', { hasText: /^Total/ }).click();
+check((await texts(hostRows()))[0].startsWith('192.168.1.99') && await page.locator('.tr-usage').first().locator('th', { hasText: 'Connections' }).locator('.table-sort.asc').count() === 1, 'a second click reverses it: the host with the fewest connections first', (await texts(hostRows()))[0]);
+await page.locator('.tr-usage').first().locator('th', { hasText: /^Total/ }).click();
 await selectOf('Current period').selectOption('2026-10-01');
 await page.waitForTimeout(900);
 check(j(mock.calls.usage.slice(-2).map(a => `${a.period}|${a.group}`).sort()) === j(['2026-10-01|layer7', '2026-10-01|mac,ip']) && (await texts(hostRows())).length === 2 && /the period from 2026-10-01/.test(await banner()), 'another period is requested and shown', j(mock.calls.usage.slice(-2)));

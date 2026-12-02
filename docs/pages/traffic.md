@@ -1,10 +1,12 @@
 # Traffic (route `#traffic`)
-Where the bandwidth goes, in four tabs on one page (the tab strip sits in the command bar). Connections is offered when
+Where the bandwidth goes, in four tabs on one page (the view drop-down sits beside the title). Connections is offered when
 the router has connection tracking, Usage only when it has `nlbw`, and Settings whenever `flab.traffic` answers (it says so when
 nlbwmon is not installed); `flab.traffic status` reports which features exist.
 Only the open tab is polled, every 3 s. The connection table, nlbwmon and the settings cost the router more than reading a counter, so
 those three tabs reuse their last answer until it is 10 s (Connections, Settings) or 30 s (Usage) old, unless the request changed or
-Refresh was pressed. The state (open tab, filters, sorts) lives in the page, so it survives the redraw on every poll.
+Refresh was pressed (the shell's Refresh button calls the page's `onRefresh()`, which drops the cached answers). The state (open tab, filters, sorts, the section on show) lives in the page, so it survives the redraw on every poll.
+
+Each tab has stat cards and the banner on top, then, where a tab has several parts, Tabler's settings layout (`core/sections.js`) with the parts listed on the left and one on show. The Live tab is one table and has no sections; Connections has Connections, Busiest sources and Busiest destinations (prefix `cn`); Usage has Hosts and Protocols (prefix `us`); Settings has one section per option group (prefix `nlbw`).
 
 ## Live tab
 Reads `flab.network status` and netifd's interface dump, the same calls and the same rate tracker as the Ethernet ports page
@@ -22,21 +24,21 @@ connection count (optional: without the plugin the tab still works and is the on
   (Mbit/s), a sparkline of both directions (60 samples), the share of the link speed the busier direction uses, and the
   counters since boot. A bridge, a VLAN device and the CPU conduit repeat what the ports under them carry, so they are
   dimmed and left out of the totals. A long list draws its first 40 rows with a "Show all" button.
-- **Tiles**: WAN throughput (and which device carries it), all interfaces (ports, Wi-Fi and other members that count; routed
-  traffic is counted on both sides, and the tile says so), the busiest interface, the connection count against the limit
+- **Stat cards**: WAN throughput (and which device carries it), all interfaces (ports, Wi-Fi and other members that count; routed
+  traffic is counted on both sides, and the card says so), the busiest interface, the connection count against the limit
   (amber from 80%, red from 95%) and what the WAN device moved since boot.
 - **Banner**: the connection table nearly full, and nlbwmon installed but not running.
 
 ## Connections tab
 The connection tracking table (`flab.traffic connections`).
-- **Tiles**: connections against the limit, TCP/UDP/ICMP counts, established, unanswered (never got a reply), translated by
+- **Stat cards**: connections against the limit, TCP/UDP/ICMP counts, established, unanswered (never got a reply), translated by
   NAT, and the busiest source.
 - **Banner**: the table close to its limit; an analysis that did not cover the whole table (see below); a host that holds
   100 or more connections and at least 40% of the analyzed table, or 3000 of them; unanswered connections (50 or more and a
   quarter of the table, or 20 or more from one host); packet and byte counters switched off (`nf_conntrack_acct=0`).
-- **Busiest sources and destinations**: the ten hosts with the most connections and the ten with the most traffic, by original
+- **Busiest sources and destinations** (two sections): the ten hosts with the most connections and the ten with the most traffic, by original
   source and destination address, with the host name where the router knows one and the number of unanswered connections. A
-  click on a host filters the table to it.
+  click on a host filters the table to it and shows the table section.
 - **Table**: one row per tracked connection: family and protocol (ICMP types are named), the original endpoints with
   their ports (IPv6 in brackets and compressed) and the host names below, the **translated** tuple when NAT changed it, the
   state badges, the remaining life and the packets and bytes of both directions (↑ the original direction, ↓ the replies). SNAT is
@@ -54,7 +56,7 @@ The connection tracking table (`flab.traffic connections`).
 
 ## Usage tab
 nlbwmon's counters per host (`flab.traffic usage_periods` and `usage`); the tab exists only when `nlbw` is installed.
-- **Note** above the tiles, one box: first the accounting period the numbers belong to (its dates, how many days it has run and,
+- **Note** above the stat cards, one box: first the accounting period the numbers belong to (its dates, how many days it has run and,
   for the running period, when it ends and the counters start again from zero; a stored period shows both dates and that it is
   finished), then what the numbers are: what nlbwmon has counted since the period started, download is what a host
   received and upload what it sent, nlbwmon must be running (nothing is recorded while it is stopped) and only the networks it
@@ -63,16 +65,16 @@ nlbwmon's counters per host (`flab.traffic usage_periods` and `usage`); the tab 
   when the running period began (it is listed by `nlbw -c list` only once committed to disk).
 - **Period selector**: the running period with its start date (`nlbw` without `-t`; it is not listed a second time as a stored
   one, whose copy is only as new as the last commit) and the older stored periods `nlbw -c list` prints, newest first.
-- **Tiles**: the period total (with the average per day over the days the period has run), download, upload, the top host (name and
+- **Stat cards**: the period total (with the average per day over the days the period has run), download, upload, the top host (name and
   share), the number of hosts and connections. The totals come from the plugin and cover every row, also those left out of the reply.
-- **Hosts**: one row per device: the IPv4 and IPv6 rows nlbwmon keeps for one MAC (it is asked for the group `mac,ip`) are
+- **Hosts** (a section): one row per device: the IPv4 and IPv6 rows nlbwmon keeps for one MAC (it is asked for the group `mac,ip`) are
   summed, so a device with an IPv6 privacy address is still one row. Traffic with the all-zero MAC has no device behind it, so
   each of its addresses stays one host. The row shows the name (from DHCP and hosts data, else the address), the MAC, every
   address, download, upload, total, a share bar and the connections; the columns sort and the filter in the command bar
   matches name, MAC or address. A long list draws its first 50 rows with a "Show all" button. A device whose counters cannot be right
   (in a direction with at least 100000 packets, fewer than 28 bytes per packet on average, less than the smallest IP packet) is marked
   "counters look wrong".
-- **Protocols**: the same period grouped by `layer7`: nlbwmon's application name (HTTPS, QUIC, DNS, ...), else the transport and
+- **Protocols** (a section): the same period grouped by `layer7`: nlbwmon's application name (HTTPS, QUIC, DNS, ...), else the transport and
   port ("TCP 8443"), else "Other IP"; the twelve largest and the rest summed.
 - **Banner**: nlbwmon installed but not running (the tab then shows only the note and no periods), a period with nothing counted,
   an error from `nlbw`, counters that cannot be right (a warning that says how bad, that totals are inflated and names a known cause,
@@ -83,9 +85,9 @@ nlbwmon's counters per host (`flab.traffic usage_periods` and `usage`); the tab 
 The accounting settings of nlbwmon, editable through UCI (`/etc/config/nlbwmon`, the one `nlbwmon` section; the config holds no
 secrets, so the page reads it with rpcd's own `uci get`). Every option of the init script has a control, the default as a
 placeholder when it is not set, and a hint taken from nlbwmon's README, its source and the init script. A login without write
-permission sees the same page read-only, with a note. The tab is `settings.js` (cards and saving), `settings-schema.js` (the option
+permission sees the same page read-only, with a note. The tab is `settings.js` (sections and saving), `settings-schema.js` (the option
 table) and `settings-model.js` (pure: draft, validation, effects, the UCI plan, the check after a save).
-- **Tiles**: nlbwmon (running or stopped, its process, and whether it runs with the saved settings: the command line procd reports
+- **Stat cards**: nlbwmon (running or stopped, its process, and whether it runs with the saved settings: the command line procd reports
   is compared with what the saved options mean), the accounting period now (day N of M, its dates, when the next starts), the
   periods held against the number to keep, and the database (RAM, flash, external or read-only, where it really is and when it was
   last written).
@@ -101,7 +103,7 @@ table) and `settings-model.js` (pure: draft, validation, effects, the UCI plan, 
   31 warns that the shorter months are not documented.
 - **Database storage**: `database_directory`, `commit_interval`, `database_compress`. The directory is validated (absolute, at most
   126 characters because nlbwmon refuses longer, letters, digits and `. _ + @ : = , / -` only, no `..`, not `/`, `/proc`, `/sys`,
-  `/rom` or `/dev`). The router then says what it is (`flab.traffic nlbwmon_paths`): the real path after links (`/var` is `/tmp`),
+  `/rom` or `/dev`). The router then says what it is (`flab.traffic nlbwmon_paths`): whether the path goes through a link (`/var` is `/tmp`),
   the filesystem and whether it is RAM, the router's flash, external storage or read-only, whether it exists (nlbwmon creates it),
   and the database files in it. A path typed but not saved is asked about after a pause in typing, once per path. A directory that is
   a file, below a file or on a read-only filesystem is an error. Changing the directory warns that nothing is moved: the stored
@@ -154,8 +156,8 @@ or exec grant. Live throughput is not here: it is the counters `flab.network` al
   over every row, `names` by MAC and by IP and `window` (`start`, `end` (the first day of the next period), `today`, `ongoing`, `days`).
   Without nlbw, with nlbwmon stopped, for an unlisted period or when `nlbw` prints no data (or text that is not valid JSON)
   the reply is `{ ok: false, error }`.
-- `nlbwmon_paths` (`dir`, `protocols`, each optional): describes the paths nlbwmon's settings name. `dir`: `path`, `resolved` (links
-  followed, for a directory that does not exist yet the nearest existing parent plus the rest), `exists`, `is_dir`, `blocked` (not a
+- `nlbwmon_paths` (`dir`, `protocols`, each optional): describes the paths nlbwmon's settings name. `dir`: `path`, `linked` (a symbolic
+  link is part of the path; the real path itself is not returned, so a read-only session cannot learn where a link points), `exists`, `is_dir`, `blocked` (not a
   directory, or below a file), `mount`, `fstype`, `device`, `readonly` (from `/proc/mounts`, longest mount point that is a prefix),
   `kind` (`volatile`: tmpfs or ramfs; `readonly`: mounted read-only or squashfs; `flash`: overlay, jffs2, ubifs, `/overlay` or a
   `/dev/mtd`, `/dev/ubi` or `/dev/loop` device; `storage`: anything else; `unknown`: no mount found), and `files` and `total`: the

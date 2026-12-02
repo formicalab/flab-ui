@@ -1,9 +1,16 @@
-// Controls of the Firewall dialogs that core/forms.js has no field type for: a set of check boxes over a list of choices (the router's
+// Controls of the Firewall side panels that core/forms.js has no field type for: a set of check boxes over a list of choices (the router's
 // interfaces, the zones, the protocols) and the days of the week of a schedule. Each returns the same kind of node as core/forms.js
-// fieldRow() (a `.set-field` with its label and hint) and works on the draft value in place, so the dialog can use them next to the others.
+// fieldRow() (a `.set-field` with its label and hint) and works on the draft value in place, so the panel can use them next to the others.
+// Tabler's form-check and input-group, with its form-hint under the control.
 import { h, onEnter } from '../../core/dom.js';
 import { button } from '../../core/ui.js';
 import { WEEKDAYS } from './schema.js';
+
+// A check box with its label, in the row of the group (Tabler's inline form-check).
+const checkBox = (input, ...label) => h('label', { className: 'form-check form-check-inline m-0' }, input, h('span', { className: 'form-check-label' }, ...label));
+
+// The row of check boxes of a group. An error marks it (core/editpage.js adds `is-invalid`), which css/app.css outlines in red.
+const checkRow = boxes => h('div', { className: 'd-flex flex-wrap column-gap-3 row-gap-1 rounded p-1' }, boxes);
 
 // A set of check boxes over `items` ([{ value, label?, note? }]) for a list value `io.get()` that is edited in place: checking a box adds
 // the value, unchecking removes it. Values of the list that are not among the items (a protocol the page does not know, an interface that
@@ -21,9 +28,11 @@ export function checkField(f, io, items, { free = false } = {}) {
         else if (!e.target.checked && at >= 0) list.splice(at, 1);
         io.touched();
       } });
-    return h('label', { className: 'form-check fw-check' }, input, h('span', {}, item.label ?? item.value, item.note ? h('span', { className: 'muted small fw-check-note' }, ` ${item.note}`) : null));
+    const box = checkBox(input, item.label ?? item.value, item.note ? h('span', { className: 'text-secondary small ms-1' }, item.note) : null);
+    box.dataset.value = item.value;
+    return box;
   });
-  const group = h('div', { className: 'fw-checks' }, boxes.length ? boxes : h('span', { className: 'muted small' }, 'Nothing to choose from.'));
+  const group = checkRow(boxes.length ? boxes : h('span', { className: 'text-secondary small' }, 'Nothing to choose from.'));
   io.register(group);
   let more = null;
   if (free) {
@@ -37,9 +46,9 @@ export function checkField(f, io, items, { free = false } = {}) {
       io.redraw();
     };
     input.addEventListener('keydown', onEnter(add));
-    more = h('div', { className: 'set-row fw-more' }, input, button('Add', 'plus-lg', add, 'btn-outline-secondary', { disabled: io.disabled }));
+    more = h('div', { className: 'input-group input-group-sm mt-2' }, input, button('Add', 'plus-lg', add, 'btn-outline-secondary', { disabled: io.disabled }));
   }
-  return h('div', { className: 'set-field full' }, h('label', { className: 'form-label' }, f.label), group, more, f.hint ? h('div', { className: 'muted small set-hint' }, f.hint) : null);
+  return h('div', { className: 'set-field full' }, h('label', { className: 'form-label' }, f.label), group, more, f.hint ? h('div', { className: 'form-hint' }, f.hint) : null);
 }
 
 // The days of the week of a schedule: seven check boxes and "every day except the selected". The value is the string the firewall reads
@@ -57,14 +66,14 @@ export function weekdaysField(f, io) {
     io.set(days.length ? `${state.inverted ? '! ' : ''}${days.join(' ')}` : '');
     io.touched();
   };
-  const boxes = WEEKDAYS.map(([value, label]) => h('label', { className: 'form-check fw-check' },
+  const boxes = WEEKDAYS.map(([value, label]) => checkBox(
     h('input', { className: 'form-check-input', type: 'checkbox', checked: state.days.has(value), disabled: io.disabled,
       onchange: e => { if (e.target.checked) state.days.add(value); else state.days.delete(value); write(); } }),
-    h('span', {}, label)));
-  const invert = h('label', { className: 'form-check fw-check' },
+    label));
+  const invert = checkBox(
     h('input', { className: 'form-check-input', type: 'checkbox', checked: state.inverted, disabled: io.disabled, onchange: e => { state.inverted = e.target.checked; write(); } }),
-    h('span', {}, 'Every day except the selected'));
-  const group = h('div', { className: 'fw-checks' }, boxes, invert);
+    'Every day except the selected');
+  const group = checkRow([...boxes, invert]);
   io.register(group);
-  return h('div', { className: 'set-field full' }, h('label', { className: 'form-label' }, f.label), group, f.hint ? h('div', { className: 'muted small set-hint' }, f.hint) : null);
+  return h('div', { className: 'set-field full' }, h('label', { className: 'form-label' }, f.label), group, f.hint ? h('div', { className: 'form-hint' }, f.hint) : null);
 }

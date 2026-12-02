@@ -90,18 +90,30 @@ export function nameError(data, draft, id) {
   return null;
 }
 
-// Adds a service to the draft and returns its id. It starts as the common case: enabled, HTTPS with the router's CA
-// certificates, sending the address of the wan network, started when wan comes up.
-export function addService(data, draft) {
-  const id = `new${draft.next++}`;
+// The values a new service starts with: the common case, enabled, HTTPS with the router's CA certificates, sending the address of the wan
+// network, started when wan comes up.
+export const newServiceValues = data => ({ ...valuesOf(SERVICE_FIELDS, {}), enabled: true, use_https: true, cacert: data.ca, interface: data.networks.includes('wan') ? 'wan' : '' });
+
+// The section name a new service is offered first: `myddns`, or `myddns_2`... when that is taken.
+export function suggestName(data, draft) {
   const taken = takenNames(data, draft, null);
   let name = 'myddns';
   for (let n = 2; taken.has(name); n++) name = `myddns_${n}`;
-  draft.added.push({ id, name });
-  draft.services[id] = { ...valuesOf(SERVICE_FIELDS, {}), enabled: true, use_https: true, cacert: data.ca, interface: data.networks.includes('wan') ? 'wan' : '' };
-  return id;
+  return name;
 }
 
+// The id the next added service will get (a form that is open before the service exists checks its name and options under it).
+export const nextId = draft => `new${draft.next}`;
+
+// Adds a service to the draft and returns its id. Without `init` it starts as newServiceValues describes, under the name suggestName gives;
+// the form that adds one passes the name and the values the user chose.
+export function addService(data, draft, init = null) {
+  const id = nextId(draft);
+  draft.next++;
+  draft.added.push({ id, name: init?.name ?? suggestName(data, draft) });
+  draft.services[id] = init?.values ?? newServiceValues(data);
+  return id;
+}
 // Marks a service for removal, or drops it when it was only added in the form.
 export function removeService(draft, id) {
   const i = draft.added.findIndex(a => a.id === id);
@@ -366,7 +378,7 @@ export function verdictOf(svc) {
 // A time that was `seconds` ago or is `seconds` ahead, in words ("12m 3s ago", "in 40s").
 export const ago = (ts, now) => (ts == null ? 'never' : ts <= now ? `${fmtSpan(now - ts)} ago` : `in ${fmtSpan(ts - now)}`);
 
-// The figures of the summary tiles over the enabled services:
+// The figures of the summary cards over the enabled services:
 //   { enabled, total, running, upToDate, lastUpdate, nextCheck, ... }
 // `now` is the epoch time to count from.
 export function summarize(data, now) {

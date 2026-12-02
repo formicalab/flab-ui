@@ -1,8 +1,9 @@
-// The dialog that adds or edits one zone: Unbound's `config zone` block (type, domains, servers and the settings that type uses,
+// The drawer (core/drawer.js, the side panel the other editing pages use) that adds or edits one zone: Unbound's `config zone` block (type, domains, servers and the settings that type uses,
 // as in the OpenWrt Unbound README) or one dnsmasq `server` entry. The form works on a copy and validates as the user types; "Add
 // to the changes" puts it into the draft, and the review banner at the top of the page saves everything at once.
 import { h } from '../../core/dom.js';
-import { openDialog } from '../../core/modal.js';
+import { icon } from '../../core/icons.js';
+import { openDrawer } from '../../core/drawer.js';
 import { button } from '../../core/ui.js';
 import { fieldRow, note } from '../../core/forms.js';
 import { ZONE_TYPES } from './schema.js';
@@ -20,23 +21,22 @@ function choice(label, hint, options, value, onChange, extra = {}) {
   const select = h('select', { className: 'form-select form-select-sm', disabled: extra.disabled ?? false, onchange: e => onChange(e.target.value) },
     Object.entries(options).map(([v, text]) => h('option', { value: v }, text)));
   select.value = value;
-  return h('div', { className: `set-field${extra.full ? ' full' : ''}` }, h('label', { className: 'form-label' }, label), select, hint ? h('div', { className: 'muted small set-hint' }, hint) : null);
+  return h('div', { className: `set-field${extra.full ? ' full' : ''}` }, h('label', { className: 'form-label' }, label), select, hint ? h('div', { className: 'text-secondary small set-hint' }, hint) : null);
 }
 
-// Opens the dialog for the zone `key` of the draft (null: a new zone). `data` is what the router reports, `getDraft()` the draft
-// as it is when the dialog needs it (other zones decide which domains are free), `onSave(form)` receives the form when the user
-// accepts it, and `onClose()` runs when the dialog is gone.
-export function openZoneDialog({ data, getDraft, key, onSave, onClose }) {
+// Opens the drawer for the zone `key` of the draft (null: a new zone). `data` is what the router reports, `getDraft()` the draft
+// as it is when the drawer needs it (other zones decide which domains are free), `onSave(form)` receives the form when the user
+// accepts it, and `onClose()` runs when the drawer is gone (it closes with its button, Escape, a route change or another drawer).
+export function openZoneDrawer({ data, getDraft, key, onSave, onClose }) {
   const unbound = data.configured === 'unbound';
   const isNew = key == null;
   const form = formFor(data, getDraft(), key);
   const inputs = {};
   let touchedOnce = false;
-  let dialog = null;
 
   const errorsBox = h('div', { className: 'set-notes' });
-  const save = button(isNew ? 'Add to the changes' : 'Update the changes', 'check2', () => { onSave(form); dialog.close(); }, 'btn-primary');
-  const cancel = button('Cancel', null, () => dialog.close());
+  const save = button(isNew ? 'Add to the changes' : 'Update the changes', 'check2', () => { onSave(form); shown.close(); }, 'btn-primary');
+  const cancel = button('Cancel', null, () => shown.close());
 
   // Checks the form: the buttons follow, and the messages and the marked inputs show once the user has started typing.
   function validate() {
@@ -71,7 +71,7 @@ export function openZoneDialog({ data, getDraft, key, onSave, onClose }) {
     for (const k of Object.keys(inputs)) delete inputs[k];
     if (!unbound) {
       return [
-        h('p', { className: 'muted small dns-area-legend' }, 'An entry of the server list of dnsmasq in /etc/config/dhcp: it sends the queries for its domains to one server, answers them locally, or leaves them to the default servers.'),
+        h('p', { className: 'text-secondary small mb-3 dns-area-legend' }, 'An entry of the server list of dnsmasq in /etc/config/dhcp: it sends the queries for its domains to one server, answers them locally, or leaves them to the default servers.'),
         h('div', { className: 'set-fields' },
           control(DNSMASQ_FIELDS.zones),
           choice('What dnsmasq does', 'Forward the queries to the server below, answer them from local data only (never forward), or use the default servers for them. A default forwarder (the domain ".") always forwards.', MODES, form.mode, v => { form.mode = v; touched(); render(); }),
@@ -82,7 +82,7 @@ export function openZoneDialog({ data, getDraft, key, onSave, onClose }) {
     const kind = ZONE_TYPES[type];
     const fields = fieldsOf(type).filter(f => f.key !== 'zone_type');
     return [
-      h('p', { className: 'muted small dns-area-legend' }, isNew ? 'A block of /etc/config/unbound that holds the servers and settings for any number of domains.' : `The block ${key} of /etc/config/unbound. ${kind?.words ?? ''}`),
+      h('p', { className: 'text-secondary small mb-3 dns-area-legend' }, isNew ? 'A block of /etc/config/unbound that holds the servers and settings for any number of domains.' : `The block ${key} of /etc/config/unbound. ${kind?.words ?? ''}`),
       !isNew && form.zone_name.length > 1 ? note('info', `This zone applies to ${form.zone_name.length} domains: a change to its servers or settings applies to all of them.`) : null,
       h('div', { className: 'set-fields' },
         isNew
@@ -98,19 +98,14 @@ export function openZoneDialog({ data, getDraft, key, onSave, onClose }) {
     validate();
   }
 
-  // The dialog belongs to this page: leaving it (the back button, another tab or page) closes the dialog.
-  const leave = () => shown.close();
-  addEventListener('hashchange', leave);
-  const shown = openDialog({
+  const shown = openDrawer({
     title: isNew ? 'Add a zone' : `Edit zone ${unbound ? key : ''}`.trim(),
     subtitle: unbound ? 'Unbound' : 'dnsmasq',
-    size: 'lg',
-    staticBackdrop: true,
+    icon: icon('gear', 20),
     body: h('div', {}),
     footer: [errorsBox, cancel, save],
-    onClose: () => { removeEventListener('hashchange', leave); onClose?.(); },
+    onClose: () => onClose?.(),
   });
-  dialog = shown.dialog;
   // The errors take a row of their own above the buttons.
   errorsBox.style.flex = '1 0 100%';
   render();

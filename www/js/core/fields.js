@@ -74,13 +74,15 @@ export const flag = b => (b ? '1' : '0');
 
 //#region Validation
 
+// Syntax checks, not full parsers: they catch typos before a daemon rejects the value. HOSTNAME is RFC 1123 (labels of up to 63 letters, digits and
+// inner hyphens, 253 characters in all); IPV6 only needs two colons (so a host name is not taken for one) and hex digits, with an optional dotted tail.
 const HOSTNAME = /^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 const LABEL = /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 const IPV6 = /^(?=.*:.*:)[0-9A-Fa-f:]+(\.[0-9]{1,3}){0,3}$/;
 export const MAC = /^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$/;
 
-// Whether `s` can be given to a daemon as a server: a host name, an IPv4 address or an IPv6 address.
+// Whether `s` can be given to a daemon as a server: a host name, an IPv4 address or an IPv6 address (an IPv4 address is also a valid HOSTNAME).
 export const validServer = s => HOSTNAME.test(s) || IPV6.test(s);
 
 // The checks a field's `check` names: each returns an error message, or null when the value is fine.

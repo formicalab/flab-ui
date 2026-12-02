@@ -1,4 +1,5 @@
-// Keeps the browser's HTTP cache in step with the installed web files.
+// Keeps the browser's HTTP cache in step with the installed web files. Exports ensureCurrent(), which the shell calls once per page load
+// after sign-in (the check is an authenticated call).
 //
 // uhttpd serves static files without Cache-Control, and the packaged files have a reproducible-build
 // modification time, so browsers may reuse them without asking again for months, and keep showing an old UI
@@ -49,7 +50,7 @@ export async function ensureCurrent({
     if (typeof id !== 'string' || !Array.isArray(files)) return false;
     const stored = storage?.getItem(STORAGE_KEY) ?? null;
     if (stored === id) return false;
-    // Relative to the page, like the module imports and stylesheets are.
+    // Relative to the page, like the module imports and stylesheets are. './' is the address of the page itself, which the browser caches under that URL.
     if (!await refetch([...files, './'], load)) return false;
     storage?.setItem(STORAGE_KEY, id);
     // First run in this browser: the code that is running was just fetched by a reload of the page or is the

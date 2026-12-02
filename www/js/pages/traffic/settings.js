@@ -10,10 +10,10 @@
 // itself. The page redraws on every poll, so polling is suspended while there is something to lose: unsaved edits, a focused
 // control or a save in progress (the Traffic page's isPaused asks `settingsEditor.paused`).
 import { h } from '../../core/dom.js';
-import { icon } from '../../core/icons.js';
 import { AuthError, optional, ubus } from '../../core/ubus.js';
-import { card, tile, tiles } from '../../core/ui.js';
-import { fieldRow, legend, note } from '../../core/forms.js';
+import { cardHead, statCard, statCards } from '../../core/ui.js';
+import { createSections } from '../../core/sections.js';
+import { fieldRow, note } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
 import { uci } from '../../core/uci.js';
 import { FIELDS, GROUPS } from './settings-schema.js';
@@ -32,6 +32,9 @@ export const settingsEditor = createEditor({
 });
 const editor = settingsEditor;
 const { state } = editor;
+
+// The section of the form on show, kept across the redraw of every poll.
+const ui = { section: null };
 
 //#region Loading
 
@@ -62,10 +65,10 @@ export async function loadSettings() {
 
 //#region The summary
 
-// The kinds of storage in one word for the tile.
+// The kinds of storage in one word for the summary card.
 const KIND_WORD = { volatile: 'RAM', flash: 'Flash', storage: 'External', readonly: 'Read only' };
 
-// The four summary tiles: the daemon, the accounting period now, the periods held and where the database is.
+// The four stat cards: the daemon, the accounting period now, the periods held and where the database is.
 function summary(data) {
   const e = effective(data.values);
   const d = data.daemon;
@@ -74,23 +77,23 @@ function summary(data) {
   const stored = data.periods?.running ? data.periods.list.length : null;
   const dir = data.paths?.dir;
   const last = dir?.ok && dir.files?.[0]?.mtime != null && dir.generated != null ? fmtAgo(dir.files[0].mtime, dir.generated) : null;
-  return tiles(
-    tile('nlbwmon', !d.known ? '–' : d.running ? 'Running' : 'Stopped',
+  return statCards(
+    statCard('nlbwmon', !d.known ? '–' : d.running ? 'Running' : 'Stopped',
       !d.known ? 'its state is not available' : d.running ? `${d.pid ? `process ${d.pid} · ` : ''}${diffs.length ? `runs with other settings than the file (${diffs.map(x => x.label).join(', ')})` : 'runs with the saved settings'}` : 'nothing is being counted',
-      d.known && !d.running ? 'text-danger' : diffs.length ? 'text-warning' : ''),
-    tile('Accounting period', w ? `Day ${w.day} of ${w.length}` : '–', w ? `${w.start} to ${w.end} · the next one starts ${w.next}` : 'not available'),
-    tile('Periods held', stored == null ? '–' : `${stored + 1}${e.database_generations === '0' ? '' : ` of ${e.database_generations}`}`,
-      stored == null ? 'nlbwmon is not running' : `${stored} finished and the running one${e.database_generations === '0' ? ' · none is ever deleted' : ''}`),
-    tile('Database', dir?.ok ? (KIND_WORD[dir.kind] ?? '–') : '–',
-      dir?.ok ? `${dir.resolved}${dir.fstype ? ` on ${dir.fstype}` : ''}${last ? ` · last written ${last}` : dir.total ? '' : ' · no file yet'}` : 'not available',
-      dir?.ok && dir.kind === 'readonly' ? 'text-danger' : ''));
+      { iconName: 'activity', tone: d.known && !d.running ? 'danger' : diffs.length ? 'warning' : d.known ? 'success' : 'secondary', valueClass: d.known && !d.running ? 'text-danger' : diffs.length ? 'text-warning' : '' }),
+    statCard('Accounting period', w ? `Day ${w.day} of ${w.length}` : '–', w ? `${w.start} to ${w.end} · the next one starts ${w.next}` : 'not available', { iconName: 'clock' }),
+    statCard('Periods held', stored == null ? '–' : `${stored + 1}${e.database_generations === '0' ? '' : ` of ${e.database_generations}`}`,
+      stored == null ? 'nlbwmon is not running' : `${stored} finished and the running one${e.database_generations === '0' ? ' · none is ever deleted' : ''}`, { iconName: 'clock-history' }),
+    statCard('Database', dir?.ok ? (KIND_WORD[dir.kind] ?? '–') : '–',
+      dir?.ok ? `${dir.path}${dir.fstype ? ` on ${dir.fstype}` : ''}${last ? ` · last written ${last}` : dir.total ? '' : ' · no file yet'}` : 'not available',
+      { iconName: 'hdd-stack', tone: dir?.ok && dir.kind === 'readonly' ? 'danger' : 'primary', valueClass: dir?.ok && dir.kind === 'readonly' ? 'text-danger' : '' }));
 }
 
 //#endregion
 
 //#region Path probes
 
-// The control (the form's ctx) that is on screen, the debounce timers per kind of path and the questions in flight.
+// The ctx of the form that is on screen, the debounce timers per kind of path and the questions in flight.
 let current = null;
 const timers = {};
 const pending = new Set();
@@ -131,6 +134,10 @@ function probePaths(ctx) {
 
 //#region The form
 
+// The line under an option that says what its value does, taken from the live router, is set apart from the static hint above it by a bar
+// at its start: blue, or amber when the value needs attention (`kind` 'warn' in the model's effects()).
+const EFFECT_STYLE = { info: 'ps-2 border-start border-3 border-info', warn: 'ps-2 border-start border-3 border-warning text-warning' };
+
 // The control for one schema field, connected to the draft, with the line that says what its value does under it.
 function control(ctx, f) {
   const values = state.draft.values;
@@ -144,19 +151,26 @@ function control(ctx, f) {
     register: (el, index) => { if (index == null) ctx.inputs[f.key] = el; else (ctx.inputs[f.key] ??= [])[index] = el; },
   });
   if (f.type === 'list') node.classList.add('wide');
-  if (f.type !== 'bool') {
-    const fx = h('div', { className: 'set-hint small nlbw-effect', hidden: true });
-    ctx.effects[f.key] = fx;
-    node.append(fx);
-  }
+  // Each control takes its own column of the card's row; a wide one (a list) a whole row. A switch is wrapped in its column, because its
+  // label (`form-check`) does not take the width of a column itself.
+  const col = f.type === 'list' ? ['col-12'] : ['col-md-6', 'col-xl-4'];
+  if (f.type === 'bool') return h('div', { className: col.join(' ') }, node);
+  node.classList.add(...col);
+  const fx = h('div', { className: `set-hint small nlbw-effect ${EFFECT_STYLE.info}`, hidden: true });
+  ctx.effects[f.key] = fx;
+  node.append(fx);
   return node;
 }
 
-// One card of the form, from its schema group: its legend on top, then its fields in a flowing grid.
-function groupCard(ctx, g) {
-  return card([icon('gear'), h('span', {}, g.title)],
-    h('div', {}, legend(g.legend), h('div', { className: 'card-body set-fields' }, FIELDS.filter(f => f.group === g.id).map(f => control(ctx, f)))));
+// The body of one section of the form, from its schema group: its explanation on top, then its fields in a row of columns.
+function groupBody(ctx, g) {
+  return h('div', { className: 'vstack gap-3' },
+    g.legend.map(p => h('p', { className: 'text-secondary small mb-0' }, p)),
+    h('div', { className: 'row g-3' }, FIELDS.filter(f => f.group === g.id).map(f => control(ctx, f))));
 }
+
+// The words under a section's name in the list on the left.
+const BLURB = { networks: 'Which networks are counted', period: 'Period length and history kept', storage: 'Where the database is', tuning: 'Polling, memory and protocols' };
 
 // Shows each option's effect line from the draft (see effects() in the model).
 function showEffects(ctx) {
@@ -166,7 +180,7 @@ function showEffects(ctx) {
     node.hidden = !e;
     if (e) {
       node.textContent = e.text;
-      node.className = `set-hint small nlbw-effect ${e.kind}`;
+      node.className = `set-hint small nlbw-effect ${EFFECT_STYLE[e.kind] ?? EFFECT_STYLE.info} ${e.kind}`.trim();
     }
   }
 }
@@ -184,10 +198,16 @@ export function settingsView(data, rerender) {
   // Probe answers are kept with the data the draft was made from, which a refresh while editing does not replace.
   const ctx = { data, base: state.base, canEdit, inputs: {}, effects: {}, sync: () => {}, touched: () => {} };
   ctx.touched = editor.touched(ctx);
-  // Called after every edit: marks the controls that hold an error, refreshes the banner and the effect lines, and asks about
+  const layout = createSections({
+    prefix: 'nlbw', label: 'nlbwmon sections', current: ui.section, onPick: id => { ui.section = id; },
+    items: GROUPS.map(g => ({ id: g.id, title: g.title, iconName: g.icon, blurb: BLURB[g.id], group: 'Settings' })),
+  });
+  for (const g of GROUPS) layout.panel(g.id, cardHead({ iconName: g.icon, title: g.title }), groupBody(ctx, g));
+  // Called after every edit: marks the controls that hold an error and the sections that hold one, refreshes the banner and the effect lines, and asks about
   // a path that was typed.
   ctx.sync = () => {
     editor.markErrors(ctx.inputs, canEdit);
+    layout.markErrors();
     showEffects(ctx);
     probePaths(ctx);
   };
@@ -201,7 +221,7 @@ export function settingsView(data, rerender) {
     data.section ? null : note('warn', 'The nlbwmon config has no nlbwmon section; saving creates one.'),
     diffs.length ? note('warn', `nlbwmon is running with settings that differ from the saved ones (${diffs.map(x => `${x.label}: running ${x.running}, saved ${x.configured}`).join('; ')}). Saving a change reloads it with the saved settings.`) : null,
     note('info', 'Nothing is changed until you press Save and apply. Saving reloads nlbwmon, which writes its counts to disk first; the page then checks that the config was kept and that nlbwmon runs with the new settings, and puts the old settings back if it does not.'),
-    h('div', { className: 'nlbw-form' }, GROUPS.map(g => groupCard(ctx, g))),
+    h('div', { className: 'nlbw-form' }, layout.build()),
   ];
   ctx.sync();
   return page.filter(Boolean);

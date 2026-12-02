@@ -49,6 +49,8 @@ const ACTIONS = [ 'check', 'force' ];
 const NAME = /^[A-Za-z0-9_]{1,64}$/;
 // An absolute path of plain characters, for the run and log directories read from the config.
 const DIR = /^\/[A-Za-z0-9_.\/-]+$/;
+// The trees the run and log directories of the config must lie in (ddns-scripts' defaults, /var/run/ddns and /var/log/ddns, are in them).
+const DIR_ROOTS = [ '/var/log', '/var/run', '/tmp' ];
 // Options whose value is a secret: never returned.
 const SECRET_OPTION = /^(password|[a-z0-9_]*(passw|secret|token|apikey|api_key)[a-z0-9_]*)$/i;
 // The most of a log that is returned, in bytes.
@@ -79,9 +81,24 @@ function valid_dir(p) {
 	return whole(p, DIR) && index(p, '..') < 0;
 }
 
-// A directory option of the global section (`ddns_rundir`, `ddns_logdir`), or `fallback` when it is unset or not a plain path.
-function dir_option(glob, key, fallback) {
-	return valid_dir(glob.values[key]) ? glob.values[key] : fallback;
+// Whether `p` (already a plain path) lies in or below one of DIR_ROOTS.
+function allowed_dir(p) {
+	for (let root in DIR_ROOTS)
+		if (p == root || index(p, root + '/') == 0)
+			return true;
+	return false;
+}
+
+// The directory the option `key` of the global section names, as { dir, error }. `dir` is the option when it is set to a plain path
+// in an allowed place, and `fallback` when it is unset; `error` (and `dir` null) when it is set to anything else. Whoever may write
+// the ddns config can set these options, and the plugin reads files from them and removes one with `rm -f`.
+function config_dir(glob, key, fallback) {
+	let value = glob.values[key];
+	if (value == null || value == '')
+		return { dir: fallback, error: null };
+	if (valid_dir(value) && allowed_dir(value))
+		return { dir: value, error: null };
+	return { dir: null, error: `The ${key} option of the ddns config is not a path below /var/log, /var/run or /tmp, so it is not used.` };
 }
 
 // An option value as a plain string ('' when absent).
@@ -374,8 +391,9 @@ function status() {
 	let now = time();
 	let up = uptime();
 	let glob = global_section();
-	let rundir = dir_option(glob, 'ddns_rundir', DEFAULT_RUNDIR);
-	let logdir = dir_option(glob, 'ddns_logdir', DEFAULT_LOGDIR);
+	// A directory the config names outside the allowed trees is not read: the defaults are shown instead.
+	let rundir = config_dir(glob, 'ddns_rundir', DEFAULT_RUNDIR).dir ?? DEFAULT_RUNDIR;
+	let logdir = config_dir(glob, 'ddns_logdir', DEFAULT_LOGDIR).dir ?? DEFAULT_LOGDIR;
 	let procd = ubus_call(conn, 'service', 'list', { name: 'ddns' });
 	let dump = ubus_call(conn, 'network.interface', 'dump', {});
 	let ctx = { now, uptime: up, rundir, logdir, instances: procd?.ddns?.instances, dump };
@@ -412,8 +430,10 @@ function read_log(request) {
 	let sec = whole(name, NAME) ? filter(service_sections(), (s) => s.name == name)[0] : null;
 	if (!sec)
 		return { ok: false, error: 'There is no such service.' };
-	let logdir = dir_option(global_section(), 'ddns_logdir', DEFAULT_LOGDIR);
-	let raw = sysfs_raw(`${logdir}/${name}.log`);
+	let logdir = config_dir(global_section(), 'ddns_logdir', DEFAULT_LOGDIR);
+	if (logdir.error)
+		return { ok: false, error: logdir.error };
+	let raw = sysfs_raw(`${logdir.dir}/${name}.log`);
 	if (raw == null)
 		return { ok: true, section: name, exists: false, text: '' };
 	let cut = length(raw) > MAX_LOG;
@@ -443,9 +463,11 @@ function control(request) {
 		return refuse(name, action, 'There is no such service.');
 	if (index([ '1', 'true', 'yes', 'on' ], sec.values.enabled) < 0)
 		return refuse(name, action, 'This service is disabled. Enable it and save first.');
-	let rundir = dir_option(global_section(), 'ddns_rundir', DEFAULT_RUNDIR);
+	let rundir = config_dir(global_section(), 'ddns_rundir', DEFAULT_RUNDIR);
+	if (action == 'force' && rundir.error)
+		return refuse(name, action, rundir.error);
 	if (action == 'force')
-		run(`rm -f ${rundir}/${name}.update`);
+		run(`rm -f ${rundir.dir}/${name}.update`);
 	let result = command_result(`/etc/init.d/ddns stop ${name} </dev/null && /etc/init.d/ddns start ${name} </dev/null`, { timeout: RUN_TIMEOUT, max_output: MAX_OUTPUT });
 	let code = result.code, output = trim(result.output);
 	if (code == null)

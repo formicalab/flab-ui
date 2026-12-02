@@ -1,11 +1,15 @@
 {
   "flab": {
-    "description": "flab-ui Connected devices view of Devices and Interfaces (the Wi-Fi clients)",
+    "description": "flab-ui Connected devices view of Devices and Interfaces (the Wi-Fi clients) disconnecting one of them or asking it to move to another radio, which the page only does when asked",
     "read": {
       "ubus": {
         "flab.wifi": ["clients"]
       }
     },
-    "write": {}
+    "write": {
+      "ubus": {
+        "flab.wifi": ["disconnect", "steer"]
+      }
+    }
   }
 }

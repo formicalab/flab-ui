@@ -187,9 +187,9 @@ await ctx.route('**/ubus', async route => {
   const reply = body ? answer(body) : null;
   return reply ? route.fulfill({ contentType: 'application/json', body: JSON.stringify(reply) }) : route.continue();
 });
-// Opens the Wi-Fi radios page (the radios' own settings and channel, and the networks on them) with a session in sessionStorage, the way a real sign-in
+// Opens the Wi-Fi radios page (the radios, and the networks on them; their settings are in the side panel) with a session in sessionStorage, the way a real sign-in
 // leaves the tab.
-const open = async (acls, selector = '.rd-card, .login-form') => {
+const open = async (acls, selector = '.rd-form, .login-form') => {
   const p = await ctx.newPage();
   p.on('pageerror', e => errors.push(String(e)));
   p.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
@@ -197,6 +197,8 @@ const open = async (acls, selector = '.rd-card, .login-form') => {
     sessionStorage.setItem('sid', id);
     sessionStorage.setItem('acls', JSON.stringify(a));
   }, [sid, acls ?? rootAcls]);
+  // Only the section on show and the tab on show of a form are visible; the tests reach every panel and tab.
+  p.on('domcontentloaded', () => p.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('.rd-panel[hidden], .wf-pane[hidden] { display: block !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }).catch(() => {}));
   await p.goto(`${baseUrl}#radios`);
   await p.waitForSelector(selector, { timeout: 20000 });
   return p;
@@ -205,14 +207,32 @@ let page = await open();
 // Redraws the page from the router without reloading it: the draft of the editor stays (the radios' settings and the networks on them are on one page).
 const go = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(700); };
 
-// Helpers: a radio's card, its settings block, a network's editor, the controls of a block, the banner, and screenshots.
-const card = name => page.locator('.rd-card').filter({ has: page.locator('.rd-head .name', { hasText: new RegExp(`^${name}$`) }) });
-const settings = name => card(name).locator('details.wf-block');
-// The editor of the network whose summary holds `title` (its SSID), on radio `name` when given.
-const net = (title, name) => (name ? card(name) : page).locator('details.wf-iface').filter({ has: page.locator('summary strong', { hasText: new RegExp(`^${title}$`) }) });
-// Opens every details element inside (and including) `scope`, so its controls can be used. The page remembers what is open.
-const openAll = async scope => { await scope.evaluate(e => { e.open = true; e.querySelectorAll('details').forEach(d => { d.open = true; }); }); await page.waitForTimeout(100); };
+// Helpers: the side panel with the settings of a radio or of a network, the controls of a form, the review in the bell, and screenshots.
+const drawer = () => page.locator('aside.fl-drawer');
 const esc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+// The settings panel of radio `name`: opened with the Settings button of its card unless it is open. Returns the panel.
+const settings = async name => {
+  const mine = drawer().filter({ has: page.locator('.fl-drawer-title', { hasText: new RegExp(`^${name} `) }) });
+  if (!await mine.count()) { await page.locator(`#radio-card-${name} .rd-set-btn`).click(); await drawer().waitFor(); await page.waitForTimeout(150); }
+  return mine;
+};
+// The row of the networks table of the network titled `title` (on radio `radio` when given).
+const rowOf = (title, radio) => page.locator('tr[id^="net-row-"]').filter({ has: page.locator('strong', { hasText: new RegExp(`^${esc(title)}$`) }) }).filter(radio ? { hasText: radio } : {});
+// The settings panel of the network titled `title` (on radio `radio` when given): opened with the cogwheel of its row unless it is open. Returns the panel.
+const net = async (title, radio) => {
+  const frame = drawer().filter({ has: page.locator('.fl-drawer-title', { hasText: new RegExp(`^${esc(title)}$`) }) });
+  const mine = radio ? frame.filter({ has: page.locator('.fl-drawer-sub', { hasText: radio }) }) : frame;
+  if (!await mine.count()) { await rowOf(title, radio).locator('.net-set-btn').first().click(); await drawer().waitFor(); await page.waitForTimeout(150); }
+  return mine;
+};
+// Adds a network of `mode` (ap, sta or mesh) on `radio` with the Add network menu; its panel opens.
+const addNet = async (radio, mode) => {
+  const names = await page.locator('.rd-radio').evaluateAll(e => e.map(x => x.id.replace('radio-card-', '')));
+  await page.locator('.dropdown-toggle:has-text("Add network")').click();
+  await page.locator('.dropdown-toggle:has-text("Add network") + .dropdown-menu .dropdown-item').nth(names.indexOf(radio) * 3 + ['ap', 'sta', 'mesh'].indexOf(mode)).click();
+  await drawer().waitFor();
+  await page.waitForTimeout(300);
+};
 // The labeled control of a field (text, number, select, secret) or the check box of a boolean field, inside `scope`.
 const field = (scope, label) => scope.locator('.set-field').filter({ has: page.locator('label.form-label', { hasText: new RegExp(`^${esc(label)}$`) }) });
 const input = (scope, label) => field(scope, label).locator('input, select, textarea').first();
@@ -225,37 +245,57 @@ const type = async (scope, label, value) => { await input(scope, label).fill(val
 const choose = async (scope, label, value) => { await input(scope, label).selectOption(value); await page.waitForTimeout(250); };
 // Sets a check box.
 const toggle = async (scope, label, on) => { await checkbox(scope, label).setChecked(on); await page.waitForTimeout(250); };
-// The summary line of a block (not the summaries of the groups inside it).
-const head = scope => scope.locator(':scope > summary');
-// The notes under the banner, joined with " | ", the banner itself and the Save button.
-const notes = () => page.locator('.set-notes .set-note').allInnerTexts().then(t => t.join(' | '));
-const bar = () => page.locator('.set-bar');
-const saveBtn = () => page.locator('button:has-text("Save and apply")');
-const summaryText = () => page.locator('.set-bar-summary').innerText();
+// The errors and warnings of the form (without the outcome of a save), joined with " | ", and the banner that holds them and the outcome of a save.
+const notes = () => page.locator('.set-bar .set-note:not(.set-outcome)').allInnerTexts().then(t => t.join(' | '));
+const bar = () => page.locator('.set-bar').last();
+// The bell of the top row: the pending edits, with Discard and Save, are in its menu, which is closed again so that it does not cover the panel.
+const bell = () => page.locator('a[aria-label^="Show pending changes"]');
+const openBell = async () => { if (await bell().getAttribute('aria-expanded') !== 'true') await bell().click(); };
+const closeBell = async () => { if (await bell().getAttribute('aria-expanded') === 'true') await bell().click(); };
+const saveBtn = () => page.locator('.set-pending button:has-text("Save and apply")').last();
+const save = async () => { await openBell(); await saveBtn().click(); await closeBell(); };
+const summaryText = async () => { await openBell(); const text = await page.locator('.set-bar-summary').last().innerText(); await closeBell(); return text; };
+const changesText = async () => { await openBell(); const text = await page.locator('.set-changes').last().innerText(); await closeBell(); return text; };
 const shot = async label => { if (shots) await page.screenshot({ path: path.join(shots, `wifiedit-${label.replace(/\W+/g, '-')}.png`), fullPage: true }); };
 // Saves a screenshot of one element (a settings block, a network editor), only when a screenshot directory is configured.
 const shotOf = async (loc, label) => { if (shots) await loc.screenshot({ path: path.join(shots, `wifiedit-${label.replace(/\W+/g, '-')}.png`) }); };
 // Waits for the save to end and returns its outcome message.
-const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').first(); await n.waitFor({ timeout: 40000 }); return (await n.innerText()).trim(); };
+const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').last(); await n.waitFor({ timeout: 40000 }); return (await n.innerText()).trim(); };
 // Clicks Refresh and waits for the page to settle.
 const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(700); };
 // The banner disappears only after the discarded draft has been reloaded from the router.
-const discard = async () => { await page.click('button:has-text("Discard edits")'); await bar().waitFor({ state: 'hidden' }); };
+const discard = async () => { await openBell(); await page.locator('.set-pending button:has-text("Discard edits")').last().click(); await closeBell(); await bar().waitFor({ state: 'hidden' }); };
 // The text of the whole page without the nodes that hold the live values.
 const bodyText = () => page.locator('main').innerText();
 
 //#region The real router (read only)
 console.log('== the real router: the editors from its own configuration (read only) ==');
-const cards = await page.locator('.rd-card').count();
-check(cards >= 1 && await page.locator('details.wf-block').count() === cards, 'every radio card has a "Radio settings" block', `${cards} cards, ${await page.locator('details.wf-block').count()} blocks`);
-check(await page.locator('details.wf-iface').count() >= 1, 'the wireless networks of the router have an editor each, on the same page', String(await page.locator('details.wf-iface').count()));
-await openAll(page.locator('.rd-grid'));
-check(await page.locator('.wf-nets-editor').count() === cards && await page.locator('.wf-addbar button').count() === cards * 3, 'each radio has its buttons to add an access point, a client network or a mesh point');
-const ssids = await page.locator('.wf-iface .set-field:has(> label.form-label:text-is("SSID")) input').evaluateAll(e => e.map(x => x.value));
-check(ssids.length >= 1 && ssids.every(s => s.length > 0), 'every network editor shows its SSID', ssids.join());
-const pw = page.locator('.wf-iface input[type=password]');
-check(await pw.count() >= 1 && (await pw.evaluateAll(e => e.every(x => x.value === ''))) && (await pw.evaluateAll(e => e.some(x => /stored; leave empty to keep it/.test(x.placeholder)))), 'password fields are empty and say that one is stored: the page never receives it', String(await pw.count()));
-check(await page.locator('.wf-group .set-hint').count() > 20 && (await page.locator('.wf-group .set-hint').allInnerTexts()).every(t => t.trim().length > 20), 'every option has a hint');
+const cards = await page.locator('.rd-radio').count();
+check(cards >= 1 && await page.locator('.rd-set-btn').count() === cards && await page.locator('main details').count() === 0, 'every radio card has a Settings button, and the page has no folds', `${cards} cards`);
+const rows = await page.locator('tr[id^="net-row-"]').count();
+check(rows >= 1 && await page.locator('tr[id^="net-row-"] .net-set-btn').count() === rows, 'every wireless network of the router has a row with a cogwheel, on the same page', String(rows));
+check(await page.locator('.dropdown-toggle:has-text("Add network")').count() === 1, 'there is one Add network menu');
+await page.locator('.dropdown-toggle:has-text("Add network")').click();
+check(await page.locator('.dropdown-toggle:has-text("Add network") + .dropdown-menu .dropdown-item').count() === cards * 3, 'each radio can take an access point, a client network or a mesh point');
+await page.keyboard.press('Escape');
+const ssids = [], placeholders = [], values = [];
+let hints = [];
+for (let i = 0; i < rows; i++) {
+  await page.locator('tr[id^="net-row-"] .net-set-btn').nth(i).click();
+  await drawer().waitFor();
+  await page.waitForTimeout(250);
+  ssids.push(...await drawer().locator('.set-field:has(> label.form-label:text-is("SSID")) input, .set-field:has(> label.form-label:text-is("Mesh ID")) input').evaluateAll(e => e.map(x => x.value)));
+  values.push(...await drawer().locator('input[type=password]').evaluateAll(e => e.map(x => x.value)));
+  placeholders.push(...await drawer().locator('input[type=password]').evaluateAll(e => e.map(x => x.placeholder)));
+  hints.push(...await drawer().locator('.set-hint').allInnerTexts());
+}
+check(ssids.length >= 1 && ssids.every(s => s.length > 0), 'every network panel shows its SSID or Mesh ID', ssids.join());
+check(values.length >= 1 && values.every(v => v === '') && placeholders.some(p => /stored; leave empty to keep it/.test(p)), 'password fields are empty and say that one is stored: the page never receives it', String(values.length));
+await page.locator('.rd-set-btn').first().click();
+await drawer().waitFor();
+await page.waitForTimeout(250);
+hints.push(...await drawer().locator('.set-hint').allInnerTexts());
+check(hints.length > 20 && hints.every(t => t.trim().length > 20), 'every option has a hint', String(hints.length));
 check(await bar().isHidden() && await saveBtn().isHidden(), 'nothing is pending, so the banner is hidden');
 check(!/null|undefined/.test(await bodyText()), 'no stray "null" or "undefined" text on the page');
 check(mock.gets.length === 0 && mock.unsafe.length === 0, 'the page read nothing with uci get and wrote nothing', mock.unsafe.join());
@@ -267,56 +307,53 @@ console.log('\n== the mock router: the radio settings ==');
 mock.on = true;
 await refresh();
 await go();
-const r1 = settings('radio1');
-check(await settings('radio0').count() === 1 && /^Radio settings/.test(await head(settings('radio0')).innerText()) && /HE40 · IT/.test(await head(settings('radio0')).innerText()), 'a radio\'s settings fold to a line with its mode and country', await head(settings('radio0')).innerText());
-await openAll(r1);
+const r0 = await (await settings('radio0'));
+const modes0 = await input(r0, 'Mode and channel width').locator('option').evaluateAll(o => o.map(x => x.value));
+check(modes0.includes('HT40+') && modes0.includes('HT40-') && !modes0.includes('VHT80'), 'on 2.4 GHz the explicit HT40+ and HT40- are offered, and no mode the radio lacks', modes0.join());
+check(await checkbox(r0, 'Allow legacy 802.11b rates').count() === 1, 'the options of 2.4 GHz are shown on that band (legacy rates)');
+check((await r0.locator('.set-hint').allInnerTexts()).every(t => t.length > 25), 'the radio options have hints');
+check(await page.locator('#radio-card-radio0 .rd-set-btn').count() === 1 && await page.locator('main details').count() === 0, 'a radio has a Settings button in its card, and the page has no folds');
+const r1 = await (await settings('radio1'));
 const modes = await input(r1, 'Mode and channel width').locator('option').evaluateAll(o => o.map(x => x.value));
 check(modes.join() === ',HT20,HT40,VHT20,VHT40,VHT80,VHT160,HE20,HE40,HE80,HE160,NOHT', 'the mode drop-down lists exactly what the hardware reports (and NOHT)', modes.join());
-const modes0 = await input(settings('radio0'), 'Mode and channel width').locator('option').evaluateAll(o => o.map(x => x.value));
-check(modes0.includes('HT40+') && modes0.includes('HT40-') && !modes0.includes('VHT80'), 'on 2.4 GHz the explicit HT40+ and HT40- are offered, and no mode the radio lacks', modes0.join());
 check(await input(r1, 'Mode and channel width').inputValue() === 'HE160' && await input(r1, 'Country').inputValue() === 'IT' && (await input(r1, 'Country').locator('option').allInnerTexts()).some(t => /DE · Germany/.test(t)), 'the current values are selected, the countries come from the driver');
-check(await checkbox(settings('radio0'), 'Allow legacy 802.11b rates').count() === 1 && await checkbox(r1, 'Allow legacy 802.11b rates').count() === 0 && await checkbox(r1, 'Skip the coexistence scan').count() === 1, 'options that apply to one band only are shown on that band (legacy rates on 2.4 GHz; the 5 GHz radio keeps the noscan it has set)');
-await openAll(settings('radio0'));
-check((await settings('radio0').locator('.set-hint').allInnerTexts()).every(t => t.length > 25), 'the radio options have hints');
-await shotOf(settings('radio1'), 'radio-settings');
+check(await checkbox(r1, 'Allow legacy 802.11b rates').count() === 0 && await checkbox(r1, 'Skip the coexistence scan').count() === 1, 'the 5 GHz radio has no legacy rates and keeps the coexistence scan it has set');
+await shotOf(r1, 'radio-settings');
 
 console.log('\n== choosing a mode changes what the channels can carry ==');
 await choose(r1, 'Mode and channel width', 'HE80');
-check(/1 unsaved change: radio1: Mode and channel width/.test(await summaryText()) && /radar \(DFS\)/.test(await notes()), 'the banner names the change and warns about the radar channel the radio is on', await notes());
-await card('radio1').locator('.rd-pick .chans button').filter({ has: page.locator('.n', { hasText: /^44$/ }) }).hover();
-check(/would use channels 36–48 \(5170–5250 MHz\)/.test(await card('radio1').locator('.rd-pick-sum').innerText()) && /80 MHz/.test(await card('radio1').locator('.rd-pick-sum').innerText()), 'the channel picker previews 80 MHz blocks with the new mode', await card('radio1').locator('.rd-pick-sum').innerText());
+check(/1 unsaved change/.test(await summaryText()) && /radio1: Mode and channel width/.test(await changesText()) && /radar \(DFS\)/.test(await notes()), 'the banner names the change and warns about the radar channel the radio is on', await notes());
+await (await settings('radio1')).locator('.rd-pick .chans button').filter({ has: page.locator('.n', { hasText: /^44$/ }) }).hover();
+check(/would use channels 36–48 \(5170–5250 MHz\)/.test(await (await settings('radio1')).locator('.rd-pick-sum').innerText()) && /80 MHz/.test(await (await settings('radio1')).locator('.rd-pick-sum').innerText()), 'the channel picker previews 80 MHz blocks with the new mode', await (await settings('radio1')).locator('.rd-pick-sum').innerText());
 await page.mouse.move(5, 5);
-await card('radio1').locator('.rd-pick .chans button').filter({ has: page.locator('.n', { hasText: /^149$/ }) }).click();
+await (await settings('radio1')).locator('.rd-pick .chans button').filter({ has: page.locator('.n', { hasText: /^149$/ }) }).click();
 await page.mouse.move(5, 5);
-check(!/cannot carry/.test(await notes()) && /104 → 149/.test(await card('radio1').locator('.rd-pick-sum').innerText()), 'a channel the new width fits can be chosen (149 cannot carry 160 MHz but can carry 80)', await notes());
+check(!/cannot carry/.test(await notes()) && /104 → 149/.test(await (await settings('radio1')).locator('.rd-pick-sum').innerText()), 'a channel the new width fits can be chosen (149 cannot carry 160 MHz but can carry 80)', await notes());
 await choose(r1, 'Mode and channel width', 'HE160');
-check(/cannot carry HE160/.test(await notes()) && await card('radio1').locator('.rd-pick.is-invalid').count() === 1 && await saveBtn().isDisabled(), 'going back to 160 MHz with channel 149 chosen is an error on the picker, and Save is disabled', await notes());
+check(/cannot carry HE160/.test(await notes()) && await (await settings('radio1')).locator('.rd-pick.is-invalid').count() === 1 && await saveBtn().isDisabled(), 'going back to 160 MHz with channel 149 chosen is an error on the picker, and Save is disabled', await notes());
 await discard();
-check(await bar().isHidden() && await input(settings('radio1'), 'Mode and channel width').inputValue() === 'HE160', 'Discard edits returns to what the router has');
+check(await bar().isHidden() && await input((await settings('radio1')), 'Mode and channel width').inputValue() === 'HE160', 'Discard edits returns to what the router has');
 
 console.log('\n== validation of the radio settings ==');
-await openAll(settings('radio1'));
-await type(settings('radio1'), 'Transmit power (dBm)', '99');
-check(await input(settings('radio1'), 'Transmit power (dBm)').evaluate(e => e.classList.contains('is-invalid')) && await saveBtn().isDisabled() && /Transmit power \(dBm\) must be at most 40/.test(await notes()), 'a power over 40 dBm marks the control and blocks Save', await notes());
-await type(settings('radio1'), 'Transmit power (dBm)', '30');
+await type((await settings('radio1')), 'Transmit power (dBm)', '99');
+check(await input((await settings('radio1')), 'Transmit power (dBm)').evaluate(e => e.classList.contains('is-invalid')) && await saveBtn().isDisabled() && /Transmit power \(dBm\) must be at most 40/.test(await notes()), 'a power over 40 dBm marks the control and blocks Save', await notes());
+await type((await settings('radio1')), 'Transmit power (dBm)', '30');
 check(/30 dBm is above the regulatory limit of 23 dBm on channel 104/.test(await notes()) && await saveBtn().isEnabled(), 'a power above the regulatory limit only warns', await notes());
-await type(settings('radio1'), 'Transmit power (dBm)', '');
-await type(settings('radio1'), 'Beacon interval', '5');
+await type((await settings('radio1')), 'Transmit power (dBm)', '');
+await type((await settings('radio1')), 'Beacon interval', '5');
 check(/Beacon interval must be at least 15/.test(await notes()), 'a beacon interval under 15 is an error', await notes());
 await discard();
-await openAll(settings('radio0'));
-await toggle(settings('radio0'), 'Disable this radio', true);
+await toggle((await settings('radio0')), 'Disable this radio', true);
 check(/radio0: this radio will be switched off: its 1 network \(home\) stops and 3 clients lose the connection/.test(await notes()) && /undoes the change by itself 30 seconds/.test(await notes()) && await saveBtn().isEnabled(), 'disabling a radio warns how many networks and clients go down and that the router undoes it', await notes());
 await shot('radio-disable');
 await discard();
 
 console.log('\n== saving a radio change ==');
-await openAll(settings('radio1'));
-await choose(settings('radio1'), 'Mode and channel width', 'HE80');
-await type(settings('radio1'), 'Transmit power (dBm)', '17');
-await choose(settings('radio1'), 'Coverage cell density', '2');
+await choose((await settings('radio1')), 'Mode and channel width', 'HE80');
+await type((await settings('radio1')), 'Transmit power (dBm)', '17');
+await choose((await settings('radio1')), 'Coverage cell density', '2');
 mock.calls = [];
-await saveBtn().click();
+await save();
 const done = await outcome();
 check(/^Saved/.test(done), 'a successful save says so', done);
 check(/^uci\.changes( uci\.set:radio1)+ uci\.apply flab\.radio\.config uci\.confirm/.test(mock.calls.join(' ')), 'checked for leftovers, staged, applied, read the config back through the plugin, confirmed', mock.calls.join(' '));
@@ -324,14 +361,13 @@ check(mock.gets.length === 0, 'the wireless config was never read with uci get',
 const radio1 = mock.secs.find(s => s.section === 'radio1').values;
 check(radio1.htmode === 'HE80' && radio1.txpower === '17' && radio1.cell_density === '2' && radio1.channel === '104' && radio1.country === 'IT' && radio1.noscan === '1', 'only the changed options were written, the rest is untouched', JSON.stringify(radio1));
 await page.waitForTimeout(700);
-check(await bar().locator('.set-outcome.ok').count() === 1 && await saveBtn().isHidden() && await input(settings('radio1'), 'Mode and channel width').inputValue() === 'HE80', 'the page shows the new values and keeps the outcome, without Save and Discard');
+check(await bar().locator('.set-outcome.ok').count() === 1 && await saveBtn().isHidden() && await input((await settings('radio1')), 'Mode and channel width').inputValue() === 'HE80', 'the page shows the new values and keeps the outcome, without Save and Discard');
 await shot('saved-radio');
 
 console.log('\n== editing a wireless network ==');
 await go();
-const home = net('home', 'radio0');
-await openAll(home);
-check(await head(home).innerText().then(t => /home/.test(t) && /access point/.test(t) && /WPA2\/WPA3-Personal/.test(t) && /running/.test(t)), 'the summary says what the network is and that it runs', await head(home).innerText());
+const home = (await net('home', 'radio0'));
+check(await rowOf('home', 'radio0').innerText().then(t => /home/.test(t) && /access point/.test(t) && /WPA2\/WPA3-Personal/.test(t) && /running/.test(t)), 'its row says what the network is and that it runs', await rowOf('home', 'radio0').innerText());
 check(await input(home, 'SSID').inputValue() === 'home' && await input(home, 'Encryption').inputValue() === 'sae-mixed' && await netBox(home, 'lan').isChecked() && !await netBox(home, 'guest').isChecked() && await field(home, 'Password').locator('input').getAttribute('placeholder') === 'stored; leave empty to keep it', 'its values are filled in; the password is not');
 const encs = await input(home, 'Encryption').locator('option').evaluateAll(o => o.map(x => x.value));
 check(encs.join() === ',sae,sae-mixed,psk2,psk2+ccmp,owe,wpa3,wpa3-mixed,wpa2', 'the encryption drop-down offers what hostapd can do (open is the empty choice)', encs.join());
@@ -341,35 +377,30 @@ check(/this change \(the name\) disconnects 3 clients connected now.*you lose ac
 await field(home, 'Password').locator('input').fill('a-new-passphrase');
 check(/this change \(the name, the password\) disconnects 3 clients.*with the new password/.test(await notes()), 'a new password is named in the warning', await notes());
 check(!(await bar().innerText()).includes('a-new-passphrase'), 'the banner never shows the password');
-await page.click('.set-bar button:has-text("Details")');
-const changes = await page.locator('.set-changes').innerText();
-check(/home: SSID: home → home-2g/.test(changes) && /home: Password: set \(hidden\) → new value \(hidden\)/.test(changes) && !changes.includes('a-new-passphrase'), 'Details lists the change and says only that the password is replaced', changes);
-await page.click('.set-bar button:has-text("Hide details")');
+const changes = await changesText();
+check(/home: SSID: home → home-2g/.test(changes) && /home: Password: set \(hidden\) → new value \(hidden\)/.test(changes) && !changes.includes('a-new-passphrase'), 'the bell lists the change and says only that the password is replaced', changes);
 await shotOf(home, 'edit-network');
-await shotOf(page.locator('.cmdbar'), 'banner');
 mock.calls = [];
-await saveBtn().click();
+await save();
 check(/^Saved/.test(await outcome()), 'saved');
 const ap2g = mock.secs.find(s => s.section === 'ap_2g');
 check(ap2g.values.ssid === 'home-2g' && ap2g.secrets.key === 'a-new-passphrase' && ap2g.values.network === 'lan' && ap2g.values.encryption === 'sae-mixed' && ap2g.values.ieee80211r === '1', 'the SSID and the password were written, everything else kept', JSON.stringify(ap2g));
 await page.waitForTimeout(700);
-check(await field(net('home-2g', 'radio0'), 'Password').locator('input').inputValue() === '' && !(await bodyText()).includes('a-new-passphrase') && !(await page.content()).includes('a-new-passphrase'), 'the password field is empty again and the password is nowhere in the page');
+check(await field((await net('home-2g', 'radio0')), 'Password').locator('input').inputValue() === '' && !(await bodyText()).includes('a-new-passphrase') && !(await page.content()).includes('a-new-passphrase'), 'the password field is empty again and the password is nowhere in the page');
 check(mock.calls.includes('flab.radio.config') && mock.gets.length === 0, 'it was read back through the plugin');
 
 console.log('\n== an unnamed section ==');
-const guest = net('guest', 'radio1');
-await openAll(guest);
-check(/unnamed/.test(await guest.locator('.wf-actions').textContent()) && /cfg0a1b2c/.test(await guest.locator('.wf-actions').textContent()), 'a network in an unnamed section says so and shows the generated name', await guest.locator('.wf-actions').textContent());
+const guest = (await net('guest', 'radio1'));
+check(/unnamed/.test(await guest.locator('.fl-drawer-foot').textContent()) && /cfg0a1b2c/.test(await guest.locator('.fl-drawer-foot').textContent()), 'a network in an unnamed section says so and shows the generated name', await guest.locator('.fl-drawer-foot').textContent());
 await type(guest, 'SSID', 'guests');
 mock.calls = [];
-await saveBtn().click();
+await save();
 check(/^Saved/.test(await outcome()), 'saving a change to an unnamed section works although its generated name changes with its content', await bodyText());
 check(mock.calls.includes('uci.set:cfg0a1b2c') && mock.secs.some(s => s.values.ssid === 'guests' && s.anonymous), 'the section was addressed by its generated name', mock.calls.join(' '));
 await page.waitForTimeout(700);
 
 console.log('\n== validation of a network ==');
-await openAll(net('home-2g', 'radio0'));
-const h2 = net('home-2g', 'radio0');
+const h2 = (await net('home-2g', 'radio0'));
 await type(h2, 'SSID', '');
 check(/enter the network name/.test(await notes()) && await saveBtn().isDisabled(), 'an empty SSID blocks Save');
 await type(h2, 'SSID', 'x'.repeat(33));
@@ -382,40 +413,33 @@ check(/hexadecimal/.test(await notes()), 'a 64-character password must be hexade
 await field(h2, 'Password').locator('input').fill('0123456789abcdef'.repeat(4));
 check(!/Password/.test(await notes()), '64 hexadecimal digits are a valid key');
 await discard();
-await openAll(net('home-2g', 'radio0'));
-await netBox(net('home-2g', 'radio0'), 'lan').setChecked(false);
-check(/choose a network to attach it to/.test(await notes()) && await field(net('home-2g', 'radio0'), 'Attached to').locator('.wf-nets.is-invalid').count() === 1, 'a network attached to nothing is an error on the network list');
+await netBox((await net('home-2g', 'radio0')), 'lan').setChecked(false);
+check(/choose a network to attach it to/.test(await notes()) && await field(await (await net('home-2g', 'radio0')), 'Attached to').locator('.wf-nets.is-invalid').count() === 1, 'a network attached to nothing is an error on the network list');
 await discard();
-await openAll(net('home-2g', 'radio0'));
-await choose(net('home-2g', 'radio0'), 'Encryption', 'sae');
-await choose(net('home-2g', 'radio0'), 'Protected management frames (802.11w)', '0');
+await choose((await net('home-2g', 'radio0')), 'Encryption', 'sae');
+await choose((await net('home-2g', 'radio0')), 'Protected management frames (802.11w)', '0');
 check(/WPA3 and Enhanced Open need protected management frames/.test(await notes()), 'WPA3 with protected frames disabled is an error');
 await discard();
 
 console.log('\n== the dangerous changes ==');
-await openAll(net('guests', 'radio1'));
-const g = net('guests', 'radio1');
+const g = (await net('guests', 'radio1'));
 await choose(g, 'Encryption', '');
 check(/guests: this network is open: anyone in range can join it and reach guest/.test(await notes()) && await field(g, 'Password').count() === 0, 'choosing open warns who can join, and the password field goes away', await notes());
 await shotOf(g, 'open-network');
 await choose(g, 'Encryption', 'psk2');
 check(!/is open/.test(await notes()) && await bar().isHidden(), 'and the warning goes with it, with the change');
-await openAll(net('guests', 'radio1'));
-await choose(net('guests', 'radio1'), 'Encryption', 'owe');
-check(await field(net('guests', 'radio1'), 'Password').count() === 0 && !/is open/.test(await notes()), 'Enhanced Open needs no password and is not called open');
+await choose((await net('guests', 'radio1')), 'Encryption', 'owe');
+check(await field((await net('guests', 'radio1')), 'Password').count() === 0 && !/is open/.test(await notes()), 'Enhanced Open needs no password and is not called open');
 await discard();
-await openAll(net('guests', 'radio1'));
-await toggle(net('guests', 'radio1'), 'Hide the SSID', true);
+await toggle((await net('guests', 'radio1')), 'Hide the SSID', true);
 check(/a hidden SSID is not a protection/.test(await notes()), 'hiding the SSID warns');
 await discard();
-await openAll(net('home-2g', 'radio0'));
-await toggle(net('home-2g', 'radio0'), 'Disable this network', true);
+await toggle((await net('home-2g', 'radio0')), 'Disable this network', true);
 check(/this change \(switching it off\) disconnects 3 clients/.test(await notes()), 'disabling a network warns');
 await discard();
 
 console.log('\n== the MAC filter, 802.11r and enterprise options appear when they apply ==');
-const hh = net('home-2g', 'radio0');
-await openAll(hh);
+const hh = (await net('home-2g', 'radio0'));
 check(await field(hh, 'MAC addresses').count() === 0 && await field(hh, 'Mobility domain').count() === 1 && await field(hh, 'RADIUS server').count() === 0, 'the MAC list and the RADIUS options are hidden, the 802.11r ones shown (it is on)');
 await choose(hh, 'MAC address filter', 'allow');
 check(await field(hh, 'MAC addresses').count() === 1 && /only allows the listed devices and the list is empty/.test(await notes()), 'choosing a filter shows the list and warns that an empty allow list blocks everybody');
@@ -438,88 +462,81 @@ await shotOf(hh, 'enterprise');
 await discard();
 
 console.log('\n== adding and removing networks ==');
-await card('radio1').locator('.wf-addbar button:has-text("Add access point")').click();
-await page.waitForTimeout(300);
-const fresh = card('radio1').locator('details.wf-new');
-check(await fresh.count() === 1 && /New network/.test(await head(fresh).innerText()) && /new/.test(await head(fresh).innerText()) && await fresh.evaluate(e => e.open), 'a new network opens its editor, marked new');
+await addNet('radio1', 'ap');
+const fresh = drawer();
+check(await page.locator('tr[id^="net-row-new"]').count() === 1 && /New network/.test(await fresh.locator('.fl-drawer-title').innerText()) && /new/.test(await page.locator('tr[id^="net-row-new"]').innerText()), 'a new network opens its panel and has a row, marked new');
 check(/enter the network name/.test(await notes()) && /needs a password/.test(await notes()) && await saveBtn().isDisabled(), 'it needs an SSID and a password before it can be saved');
 check(await input(fresh, 'Encryption').inputValue() === 'sae-mixed' && await netBox(fresh, 'lan').isChecked(), 'it starts protected (WPA2/WPA3) and attached to lan');
 await type(fresh, 'SSID', 'iot');
 await field(fresh, 'Password').locator('input').fill('iot-network-pass');
 await netBox(fresh, 'lan').setChecked(false);
 await netBox(fresh, 'guest').setChecked(true);
-check(/1 unsaved change: New network "iot" on radio1/.test(await summaryText()) && !/enter/.test(await notes()), 'the banner has one line for it');
-await card('radio1').locator('.wf-addbar button:has-text("Add client network")').click();
+check(/1 unsaved change/.test(await summaryText()) && /New network "iot" on radio1/.test(await changesText()) && !/enter/.test(await notes()), 'the banner has one line for it');
+await addNet('radio1', 'sta');
+check(await page.locator('tr[id^="net-row-new"]').count() === 2 && /share its channel: the access point moves/.test(await notes()), 'a client network can be added next to an access point, with a warning that they share a channel', await notes());
+await drawer().locator('button:has-text("Discard network")').click();
 await page.waitForTimeout(300);
-check(await card('radio1').locator('details.wf-new').count() === 2 && /share its channel: the access point moves/.test(await notes()), 'a client network can be added next to an access point, with a warning that they share a channel', await notes());
-await card('radio1').locator('details.wf-new').nth(1).locator('button:has-text("Discard network")').click();
-await page.waitForTimeout(300);
-check(await card('radio1').locator('details.wf-new').count() === 1, 'a network that was only added can be discarded');
+check(await page.locator('tr[id^="net-row-new"]').count() === 1, 'a network that was only added can be discarded');
 mock.calls = [];
-await saveBtn().click();
+await save();
 check(/^Saved/.test(await outcome()), 'saving the new network');
 const added = mock.secs.find(s => s.section === 'wifinet0');
 check(added && added.values.ssid === 'iot' && added.values.device === 'radio1' && added.values.mode === 'ap' && added.values.network === 'guest' && added.values.encryption === 'sae-mixed' && added.secrets.key === 'iot-network-pass' && mock.calls.includes('uci.apply'), 'it was added as a named wifi-iface section with its options', JSON.stringify(added));
 await page.waitForTimeout(700);
-check(await net('iot', 'radio1').count() === 1 && /running/.test(await head(net('iot', 'radio1')).innerText()), 'it shows up running after the save');
-await openAll(net('iot', 'radio1'));
-await net('iot', 'radio1').locator('button:has-text("Remove network")').click();
+check(await rowOf('iot', 'radio1').count() === 1 && /running/.test(await rowOf('iot', 'radio1').innerText()), 'it shows up running after the save');
+await (await net('iot', 'radio1')).locator('button:has-text("Remove network")').click();
 await page.waitForTimeout(300);
-check(/Remove network "iot"/.test(await page.locator('.set-bar-summary').innerText()) && /to be removed/.test(await head(net('iot', 'radio1')).innerText()) && /is removed when you save/.test(await net('iot', 'radio1').innerText()), 'removing marks the network and offers Undo');
-await net('iot', 'radio1').locator('button:has-text("Undo")').click();
+check(/Remove network "iot"/.test(await changesText()) && /to be removed/.test(await rowOf('iot', 'radio1').innerText()) && /is removed when you save/.test(await (await (await net('iot', 'radio1'))).innerText()), 'removing marks the network and offers Undo');
+await (await net('iot', 'radio1')).locator('button:has-text("Undo")').click();
 await page.waitForTimeout(300);
 check(await bar().isHidden(), 'Undo takes the removal back');
-await net('iot', 'radio1').locator('button:has-text("Remove network")').click();
+await (await net('iot', 'radio1')).locator('button:has-text("Remove network")').click();
 await page.waitForTimeout(300);
-await saveBtn().click();
+await save();
 check(/^Saved/.test(await outcome()) && !mock.secs.some(s => s.section === 'wifinet0'), 'the network is removed from the config');
 await page.waitForTimeout(700);
 
 console.log('\n== a change the router does not keep ==');
 await go();
 mock.dropWrites = true;
-await openAll(settings('radio0'));
-await type(settings('radio0'), 'Transmit power (dBm)', '15');
+await type((await settings('radio0')), 'Transmit power (dBm)', '15');
 mock.calls = [];
-await saveBtn().click();
+await save();
 const lost = await outcome();
 check(/rolled back/.test(lost) && /radio0: Transmit power \(dBm\) was not saved/.test(lost), 'a change that does not read back is rolled back and reported', lost);
 check(mock.calls.includes('uci.rollback') && !mock.calls.includes('uci.confirm') && mock.staged.length === 0, 'rollback is called, confirm is not, and nothing stays staged', mock.calls.join(' '));
-check(await input(settings('radio0'), 'Transmit power (dBm)').inputValue() === '15', 'the edit stays in the form for a retry');
+check(await input((await settings('radio0')), 'Transmit power (dBm)').inputValue() === '15', 'the edit stays in the form for a retry');
 mock.dropWrites = false;
 await discard();
-check(await input(settings('radio0'), 'Transmit power (dBm)').inputValue() === '' && await saveBtn().isHidden(),
+check(await input((await settings('radio0')), 'Transmit power (dBm)').inputValue() === '' && await saveBtn().isHidden(),
   'discard reloads the unchanged radio settings before the next edit');
 
 console.log('\n== a radio or a network that does not come back ==');
 mock.radioDown = true;
-await openAll(settings('radio0'));
-await type(settings('radio0'), 'Transmit power (dBm)', '15');
+await type((await settings('radio0')), 'Transmit power (dBm)', '15');
 mock.calls = [];
-await saveBtn().click();
+await save();
 const down = await outcome();
 check(/radio0 did not come back up/.test(down) && /rolled back/.test(down) && mock.calls.includes('uci.rollback') && !mock.calls.includes('uci.confirm'), 'a radio that stays down after the change makes the router undo it', down);
 check(!mock.secs.find(s => s.section === 'radio0').values.txpower, 'and the power is back');
 mock.radioDown = false;
 await discard();
 await go();
-await card('radio1').locator('.wf-addbar button:has-text("Add access point")').click();
-await page.waitForTimeout(300);
-const broken = card('radio1').locator('details.wf-new');
+await addNet('radio1', 'ap');
+const broken = drawer();
 await type(broken, 'SSID', 'broken');
 await field(broken, 'Password').locator('input').fill('broken-network-pass');
 mock.ifaceDown = 'wifinet0';
 mock.calls = [];
-await saveBtn().click();
+await save();
 const nodown = await outcome();
 check(/radio1 did not come back up/.test(nodown) && mock.calls.includes('uci.rollback') && !mock.secs.some(s => s.section === 'wifinet0'), 'a new network that does not start makes the router undo the change', nodown);
 mock.ifaceDown = null;
 await discard();
 await go();
 mock.confirmFails = true;
-await openAll(settings('radio0'));
-await type(settings('radio0'), 'Transmit power (dBm)', '15');
-await saveBtn().click();
+await type((await settings('radio0')), 'Transmit power (dBm)', '15');
+await save();
 const nc = await outcome();
 check(/^Confirmation failed; the outcome is uncertain\./.test(nc) && /Rollback could not be confirmed/.test(nc) && !/was rolled back/.test(nc)
   && !mock.secs.find(s => s.section === 'radio0').values.txpower, 'the mock restored the config, but the page reports uncertainty without a rollback acknowledgement', nc);
@@ -538,19 +555,22 @@ check(mock.staged.length === 0 && !/already staged/.test(await bodyText()), "Dis
 //#region Logins and plugins
 console.log('\n== a login that may not write ==');
 const readOnly = { ubus: { system: ['board', 'info'], 'flab.radio': ['status', 'config'], 'flab.wifi': ['clients'], 'flab.mesh': ['status'], uci: ['changes'] } };
-const ro = await open(readOnly, '.wf-block');
-check(/not allowed to change the configuration/.test(await ro.locator('main').innerText()) && await ro.locator('details.wf-block').count() === 2 && await ro.locator('.rd-pick').count() === 0, 'the settings are shown, read only, with a note saying why');
-await ro.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true; }));
+const ro = await open(readOnly);
+check(/not allowed to change the configuration/.test(await ro.locator('main').innerText()) && await ro.locator('.rd-set-btn').count() === 2 && await ro.locator('.rd-pick').count() === 0, 'the settings are shown, read only, with a note saying why');
+await ro.locator('.rd-set-btn').first().click();
+await ro.locator('aside.fl-drawer').waitFor();
 await ro.waitForTimeout(200);
-await ro.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true; }));
-await ro.waitForTimeout(200);
-check((await ro.locator('.wf-iface input:not([type=hidden]), .wf-iface select, .wf-block input, .wf-block select').evaluateAll(e => e.every(x => x.disabled))) && await ro.locator('.wf-addbar button').evaluateAll(e => e.every(b => b.disabled)), 'every control and the add buttons are disabled');
+const roRadio = await ro.locator('aside.fl-drawer input:not([type=hidden]), aside.fl-drawer select').evaluateAll(e => e.every(x => x.disabled));
+await ro.locator('.net-set-btn').first().click();
+await ro.waitForTimeout(300);
+const roNet = await ro.locator('aside.fl-drawer input:not([type=hidden]), aside.fl-drawer select').evaluateAll(e => e.length > 0 && e.every(x => x.disabled));
+check(roRadio && roNet && await ro.locator('.dropdown-toggle:has-text("Add network")').isDisabled(), 'every control of the panels and the Add network menu are disabled');
 await ro.close();
 
 console.log('\n== a plugin that cannot report the configuration ==');
 mock.noConfig = true;
-const old = await open(undefined, '.rd-card');
-check(/cannot report the wireless configuration/.test(await old.locator('main').innerText()) && await old.locator('details.wf-block').count() === 0 && await old.locator('.rd-pick').count() === 0 && await old.locator('.rd-chan .chn').count() > 0, 'the radios stay read only with the plain channel strip, and a note says how to fix it');
+const old = await open(undefined, '.rd-radio');
+check(/cannot report the wireless configuration/.test(await old.locator('main').innerText()) && await old.locator('.rd-set-btn').count() === 0 && await old.locator('.rd-pick').count() === 0 && await old.locator('.rd-chan .chn').count() > 0, 'the radios stay read only with the plain channel strip, and a note says how to fix it');
 await old.close();
 mock.noConfig = false;
 
@@ -558,27 +578,26 @@ console.log('\n== a router without the Wi-Fi plugins ==');
 mock.noPlugin = true;
 const none = await open(undefined, 'main');
 await none.waitForTimeout(1500);
-check(await none.locator('details.wf-block').count() === 0 && await none.locator('.rd-card').count() === 0, 'the page does not offer editing without radios');
+check(await none.locator('.rd-set-btn').count() === 0 && await none.locator('.rd-radio').count() === 0, 'the page does not offer editing without radios');
 await none.close();
 mock.noPlugin = false;
 
 console.log('\n== theme ==');
 await go();
 await refresh();
-await openAll(net('guests', 'radio1'));
 await page.emulateMedia({ colorScheme: 'dark' });
-await choose(net('guests', 'radio1'), 'Encryption', '');
+await choose((await net('guests', 'radio1')), 'Encryption', '');
 await page.waitForTimeout(300);
-await shotOf(net('guests', 'radio1'), 'dark');
+await shotOf((await net('guests', 'radio1')), 'dark');
 await page.emulateMedia({ colorScheme: 'light' });
 await discard();
 
 console.log('\n== the session expires ==');
 await go();
-await openAll(settings('radio0'));
-await type(settings('radio0'), 'Transmit power (dBm)', '12');
+await type((await settings('radio0')), 'Transmit power (dBm)', '12');
 mock.expired = true;
 // A poll may notice the expiry before the click lands; either way the sign-in screen must appear.
+await bell().click({ timeout: 5000 }).catch(() => {});
 await saveBtn().click({ timeout: 5000 }).catch(() => {});
 await page.waitForSelector('.login-form', { timeout: 40000 });
 check(/Session expired/.test(await page.locator('.login-error').innerText()), 'an expired session returns to the sign-in screen');

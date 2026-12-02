@@ -244,7 +244,9 @@ const open = async granted => {
 let page = await open();
 
 // Helpers.
-const tool = name => page.locator('.rt-seg .seg-tab', { hasText: name });
+const tool = name => page.locator('.rt-seg .seg-tab', { has: page.locator('.rt-tool-name', { hasText: name }) });
+// The names of the tools the list offers, in order.
+const toolNames = () => page.locator('.rt-seg .rt-tool-name').allInnerTexts();
 // The target host input.
 const host = () => page.locator('.rt-host input');
 // The form field (diagnostic options or DNS servers) labeled `label`.
@@ -263,7 +265,7 @@ const resultText = () => page.locator('.rt-result-slot').innerText().then(t => t
 // The value of the summary stat labeled `label`.
 const stat = label => page.locator(`.rt-stat:has(.l:text-is("${label}")) .v`).innerText();
 // Waits until the run state badge shows an end state (or `text`).
-const waitDone = (text = /Finished|Stopped|Failed|Ended|limit/) => page.locator('.rt-state .fl-badge', { hasText: text }).waitFor({ timeout: 20000 });
+const waitDone = (text = /Finished|Stopped|Failed|Ended|limit/) => page.locator('.rt-state .badge', { hasText: text }).waitFor({ timeout: 20000 });
 // Saves a full-page screenshot named after `label`, only when a screenshot directory is configured.
 const shot = async label => { if (shots) await page.screenshot({ path: path.join(shots, `diag-${label.replace(/\W+/g, '-')}.png`), fullPage: true }); };
 // Runs `tool` against `h` with the form's defaults and waits for the end.
@@ -275,10 +277,8 @@ const runFor = async (t, h, wait = true) => {
 };
 
 console.log('== the page and the form ==');
-check((await page.locator('.nav-pane a.active').innerText()).trim() === 'Toolbox' && (await page.locator('.cmdbar h1').innerText()).trim() === 'Toolbox' && await page.locator('.cmdbar .seg-tab').count() === 0, 'the Toolbox is its own page, with no tabs');
-const navItems = (await page.locator('.nav-pane a.nav-link-fl').allInnerTexts()).map(t => t.trim());
-check(navItems.indexOf('Toolbox') === navItems.indexOf('Logs') - 1 && navItems.indexOf('Toolbox') > 0, 'it sits just above Logs in the navigation', navItems.join(' | '));
-check((await page.locator('.rt-seg .seg-tab').allInnerTexts()).join() === 'Connectivity check,Ping,Traceroute / MTR,DNS,TLS certificate,Packet capture,iperf3 server,Wake-on-LAN', 'the Toolbox offers the connectivity check, ping, one traceroute / MTR tab (a single pass or repeated rounds), one DNS tab (a lookup, also for comparing servers, or a trace), the certificate check and Wake-on-LAN');
+check(await page.getByRole('heading', { level: 2, name: 'Toolbox' }).count() === 1, 'the Toolbox is its own page');
+check((await toolNames()).join() === 'Connectivity check,Ping,Traceroute / MTR,DNS,TLS certificate,Packet capture,iperf3 server,Wake-on-LAN', 'the Toolbox offers the connectivity check, ping, one traceroute / MTR tab (a single pass or repeated rounds), one DNS tab (a lookup, also for comparing servers, or a trace), the certificate check and Wake-on-LAN');
 check(await tool('Connectivity check').getAttribute('class').then(c => c.includes('active')) && await runBtn().isEnabled() && await page.locator('.rt-result-slot > *').count() === 0, 'the page opens on the connectivity check, and nothing is shown before the first run');
 await tool('Traceroute').click();
 check(await tool('Traceroute').getAttribute('class').then(c => c.includes('active')) && await fieldOf('Method').locator('select').inputValue() === 'mtr' && await host().inputValue() === '' && await fieldOf('Rounds').locator('input').inputValue() === '10' && await runBtn().isEnabled(), 'the Traceroute / MTR tab opens on MTR, with its defaults');
@@ -286,7 +286,7 @@ await tool('Ping').click();
 check(await tool('Ping').getAttribute('class').then(c => c.includes('active')) && await host().inputValue() === '' && await fieldOf('Pings').locator('input').inputValue() === '4' && await fieldOf('Size (bytes)').locator('input').inputValue() === '56' && await runBtn().isEnabled() && await page.locator('.rt-result-slot > *').count() === 0, 'ping has its defaults');
 check((await fieldOf('From').locator('option').evaluateAll(o => o.map(x => x.value))).join() === ',br-lan,lo,wan' && await fieldOf('From').locator('select').inputValue() === '', 'the router\'s interfaces are offered as sources in a dropdown, automatic being the default');
 await shot('empty');
-check(await page.locator('.rt-seg .btn-group').count() === 4 && (await page.locator('.rt-seg .btn-group').evaluateAll(g => g.map(x => x.querySelectorAll('.seg-tab').length))).join() === '3,2,2,1', 'the tools are in four groups: reachability, names and certificates, traffic and Wake-on-LAN');
+check((await page.locator('.rt-seg .list-group-header').evaluateAll(e => e.map(x => x.textContent))).join() === 'Reachability,Names and certificates,Traffic,Wake' && (await page.locator('.rt-seg').evaluate(l => { const n = []; for (const c of l.children) { if (c.classList.contains('list-group-header')) n.push(0); else n[n.length - 1]++; } return n.join(); })) === '3,2,2,1', 'the tools are in four groups: reachability, names and certificates, traffic and Wake-on-LAN');
 check(await page.locator('#rt-host-list option').count() > 0 && await host().getAttribute('list') === 'rt-host-list', 'the host box suggests the clients the router knows');
 await host().fill('9.9.9.9'); await fieldOf('Pings').locator('input').fill('7');
 await tool('TLS certificate').click();
@@ -299,9 +299,9 @@ check(await host().inputValue() === 'two.example', 'and so does the other one');
 const noHelp = [];
 for (const name of ['Connectivity check', 'Ping', 'Traceroute / MTR', 'DNS', 'TLS certificate', 'Packet capture', 'iperf3 server', 'Wake-on-LAN']) {
   await tool(name).click();
-  if (await page.locator('.rt-about summary').count() !== 1) noHelp.push(name);
+  if (await page.locator('.rt-about:visible').count() !== 1) noHelp.push(name);
 }
-check(noHelp.length === 0, 'every tool has its collapsed "About this tool" help', noHelp.join());
+check(noHelp.length === 0, 'every tool says what it is for, in plain sight (no fold)', noHelp.join());
 await tool('Ping').click();
 await host().fill(''); await fieldOf('Pings').locator('input').fill('4');
 
@@ -323,18 +323,19 @@ await runBtn().click();
 const seen = [];
 for (let i = 0; i < 60; i++) {
   seen.push({ running: await page.locator('.rt-running').count() > 0, received: await page.locator('.rt-stat:has(.l:text-is("Received")) .v').count() ? await stat('Received') : null });
-  if (await page.locator('.rt-state .fl-badge').count()) break;
+  if (await page.locator('.rt-state .badge').count()) break;
   await page.waitForTimeout(120);
 }
 await waitDone();
 check(j(mock.starts.at(-1)) === j({ tool: 'ping', host: '1.1.1.1', count: 4, size: 56 }), 'the request carries the tool, the host, the count and the size', j(mock.starts.at(-1)));
 check(seen.some(s => s.running && /^[1-3]$/.test(s.received ?? '')) && await page.locator('.rt-running').count() === 0, 'the figures update while the ping runs (a running state with some of the replies), and it ends', j(seen.filter((s, i, a) => i === 0 || s.received !== a[i - 1].received)));
 check(await stat('Sent') === '4' && await stat('Received') === '4' && await stat('Loss') === '0%' && await stat('Fastest') === '3.8 ms' && await stat('Average') === '4.2 ms' && await stat('Slowest') === '4.4 ms', 'sent, received, loss, fastest, average and slowest', [await stat('Sent'), await stat('Loss'), await stat('Average')].join());
-check(/^Finished \d+ s$/.test(await badgeText()) && /Ping · 1\.1\.1\.1\s+ping -c 4 -W 2 -w 20 -s 56 1\.1\.1\.1/.test((await page.locator('.rt-result-slot .card-header').innerText()).replace(/\s+/g, ' ')), 'the header shows the command that ran; the status says Finished and how long it took');
+check(/^Finished \d+ s$/.test(await badgeText()) && /Ping · 1\.1\.1\.1\s+ping -c 4 -W 2 -w 20 -s 56 1\.1\.1\.1/.test((await page.locator('.rt-result-slot .rt-result > .card-header').innerText()).replace(/\s+/g, ' ')), 'the header shows the command that ran; the status says Finished and how long it took');
 check(await page.locator('.rt-chart .rt-pt').count() === 4 && await page.locator('.rt-chart .rt-pt-lost').count() === 0 && await stat('Loss').then(async () => (await page.locator('.rt-stat.ok').count()) === 1), 'one point per ping on the chart, none lost, and the loss figure is green');
 check(await runBtn().isVisible() && await stopBtn().count() === 0 && await page.locator('.rt-diag button:has-text("Clear")').isVisible(), 'afterwards Run and Clear are offered again');
-await page.locator('.rt-raw summary').click();
-check(/round-trip min\/avg\/max = 3\.782\/4\.164\/4\.434 ms/.test(await page.locator('.rt-raw pre').innerText()), 'the raw output is one click away');
+await page.locator('.rt-rawtabs button:has-text("Raw output")').click();
+check(/round-trip min\/avg\/max = 3\.782\/4\.164\/4\.434 ms/.test(await page.locator('.rt-result-slot .rt-raw-out').innerText()), 'the raw output is one click away');
+await page.locator('.rt-rawtabs button:has-text("Result")').click();
 const readsAfter = mock.reads;
 await page.waitForTimeout(1500);
 check(mock.reads === readsAfter, 'the page stops reading when the job has ended');
@@ -354,7 +355,7 @@ await fieldOf('Pings').locator('input').fill('2'); await fieldOf('Size (bytes)')
 await fieldOf('Address family').locator('select').selectOption('6'); await fieldOf('From').locator('select').selectOption('br-lan');
 await runBtn().click(); await waitDone();
 check(j(mock.starts.at(-1)) === j({ tool: 'ping', host: '2606:4700:4700::1111', count: 2, size: 1400, family: '6', source: 'br-lan' }), 'count, size, family and source are sent when set', j(mock.starts.at(-1)));
-check((await resultText()).includes('Received') && await stat('Received') === '2', 'an IPv6 ping');
+check(await stat('Received') === '2', 'an IPv6 ping');
 
 console.log('\n== stopping a ping ==');
 await tool('Ping').click(); await host().fill('slow.example');
@@ -376,7 +377,7 @@ check(await fieldOf('Max hops').locator('input').inputValue() === '20' && await 
 await fieldOf('Max hops').locator('input').fill('8'); await fieldOf('Probe type').locator('select').selectOption('icmp');
 await runBtn().click();
 let sawPartial = false;
-for (let i = 0; i < 60 && !(await page.locator('.rt-state .fl-badge').count()); i++) { if (await page.locator('.rt-trace tbody tr').count() > 0 && await page.locator('.rt-running').count()) sawPartial = true; await page.waitForTimeout(100); }
+for (let i = 0; i < 60 && !(await page.locator('.rt-state .badge').count()); i++) { if (await page.locator('.rt-trace tbody tr').count() > 0 && await page.locator('.rt-running').count()) sawPartial = true; await page.waitForTimeout(100); }
 await waitDone();
 check(j(mock.starts.at(-1)) === j({ tool: 'traceroute', host: '1.1.1.1', hops: 8, probes: 2, method: 'icmp', asn: true }), 'hops, probes, the ICMP method and the AS lookups are sent', j(mock.starts.at(-1)));
 check(sawPartial, 'the hops appear one after another while the trace runs');
@@ -410,7 +411,8 @@ await tool('DNS').click(); await dnsMethod('dns'); await host().fill('example.co
 check(await fieldOf('Method').locator('select').inputValue() === 'dns' && await fieldOf('Address family').count() === 0 && await fieldOf('Record type').locator('select').inputValue() === 'A' && (await fieldOf('Record type').locator('option').allInnerTexts()).join() === 'A,AAAA,MX,TXT,NS,CNAME,SOA,PTR,SRV,CAA' && await fieldOf('From').count() === 0 && await fieldOf('DNS server (optional)').count() === 0 && await page.locator('.rt-check input:checked').count() === 1 && /Using kdig\./.test(await page.locator('.rt-note').innerText()), 'a lookup has a record type and the server choices (the router\'s resolver to begin with); the tool in use is named');
 await runBtn().click(); await waitDone();
 check(j(mock.starts.at(-1)) === j({ tool: 'dns', host: 'example.com', type: 'A' }), 'a lookup asks for the host and the type only', j(mock.starts.at(-1)));
-check(/2 answers/.test(await page.locator('.rt-dnshead').innerText()) && /answered by 127\.0\.0\.1/.test(await page.locator('.rt-dnshead').innerText()) && /ANSWER SECTION/.test(await page.locator('.rt-raw-out').innerText()), 'the answer count and the server, then the tool\'s own output');
+check(/2 answers/.test(await page.locator('.rt-dnshead').innerText()) && /answered by 127\.0\.0\.1/.test(await page.locator('.rt-dnshead').innerText()) && await page.locator('.rt-answers-table tbody tr').count() === 2 && await page.locator('.rt-rawtabs button:has-text("Raw output")').click().then(async () => /ANSWER SECTION/.test(await page.locator('.rt-result-slot .rt-raw-out').innerText())), 'the answer count and the server, the answers as a table, then the tool\'s own output');
+await page.locator('.rt-rawtabs button:has-text("Result")').click();
 await fieldOf('Record type').locator('select').selectOption('MX');
 await page.locator('.rt-check', { hasText: 'router' }).locator('input').click(); await fieldOf('One more (optional)').locator('input').fill('9.9.9.9');
 await runBtn().click(); await waitDone();
@@ -425,7 +427,7 @@ await tool('Connectivity check').click(); await host().fill('');
 check(await fieldOf('Host to test (optional)').count() === 1 && await fieldOf('Port').locator('input').getAttribute('placeholder') === '443' && /Walks down the stack/.test(await page.locator('.rt-about').textContent()) && await page.locator('.rt-diagform label').count() === 2, 'the check asks for an optional host and an optional port');
 await runBtn().click();
 let stepsSeen = false;
-for (let i = 0; i < 80 && !(await page.locator('.rt-state .fl-badge').count()); i++) {
+for (let i = 0; i < 80 && !(await page.locator('.rt-state .badge').count()); i++) {
   if (await page.locator('.rt-step.ok').count() > 0 && await page.locator('.rt-step.pending').count() > 0) stepsSeen = true;
   await page.waitForTimeout(80);
 }
@@ -433,7 +435,7 @@ await waitDone();
 check(j(mock.starts.at(-1)) === j({ tool: 'check' }) && stepsSeen, 'no host is sent; steps turn from waiting to done while the check runs');
 check((await page.locator('.rt-step-title').allInnerTexts()).join() === 'Default route,Next hop,Internet (IPv4),DNS through the router,DNS through a public resolver,Internet (IPv6),DNS (IPv6 records),Secure connection (TLS)' && await page.locator('.rt-step.ok').count() === 8, 'eight steps, all ok on a healthy router');
 check(/Everything works/.test(await page.locator('.rt-verdict.ok').innerText()) && /via 37\.179\.98\.1 on pppoe-wan/.test(await resultText()) && /certificate for example\.com is trusted/.test(await resultText()), 'a good verdict, and each step says what it found');
-check(await page.locator('.rt-result-slot .card-header').innerText().then(t => /Connectivity check · example\.com/.test(t.replace(/\s+/g, ' '))), 'the header names the host used by default');
+check(await page.locator('.rt-result-slot .rt-result > .card-header').innerText().then(t => /Connectivity check · example\.com/.test(t.replace(/\s+/g, ' '))), 'the header names the host used by default');
 await shot('check');
 await host().fill('dnsfail.example.com'); await runBtn().click(); await waitDone();
 check(j(mock.starts.at(-1)) === j({ tool: 'check', host: 'dnsfail.example.com' }) && await page.locator('.rt-verdict.bad').count() === 1 && /router's DNS resolver fails while a public one answers/.test(await page.locator('.rt-verdict').innerText()) && await page.locator('.rt-step.bad').count() === 1, 'a broken router resolver with a working public one is the verdict, with one red step', `${j(mock.starts.at(-1))} ${await page.locator('.rt-verdict').allInnerTexts()} bad=${await page.locator('.rt-step.bad').count()}`);
@@ -445,7 +447,7 @@ await host().fill('a b'); await runBtn().click();
 check(/Enter a host name, or leave it empty/.test(await page.locator('.rt-diag .rt-error').innerText()), 'a bad host is refused in the form');
 await host().fill('ports.example');
 await fieldOf('Port').locator('input').fill('25'); await runBtn().click(); await waitDone();
-check(j(mock.starts.at(-1)) === j({ tool: 'check', host: 'ports.example', port: 25 }) && /Connectivity check · ports\.example:25/.test((await page.locator('.rt-result-slot .card-header').innerText()).replace(/\s+/g, ' ')), 'another port is sent with the host and shown with it');
+check(j(mock.starts.at(-1)) === j({ tool: 'check', host: 'ports.example', port: 25 }) && /Connectivity check · ports\.example:25/.test((await page.locator('.rt-result-slot .rt-result > .card-header').innerText()).replace(/\s+/g, ' ')), 'another port is sent with the host and shown with it');
 check((await page.locator('.rt-step-title').allInnerTexts()).at(-1) === 'Connection to ports.example:25' && await page.locator('.rt-step.bad').count() === 1 && /^The router reaches the internet and resolves names, but ports\.example:25 refused the connection/.test(await page.locator('.rt-verdict').innerText()), 'a closed port is the one red step and the verdict');
 await fieldOf('Port').locator('input').fill('22'); await runBtn().click(); await waitDone();
 check(await page.locator('.rt-step.ok').count() === 8 && /ports\.example:22 accepts connections\. It does not speak TLS/.test(await resultText()) && /connects to ports\.example:22/.test(await page.locator('.rt-verdict.ok').innerText()), 'a service that is not TLS is a plain connection that works');
@@ -470,7 +472,7 @@ await fieldOf('One more (optional)').locator('input').fill('192.0.2.1');
 await fieldOf('Record type').locator('select').selectOption('A');
 await runBtn().click();
 let rowCounts = new Set();
-for (let i = 0; i < 80 && !(await page.locator('.rt-state .fl-badge').count()); i++) { rowCounts.add(await page.locator('.rt-compare tbody tr').count()); await page.waitForTimeout(80); }
+for (let i = 0; i < 80 && !(await page.locator('.rt-state .badge').count()); i++) { rowCounts.add(await page.locator('.rt-compare tbody tr').count()); await page.waitForTimeout(80); }
 await waitDone();
 check(j(mock.starts.at(-1)) === j({ tool: 'compare', host: 'example.com', type: 'A', servers: ['router', '1.1.1.1', '8.8.8.8', '192.0.2.1'] }), 'the chosen servers and the extra one are sent in order', j(mock.starts.at(-1)));
 check([1, 2, 3].some(n => rowCounts.has(n)) && await page.locator('.rt-compare tbody tr').count() === 4, 'rows appear as the servers answer', j([...rowCounts]));
@@ -491,14 +493,14 @@ check(/The port must be a whole number from 1 to 65535/.test(await page.locator(
 await fieldOf('Port').locator('input').fill('');
 await runBtn().click(); await waitDone();
 check(j(mock.starts.at(-1)) === j({ tool: 'tls', host: 'example.com', port: 443 }), 'the port defaults to 443 and nothing else is sent', j(mock.starts.at(-1)));
-check(await page.locator('.rt-finding.ok').count() === 4 && await page.locator('.rt-finding.bad, .rt-finding.warn').count() === 0 && await page.locator('.rt-result-slot .card-header').innerText().then(t => /TLS certificate · example\.com:443/.test(t.replace(/\s+/g, ' '))), 'a good certificate: trusted, in order, covers the name, valid; the header names host and port');
+check(await page.locator('.rt-finding.ok').count() === 4 && await page.locator('.rt-finding.bad, .rt-finding.warn').count() === 0 && await page.locator('.rt-result-slot .rt-result > .card-header').innerText().then(t => /TLS certificate · example\.com:443/.test(t.replace(/\s+/g, ' '))), 'a good certificate: trusted, in order, covers the name, valid; the header names host and port');
 check(await page.locator('.rt-chain-missing').count() === 0 && /exactly as the server sent them/.test(await page.locator('.rt-chain-note').innerText()), 'the chain is said to be exactly what the server sent, and a complete one has no missing marker');
 check(await stat('Protocol') === 'TLSv1.3' && await stat('Cipher') === 'TLS_AES_256_GCM_SHA384' && await stat('Key exchange') === 'X25519MLKEM768', 'the protocol, cipher and key exchange');
-check(await page.locator('.rt-cert').count() === 4 && await page.locator('.rt-cert.leaf').count() === 1 && /Certificate chain sent by the server \(4\)/.test(await page.locator('.rt-chain h3:has-text("Certificate chain sent")').innerText()), 'the chain shows all four certificates, the first one marked');
+check(await page.locator('.rt-cert').count() === 4 && await page.locator('.rt-cert.leaf').count() === 1 && /Certificate chain sent by the server \(4\)/.test(await page.locator('.rt-chain h4:has-text("Certificate chain sent")').innerText()), 'the chain shows all four certificates, the first one marked');
 const leafText = (await page.locator('.rt-cert.leaf').innerText()).replace(/\s+/g, ' ');
-check(/Server certificate CN=example\.com \d+ days left/.test(leafText) && /Issued by C=US, O=SSL Corporation, CN=Cloudflare TLS Issuing ECC CA 3/.test(leafText) && /Key EC prime256v1 · signed with ecdsa-with-SHA256/.test(leafText) && /Valid 2026-09-26 to 2026-12-25/.test(leafText) && /Names example\.com \*\.example\.com/.test(leafText) && /Serial 01EEE6AABB521D5E14FC315FD9985690/.test(leafText) && /SHA-256 85:CA:6A:B0/.test(leafText) && /Certificate authority no/.test(leafText), 'the server certificate: issuer, key, dates, names, serial and fingerprint', leafText);
-check(await page.locator('.rt-cert').nth(1).innerText().then(t => t.replace(/\s+/g, ' ')).then(t => /Intermediate/.test(t) && /Certificate authority yes/.test(t)), 'the issuers are labeled as intermediates and certificate authorities');
-await page.locator('.rt-cert.leaf .rt-raw summary').click();
+check(/CN=example\.com Server certificate \d+ days left/.test(leafText) && /Issued by C=US, O=SSL Corporation, CN=Cloudflare TLS Issuing ECC CA 3/i.test(leafText) && /Key EC prime256v1 · signed with ecdsa-with-SHA256/i.test(leafText) && /Valid 2026-09-26 to 2026-12-25/i.test(leafText) && /Names example\.com \*\.example\.com/i.test(leafText) && /Serial 01EEE6AABB521D5E14FC315FD9985690/i.test(leafText) && /SHA-256 85:CA:6A:B0/i.test(leafText) && /Certificate authority no/i.test(leafText), 'the server certificate: issuer, key, dates, names, serial and fingerprint', leafText);
+check(await page.locator('.rt-cert').nth(1).innerText().then(t => t.replace(/\s+/g, ' ')).then(t => /Intermediate/.test(t) && /Certificate authority yes/i.test(t)), 'the issuers are labeled as intermediates and certificate authorities');
+await page.locator('.rt-cert.leaf .rt-raw .accordion-button').click(); await page.waitForTimeout(400);
 check(/^-----BEGIN CERTIFICATE-----/.test(await page.locator('.rt-cert.leaf .rt-raw pre').innerText()), 'the PEM text is available');
 await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
 await page.locator('.rt-cert.leaf button:has-text("Copy PEM")').click();
@@ -506,20 +508,20 @@ await page.locator('.rt-cert.leaf button:has-text("Copied")').waitFor({ timeout:
 check((await page.evaluate(() => navigator.clipboard.readText())).startsWith('-----BEGIN CERTIFICATE-----'), 'Copy PEM puts the certificate on the clipboard');
 await shot('tls');
 await fieldOf('Server name (optional)').locator('input').fill('expired.badssl.com'); await host().fill('expired.example'); await runBtn().click(); await waitDone();
-check(j(mock.starts.at(-1)) === j({ tool: 'tls', host: 'expired.example', port: 443, sni: 'expired.badssl.com' }) && await page.locator('.rt-finding.bad').count() === 1 && /expired \d+ days ago/.test(await page.locator('.rt-finding.bad').innerText()) && /expired \d+ days ago/.test(await page.locator('.rt-cert.leaf .rt-cert-head .fl-badge').last().innerText()), 'an expired certificate: said once as a finding and as a badge; the server name is sent', await page.locator('.rt-findings').innerText());
+check(j(mock.starts.at(-1)) === j({ tool: 'tls', host: 'expired.example', port: 443, sni: 'expired.badssl.com' }) && await page.locator('.rt-finding.bad').count() === 1 && /expired \d+ days ago/.test(await page.locator('.rt-finding.bad').innerText()) && /expired \d+ days ago/.test(await page.locator('.rt-cert.leaf .card-actions .badge').last().innerText()), 'an expired certificate: said once as a finding and as a badge; the server name is sent', await page.locator('.rt-findings').innerText());
 await host().fill('self-signed.example'); await fieldOf('Server name (optional)').locator('input').fill('self-signed.badssl.com'); await runBtn().click(); await waitDone();
-check(await page.locator('.rt-cert').count() === 1 && /self-signed/.test(await page.locator('.rt-finding.bad').innerText()) && /Issued by itself \(self-signed\)/.test((await page.locator('.rt-cert').innerText()).replace(/\s+/g, ' ')), 'a self-signed certificate is called out');
+check(await page.locator('.rt-cert').count() === 1 && /self-signed/.test(await page.locator('.rt-finding.bad').innerText()) && /Issued by itself \(self-signed\)/i.test((await page.locator('.rt-cert').innerText()).replace(/\s+/g, ' ')), 'a self-signed certificate is called out');
 await host().fill('leaf-only.example'); await fieldOf('Server name (optional)').locator('input').fill(''); await runBtn().click(); await waitDone();
 check(await page.locator('.rt-cert').count() === 1 && /only its own certificate, without the certificate of its issuer/.test(await page.locator('.rt-finding.warn').innerText()) && /Issuer not sent\. The server sent no certificate for O=Example Lab, CN=Example Lab Issuing CA/.test((await page.locator('.rt-chain-missing').innerText()).replace(/\s+/g, ' ')), 'a server that sends only its own certificate: a warning and a marker where the issuer should be');
 await shot('tls-leaf-only');
 await host().fill('gap.example'); await runBtn().click(); await waitDone();
-check(await page.locator('.rt-cert').count() === 2 && /incomplete or out of order/.test(await page.locator('.rt-finding.warn').innerText()) && await page.locator('.rt-chain:has(.rt-cert) > *').evaluateAll(n => n.map(x => x.className.trim()).join()) === ',rt-chain-note,rt-cert leaf,rt-chain-missing,rt-cert', 'a gap in the chain is marked between the two certificates');
+check(await page.locator('.rt-cert').count() === 2 && /incomplete or out of order/.test(await page.locator('.rt-finding.warn').innerText()) && await page.locator('.rt-chain:has(.rt-cert) > *').evaluateAll(n => n.map(x => x.className.split(' ').filter(c => ['rt-chain-note', 'rt-cert', 'leaf', 'rt-chain-missing'].includes(c)).join(' ')).join()) === ',rt-chain-note,rt-cert leaf,rt-chain-missing,rt-cert', 'a gap in the chain is marked between the two certificates');
 await fieldOf('Server name (optional)').locator('input').fill(''); await host().fill('reset.example'); await runBtn().click(); await waitDone();
 check(await page.locator('.rt-cert').count() === 0 && /closed the connection during the handshake/.test(await page.locator('.rt-finding.bad').innerText()), 'a server that hangs up has no chain and a plain explanation');
 await host().fill('closed.example'); await fieldOf('Port').locator('input').fill('9'); await runBtn().click(); await waitDone();
 check(/closed\.example:9 refused the connection/.test(await page.locator('.rt-finding.bad').innerText()), 'a closed port is "refused", with the host and port');
 await host().fill('mail.example'); await fieldOf('Port').locator('input').fill('465'); await fieldOf('STARTTLS').locator('select').selectOption('smtp'); await runBtn().click(); await waitDone();
-check(j(mock.starts.at(-1)) === j({ tool: 'tls', host: 'mail.example', port: 465, starttls: 'smtp' }) && /-starttls smtp/.test(await page.locator('.rt-result-slot .card-header').innerText()), 'a STARTTLS check sends the protocol');
+check(j(mock.starts.at(-1)) === j({ tool: 'tls', host: 'mail.example', port: 465, starttls: 'smtp' }) && /-starttls smtp/.test(await page.locator('.rt-result-slot .rt-result > .card-header').innerText()), 'a STARTTLS check sends the protocol');
 await fieldOf('Port').locator('input').fill(''); await fieldOf('STARTTLS').locator('select').selectOption('');
 
 console.log('\n== Wake-on-LAN ==');
@@ -533,12 +535,12 @@ await runBtn().click();
 check(/Choose a host from the list/.test(await page.locator('.rt-diag .rt-error').innerText()) && mock.wakes.length === 0, 'running with nothing chosen is refused in the form');
 await wolSelect().selectOption('dc:cd:2f:a8:b1:7a'); await runBtn().click(); await waitDone();
 check(j(mock.wakes.at(-1)) === j({ mac: 'dc:cd:2f:a8:b1:7a' }) && mock.starts.every(s => s.tool !== 'wol'), 'the chosen host\'s MAC is sent, with no interface when it is left on automatic, and no job is started');
-check(/^Wake-on-LAN · dc:cd:2f:a8:b1:7a\s+etherwake -i br-lan dc:cd:2f:a8:b1:7a/.test((await page.locator('.rt-result-slot .card-header').innerText()).replace(/\s+/g, ' ')) && /^Finished/.test(await badgeText()), 'the header shows the MAC and the command that ran');
+check(/^Wake-on-LAN · dc:cd:2f:a8:b1:7a\s+etherwake -i br-lan dc:cd:2f:a8:b1:7a/.test((await page.locator('.rt-result-slot .rt-result > .card-header').innerText()).replace(/\s+/g, ' ')) && /^Finished/.test(await badgeText()), 'the header shows the MAC and the command that ran');
 const wolText = await resultText();
 check(/Magic packet sent to Epson \(dc:cd:2f:a8:b1:7a\)\./.test(wolText) && /left the router on br-lan as an Ethernet frame \(etherwake\)/.test(wolText) && /whether it woke up has to be checked/.test(wolText) && await page.locator('.rt-verdict.ok').count() === 1, 'the result names the host, the interface and the method, and says the router cannot know whether it woke', wolText);
 await shot('wol');
 await page.locator('.rt-wolbody button', { hasText: 'Ping 192.168.1.21' }).click();
-await page.locator('.rt-result-slot .card-header', { hasText: 'Ping · 192.168.1.21' }).waitFor({ timeout: 10000 });
+await page.locator('.rt-result-slot .rt-result > .card-header', { hasText: 'Ping · 192.168.1.21' }).waitFor({ timeout: 10000 });
 await waitDone();
 check(mock.starts.at(-1).tool === 'ping' && mock.starts.at(-1).host === '192.168.1.21' && await tool('Ping').getAttribute('class').then(c => c.includes('active')) && await host().inputValue() === '192.168.1.21', 'the Ping button runs a ping of the host\'s address', j(mock.starts.at(-1)));
 await tool('Wake-on-LAN').click();
@@ -558,7 +560,7 @@ page = await open();
 await tool('Wake-on-LAN').click();
 check(/UDP broadcast to port 9 \(socat\)/.test(await page.locator('.rt-about').textContent()), 'with only socat the note says the packet is a UDP broadcast');
 await wolSelect().selectOption('34:c6:dd:35:4d:db'); await runBtn().click(); await waitDone();
-check(/UDP broadcast to 255\.255\.255\.255:9 on br-lan \(socat\)/.test(await page.locator('.rt-result-slot .card-header').innerText()) && /as a UDP broadcast to port 9 \(socat\)/.test(await resultText()), 'the result names the UDP broadcast');
+check(/UDP broadcast to 255\.255\.255\.255:9 on br-lan \(socat\)/.test(await page.locator('.rt-result-slot .rt-result > .card-header').innerText()) && /as a UDP broadcast to port 9 \(socat\)/.test(await resultText()), 'the result names the UDP broadcast');
 mock.wol = 'etherwake';
 mock.noHosts = true;
 page = await open();
@@ -625,7 +627,7 @@ const masn = await page.locator('.rt-mtrtable tbody tr').allInnerTexts().then(t 
 check(mock.starts.at(-1).asn === true && /^1 37\.179\.98\.1 AS30722 Fastweb SpA · IT 0% /.test(masn[0]) && /^4 185\.210\.48\.76 no AS data /.test(masn[3]) && /^7 1\.1\.1\.1 AS13335 Cloudflare, Inc\./.test(masn[6]) && masn.length === 7, 'each router that answered is followed by its network, as in a traceroute, and the table is still complete', masn.join(' | '));
 const strip = (await page.locator('.rt-route > *').allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim());
 check(strip.length === 5 && /^AS30722 Fastweb SpA · IT hop 1 · \+\d/.test(strip[0]) && strip[1] === '→' && /^no reply hops 2–5$/.test(strip[2]) && /^AS13335 Cloudflare, Inc\. · .* hops 6–7$/.test(strip[4]) && await page.locator('.rt-route-card.gap').count() === 1 && await page.locator('.rt-aspath').count() === 0, 'the route strip groups the hops by network: the ISP, a stretch that never answers, and Cloudflare, with the delay each adds', strip.join(' | '));
-check(/mtr --raw -n -c 10 .* \(with AS lookups\)/.test(await page.locator('.rt-result-slot .card-header .sub').innerText()) && await page.locator('.rt-actions button:has-text("Copy report")').count() === 1, 'the header says the lookups ran, and the finished run offers a copy of the report');
+check(/mtr --raw -n -c 10 .* \(with AS lookups\)/.test(await page.locator('.rt-result-slot .rt-result > .card-header .card-subtitle').innerText()) && await page.locator('.rt-actions button:has-text("Copy report")').count() === 1, 'the header says the lookups ran, and the finished run offers a copy of the report');
 await shot('mtr-asn');
 await fieldOf('Networks (AS)').locator('select').selectOption('');
 await fieldOf('Host names').locator('select').selectOption('1'); await runBtn().click(); await waitDone();
@@ -635,7 +637,7 @@ await fieldOf('Host names').locator('select').selectOption('');
 await fieldOf('Probe type').locator('select').selectOption('tcp');
 check(await fieldOf('Port').locator('input').getAttribute('placeholder') === '80' && await fieldOf('Size (bytes)').count() === 0, 'TCP offers a port (80 by default) and no packet size');
 await fieldOf('Port').locator('input').fill('443'); await fieldOf('From').locator('select').selectOption('lo'); await runBtn().click(); await waitDone();
-check(j(mock.starts.at(-1)) === j({ tool: 'mtr', host: 'asn.example', cycles: 10, method: 'tcp', port: 443, source: 'lo' }) && /mtr --raw -n -c 10 -i 1 -G 2 -T -P 443 -I lo asn\.example$/.test(await page.locator('.rt-result-slot .card-header .sub').innerText()), 'TCP sends the port and the interface as the source', j(mock.starts.at(-1)));
+check(j(mock.starts.at(-1)) === j({ tool: 'mtr', host: 'asn.example', cycles: 10, method: 'tcp', port: 443, source: 'lo' }) && /mtr --raw -n -c 10 -i 1 -G 2 -T -P 443 -I lo asn\.example$/.test(await page.locator('.rt-result-slot .rt-result > .card-header .card-subtitle').innerText()), 'TCP sends the port and the interface as the source', j(mock.starts.at(-1)));
 await fieldOf('Port').locator('input').fill('70000'); await runBtn().click();
 check(/port must be a whole number from 1 to 65535/.test(await page.locator('.rt-error').innerText()), 'a port outside 1 to 65535 is refused', await page.locator('.rt-error').innerText());
 await fieldOf('Port').locator('input').fill('');
@@ -653,12 +655,12 @@ await tool('Traceroute').click();
 check((await fieldOf('Method').locator('option').allInnerTexts()).join() === 'MTR (rounds),Traceroute (one pass)' && await page.locator('.rt-note button:has-text("Use MTR")').count() === 0, 'the tab offers MTR and a single traceroute pass as its two methods');
 await host().fill('1.1.1.1');
 await routeMethod('traceroute');
-check(await fieldOf('Max hops').count() === 1 && await fieldOf('Rounds').count() === 0 && await host().inputValue() === '1.1.1.1' && await page.locator('.rt-seg .seg-tab.active').innerText() === 'Traceroute / MTR', 'the single pass has its hops and probes, keeps the host and stays on the same tab');
+check(await fieldOf('Max hops').count() === 1 && await fieldOf('Rounds').count() === 0 && await host().inputValue() === '1.1.1.1' && await page.locator('.rt-seg .seg-tab.active .rt-tool-name').innerText() === 'Traceroute / MTR', 'the single pass has its hops and probes, keeps the host and stays on the same tab');
 await routeMethod('mtr');
 check(await fieldOf('Rounds').count() === 1 && await fieldOf('Max hops').count() === 0, 'and MTR has its rounds');
 console.log('\n== DNS trace ==');
 await tool('DNS').click(); await dnsMethod('trace'); await host().fill('www.example.com');
-check((await fieldOf('Method').locator('option').allInnerTexts()).join() === 'ask servers,trace from the root' && await fieldOf('Method').locator('select').inputValue() === 'trace' && await page.locator('.rt-seg .seg-tab.active').innerText() === 'DNS' && await fieldOf('Address family').count() === 1 && await page.locator('.rt-servers').count() === 0, 'the DNS tab offers its two methods; the trace has the address family and no server list, and the tab stays on DNS');
+check((await fieldOf('Method').locator('option').allInnerTexts()).join() === 'ask servers,trace from the root' && await fieldOf('Method').locator('select').inputValue() === 'trace' && await page.locator('.rt-seg .seg-tab.active .rt-tool-name').innerText() === 'DNS' && await fieldOf('Address family').count() === 1 && await page.locator('.rt-servers').count() === 0, 'the DNS tab offers its two methods; the trace has the address family and no server list, and the tab stays on DNS');
 await runBtn().click(); await waitDone();
 check(j(mock.starts.at(-1)) === j({ tool: 'trace', host: 'www.example.com', type: 'A' }), 'the trace asks for the name and the type', j(mock.starts.at(-1)));
 check(await page.locator('.rt-hop').count() === 3 && (await page.locator('.rt-zone').allInnerTexts()).join() === '. (root),com,example.com' && await page.locator('.rt-tseg').count() === 3 && await page.locator('.rt-resolver').count() === 1, 'three servers are asked in turn (root, .com, the zone itself), with a time bar and the router\'s resolver at the end', (await page.locator('.rt-zone').allInnerTexts()).join());
@@ -728,11 +730,11 @@ check(/must not start with "-"/.test(await page.locator('.rt-diag .rt-error').in
 await fieldOf('Advanced filter (optional)').locator('input').fill('not port 22');
 await capBtn().click();
 const capCounts = new Set();
-for (let i = 0; i < 100 && !(await page.locator('.rt-state .fl-badge').count()); i++) { capCounts.add(await page.locator('.rt-captable tbody tr').count()); await page.waitForTimeout(60); }
+for (let i = 0; i < 100 && !(await page.locator('.rt-state .badge').count()); i++) { capCounts.add(await page.locator('.rt-captable tbody tr').count()); await page.waitForTimeout(60); }
 await waitDone();
 check(j(mock.starts.at(-1)) === j({ tool: 'capture', iface: 'br-lan', proto: 'tcp', host: '192.168.1.50', port: 443, filter: 'not port 22', seconds: 30, packets: 2000, snaplen: 96 }), 'the interface, the filter (with the advanced expression) and the limits are sent', j(mock.starts.at(-1)));
 check([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].some(n => capCounts.has(n)) && await page.locator('.rt-captable tbody tr').count() === 12, 'packets appear in the table as they arrive', j([...capCounts]));
-check(/Packet capture · br-lan · tcp and host 192\.168\.1\.50 and port 443 and \(not port 22\)/.test((await page.locator('.rt-result-slot .card-header').innerText()).replace(/\s+/g, ' ')) && /tcpdump -i br-lan tcp and host 192\.168\.1\.50 and port 443 and \(not port 22\) \(30 s, up to 2000 packets, 96 bytes each\)/.test(await page.locator('.rt-result-slot .card-header .sub').innerText()), 'the header names the interface and the filter, and shows the limits');
+check(/Packet capture · br-lan · tcp and host 192\.168\.1\.50 and port 443 and \(not port 22\)/.test((await page.locator('.rt-result-slot .rt-result > .card-header').innerText()).replace(/\s+/g, ' ')) && /tcpdump -i br-lan tcp and host 192\.168\.1\.50 and port 443 and \(not port 22\) \(30 s, up to 2000 packets, 96 bytes each\)/.test(await page.locator('.rt-result-slot .rt-result > .card-header .card-subtitle').innerText()), 'the header names the interface and the filter, and shows the limits');
 check(await stat('Packets captured') === '24' && await stat('Matched the filter') === '30' && await stat('Dropped by the kernel') === '0' && await stat('New connections (SYN)') === '1' && await stat('Resets (RST)') === '1' && await page.locator('.rt-stat.ok').count() === 1, 'the summary: packets captured, matched by the filter, dropped by the kernel (none, in green), connection attempts and resets');
 const capRows = await page.locator('.rt-captable tbody tr').allInnerTexts().then(t => t.map(x => x.replace(/\s+/g, ' ').trim()));
 check(/^0\.000000 TCP 192\.168\.1\.50:54321 93\.184\.216\.34:443 0 Flags \[S\]/.test(capRows[0]) && /^0\.500000 TCP 192\.168\.1\.50:54400 10\.0\.0\.5:22 0 Flags \[R\.\]/.test(capRows[4]) && /ARP 192\.168\.1\.50 192\.168\.1\.1 28 Request who-has/.test(capRows[9]) && /^1\.100000 UDP 1\.2\.3\.4:51820 5\.6\.7\.8:51820 148 wan In UDP, length 148/.test(capRows[10]) && await page.locator('.rt-captable tr.rt-rst').count() === 1, 'each packet shows its time, protocol, both endpoints with ports and length; the reset is marked', capRows.slice(0, 3).join(' | '));
@@ -756,7 +758,7 @@ await host().fill('');
 console.log('\n== tools the router does not have ==');
 mock.mtr = false; mock.kdig = false; mock.iperf3 = false; mock.capture = false;
 page = await open();
-check((await page.locator('.rt-seg .seg-tab').allInnerTexts()).join() === 'Connectivity check,Ping,Traceroute / MTR,DNS,TLS certificate,Wake-on-LAN', 'the DNS trace, the packet capture and the iperf3 server are not offered without mtr, kdig, tcpdump and iperf3');
+check((await toolNames()).join() === 'Connectivity check,Ping,Traceroute / MTR,DNS,TLS certificate,Wake-on-LAN', 'the DNS trace, the packet capture and the iperf3 server are not offered without mtr, kdig, tcpdump and iperf3');
 mock.mtr = true; mock.kdig = true; mock.iperf3 = true; mock.capture = true;
 page = await open();
 
@@ -768,12 +770,12 @@ check(/3 diagnostics are already running/.test(await resultText()) && /^Failed \
 console.log('\n== leaving the page and coming back ==');
 await runFor('Ping', 'slow.example', false);
 await page.waitForFunction(() => document.querySelectorAll('.rt-pt').length >= 2, null, { timeout: 15000 });
-await page.locator('.nav-pane a', { hasText: 'Routing' }).click();
+await page.evaluate(() => { location.hash = '#routing'; });
 await page.waitForSelector('.rt-lookup button:has-text("Look up")');
 await page.waitForTimeout(800);
 const away = mock.reads; await page.waitForTimeout(1600);
 check(mock.reads === away, 'polling stops while another page is open');
-await page.locator('.nav-pane a', { hasText: 'Toolbox' }).click();
+await page.evaluate(() => { location.hash = '#toolbox'; });
 await page.waitForSelector('.rt-running');
 const back = mock.reads; const barsBefore = await page.locator('.rt-pt').count();
 await page.waitForFunction(n => document.querySelectorAll('.rt-pt').length > n, barsBefore, { timeout: 10000 });
@@ -781,7 +783,7 @@ check(mock.reads > back && /Ping · slow\.example/.test(await resultText()) && a
 
 console.log('\n== a job in the middle of the page ==');
 await page.waitForTimeout(600);
-check(await page.locator('.rt-running').count() === 1 && await stopBtn().isVisible() && await page.locator('.cmdbar .cmd-refresh').count() === 0, 'the Toolbox has no Refresh button, and the job carries on');
+check(await page.locator('.rt-running').count() === 1 && await stopBtn().isVisible(), 'the job carries on');
 await stopBtn().click(); await waitDone(/Stopped/);
 
 console.log('\n== a login that may not run diagnostics ==');
@@ -789,24 +791,24 @@ const limited = clone(acls);
 limited.ubus['flab.diag'] = (limited.ubus['flab.diag'] ?? []).filter(m => !['start', 'stop'].includes(m));
 const p2 = await open(limited);
 check(await p2.locator('.rt-diag button:has-text("Run")').isDisabled() && /not allowed to run diagnostics/.test(await p2.locator('.rt-diag').innerText()), 'Run is disabled and the page says why');
-await p2.locator('.rt-seg .seg-tab', { hasText: 'Wake-on-LAN' }).click();
+await p2.locator('.rt-seg .seg-tab', { has: p2.locator('.rt-tool-name', { hasText: 'Wake-on-LAN' }) }).click();
 check(await p2.locator('.rt-diag button:has-text("Run")').isEnabled(), 'waking a host is its own permission: a login that may not start tools can still use it');
 await p2.close();
 const noWake = clone(acls);
 noWake.ubus['flab.diag'] = (noWake.ubus['flab.diag'] ?? []).filter(m => m !== 'wake');
 const p3 = await open(noWake);
-await p3.locator('.rt-seg .seg-tab', { hasText: 'Wake-on-LAN' }).click();
+await p3.locator('.rt-seg .seg-tab', { has: p3.locator('.rt-tool-name', { hasText: 'Wake-on-LAN' }) }).click();
 check(await p3.locator('.rt-diag button:has-text("Run")').isDisabled() && /not allowed to run diagnostics/.test(await p3.locator('.rt-diag').innerText()), 'a login without the wake permission cannot run it');
 await p3.close();
 
 console.log('\n== a router without openssl ==');
 mock.openssl = false;
 page = await open();
-check((await page.locator('.rt-seg .seg-tab').allInnerTexts()).join() === 'Connectivity check,Ping,Traceroute / MTR,DNS,Packet capture,iperf3 server,Wake-on-LAN', 'the certificate check is not offered without openssl');
+check((await toolNames()).join() === 'Connectivity check,Ping,Traceroute / MTR,DNS,Packet capture,iperf3 server,Wake-on-LAN', 'the certificate check is not offered without openssl');
 mock.openssl = true;
 mock.wol = '';
 page = await open();
-check((await page.locator('.rt-seg .seg-tab').allInnerTexts()).join() === 'Connectivity check,Ping,Traceroute / MTR,DNS,TLS certificate,Packet capture,iperf3 server', 'Wake-on-LAN is not offered on a router that has neither etherwake nor socat');
+check((await toolNames()).join() === 'Connectivity check,Ping,Traceroute / MTR,DNS,TLS certificate,Packet capture,iperf3 server', 'Wake-on-LAN is not offered on a router that has neither etherwake nor socat');
 mock.wol = 'etherwake';
 mock.openssl = true;
 

@@ -1,11 +1,13 @@
 // One card per BGP peer: session, negotiated capabilities (both directions), one routing block per channel, the peer's part of the
-// configuration file and the actions on the session.
+// configuration file and the actions on the session. A Tabler card with a status edge in the peer's color (red when the session is down),
+// its facts as label/value lists, the timers and shares as Tabler progress bars.
 
 import { h } from '../../../core/dom.js';
 import { icon } from '../../../core/icons.js';
-import { badge, chip, kv, section, meter, muted, mono } from '../../../core/ui.js';
+import { badge, muted, mono } from '../../../core/ui.js';
 import { fmtNum, fmtBytes } from '../../../core/format.js';
-import { peerClass, peerTitle, isUp, stateKind, isPrivateAs } from './util.js';
+import { bar, block, facts } from '../parts.js';
+import { peerClass, peerColor, peerTitle, isUp, stateDot, stateKind, isPrivateAs } from './util.js';
 import { peerActions } from './actions.js';
 import { peerConfigSection } from './config.js';
 
@@ -23,27 +25,27 @@ const CAP_HELP = {
 const SESSION_WORDS = { external: ['eBGP', 'Different AS'], internal: ['iBGP', 'Same AS'], multihop: ['multihop', 'Peer is not directly connected; TTL is raised'],
   direct: ['direct', 'Peer is on a directly connected network'], AS4: ['4-octet AS', 'Session uses 32-bit AS numbers'] };
 
-// Countdown for a BGP timer ({ left, total } in seconds): a meter that turns "fair" in the last quarter,
+// Countdown for a BGP timer ({ left, total } in seconds): a bar that turns amber in the last quarter,
 // plus the remaining time; a dash when the timer is not running.
 function timer(t, what) {
   if (!t) return muted('–');
-  return h('div', {}, meter(t.left, t.total, t.left / t.total < 0.25 ? 'fair' : 'good'),
-    h('div', { className: 'muted small', title: what }, `${t.left.toFixed(0)} s left of ${t.total} s`));
+  return h('div', { className: 'vstack gap-1' }, bar(t.left, t.total, t.left / t.total < 0.25 ? 'warning' : 'success', what),
+    h('div', { className: 'text-secondary small', title: what }, `${t.left.toFixed(0)} s left of ${t.total} s`));
 }
 
-// Chips for the space-separated session flags (e.g. "external multihop AS4").
+// Badges for the space-separated session flags (e.g. "external multihop AS4").
 function sessionChips(session) {
-  return h('div', { className: 'chips' }, (session ?? '').split(' ').filter(Boolean).map(w => {
+  return h('div', { className: 'badge-list' }, (session ?? '').split(' ').filter(Boolean).map(w => {
     const [label, title] = SESSION_WORDS[w] ?? [w, ''];
-    return chip(label, 'info', title);
+    return badge(label, 'info', title);
   }));
 }
 
-// Key/value block for the session: FSM state, both endpoints, timers, TX queue, and the last error or
-// the next connect attempt when the session is down. Optional rows are null and skipped by kv().
+// Facts of the session: FSM state, both endpoints, timers, TX queue, and the last error or
+// the next connect attempt when the session is down. Optional rows are null and skipped by facts().
 function sessionBlock(p) {
-  return section('BGP session', kv([
-    ['State', h('span', {}, badge(p.state, stateKind(p.state)), p.state !== p.protocol_state && p.protocol_state ? badge(`protocol ${p.protocol_state}`, '') : null)],
+  return block('BGP session', facts([
+    ['State', h('span', { className: 'badge-list' }, badge(p.state, stateKind(p.state)), p.state !== p.protocol_state && p.protocol_state ? badge(`protocol ${p.protocol_state}`, '') : null)],
     ['Neighbor', h('span', {}, mono(p.neighbor ?? '–'), ` · AS ${p.neighbor_as ?? '–'}`, isPrivateAs(p.neighbor_as) ? ' (private)' : '')],
     ['Neighbor ID', mono(p.router_id ?? '–')],
     ['Local', h('span', {}, mono(p.source_address ?? '–'), ` · AS ${p.local_as ?? '–'}`)],
@@ -71,9 +73,9 @@ function capDetail(cap) {
 
 // Table cell: check mark when this side offers the capability, cross otherwise, plus its detail.
 function capCell(cap) {
-  return h('td', { className: 'cap-cell' },
-    cap ? h('span', { className: 'cap-yes' }, icon('check-circle', 15)) : h('span', { className: 'cap-no' }, icon('x-circle', 15)),
-    capDetail(cap) ? h('small', { className: 'muted' }, capDetail(cap)) : null);
+  return h('td', { className: 'text-nowrap' },
+    cap ? h('span', { className: 'd-inline-flex align-middle' }, icon('check-circle', 15, 'text-success')) : h('span', { className: 'd-inline-flex align-middle' }, icon('x-circle', 15, 'text-secondary')),
+    capDetail(cap) ? h('small', { className: 'text-secondary ms-2' }, capDetail(cap)) : null);
 }
 
 // Capability comparison, one row per capability offered by either side. A capability is only in use
@@ -85,12 +87,12 @@ function capsBlock(p) {
   // One row per capability offered by either side.
   const rows = names.map(name => {
     const l = find(p.local_caps, name), n = find(p.neighbor_caps, name);
-    return h('tr', { className: l && n ? '' : 'mismatch', title: l && n ? '' : 'Only one side offers this capability, so it is not in use' },
+    return h('tr', { className: l && n ? '' : 'mismatch table-warning', title: l && n ? '' : 'Only one side offers this capability, so it is not in use' },
       h('td', {}, h('span', { title: CAP_HELP[name] ?? '' }, name)), capCell(l), capCell(n));
   });
-  return section('Capabilities', h('div', { className: 'table-responsive' }, h('table', { className: 'table cap-table' },
+  return block('Capabilities', h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter' },
     h('thead', {}, h('tr', {}, h('th', {}, 'Capability'), h('th', {}, 'This router'), h('th', {}, 'Neighbor'))),
-    h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 3, className: 'muted' }, 'No capabilities negotiated'))))));
+    h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 3, className: 'text-secondary' }, 'No capabilities negotiated'))))));
 }
 
 // Rows ([stats key, label]) and columns ([counter key, heading]) of the per-channel route statistics.
@@ -101,48 +103,53 @@ const STAT_COLS = [['received', 'received'], ['rejected', 'rejected'], ['filtere
 // "rejected" and "filtered" counts are highlighted because they mean routes were dropped by policy.
 function statsTable(stats) {
   // One counter cell; a dash when the counter is missing, highlighted when routes were rejected or filtered.
-  const cell = (v, col) => h('td', { className: v > 0 && (col === 'rejected' || col === 'filtered') ? 'stat-warn' : '' }, v == null ? '–' : fmtNum(v));
-  return h('div', { className: 'table-responsive' }, h('table', { className: 'table stats-table' },
-    h('thead', {}, h('tr', {}, h('th', {}, 'Route changes'), STAT_COLS.map(([, l]) => h('th', {}, l)))),
+  const cell = (v, col) => h('td', { className: `text-end${v > 0 && (col === 'rejected' || col === 'filtered') ? ' stat-warn text-warning fw-semibold' : ''}` }, v == null ? '–' : fmtNum(v));
+  return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter small' },
+    h('thead', {}, h('tr', {}, h('th', {}, 'Route changes'), STAT_COLS.map(([, l]) => h('th', { className: 'text-end' }, l)))),
     h('tbody', {}, STAT_ROWS.map(([key, label]) => h('tr', {}, h('td', {}, label), STAT_COLS.map(([col]) => cell(stats?.[key]?.[col], col)))))));
 }
 
-// Section for one address-family channel: state, table, filters, route counts and statistics. A peer
+// Block for one address-family channel: state, table, filters, route counts and statistics. A peer
 // without channels gets a "No channel." placeholder (ch = null).
 function channelBlock(ch) {
-  if (!ch) return section('Routing', muted('No channel.'));
+  if (!ch) return block('Routing', muted('No channel.'));
   const r = ch.routes ?? {};
   // Badge for a channel's state text: green for UP/READY, amber for anything else.
   const upState = s => badge(s ?? '–', /UP|READY/.test(s ?? '') ? 'success' : 'warning');
-  return section(`Routing · ${ch.afi}`, h('div', {},
-    kv([
+  return block(`Routing · ${ch.afi}`,
+    facts([
       ['Channel', upState(ch.state)],
-      ['Import / export', h('span', {}, upState(ch.import_state), ' ', upState(ch.export_state))],
+      ['Import / export', h('span', { className: 'badge-list' }, upState(ch.import_state), upState(ch.export_state))],
       ['Table', mono(ch.table ?? '–')],
       ['Preference', ch.preference ?? '–'],
-      ['Import filter', ch.input_filter ? chip(ch.input_filter, 'info', 'Applied to every received route') : muted('none')],
-      ['Export filter', ch.output_filter ? chip(ch.output_filter, 'info', 'Decides what is announced to the peer') : muted('none')],
+      ['Import filter', ch.input_filter ? badge(ch.input_filter, 'info', 'Applied to every received route') : muted('none')],
+      ['Export filter', ch.output_filter ? badge(ch.output_filter, 'info', 'Decides what is announced to the peer') : muted('none')],
       ['BGP next hop', mono(ch.bgp_next_hop ?? '–')],
-      ['Routes', h('div', {}, `${fmtNum(r.imported ?? 0)} imported · ${fmtNum(r.exported ?? 0)} announced · ${fmtNum(r.preferred ?? 0)} best`,
-        meter(r.preferred ?? 0, r.imported || 1, 'good'))],
+      ['Routes', h('div', { className: 'vstack gap-1' }, `${fmtNum(r.imported ?? 0)} imported · ${fmtNum(r.exported ?? 0)} announced · ${fmtNum(r.preferred ?? 0)} best`,
+        bar(r.preferred ?? 0, r.imported || 1, 'success', 'Best routes among the imported ones'))],
     ]),
-    h('div', { className: 'mt-3' }, statsTable(ch.stats))));
+    statsTable(ch.stats));
 }
 
-// The card for one peer: header (colored with the peer's palette class from util.js, with the actions when the login may run them),
+// The card for one peer: header (the status edge in the peer's Tabler color, from util.js, and the actions when the login may run them),
 // then session, capabilities, one routing block per channel and, when the configuration file was read, where the peer is defined.
-// `ctx` is { state }: the page state, which remembers the open folds and runs the actions.
+// `ctx` is { state, rerender }: the page state, which runs the actions, and the redraw.
 export function peerCard(p, data, ctx) {
   const up = isUp(p);
-  const config = peerConfigSection(p, data, ctx.state);
+  const config = peerConfigSection(p, data, ctx.state, ctx.rerender);
+  const actions = peerActions(p, ctx.state);
   return h('div', { className: `card bgp-card ${peerClass(data, p.name)} ${up ? 'is-up' : 'is-down'}` },
-    h('div', { className: 'bgp-card-head' },
-      h('span', { className: `dot ${up ? 'up' : 'down'}` }),
-      h('strong', { className: 'name' }, peerTitle(p)),
-      badge(p.name, ''),
-      badge(p.state, stateKind(p.state)),
-      badge(p.neighbor ?? '–', 'info'),
-      peerActions(p, ctx.state)),
-    h('div', { className: 'bgp-cols' }, sessionBlock(p), capsBlock(p),
-      h('div', { className: 'bgp-channels' }, p.channels.length ? p.channels.map(c => channelBlock(c)) : channelBlock(null), config)));
+    h('div', { className: `card-status-top bg-${up ? peerColor(data, p.name) : 'danger'}` }),
+    h('div', { className: 'card-header flex-wrap gap-2' },
+      h('h3', { className: 'card-title d-flex flex-wrap align-items-center gap-2' },
+        stateDot(up),
+        h('span', { className: 'name' }, peerTitle(p)),
+        badge(p.name, ''),
+        badge(p.state, stateKind(p.state)),
+        badge(p.neighbor ?? '–', 'info')),
+      actions ? h('div', { className: 'card-actions' }, actions) : null),
+    h('div', { className: 'card-body' }, h('div', { className: 'row g-4' },
+      h('div', { className: 'col-12 col-lg-6 col-xxl-4' }, sessionBlock(p)),
+      h('div', { className: 'col-12 col-lg-6 col-xxl-4' }, capsBlock(p)),
+      h('div', { className: 'col-12 col-xxl-4' }, h('div', { className: 'vstack gap-4' }, p.channels.length ? p.channels.map(c => channelBlock(c)) : channelBlock(null), config)))));
 }

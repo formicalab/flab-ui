@@ -1,23 +1,32 @@
-// Static routes on the Routing page: the `route` and `route6` sections of /etc/config/network as two editable tables (IPv4 and
-// IPv6), with what the kernel holds of each. What a route may hold, the validation, the review list, the UCI operations and the check
+// Static routes on the Routing page: the `route` and `route6` sections of /etc/config/network as two tables (IPv4 and IPv6), with what the kernel holds of each;
+// a route's options are edited in a side panel (routedrawer.js), as the other editing pages do. What a route may hold, the validation, the review list, the UCI operations and the check
 // after a save are in static-model.js; the draft, the review banner and saving are shared with the other editing pages
 // (core/editpage.js).
 //
-// It reads the sections by type (core/uci.js getByType): the network config also holds the keys and passwords of the interfaces, so
-// the page never asks for the whole config. It writes through core/uci.js applyChange(): stage, apply with the rollback countdown, read
+// It reads the sections of the two types through `flab.network config` (core/netconfig.js): the network config also holds the keys and
+// passwords of the interfaces, so the page's login may not `uci get` it, and the plugin leaves the secrets out. It writes through core/uci.js applyChange(): stage, apply with the rollback countdown, read
 // the sections back, verify installation on running interfaces, confirm. This does not prove end-to-end connectivity. The page redraws on
 // every poll, so polling is suspended while there is something to lose: unsaved edits, a focused control or a save in progress (the
 // Routing page's isPaused asks `staticEditor.paused`). A change to a default route is confirmed first.
 import { h, sleep } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { AuthError, optional, ubus } from '../../core/ubus.js';
-import { badge, button, card, mono, tile } from '../../core/ui.js';
-import { legend, note } from '../../core/forms.js';
+import { badge, button, card, mono, statCard } from '../../core/ui.js';
+import { note } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
 import { openDialog } from '../../core/modal.js';
-import { APPLY_TIMEOUT_S, uci } from '../../core/uci.js';
-import { tag } from './tables.js';
-import { CONFIG, FAMILIES, FIELDS, ROUTE_TYPES, changesOf, checkApplied, checkInstalled, counts, draftFrom, interfaceChoices, isDirty, kernelState, newRow, plan, problems, reachedBy, readStatic, risksOf } from './static-model.js';
+import { APPLY_TIMEOUT_S } from '../../core/uci.js';
+import { readNetworkConfig, sectionsOfType } from '../../core/netconfig.js';
+import { openRouteDrawer } from './routedrawer.js';
+import { subtitle, tag } from './parts.js';
+import { CONFIG, FAMILIES, ROUTE_TYPES, changesOf, checkApplied, checkInstalled, counts, draftFrom, interfaceChoices, isDirty, kernelState, newRow, plan, problems, reachedBy, readStatic, risksOf } from './static-model.js';
+
+// The side panel that is open (the Routing page does not redraw under it), and what the Show button of the review needs: the section list of the page, and the
+// state of the last view.
+const panel = { handle: null, key: null };
+export const hooks = { show: () => {} };
+let shown = null;
+export const staticDrawerOpen = () => Boolean(panel.handle?.isOpen());
 
 // Asks before a change to a default route: lists what it does to the router's way out and resolves to whether the admin wants to go on.
 // A change that touches no default route is saved without a question.
@@ -34,7 +43,7 @@ function confirmSave(base, draft) {
       staticBackdrop: true,
       body: h('div', {},
         h('ul', {}, risks.map(r => h('li', {}, r))),
-        h('p', { className: 'muted small' }, `This page checks the saved configuration and installation of changed, enabled routes on running interfaces, not that the gateway or internet works. Unless the page confirms the apply, rpcd is set to restore the previous configuration after ${APPLY_TIMEOUT_S} seconds. A default-route change can also interrupt a routed management connection. Keep a second way to reach the router.`)),
+        h('p', { className: 'text-secondary small' }, `This page checks the saved configuration and installation of changed, enabled routes on running interfaces, not that the gateway or internet works. Unless the page confirms the apply, rpcd is set to restore the previous configuration after ${APPLY_TIMEOUT_S} seconds. A default-route change can also interrupt a routed management connection. Keep a second way to reach the router.`)),
       footer: [cancel, apply],
       onClose: () => resolve(go),
     });
@@ -45,11 +54,10 @@ function confirmSave(base, draft) {
 async function readSections() {
   for (let attempt = 0; ; attempt++) {
     try {
-      const [cfg4, cfg6, status, dump] = await Promise.all([
-        uci.getByType(CONFIG, 'route'), uci.getByType(CONFIG, 'route6'),
-        ubus('flab.routing', 'status'), ubus('network.interface', 'dump'),
+      const [reply, status, dump] = await Promise.all([
+        readNetworkConfig(), ubus('flab.routing', 'status'), ubus('network.interface', 'dump'),
       ]);
-      const data = readStatic(cfg4, cfg6, { status, dump });
+      const data = readStatic(sectionsOfType(reply, 'route'), sectionsOfType(reply, 'route6'), { status, dump });
       checkApplied(data, staticEditor.state.draft);
       checkInstalled(staticEditor.state.base, staticEditor.state.draft, data);
       return data;
@@ -67,6 +75,12 @@ export const staticEditor = createEditor({
   model: { draftFrom, changesOf, isDirty, problems, plan },
   verify: (base, draft, after) => { checkApplied(after, draft); checkInstalled(base, draft, after); },
   confirmSave,
+  // The Show button of an error or a change in the review: puts the Static routes section on show and opens the route in the side panel.
+  jump: key => {
+    const m = /^route:([^:]+):/.exec(key);
+    hooks.show();
+    if (m && shown) openRoute(shown.ctx, shown.choices, null, m[1]);
+  },
 });
 const editor = staticEditor;
 
@@ -76,54 +90,17 @@ const editor = staticEditor;
 // interface list (both optional: without them the page still edits, but cannot say what is installed or check a gateway), and how
 // many changes are already staged in this session.
 export async function loadStatic(live) {
-  const [cfg4, cfg6, status, dump] = await Promise.all([
-    optional(uci.getByType(CONFIG, 'route')),
-    optional(uci.getByType(CONFIG, 'route6')),
+  const [reply, status, dump] = await Promise.all([
+    optional(readNetworkConfig()),
     live ? live.status : optional(ubus('flab.routing', 'status')),
     live ? live.dump : optional(ubus('network.interface', 'dump')),
   ]);
-  return editor.withStaged(readStatic(cfg4, cfg6, { status, dump }));
+  return editor.withStaged(readStatic(reply && sectionsOfType(reply, 'route'), reply && sectionsOfType(reply, 'route6'), { status, dump }));
 }
 
 //#endregion
 
 //#region The tables
-
-// The key of the row whose target input is focused after the next redraw (set when a row was just added).
-let focusKey = null;
-
-// A text input of a route cell, bound to the row's value; `width` is a CSS class that sizes the column.
-function textCell(ctx, row, f, width) {
-  const input = h('input', {
-    className: `form-control form-control-sm mono ${width}`, placeholder: f.placeholder ?? '', value: row.values[f.key], spellcheck: false, autocomplete: 'off',
-    disabled: !ctx.canEdit || row.removed, title: f.label, oninput: e => { row.values[f.key] = e.target.value; ctx.touched(); },
-  });
-  ctx.inputs[`route:${row.key}:${f.key}`] = input;
-  return input;
-}
-
-// A drop-down of a route cell, bound to the row's value. `options` are [value, label]; a value that is not among them is kept as one.
-function selectCell(ctx, row, f, options, width) {
-  const known = options.some(([v]) => v === row.values[f.key]);
-  const all = known ? options : [...options, [row.values[f.key], row.values[f.key]]];
-  const select = h('select', {
-    className: `form-select form-select-sm ${width}`, disabled: !ctx.canEdit || row.removed, title: f.label,
-    onchange: e => { row.values[f.key] = e.target.value; ctx.touched(); },
-  }, all.map(([v, label]) => h('option', { value: v }, label)));
-  select.value = row.values[f.key];
-  ctx.inputs[`route:${row.key}:${f.key}`] = select;
-  return select;
-}
-
-// A checkbox of a route cell, bound to the row's boolean value.
-function checkCell(ctx, row, f) {
-  const box = h('input', {
-    type: 'checkbox', className: 'form-check-input', checked: row.values[f.key], disabled: !ctx.canEdit || row.removed, title: f.hint,
-    onchange: e => { row.values[f.key] = e.target.checked; ctx.touched(); },
-  });
-  ctx.inputs[`route:${row.key}:${f.key}`] = box;
-  return box;
-}
 
 // What the state column says about a route: what the page knows of it, in one badge.
 function stateBadge(ctx, row) {
@@ -147,61 +124,86 @@ function reachCell(ctx, row) {
   return [mono(table), ' ', ...rules.map(p => tag(`rule ${p}`, 'A policy rule that consults this table'))];
 }
 
-// One row of a table: a cell per option, the state, and Remove (or Undo for a row that is marked for removal).
-function routeRow(ctx, row, choices) {
-  const widths = { target: 'rt-s-target', gateway: 'rt-s-gw', metric: 'rt-s-num', table: 'rt-s-tab', mtu: 'rt-s-num', source: 'rt-s-src' };
-  const cells = FIELDS.map(f => {
-    let control;
-    if (f.key === 'interface') control = selectCell(ctx, row, f, [['', 'choose…'], ...choices.map(n => [n, n])], 'rt-s-if');
-    else if (f.key === 'type') control = selectCell(ctx, row, f, ROUTE_TYPES, 'rt-s-type');
-    else if (f.bool) control = checkCell(ctx, row, f);
-    else control = textCell(ctx, row, f, widths[f.key]);
-    return h('td', { className: f.bool ? 'rt-s-check' : '' }, control);
-  });
-  const action = row.removed
-    ? button('Undo', 'arrow-counterclockwise', () => { row.removed = false; ctx.redraw(); })
-    : button('', 'x-lg', () => {
-      if (row.section == null) ctx.draft.rows.splice(ctx.draft.rows.indexOf(row), 1);
-      else row.removed = true;
+// Opens the side panel for a route of the draft (key null: a new route of `family`). Accepting it changes the draft; the row being edited is marked.
+function openRoute(ctx, choices, family, key) {
+  const mark = on => document.getElementById(`rt-static-${panel.key}`)?.classList.toggle('table-active', on);
+  panel.handle = openRouteDrawer({
+    data: ctx.data, getDraft: () => editor.state.draft, family, key, canEdit: ctx.canEdit, choices,
+    onSave: values => {
+      if (key == null) newRow(editor.state.draft, family, values);
+      else editor.state.draft.rows.find(r => r.key === key).values = values;
+      ctx.touched();
       ctx.redraw();
-    }, 'btn-outline-secondary', { title: 'Remove this route', ariaLabel: 'Remove this route', disabled: !ctx.canEdit });
-  const state = h('td', {}, stateBadge(ctx, row));
-  ctx.states.set(row, state);
-  const reach = h('td', { className: 'rt-s-reach' }, ...reachCell(ctx, row));
-  ctx.reach.set(row, reach);
-  return h('tr', { id: `rt-static-${row.key}`, className: row.removed ? 'rt-s-removed' : row.section == null ? 'rt-s-new' : '' }, ...cells, reach, state, h('td', {}, action));
+    },
+    onClose: () => { mark(false); panel.handle = null; panel.key = null; },
+  });
+  panel.key = key;
+  mark(true);
+}
+
+// The target of a route and what narrows it: a source, an MTU, on-link.
+function targetCell(row) {
+  const v = row.values;
+  const extra = [v.source ? tag(`from ${v.source}`, 'Only for packets from this source') : null, v.mtu ? tag(`MTU ${v.mtu}`, 'Limits the size of packets') : null, v.onlink ? tag('on-link', 'The gateway is treated as directly reachable') : null].filter(Boolean);
+  return h('td', {}, mono(v.target || '(no target yet)'), extra.length ? h('div', { className: 'badge-list mt-1' }, extra) : null);
+}
+
+// One row of a table: the route as it is, its state, and the buttons for its options and for removing it (or Undo for a row that is marked for removal).
+function routeRow(ctx, row, choices) {
+  const v = row.values;
+  const cells = [
+    targetCell(row),
+    h('td', {}, v.gateway ? mono(v.gateway) : h('span', { className: 'text-secondary' }, 'direct')),
+    h('td', {}, v.interface || h('span', { className: 'text-secondary' }, '–')),
+    h('td', {}, v.metric || h('span', { className: 'text-secondary' }, 'inherit')),
+    h('td', {}, v.table || h('span', { className: 'text-secondary' }, 'inherit')),
+    h('td', {}, ROUTE_TYPES.find(([t]) => t === v.type)?.[1].replace(/ \(.*/, '') ?? v.type),
+  ];
+  const settings = h('button', {
+    type: 'button', className: 'btn btn-icon btn-sm btn-ghost-secondary', title: 'Route settings', ariaLabel: 'Route settings', disabled: row.removed,
+    onclick: () => openRoute(ctx, choices, row.family, row.key),
+  }, icon('gear', 20));
+  const action = row.removed
+    ? button('Undo', 'arrow-counterclockwise', () => { row.removed = false; ctx.touched(); ctx.redraw(); }, 'btn-ghost-secondary')
+    : h('button', {
+      type: 'button', className: 'btn btn-icon btn-sm btn-ghost-secondary', title: 'Remove this route', ariaLabel: 'Remove this route', disabled: !ctx.canEdit,
+      onclick: () => {
+        if (row.section == null) ctx.draft.rows.splice(ctx.draft.rows.indexOf(row), 1);
+        else row.removed = true;
+        ctx.touched();
+        ctx.redraw();
+      },
+    }, icon('x-lg', 20));
+  const tint = row.removed ? 'rt-s-removed table-danger' : row.section == null ? 'rt-s-new table-info' : '';
+  const dim = row.removed ? ' opacity-50' : '';
+  return h('tr', { id: `rt-static-${row.key}`, className: `${tint}${panel.key === row.key ? ' table-active' : ''}`.trim() },
+    ...cells.map(c => { if (row.removed) c.className = `${c.className ?? ''}${dim}`.trim(); return c; }),
+    h('td', { className: `rt-s-reach text-wrap${dim}` }, ...reachCell(ctx, row)), h('td', {}, stateBadge(ctx, row)),
+    h('td', {}, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, settings, action)));
 }
 
 // The card of one address family: its routes, and a button that adds one.
 function familyCard(ctx, fam, choices) {
   const rows = ctx.draft.rows.filter(r => r.family === fam.family);
-  const add = button(`Add ${fam.label} route`, 'plus-lg', () => { focusKey = newRow(ctx.draft, fam.family).key; ctx.redraw(); });
-  add.disabled = !ctx.canEdit;
-  if (focusKey && rows.some(r => r.key === focusKey)) {
-    const key = focusKey;
-    focusKey = null;
-    requestAnimationFrame(() => ctx.inputs[`route:${key}:target`]?.focus());
-  }
+  const add = button(`Add ${fam.label} route`, 'plus-lg', () => openRoute(ctx, choices, fam.family, null), 'btn-outline-primary', { disabled: !ctx.canEdit });
   const count = rows.filter(r => !r.removed).length;
   return card(
-    [icon('signpost-split'), h('span', {}, `${fam.label} static routes`), h('span', { className: 'sub' }, `${count} route${count === 1 ? '' : 's'}`)],
-    h('div', {},
-      h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm align-middle rt-static-table' },
-        h('thead', {}, h('tr', {}, ...FIELDS.map(f => h('th', { title: f.hint }, f.label)), h('th', { title: 'The table the route lands in, and the policy rules that look it up' }, 'Consulted by'), h('th', {}, 'State'), h('th', {}))),
-        h('tbody', {}, rows.length ? rows.map(r => routeRow(ctx, r, choices)) : h('tr', {}, h('td', { colSpan: FIELDS.length + 3, className: 'muted' }, `No ${fam.label} static routes.`))))),
-      h('div', { className: 'card-body' }, add)));
+    [icon('signpost-split', 20), h('span', {}, `${fam.label} static routes`), subtitle(`${count} route${count === 1 ? '' : 's'}`)],
+    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter card-table text-nowrap rt-static-table' },
+      h('thead', {}, h('tr', {}, ...['Target', 'Gateway', 'Interface', 'Metric', 'Table', 'Type'].map(c => h('th', {}, c)), h('th', { title: 'The table the route lands in, and the policy rules that look it up' }, 'Consulted by'), h('th', {}, 'State'), h('th', {}))),
+      h('tbody', {}, rows.length ? rows.map(r => routeRow(ctx, r, choices)) : h('tr', {}, h('td', { colSpan: 9, className: 'text-secondary' }, `No ${fam.label} static routes.`))))),
+    '', add);
 }
-
 //#endregion
 
-// The summary tile: how many routes are configured, and in its sub line how many of them the kernel holds, does not hold or
-// has switched off. It joins the other tiles at the top of the Routes view; nothing is returned when the config cannot be read
-// (the editor shows a message instead). An array is returned so the caller can spread it among the other tiles.
-export function staticTiles(data) {
+// The summary card: how many routes are configured, and in its sub line how many of them the kernel holds, does not hold or
+// has switched off. It joins the other cards at the top of the Routes view; nothing is returned when the config cannot be read
+// (the editor shows a message instead). An array is returned so the caller can spread it among the other cards.
+export function staticCards(data) {
   if (!data.available) return [];
   const c = counts(draftFrom(data), data);
   const sub = data.kernel ? `${c.active} installed · ${c.missing} not installed · ${c.disabled} disabled` : `kernel state not available · ${c.disabled} disabled`;
-  return [tile('Static routes', String(c.total), sub, c.missing ? 'text-warning' : '')];
+  return [statCard('Static routes', String(c.total), sub, { iconName: 'signpost-split', tone: c.missing ? 'warning' : 'primary', valueClass: c.missing ? 'text-warning' : '' })];
 }
 
 // The nodes of the static routes for one poll. `data` is what loadStatic returned.
@@ -210,20 +212,17 @@ export function staticView(data, rerender) {
     return [note('bad', 'The routes in /etc/config/network cannot be read: this login may not read the network configuration, or the router did not answer.')];
   }
   const canEdit = editor.begin(data, rerender);
-  const ctx = { data, base: editor.state.base, draft: editor.state.draft, canEdit, inputs: {}, states: new Map(), reach: new Map(), sync: () => {}, touched: () => {}, redraw: () => editor.redraw() };
+  const ctx = { data, base: editor.state.base, draft: editor.state.draft, canEdit, inputs: {}, sync: () => {}, touched: () => {}, redraw: () => editor.redraw() };
   ctx.touched = editor.touched(ctx);
   // Called after every edit: marks the controls that hold an error and refreshes the banner (the form itself is not redrawn, so the
   // focus stays where it is).
-  ctx.sync = () => {
-    editor.markErrors(ctx.inputs, canEdit);
-    for (const [row, cell] of ctx.states) cell.replaceChildren(...[stateBadge(ctx, row)].filter(Boolean));
-    for (const [row, cell] of ctx.reach) cell.replaceChildren(...reachCell(ctx, row));
-  };
+  ctx.sync = () => editor.markErrors(ctx.inputs, canEdit);
   const choices = interfaceChoices(ctx.base, ctx.draft);
   // The wrapper is what the page's isPaused looks in for a focused control.
-  const form = h('div', { className: 'rt-static' },
-    legend(['A target without a prefix length is one host. Leave the gateway empty for a network that is directly connected to the interface. "From" limits the route to packets from one source. How static routes fit with the policy rules is explained in "How the kernel picks a route" above.']),
+  const form = h('div', { className: 'rt-static vstack gap-3' },
+    h('p', { className: 'text-secondary small mb-0' }, 'A target without a prefix length is one host. Leave the gateway empty for a network that is directly connected to the interface. "From" limits the route to packets from one source. How static routes fit with the policy rules is explained in "How the kernel picks a route" in the Next-hop lookup section.'),
     ...FAMILIES.map(fam => familyCard(ctx, fam, choices)));
   ctx.sync();
-  return [h('section', { className: 'rt-static-section' }, ...editor.notes(data).filter(Boolean), form)];
+  shown = { ctx, choices };
+  return [h('section', { className: 'rt-static-section vstack gap-3' }, ...editor.notes(data).filter(Boolean), form)];
 }

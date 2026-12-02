@@ -126,7 +126,7 @@ export function filterRows(rows, text) {
   return rows.filter(r => words.every(w => r.name.toLowerCase().includes(w)));
 }
 
-// Counts for the summary tiles: running, not running, installed init scripts and those that start at boot.
+// Counts for the stat cards: running, not running, installed init scripts and those that start at boot.
 export function summarize(rows) {
   const scripts = rows.filter(r => r.installed);
   return {

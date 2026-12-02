@@ -4,6 +4,7 @@
 //   ubus call flab.radio status    live state of every radio and SSID
 //   ubus call flab.radio config    the wireless configuration without secrets, for editing it
 //   ubus call flab.radio wps '{"ifname":"phy0-ap0","action":"start"}'   open (or "cancel") the WPS push button of an access point (on request only)
+//   ubus call flab.radio power '{"radio":"radio0","action":"stop"}'   start, stop or restart a radio without changing its configuration (on request only)
 //
 // Everything is discovered at run time: radios from UCI wireless, their phy from the kernel, interfaces
 // from netifd, so a new radio, SSID or channel shows up on the next poll.
@@ -132,6 +133,67 @@ function htmode_rank(mode) {
 	return m ? (index(['HT', 'VHT', 'HE', 'EHT'], m[1]) + 1) * 1000 + +m[2] : 9000;
 }
 
+// The interface modes a phy supports ("AP", "managed", "mesh point", "monitor", ...), from the "Supported interface modes:" list of the phy header.
+function iface_modes(head) {
+	let out = [], on = false;
+	for (let line in split(head, '\n')) {
+		if (index(line, 'Supported interface modes:') >= 0) {
+			on = true;
+			continue;
+		}
+		if (!on)
+			continue;
+		let m = match(line, /^\t\t \* (.+)$/);
+		if (!m)
+			break;
+		push(out, trim(m[1]));
+	}
+	return out;
+}
+
+// How many interfaces a phy runs at once, from the first of its "valid interface combinations": { ap, total, channels } (access points and mesh points together, all
+// interfaces, channels in use at the same time); a key is only set when the line has it.
+function iface_limits(text) {
+	let seg = match(text, /valid interface combinations:\n\t\t \* ([^\n]*\n[^\n]*)/);
+	if (!seg)
+		return null;
+	let out = {};
+	let ap = match(seg[1], /#\{ [^}]*AP[^}]*\} <= ([0-9]+)/);
+	let total = match(seg[1], /total <= ([0-9]+)/);
+	let channels = match(seg[1], /#channels <= ([0-9]+)/);
+	if (ap) out.ap = +ap[1];
+	if (total) out.total = +total[1];
+	if (channels) out.channels = +channels[1];
+	return out;
+}
+
+// What a band of a phy can do, from its "Band N:" block: the widest channel (MHz), the spatial streams (the most the VHT rate sets list), beamforming, MU-MIMO and
+// target wake time. A key is only set when the block says so, so an absent one means "not reported", not "no".
+function band_caps(block, band) {
+	let has = (re) => match(block, re) != null;
+	let out = {};
+	let width = 20;
+	if (has(/HT20\/HT40/)) width = 40;
+	if (has(/VHT Capabilities/) && band != '2g') width = 80;
+	if (has(/HE80\//) && width < 80) width = 80;
+	if (has(/HE40\//) && width < 40) width = 40;
+	if (has(/Supported Channel Width: (160|80\+80)/) || has(/HE160\//)) width = 160;
+	if (has(/320 ?MHz/i) && has(/EHT Iftypes/)) width = 320;
+	out.width = width;
+	let streams = 0;
+	for (let line in split(block, '\n')) {
+		let m = match(line, /^\t\t\t([1-8]) streams: MCS/);
+		if (m && +m[1] > streams)
+			streams = +m[1];
+	}
+	if (streams)
+		out.streams = streams;
+	if (has(/SU Beamformer/)) out.su_beamformer = true;
+	if (has(/MU Beamformer/) || has(/MU-MIMO/)) out.mu_mimo = true;
+	if (has(/TWT Responder/)) out.twt = true;
+	return out;
+}
+
 // Capabilities, antennas and the channel list (with DFS and disabled flags) of a phy, parsed from
 // `iw phy <phy> info`. Antenna counts come from the "Available Antennas" bitmasks. `standards` lists
 // the 802.11 generations the phy advertises and `bands` the channel widths each band supports, as the
@@ -141,6 +203,8 @@ function phy_info(phy) {
 	let text = run('iw phy ' + phy + ' info 2>/dev/null');
 	if (text == '')
 		return out;
+	out.modes = iface_modes(text);
+	out.limits = iface_limits(text);
 
 	// Each "Band N:" block of the dump describes one band; the text before the first one is the phy header.
 	let blocks = split(text, /\n\tBand [0-9]+:/);
@@ -150,7 +214,7 @@ function phy_info(phy) {
 			continue;
 		let mhz = +f[1];
 		let band = mhz < 2500 ? '2g' : mhz < 5925 ? '5g' : mhz <= 7125 ? '6g' : '60g';
-		push(out.bands, { band, htmodes: band_htmodes(blocks[i], band) });
+		push(out.bands, { band, htmodes: band_htmodes(blocks[i], band), caps: band_caps(blocks[i], band) });
 	}
 
 	let m = match(text, /Available Antennas: TX 0x([0-9a-f]+) RX 0x([0-9a-f]+)/);
@@ -352,6 +416,9 @@ function collect() {
 			radio.antennas = info.antennas;
 			radio.standards = info.standards;
 			radio.channels = info.channels;
+			// What the chip can do in this radio's band: the widest channel, streams, beamforming and the like, and what the phy supports as a whole.
+			let mine = filter(info.bands, (b) => b.band == radio.band)[0] ?? (length(info.bands) == 1 ? info.bands[0] : null);
+			radio.caps = { ...(mine?.caps ?? {}), modes: info.modes, limits: info.limits };
 		}
 
 		// Live values come from the first interface that is actually up.
@@ -380,8 +447,27 @@ function is_set(v) {
 	return type(v) == 'array' ? length(v) > 0 : (v != null && '' + v != '');
 }
 
+// `key=value` entries of the raw hostapd and wpa_supplicant options (`hostapd_options`, `supplicant_options`) whose key names a
+// secret: SECRET_OPTION, plus the PSK and WEP key names that only these lists use (`wpa_psk`, `psk`, `wep_key0`; `wpa_psk_file` is a path).
+const RAW_OPTION_LISTS = [ 'hostapd_options', 'supplicant_options' ];
+const SECRET_ENTRY = /(^|_)psk$|^wep_key[0-9]$/i;
+// What replaces the value of a secret entry; the same marker the log views use.
+const REDACTED = '<redacted>';
+
+// The raw option list `v` (a list, or a single entry as a string) with the value of every secret entry replaced by REDACTED:
+// `sae_password=hunter2` becomes `sae_password=<redacted>`. Entries that name no secret, and entries without "=", are kept.
+function redact_entries(v) {
+	let one = (entry) => {
+		let m = type(entry) == 'string' ? match(entry, /^[[:space:]]*([A-Za-z0-9_]+)[[:space:]]*=/) : null;
+		return m && (match(m[1], SECRET_OPTION) || match(m[1], SECRET_ENTRY)) ? m[1] + '=' + REDACTED : entry;
+	};
+	return type(v) == 'array' ? map(v, one) : one(v);
+}
+
 // A UCI section for the `config` reply: its name, type and position, the options that may be shown (every one but the
-// secrets) and which secrets are set: { values, secrets: { option: true } }. A secret's value is never copied.
+// secrets) and which secrets are set: { values, secrets: { option: true } }. A secret's value is never copied. The raw
+// hostapd and wpa_supplicant option lists can hold a secret as an entry (`sae_password=...`): the entry stays, with
+// its value replaced by REDACTED, so the page can show that it is there (see redact_entries()).
 function section_view(s) {
 	let values = {}, secrets = {};
 	for (let k, v in s) {
@@ -392,7 +478,7 @@ function section_view(s) {
 				secrets[k] = true;
 			continue;
 		}
-		values[k] = v;
+		values[k] = index(RAW_OPTION_LISTS, k) >= 0 ? redact_entries(v) : v;
 	}
 	return { section: s['.name'], anonymous: s['.anonymous'] == true, index: s['.index'] ?? 0, type: s['.type'], values, secrets };
 }
@@ -517,7 +603,53 @@ function wps(request) {
 }
 //#endregion
 
-// rpcd registration: ubus object flab.radio with the methods `status` and `config` (no arguments) and `wps` (ifname, action), which only runs on request.
+//#region Stopping and starting a radio
+
+// The reply of `power`: stops, starts or restarts the radio `radio` (a wifi-device section of the wireless config) through netifd's `network.wireless`
+// (`down`, `up`: what `wifi down` and `wifi up` call). It acts on the running radio only and changes no configuration, so a stopped radio comes back at the next boot or
+// start; a radio that is disabled in the configuration is not started (netifd would not bring it up). A restart stops the radio, waits up to 8 seconds for netifd to
+// report it down, then starts it. Only called on request.
+//   { ok, radio, action } or { ok: false, radio, action, error }
+function power(request) {
+	let radio = request?.args?.radio;
+	let action = request?.args?.action;
+	let name = type(radio) == 'string' && safe_ifname(radio) ? radio : null;
+	let fail = (error) => ({ ok: false, radio: name, action, error });
+	if (name == null)
+		return fail('The radio name is not valid.');
+	if (action != 'start' && action != 'stop' && action != 'restart')
+		return fail('The action must be start, stop or restart.');
+	let section = uci_all('wireless')[name];
+	if (!section || section['.type'] != 'wifi-device')
+		return fail('That is not a radio of the wireless configuration.');
+	if (action != 'stop' && flag(section, 'disabled'))
+		return fail('The radio is disabled in the configuration; enable it in its settings first.');
+	let conn = connect();
+	let call = (method) => {
+		ubus_call(conn, 'network.wireless', method, { device: name });
+		return conn.error();
+	};
+	let error = null;
+	if (action != 'start') {
+		error = call('down');
+		if (error == null && action == 'restart') {
+			for (let waited = 0; waited < 8000; waited += 500) {
+				let st = ubus_call(conn, 'network.wireless', 'status', { device: name });
+				if (!st?.[name]?.up)
+					break;
+				sleep(500);
+			}
+		}
+	}
+	if (error == null && action != 'stop')
+		error = call('up');
+	if (error != null)
+		return fail(`netifd refused: ${error}.`);
+	return { ok: true, radio: name, action };
+}
+//#endregion
+
+// rpcd registration: ubus object flab.radio with the methods `status` and `config` (no arguments), `wps` (ifname, action) and `power` (radio, action), which only run on request.
 return deferred({
 	'flab.radio': {
 		status: {
@@ -534,6 +666,12 @@ return deferred({
 			args: { ifname: '', action: '' },
 			call: function(request) {
 				return wps(request);
+			},
+		},
+		power: {
+			args: { radio: '', action: '' },
+			call: function(request) {
+				return power(request);
 			},
 		},
 	},

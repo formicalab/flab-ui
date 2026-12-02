@@ -1,118 +1,96 @@
-// The settings cards of the DHCP page: one per interface pool (a `dhcp` section of /etc/config/dhcp) and one for
-// the odhcpd daemon itself. Their controls come from the option tables in schema.js through core/forms.js; a
-// pool's options are in collapsible groups (services, DHCPv4, DHCPv6, router advertisements, ...) so the page
-// stays readable.
+// The panels of the interface pools (one `dhcp` section of /etc/config/dhcp each) and of the odhcpd daemon on the DHCP page. A pool's panel shows what it
+// serves; its options are edited in the side panel (drawers.js), as the zones of the DNS resolver are. The daemon's few options are in its panel.
 import { h } from '../../core/dom.js';
-import { chevron, disclosure, foldable } from '../../core/fold.js';
-import { icon } from '../../core/icons.js';
-import { badge, button, card, muted } from '../../core/ui.js';
-import { fieldRow, legend } from '../../core/forms.js';
-import { DAEMON_FIELDS, GLOBAL_FIELDS, POOL_FIELDS, POOL_GROUPS } from './schema.js';
-import { addPool, freeInterfaces, poolRange, poolValue, removePool, restorePool } from './model.js';
-
-// Which option groups are expanded, kept across redraws: id `<section>:<group>` to open or closed.
-const opened = new Map();
-
-// The cards the user has opened (a pool's `dhcp` section name, or 'daemon'), kept across redraws. These cards start
-// folded down to their header, which already summarizes them.
-const unfolded = new Set();
-
-// Makes the card `el` foldable (core/fold.js): it starts folded unless `key` was opened before, and the choice is remembered
-// under `key`.
-const foldCard = (el, key) => foldable(el, !unfolded.has(key), folded => (folded ? unfolded.delete(key) : unfolded.add(key)));
-
-// Connects the control of one field to the draft, under the control name `id` (also used to mark errors). `off` grays
-// it out (a pool that is going to be removed).
-function controlFor(ctx, f, id, values, off = false) {
-  return fieldRow(f, {
-    id,
-    get: () => values[f.key],
-    set: v => { values[f.key] = v; },
-    disabled: !ctx.canEdit || off,
-    touched: ctx.touched,
-    redraw: ctx.redraw,
-    register: (el, index) => { if (index == null) ctx.inputs[id] = el; else (ctx.inputs[id] ??= [])[index] = el; },
-  });
-}
+import { alert, badge, button, cardHead, datagrid, extraOptions, mono, muted } from '../../core/ui.js';
+import { DAEMON_FIELDS, GLOBAL_FIELDS } from './schema.js';
+import { poolRange, poolValue, removePool, restorePool } from './model.js';
+import { controlFor, inColumns } from './fields.js';
 
 // The options of a section that the option tables do not describe, read only: options of other programs that read the same
-// file, and ones odhcpd reads without documenting them. `file` names where to change them.
-function extraOptions(extra, file) {
-  if (!extra.length) return null;
-  return h('div', { className: 'dhcp-extra' },
-    h('p', { className: 'muted small' }, `Other options in this section of ${file}. This page has no control for them; change them in the file.`),
-    h('dl', { className: 'kv' }, extra.flatMap(e => [h('dt', { className: 'mono' }, e.key), h('dd', { className: 'mono' }, e.value)])));
+// file, and ones odhcpd reads without documenting them.
+const extras = extra => extraOptions(extra.map(e => [e.key, e.value]), '/etc/config/dhcp', 'dhcp-extra');
+
+// The address range a pool's DHCPv4 server hands out (start and limit are offsets in the subnet), or null when it is not a server or has no subnet.
+function rangeOf(ctx, pool) {
+  const v4 = pool.info?.v4;
+  if (!v4 || poolValue(ctx.draft, pool.section, 'dhcpv4') !== 'server') return null;
+  const r = poolRange(v4.address, v4.mask, +poolValue(ctx.draft, pool.section, 'start'), +poolValue(ctx.draft, pool.section, 'limit'));
+  return r && !r.outside ? r : null;
 }
 
-// The one-line description of a pool in its header: subnet, then each service with its mode.
+// The one-line description of a pool: subnet, then each service with its mode.
 function describe(ctx, pool) {
-  // The draft value of one option of this pool.
   const val = key => poolValue(ctx.draft, pool.section, key);
-  const parts = [];
   const v4 = pool.info?.v4;
-  parts.push(v4 ? `${v4.address}/${v4.mask}` : 'no IPv4 address');
-  if (val('dhcpv4') === 'server' && v4) {
-    const r = poolRange(v4.address, v4.mask, +val('start'), +val('limit'));
-    parts.push(r && !r.outside ? `DHCPv4 ${r.first} – ${r.last} (${r.count})` : 'DHCPv4 server');
-  } else parts.push(`DHCPv4 ${val('dhcpv4')}`);
-  parts.push(`DHCPv6 ${val('dhcpv6')}`, `RA ${val('ra')}`);
+  const r = rangeOf(ctx, pool);
+  const parts = [v4 ? `${v4.address}/${v4.mask}` : 'no IPv4 address', r ? `DHCPv4 ${r.first} – ${r.last} (${r.count})` : `DHCPv4 ${val('dhcpv4')}`, `DHCPv6 ${val('dhcpv6')}`, `RA ${val('ra')}`];
   if (val('ndp') !== 'disabled') parts.push(`NDP ${val('ndp')}`);
   return parts.join(' · ');
 }
 
-// The card of one pool. Clicking its header folds the whole card down to that header (which already summarizes
-// the pool), and the choice survives redraws. A pool can be removed (until saved it can be restored) and its options
-// the page does not describe are listed read only.
-export function poolCard(ctx, pool) {
+// The words under a pool's name in the list on the left: the services it is a server for.
+export function poolBlurb(ctx, pool) {
+  if (pool.removed) return 'removed when saved';
+  if (pool.isNew) return 'new, not saved yet';
+  const on = [['dhcpv4', 'DHCPv4'], ['dhcpv6', 'DHCPv6'], ['ra', 'RA']].filter(([k]) => poolValue(ctx.draft, pool.section, k) === 'server').map(([, t]) => t);
+  return on.length ? on.join(' · ') : 'serves nothing';
+}
+
+// The header of a pool's panel: its name and what it serves, its state, and the buttons for its options and for removing it (or taking the removal back).
+export function poolHead(ctx, pool) {
   const off = pool.removed;
-  const groups = POOL_GROUPS.map(g => {
-    const id = `${pool.section}:${g.id}`;
-    const fields = POOL_FIELDS.filter(f => f.group === g.id).map(f => controlFor(ctx, f, `pool:${pool.section}:${f.key}`, ctx.draft.pools[pool.section], off));
-    return disclosure({
-      cls: 'dhcp-group fl-disclosure-bar', summary: g.title, open: opened.get(id) ?? Boolean(g.open), onToggle: open => opened.set(id, open),
-      body: h('div', { className: 'dhcp-group-body' }, h('p', { className: 'muted small' }, g.legend), h('div', { className: 'set-fields' }, fields)),
-    });
-  });
-  const actions = off
-    ? h('div', { className: 'dhcp-pool-actions' }, muted(`Pool ${pool.iface} is removed when you save.`), button('Undo', 'arrow-counterclockwise', () => { restorePool(ctx.draft, pool.section); ctx.touched(); ctx.redraw(); }))
-    : h('div', { className: 'dhcp-pool-actions' },
-      muted(pool.isNew ? 'Not saved yet.' : `The dhcp section "${pool.section}".`),
-      button(pool.isNew ? 'Discard pool' : 'Remove pool', 'trash', () => { removePool(ctx.draft, pool.section); ctx.touched(); ctx.redraw(); }, 'btn-outline-secondary',
-        { disabled: !ctx.canEdit, title: `Stop serving ${pool.iface} and delete this pool` }));
   const state = pool.isNew ? badge('new', 'info', 'not saved yet') : off ? badge('to be removed', 'danger') : null;
-  const el = card(
-    [chevron(), icon('ethernet'), h('span', {}, `Pool ${pool.iface}`), pool.info?.device ? badge(pool.info.device, '', 'the network device') : null, state, h('span', { className: 'sub' }, describe(ctx, pool))],
-    h('div', { className: `card-body dhcp-groups${off ? ' dhcp-removed-pool' : ''}` }, actions, groups, extraOptions(pool.extra, '/etc/config/dhcp')),
-    pool.isNew ? 'dhcp-new-pool' : '');
-  return foldCard(el, pool.section);
+  const settings = button('Settings', 'gear', () => ctx.openPool(pool.section), 'btn-outline-secondary', { disabled: off, title: `Every option of the pool ${pool.iface}` });
+  const remove = off
+    ? button('Undo', 'arrow-counterclockwise', () => { restorePool(ctx.draft, pool.section); ctx.touched(); ctx.redraw(); })
+    : button(pool.isNew ? 'Discard' : 'Remove', 'trash', () => { removePool(ctx.draft, pool.section); ctx.touched(); ctx.redraw(); }, 'btn-outline-secondary',
+      { disabled: !ctx.canEdit, title: pool.isNew ? 'Throw this pool away' : `Stop serving ${pool.iface} and delete this pool` });
+  return cardHead({ iconName: off ? 'trash' : 'ethernet', tone: off ? 'danger' : 'primary', title: `Pool ${pool.iface}`, subtitle: off ? null : describe(ctx, pool), end: [state, settings, remove] });
 }
 
-// The row below the pools for adding one: the interfaces that have none, and Add pool. A pool that was just added starts unfolded,
-// because its options are what the user wants to see next.
-export function addPoolBar(ctx) {
-  const free = freeInterfaces(ctx.data, ctx.draft);
-  if (!free.length) return h('p', { className: 'muted small dhcp-addpool' }, 'Every interface already has a pool.');
-  const pick = h('select', { className: 'form-select form-select-sm', title: 'The interface to serve', disabled: !ctx.canEdit }, free.map(n => h('option', { value: n }, n)));
-  const add = button('Add pool for this interface', 'plus-lg', () => { unfolded.add(addPool(ctx.data, ctx.draft, pick.value)); ctx.touched(); ctx.redraw(); }, 'btn-outline-secondary', { disabled: !ctx.canEdit });
-  return h('div', { className: 'dhcp-addpool' }, pick, add, h('span', { className: 'muted small' }, 'Starts as a server for DHCPv4, DHCPv6 and router advertisements; the options are then edited like the other pools.'));
+// The body of a pool's panel: what it serves and who holds a lease on it now. The options are in the side panel.
+export function poolBody(ctx, pool) {
+  if (pool.removed) return muted(`Pool ${pool.iface} is removed when you save: DHCP and router advertisements stop on that interface.`);
+  const val = key => poolValue(ctx.draft, pool.section, key);
+  const v4 = pool.info?.v4;
+  const range = rangeOf(ctx, pool);
+  const leases4 = ctx.data.leases4.filter(l => l.iface === pool.iface).length;
+  const leases6 = ctx.data.leases6.filter(l => l.iface === pool.iface).length;
+  return h('div', { className: 'vstack gap-3' },
+    pool.isNew ? alert('info', 'info-circle', null, 'This pool is not saved yet. Review it in the bell at the top and save, and odhcpd serves it; the leases show here once it does. Settings changes it before that.') : null,
+    datagrid([
+      ['Network device', pool.info?.device ? mono(pool.info.device) : muted('not known')],
+      ['IPv4 subnet', v4 ? mono(`${v4.address}/${v4.mask}`) : muted('no IPv4 address')],
+      ['DHCPv4', val('dhcpv4')],
+      range ? ['Address range', h('span', {}, mono(`${range.first} – ${range.last}`), h('span', { className: 'text-secondary small ms-2' }, `${range.count} addresses`))] : null,
+      ['DHCPv6', val('dhcpv6')],
+      ['Router advertisements', val('ra')],
+      ['Neighbor discovery proxy', val('ndp')],
+      pool.isNew ? null : ['Leases now', `${leases4} DHCPv4 · ${leases6} DHCPv6`],
+    ]),
+    h('div', { className: 'text-secondary small' }, pool.isNew ? 'A new dhcp section.' : `The dhcp section "${pool.section}" of /etc/config/dhcp.`),
+    extras(pool.extra));
 }
 
-// The card of the odhcpd daemon: its options, the server DUID (kept in the network config) and whether it runs.
-// Foldable; the header sums up the main switches.
-export function daemonCard(ctx) {
+// The header of the daemon's panel: whether odhcpd runs, and the main switches.
+export function daemonHead(ctx) {
+  const running = ctx.data.daemonRunning;
+  const d = ctx.draft.daemon;
+  return cardHead({
+    iconName: 'cpu', title: 'odhcpd daemon',
+    subtitle: `${d.maindhcp ? 'main DHCPv4 server' : 'not the main DHCPv4 server'} · log level ${d.loglevel === '' ? `${DAEMON_FIELDS.find(f => f.key === 'loglevel').default} (default)` : d.loglevel}`,
+    end: running == null ? muted('state not available') : badge(running ? 'running' : 'not running', running ? 'success' : 'danger'),
+  });
+}
+
+// The daemon's options, in its panel: the odhcpd section of /etc/config/dhcp and the server DUID (kept in the network config).
+export function daemonBody(ctx) {
   const fields = [
     ...DAEMON_FIELDS.map(f => controlFor(ctx, f, `daemon:${f.key}`, ctx.draft.daemon)),
     ...GLOBAL_FIELDS.map(f => controlFor(ctx, f, `globals:${f.key}`, ctx.draft.globals)),
   ];
-  const running = ctx.data.daemonRunning;
-  const d = ctx.draft.daemon;
-  const el = card(
-    [chevron(), icon('cpu'), h('span', {}, 'odhcpd daemon'),
-      running == null ? muted('state not available') : badge(running ? 'running' : 'not running', running ? 'success' : 'danger'),
-      h('span', { className: 'sub' }, `${d.maindhcp ? 'main DHCPv4 server' : 'not the main DHCPv4 server'} · log level ${d.loglevel === '' ? `${DAEMON_FIELDS.find(f => f.key === 'loglevel').default} (default)` : d.loglevel}`)],
-    h('div', {},
-      legend(['The daemon that serves DHCPv4, DHCPv6 and router advertisements. These are the odhcpd section of /etc/config/dhcp, and the server DUID of /etc/config/network; the interface pools below are the dhcp sections.']),
-      h('div', { className: 'card-body set-fields' }, fields),
-      h('div', { className: 'card-body' }, extraOptions(ctx.data.daemon.extra, '/etc/config/dhcp'))));
-  return foldCard(el, 'daemon');
+  return h('div', { className: 'vstack gap-3' },
+    h('p', { className: 'text-secondary small mb-0' }, 'The daemon that serves DHCPv4, DHCPv6 and router advertisements. These are the odhcpd section of /etc/config/dhcp, and the server DUID of /etc/config/network; the pools are the dhcp sections.'),
+    h('div', { className: 'row g-3' }, inColumns(fields)),
+    extras(ctx.data.daemon.extra));
 }

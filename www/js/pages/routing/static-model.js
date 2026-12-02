@@ -134,9 +134,16 @@ export const draftFrom = data => ({
   next: data.routes.length,
 });
 
-// A new, empty route row of a family, added to the draft (the page focuses it). It starts enabled.
-export function newRow(draft, family) {
-  const row = { key: `r${draft.next++}`, section: null, family, removed: false, values: { ...Object.fromEntries(TEXT_KEYS.map(k => [k, ''])), onlink: false, enabled: true } };
+// The values of a new, empty route: it starts enabled.
+export const blankValues = () => ({ ...Object.fromEntries(TEXT_KEYS.map(k => [k, ''])), onlink: false, enabled: true });
+
+// The key the next added row gets (a form that is open before the row exists checks it under that key).
+export const nextKey = draft => `r${draft.next}`;
+
+// A new route row of a family, added to the draft: empty, or with the values a form collected.
+export function newRow(draft, family, values = blankValues()) {
+  const row = { key: nextKey(draft), section: null, family, removed: false, values };
+  draft.next++;
   draft.rows.push(row);
   return row;
 }
@@ -151,13 +158,13 @@ const norm = (v, family) => ({
 const isBlank = row => row.section == null && TEXT_KEYS.filter(k => k !== 'interface').every(k => row.values[k].trim() === '') && !row.values.onlink;
 
 // The rows that count: not removed and not a blank new row.
-export const liveRows = draft => draft.rows.filter(r => !r.removed && !isBlank(r));
+const liveRows = draft => draft.rows.filter(r => !r.removed && !isBlank(r));
 
 // The label of a family ("IPv4").
-const familyLabel = family => (family === 6 ? 'IPv6' : 'IPv4');
+export const familyLabel = family => (family === 6 ? 'IPv6' : 'IPv4');
 
 // What to call a route in messages: its target, or "new route" while it has none.
-const title = row => `${familyLabel(row.family)} route ${row.values.target.trim() || '(no target yet)'}`;
+export const title = row => `${familyLabel(row.family)} route ${row.values.target.trim() || '(no target yet)'}`;
 
 // A route in one line for the review list.
 function routeLine(v) {
@@ -481,7 +488,7 @@ export function interfaceChoices(data, draft) {
   return [...names].sort((a, b) => a.localeCompare(b));
 }
 
-// How many configured routes are installed, missing and disabled, for the summary tiles.
+// How many configured routes are installed, missing and disabled, for the summary card.
 export function counts(draft, data) {
   const out = { total: 0, active: 0, missing: 0, disabled: 0 };
   for (const row of draft.rows) {

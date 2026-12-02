@@ -7,9 +7,9 @@
 //   ubus call flab.traffic usage '{"period":"current","group":"mac,ip"}'
 //   ubus call flab.traffic nlbwmon_paths '{"dir":"/var/lib/nlbwmon","protocols":"/usr/share/nlbwmon/protocols"}'
 //
-// `nlbwmon_paths` describes the two paths nlbwmon's settings name, for the page that edits them: where the database
-// directory really is (which filesystem it is on, so the page can say whether it is RAM, the router's flash or external
-// storage), the database files in it and when they were last written, and whether the protocol file exists. It only
+// `nlbwmon_paths` describes the two paths nlbwmon's settings name, for the page that edits them: which filesystem the database
+// directory is on (so the page can say whether it is RAM, the router's flash or external
+// storage; whether a link is on the way is reported, where it points is not), the database files in it and when they were last written, and whether the protocol file exists. It only
 // uses the filesystem functions of ucode (stat, lsdir, realpath, open) and /proc/mounts, never a shell.
 //
 // `status` reports which features exist (conntrack readable, nlbw installed and nlbwmon running, byte accounting on)
@@ -1025,7 +1025,9 @@ function dir_info(path) {
 	let is_dir = st?.type == 'directory';
 	let listed = exists && is_dir ? db_files(clean) : { files: [], total: 0 };
 	return {
-		ok: true, path, resolved: resolved == '' ? '/' : resolved, exists, is_dir,
+		// `linked`: a symbolic link is part of the path. The real path is not returned, so a session that can only read cannot
+		// learn where a link of this router points.
+		ok: true, path, linked: base != near, exists, is_dir,
 		// Something in the path is not a directory, so nlbwmon could not create or use the directory.
 		blocked: !is_dir,
 		mount: mount?.mount ?? null, fstype: mount?.fstype ?? null, device: mount?.device ?? null, readonly: mount?.ro ?? null,

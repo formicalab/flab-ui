@@ -208,8 +208,8 @@ const openDevice = name => openCard(deviceCardOf(name));
 const drawerTitle = () => page.locator('.fl-drawer .fl-drawer-title').innerText();
 // Adds a device of a kind ('Bridge', 'VLAN device') from the Device menu; the new device opens in the drawer.
 const addDevice = async kind => { await page.locator('.nb-lane-devices .nb-menu-wrap > button').click(); await page.locator(`.nb-menu-item:has(strong:text-is("${kind}"))`).click(); await page.waitForSelector('.fl-drawer.show'); await page.waitForTimeout(400); };
-// Opens every Advanced block of the open panel (they are folded until opened).
-const unfold = async () => { await page.locator('.fl-drawer details.np-adv').evaluateAll(ds => ds.forEach(d => { d.open = true; })); await page.waitForTimeout(100); };
+// The Advanced options of a panel are a plain block under the essential ones, nothing is folded: a pause for the drawer to settle (kept where the folds used to be opened).
+const unfold = async () => { await page.waitForTimeout(100); };
 // The form field labeled `label` within `scope`: a control with a label of its own, or a checkbox row whose text starts with the label.
 const field = (scope, label) => scope.locator('.set-field').filter({ has: page.locator('label', { hasText: new RegExp(`^\\s*${label}\\s*$`) }) }).or(scope.locator('label.set-check', { hasText: new RegExp(`^\\s*${label}`) })).first();
 // The input of that field.
@@ -218,24 +218,37 @@ const input = (scope, label) => field(scope, label).locator('input, select').fir
 const box = (scope, label) => scope.locator('label.set-check', { hasText: label }).first().locator('input');
 // The protocol card of a protocol id in the open panel.
 const protoCard = id => page.locator(`.fl-drawer .np-proto[data-proto="${id}"]`);
-// The wizard dialog and a button of its footer.
-const wizard = () => page.locator('dialog.fl-dialog[open]');
-const wizBtn = text => wizard().locator('.modal-footer button', { hasText: text });
+// The wizard is a drawer: it and a button of its footer.
+const wizard = () => page.locator('aside.fl-drawer');
+const wizBtn = text => wizard().locator('.fl-drawer-foot button', { hasText: text });
 // Starts the wizard from the Interfaces lane header.
 const startWizard = async () => { await page.locator('.nb-lane-interfaces .nb-lane-head button').click(); await wizard().waitFor(); await page.waitForTimeout(300); };
 // All the notes in the banner, joined into one string; and how many are errors.
-const notes = () => page.locator('.set-notes .set-note').allInnerTexts().then(t => t.join(' | '));
-const errorCount = () => page.locator('.set-notes .set-note.bad').count();
-// The save bar, its summary and the save button.
-const bar = () => page.locator('.set-bar:not([hidden])');
-const saveBtn = () => page.locator('.set-bar:not([hidden]) button:has-text("Save and apply")');
-const summaryText = () => page.locator('.set-bar:not([hidden]) .set-bar-summary').innerText();
+const notes = () => page.locator('.set-bar .set-note').allInnerTexts().then(t => t.join(' | '));
+const errorCount = () => page.locator('.set-bar .set-note.bad').count();
+// The review: the errors and the outcome of a save are in the sticky slot of the page header (`.set-bar`), the pending edits with Discard edits and Save and apply in the
+// bell of the top row (`.set-pending`). The page has two editors (the board's and the VLAN tables'); the board's comes first.
+const bell = () => page.locator('a[aria-label^="Show pending changes"]');
+const openBell = async () => { if (await bell().getAttribute('aria-expanded') !== 'true') await bell().click(); };
+const pendingBox = () => page.locator('.set-pending').first();
+// Whether there is anything to report: pending edits, an error, a warning or an outcome.
+const bar = () => ({ isHidden: async () => await pendingBox().isHidden() && await page.locator('.set-bar').first().isHidden(), isVisible: async () => !(await bar().isHidden()) });
+// The Save and apply button of the bell (a click opens the bell first).
+const saveBtn = () => {
+  const button = pendingBox().locator('button:has-text("Save and apply")');
+  const click = button.click.bind(button);
+  button.click = async options => { await openBell(); return click(options); };
+  return button;
+};
+const summaryText = () => pendingBox().locator('.set-bar-summary').innerText();
+// Throws the open edits away (the bell's Discard edits).
+const discard = async () => { await openBell(); await pendingBox().locator('button:has-text("Discard edits")').click(); await page.waitForTimeout(600); };
 // The text of the review of pending changes.
-const changes = async () => { if (await page.locator('.set-bar:not([hidden]) .set-bar-details').isHidden()) await page.click('.set-bar:not([hidden]) button:has-text("Details")'); return page.locator('.set-bar:not([hidden]) .set-changes').evaluate(e => e.textContent); };
+const changes = () => pendingBox().locator('.set-changes').evaluate(e => e.textContent);
 // Saves a full-page screenshot named after `label`, when a screenshot folder is set.
 const shot = async label => { if (shots) await page.screenshot({ path: path.join(shots, `ifedit-${label.replace(/\W+/g, '-')}.png`), fullPage: true }); };
 // Waits for the save bar to report the result of a save and returns its text.
-const outcome = async (timeout = 25000) => { const n = page.locator('.set-bar:not([hidden]) .set-outcome.ok, .set-bar:not([hidden]) .set-outcome.bad').first(); await n.waitFor({ timeout }); return (await n.innerText()).trim(); };
+const outcome = async (timeout = 25000) => { const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').first(); await n.waitFor({ timeout }); return (await n.innerText()).trim(); };
 // Clicks Refresh and gives the page a moment to redraw.
 const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(700); };
 // Clicks something that redraws the form and gives the page a moment to do it.
@@ -283,7 +296,7 @@ if (lanBridge) {
   await shot('real-bridge-panel');
 }
 if (real.cfg.globals) {
-  await page.locator('.nb-toolbar button:has-text("Network-wide settings")').click();
+  await page.locator('.nb-settings').click();
   await page.waitForSelector('.fl-drawer.show');
   await page.waitForTimeout(300);
   check(await input(card(), 'IPv6 ULA prefix').inputValue() === (real.cfg.globals.values.ula_prefix ?? '') && await input(card(), 'Packet steering').inputValue() === (real.cfg.globals.values.packet_steering ?? ''), 'the network-wide settings show the router\'s own globals section', JSON.stringify(real.cfg.globals.values));
@@ -347,8 +360,8 @@ await input(lan, 'IPv4 gateway').fill('');
 await input(lan, 'MTU').fill('40');
 check(/lan: MTU must be at least 68/.test(await notes()), 'an MTU out of range is refused', await notes());
 await input(lan, 'MTU').fill('1400');
-check(await errorCount() === 0 && /MTU/.test(await summaryText()), 'a valid MTU is a change (the banner counts it)', await notes());
-await page.click('button:has-text("Discard edits")');
+check(await errorCount() === 0 && /1 unsaved change/.test(await summaryText()) && /MTU/.test(await changes()), 'a valid MTU is a change (the bell counts it and lists it)', await notes());
+await discard();
 await page.waitForTimeout(600);
 check(await bar().isHidden(), 'Discard edits returns to what the router has');
 
@@ -383,7 +396,7 @@ await input(wan2, 'PAP/CHAP password').fill(TYPED);
 check(/1 unsaved change/.test(await summaryText()), 'typing a password is a change');
 const reviewPw = await changes();
 check(/new value \(hidden\)/.test(reviewPw) && !reviewPw.includes(TYPED) && !reviewPw.includes(SECRET), 'the review shows it only as "new value (hidden)"', reviewPw);
-check(/within 90 seconds/.test(await page.locator('.set-bar:not([hidden]) .set-bar-details').innerText()), 'the review promises the 90 second rollback');
+check(/within 90 seconds/.test(await pendingBox().locator('.set-bar-details').innerText()), 'the review promises the 90 second rollback');
 await saveBtn().click();
 check(/^Saved/.test(await outcome()), 'it is saved without a question (nothing risky)');
 check(mock.cfg.find(s => s.name === 'wan').values.password === TYPED && mock.cfg.find(s => s.name === 'wan').values.odd_option === 'x', 'the password was stored and the other options kept');
@@ -392,7 +405,7 @@ check(await page.locator('.fl-drawer').count() === 1 && await drawerTitle() === 
 
 console.log('\n== adding and removing interfaces (the wizard) ==');
 await startWizard();
-check(/New network/.test(await wizard().innerText()) && await wizard().locator('.np-steps li').count() === 3 && await page.locator('.nb-lane-interfaces .nb-card.nb-new').count() === 0, '+ Network opens the wizard, and nothing is in the draft before Finish');
+check(/New network/.test(await wizard().innerText()) && await wizard().locator('.np-steps .step-item').count() === 3 && await page.locator('.nb-lane-interfaces .nb-card.nb-new').count() === 0, '+ Network opens the wizard, and nothing is in the draft before Finish');
 await wizard().locator('[data-where=vlan]').click();
 await wizard().locator('.np-opt', { has: page.locator('strong', { hasText: /^eth1$/ }) }).click();
 await wizard().locator('input[placeholder="1 to 4094"]').fill('300');
@@ -412,7 +425,7 @@ await shot('mock-wizard');
 await wizBtn('Finish').click();
 await page.waitForTimeout(500);
 check(/Nothing is saved yet/.test(await wizard().innerText()) && await wizard().locator('a[href="#firewall"]').count() === 1 && await wizard().locator('a[href="#dhcp"]').count() === 1, 'the last page says nothing is saved and links to the Firewall and DHCP pages');
-await wizBtn('Close').click();
+await wizBtn(/^Open /).click();
 await page.waitForTimeout(500);
 check(await page.locator('.nb-lane-interfaces .nb-card.nb-new').count() === 1 && await drawerTitle() === 'guest' && /Not saved yet|not saved yet/.test(await card().innerText()), 'the new interface is on the board marked new, and its panel is open');
 check(/on eth1\.300/.test(await page.locator('.nb-lane-interfaces .nb-card.nb-new').innerText()) && await page.locator('.nb-lane-devices .nb-card.nb-new .nb-name:text-is("eth1.300")').count() === 1, 'the board shows the new interface on the new VLAN device');
@@ -428,7 +441,7 @@ await wizBtn('Next').click();
 await page.waitForTimeout(250);
 await wizBtn('Finish').click();
 await page.waitForTimeout(400);
-await wizBtn('Close').click();
+await wizBtn(/^Open /).click();
 await page.waitForTimeout(500);
 check(await page.locator('.nb-lane-interfaces .nb-card.nb-new').count() === 2, 'a second network appears');
 await tap(card().locator('button:has-text("Discard interface")'));
@@ -475,7 +488,7 @@ await openDevice('br-lan.100');
 await tap(card().locator('button:has-text("Remove VLAN device")'));
 check(/lan100: the device br-lan\.100 it runs on is removed in this form/.test(await notes()) && await saveBtn().isDisabled(), 'a device that an interface runs on cannot be removed', await notes());
 await tap(card().locator('button:has-text("Undo")'));
-check(await errorCount() === 0 && await bar().isHidden(), 'Undo clears the error');
+check(await errorCount() === 0 && await pendingBox().isHidden(), 'Undo clears the error (a warning about the saved config may remain)', JSON.stringify({ errors: await errorCount(), pendingHidden: await pendingBox().isHidden(), slot: await page.locator('.set-bar').first().innerText(), summary: await summaryText() }));
 await shot('mock-devices');
 
 console.log('\n== a risky change asks first ==');
@@ -505,7 +518,7 @@ const lost = await outcome();
 check(/rolled back/.test(lost) && /lan100: MTU/.test(lost), 'a change that does not read back is rolled back and named', lost);
 check(mock.calls.includes('uci.rollback') && !mock.calls.includes('uci.confirm') && mock.staged.length === 0 && !('mtu' in mock.cfg.find(s => s.name === 'lan100').values), 'rollback is called, confirm is not, nothing stays staged, and the router is unchanged', mock.calls.join(' '));
 mock.dropWrites = false;
-await page.click('button:has-text("Discard edits")');
+await discard();
 await page.waitForTimeout(600);
 
 console.log('\n== an interface that does not come up ==');
@@ -520,7 +533,7 @@ const downMsg = await outcome(60000);
 check(/rolled back/.test(downMsg) && /lan is not up after the change/.test(downMsg), 'a stored config whose interface is down is rolled back too', downMsg);
 check(mock.calls.includes('uci.rollback') && !mock.calls.includes('uci.confirm') && !('mtu' in mock.cfg.find(s => s.name === 'guest').values), 'and the router is back on the previous configuration', mock.calls.join(' '));
 mock.dumpDown = [];
-await page.click('button:has-text("Discard edits")');
+await discard();
 await page.waitForTimeout(600);
 
 console.log('\n== the router refuses the confirmation ==');
@@ -534,7 +547,7 @@ const refused = await outcome();
 check(/^Confirmation failed; the outcome is uncertain\./.test(refused) && /Rollback could not be confirmed/.test(refused) && !/was rolled back/.test(refused)
   && !('mtu' in mock.cfg.find(s => s.name === 'guest').values), 'the mock restores the config, but the page reports uncertainty without a rollback acknowledgement', refused);
 mock.confirmFails = false;
-await page.click('button:has-text("Discard edits")');
+await discard();
 await page.waitForTimeout(600);
 
 console.log('\n== leftovers from an earlier attempt ==');
@@ -548,7 +561,7 @@ check(mock.staged.length === 0 && !/already staged/.test(await page.locator('mai
 
 //#region Mock: bridges in the board
 console.log('\n== network-wide settings ==');
-await page.locator('.nb-toolbar button:has-text("Network-wide settings")').click();
+await page.locator('.nb-settings').click();
 await page.waitForSelector('.fl-drawer.show');
 await page.waitForTimeout(300);
 const gl = card();
@@ -573,38 +586,38 @@ console.log('\n== the old Bridges route and the bridge panel ==');
 await page.evaluate(() => { location.hash = 'bridges'; });
 await page.waitForFunction(() => location.hash === '#interfaces', null, { timeout: 5000 });
 await page.waitForSelector('.nb-card');
-check(await page.locator('.nav-pane a[href="#bridges"]').count() === 0 && await page.locator('.nav-pane a.active:has-text("Devices and Interfaces")').count() === 1, '#bridges opens the Devices and Interfaces page, which the navigation no longer lists separately');
+check(await page.locator('.fl-menu .dropdown-item[href="#bridges"]').count() === 0 && (await page.locator('.fl-menu .dropdown-item.active').first().innerText()).trim() === 'Devices and Interfaces', '#bridges opens the Devices and Interfaces page, which the navigation no longer lists separately');
 await openDevice('br-lan');
 const br = card();
 check(/STP/.test(await deviceCardOf('br-lan').innerText()) && /\d+ ports?/.test(await deviceCardOf('br-lan').innerText()), 'the board card of a bridge shows its ports and spanning tree');
 const portState = () => tickedPorts(br);
 check(JSON.stringify(await portState()) === JSON.stringify(['lan1', 'lan2', 'lan3', 'lan4', 'lan5']), 'the ports of the bridge are ticked');
-check(/Wi-Fi interfaces on this bridge/.test(await br.innerText()), 'the Wi-Fi interfaces of the bridge are explained, not listed as ports');
+check(/Wireless members/.test(await br.innerText()), 'the Wi-Fi interfaces of the bridge are explained, not listed as ports');
 check(await box(br, 'Spanning tree').isChecked(), 'spanning tree is on, and it is an essential option');
-check(await page.locator('.fl-drawer .np-live .bl').count() === 1, 'the live bridge information (members, spanning tree, learned MACs) is in the panel');
+check(await page.locator('.fl-drawer .bl').count() === 1, 'the live bridge information (members, spanning tree, learned MACs) is in the panel');
 check(!(await br.locator('.ne-port strong').allInnerTexts()).some(n => n === 'eth0' || n === 'br-lan' || n === 'br-lan.100'), 'the CPU link, the bridge itself and a VLAN device on it are not offered as ports');
 await shot('mock-bridges');
 
 console.log('\n== moving a port between bridges ==');
-await tap(portRow(br, 'lan5').locator('input'));
+await tap(portRow(br, 'lan5'));
 check(/Removing lan5 from br-lan, which carries the management network/.test(await notes()), 'taking a port out of the management bridge is flagged', await notes());
 await addDevice('Bridge');
 const gb = card();
 await gb.locator('input[placeholder="br-guest"]').first().fill('br-guest');
-await tap(portRow(gb, 'lan5').locator('input'));
+await tap(portRow(gb, 'lan5'));
 check(JSON.stringify(await tickedPorts(gb)) === '["lan5"]', 'the new bridge takes lan5');
-await tap(portRow(gb, 'lan1').locator('input'));
-check(await portRow(gb, 'lan1').locator('.fl-badge:text-is("in br-lan")').count() === 0, 'ticking a port that is in another bridge takes it');
+await tap(portRow(gb, 'lan1'));
+check(await portRow(gb, 'lan1').locator('.badge:text-is("in br-lan")').count() === 0, 'ticking a port that is in another bridge takes it');
 await openDevice('br-lan');
 check(JSON.stringify(await portState()) === '["lan2","lan3","lan4"]', 'and moves it out of that one', JSON.stringify(await portState()));
-check(await errorCount() === 0 && /br-guest/.test(await summaryText()), 'a port in one bridge only: no error', await notes());
+check(await errorCount() === 0 && /unsaved change/.test(await summaryText()) && /br-guest/.test(await changes()), 'a port in one bridge only: no error', await notes());
 check(await page.locator('.nb-lane-devices .nb-card.nb-new').count() === 1 && /2 ports/.test(await page.locator('.nb-lane-devices .nb-card.nb-new').innerText()) && /\d+ ports/.test(await deviceCardOf('br-lan').innerText()), 'the board follows: the new bridge is a card marked new with its ports');
 await openDevice('br-guest');
 await gb.locator('input[placeholder="another device, e.g. eth0.5"]').fill('ethX');
 await tap(gb.locator('button:text-is("Add")'));
 check(/ethX is not a device of the router/.test(await notes()) && await saveBtn().isDisabled(), 'a device that does not exist cannot be a port', await notes());
 check(await page.locator('.nb-lane-devices .nb-card:has(.nb-name:text-is("ethX"))').count() === 1, 'the board shows it as a device the router does not describe');
-await tap(portRow(gb, 'ethX').locator('input'));
+await tap(portRow(gb, 'ethX'));
 check(await errorCount() === 0, 'unticking it clears the error', await notes());
 await openDevice('br-lan');
 await unfold();
@@ -632,7 +645,7 @@ check(/not allowed to change the configuration/.test(await ro.locator('main').in
 await ro.close();
 const noPlug = await open('interfaces', { ubus: { system: ['board', 'info'], service: ['list'], 'flab.network': ['status'], 'flab.radio': ['status'], 'network.interface': ['dump'], session: ['access', 'destroy'] } });
 await noPlug.waitForSelector('.nb-card');
-check(/cannot be edited here/.test(await noPlug.locator('main').innerText()) && await noPlug.locator('.nb').count() === 1 && await noPlug.locator('.nb-lane-head button').count() === 0 && await noPlug.locator('.nb-toolbar').count() === 0, 'a login without the config call gets the board and a note, no editor');
+check(/cannot be edited here/.test(await noPlug.locator('main').innerText()) && await noPlug.locator('.nb').count() === 1 && await noPlug.locator('.nb-lane-head button').count() === 0 && await noPlug.locator('.nb-settings').isHidden(), 'a login without the config call gets the board and a note, no editor and no network-wide settings button');
 await noPlug.locator('.nb-lane-interfaces .nb-card').first().click({ position: { x: 6, y: 6 } });
 await noPlug.waitForSelector('.fl-drawer.show');
 check(await noPlug.locator('.fl-drawer .ne-form').count() === 0 && /State/.test(await noPlug.locator('.fl-drawer').innerText()), 'its cards open a read-only summary of what the router reports');
@@ -664,22 +677,21 @@ check(await page.locator('.fl-drawer').count() === 0, 'leaving the page closes t
 check(await bar().isVisible() && /1 unsaved change/.test(await summaryText()) && /br-guest: MAC aging time/.test(await changes()), 'the Ethernet ports page shows the same pending change in its review banner');
 
 console.log('\n== the settings of a port are on the Ethernet ports page ==');
-check(await page.locator('.port-table tr:has(.port-role:text-is("CPU link")) .port-set-block').count() === 0 && await page.locator('.port-table .port-set-block').count() >= 5, 'every front-panel port has a collapsible Settings section, the internal CPU link has none');
-await page.locator('.port-set-block[data-port="lan1"] > summary').click();
-await page.waitForSelector('.port-set .ne-form');
-check(await page.locator('.fl-drawer').count() === 0 && await page.locator('.port-set button:has-text("Add settings")').count() === 0 && await page.locator('.port-set .ne-form input').count() > 0, 'it opens under the port\'s row, not in a drawer; a port without a device section shows the form at once, with no step to add settings');
+check(await page.locator('.port-table tr:has(.port-role:text-is("CPU link")) .port-set-btn').count() === 0 && await page.locator('.port-table .port-set-btn').count() >= 5, 'every front-panel port has a Settings cogwheel, the internal CPU link has none');
+await page.locator('.port-set-btn[title^="Settings of lan1"]').click();
+await page.waitForSelector('.fl-drawer .ne-form');
+check(await page.locator('.fl-drawer').count() === 1 && await page.locator('.fl-drawer button:has-text("Add settings")').count() === 0 && await page.locator('.fl-drawer .ne-form input').count() > 0, 'it opens in the side panel; a port without a device section shows the form at once, with no step to add settings');
 check(await bar().isHidden() || !/Add settings of device lan1/.test(await changes()), 'opening the form changes nothing in the draft');
-const ps = page.locator('.port-set .ne-form');
+const ps = page.locator('.fl-drawer .ne-form');
 await input(ps, 'MTU').fill('1500');
-await ps.locator('details.np-adv').evaluateAll(ds => ds.forEach(d => { d.open = true; }));
 await page.waitForTimeout(100);
 await box(ps, 'Isolate port').click();
 check(await errorCount() === 0 && /Add settings of device lan1/.test(await changes()) && /br-guest: MAC aging time/.test(await changes()) && /\d+ unsaved changes/.test(await summaryText()), 'device settings for a port are accepted and join the pending change of the draft', await notes());
-check(await page.locator('.port-set button:has-text("Drop the new settings")').count() === 1 && /not saved yet/.test(await page.locator('.port-set .np-foot-note').innerText()), 'the button that undoes new settings says what it does and the note explains it');
-await page.locator('.port-set-block[data-port="lan1"] > summary').click();
+check(await page.locator('.fl-drawer button:has-text("Drop the new settings")').count() === 1 && /not saved yet/.test(await page.locator('.fl-drawer .np-foot-note').innerText()), 'the button that undoes new settings says what it does and the note explains it');
+await page.keyboard.press('Escape');
 await page.waitForTimeout(300);
-check(await page.locator('.port-set').count() === 0, 'the section closes again (the draft keeps the settings)');
-await page.click('a[href="#interfaces"]');
+check(await page.locator('.fl-drawer').count() === 0, 'the side panel closes again (the draft keeps the settings)');
+await page.evaluate(() => { location.hash = '#interfaces'; });
 await page.waitForSelector('.nb-card');
 check(await bar().isVisible() && /\d+ unsaved changes/.test(await summaryText()) && /br-guest: MAC aging time/.test(await changes()) && /Add settings of device lan1/.test(await changes()), 'unsaved edits of both pages are still pending when the board is opened again');
 check(/new settings/.test(await portCardOf('lan1').innerText()), 'the settings show as a mark on the port\'s board card');
@@ -687,7 +699,7 @@ await portCardOf('lan1').click();
 await page.waitForFunction(() => location.hash === '#network', null, { timeout: 5000 });
 await page.waitForSelector('.port-table');
 check(await page.locator('.fl-drawer').count() === 0, 'a click on the port\'s card opens the Ethernet ports page, not a drawer');
-await page.click('a[href="#interfaces"]');
+await page.evaluate(() => { location.hash = '#interfaces'; });
 await page.waitForSelector('.nb-card');mock.expired = true;
 // A poll may notice the expiry before the click lands; either way the sign-in screen must appear.
 await saveBtn().click({ timeout: 5000 }).catch(() => {});

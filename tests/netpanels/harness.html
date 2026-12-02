@@ -8,11 +8,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>netpanels harness</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/www/vendor/bootstrap.min.css">
-  <link rel="stylesheet" href="/www/css/base.css">
-  <link rel="stylesheet" href="/www/css/forms.css">
-  <link rel="stylesheet" href="/www/css/netedit.css">
-  <link rel="stylesheet" href="/www/css/drawer.css">
+  <!-- The icons are drawn from the sprite at vendor/tabler-icons.svg, relative to the UI's own folder. -->
+  <base href="/www/">
+  <link rel="stylesheet" href="/www/vendor/tabler.min.css">
+  <link rel="stylesheet" href="/www/css/app.css">
+  <script src="/www/vendor/tabler.min.js" defer></script>
   <style>
     body { padding: 1rem; }
     #page { max-width: 40rem; }
@@ -25,6 +25,6 @@
     <div id="review"></div>
     <button id="save" class="btn btn-sm btn-brand" type="button">Save and apply</button>
   </div>
-  <script type="module" src="harness.mjs"></script>
+  <script type="module" src="/tests/netpanels/harness.mjs"></script>
 </body>
 </html>

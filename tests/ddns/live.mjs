@@ -159,6 +159,8 @@ const open = async acls => {
   const p = await ctx.newPage();
   p.on('pageerror', e => errors.push(String(e)));
   p.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  // The page shows one section at a time; the checks below work on every service, so every panel is shown at once (a stylesheet made in the page, which its CSP allows).
+  p.on('domcontentloaded', () => p.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('.ddns-panel[hidden] { display: block !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }).catch(() => {}));
   await p.addInitScript(([id, a]) => {
     sessionStorage.setItem('sid', id);
     sessionStorage.setItem('acls', JSON.stringify(a));
@@ -169,39 +171,48 @@ const open = async acls => {
 };
 let page = await open();
 
-// Helpers: tiles, service cards and their parts, the banner, and screenshots.
+// Helpers: stat cards, service panels, the side panel with the options, the bell and screenshots.
 const tile = async i => (await page.locator('.tile .value').nth(i).innerText()).trim();
-// The small text under the value of tile number `i`.
+// The small text under the value of stat card number `i`.
 const tileSub = async i => (await page.locator('.tile .sub').nth(i).innerText()).trim();
-// The card of the service called `name`.
-const svc = name => page.locator('.card').filter({ has: page.locator(`.card-header span:text-is("${name}")`) });
-// The form field (or checkbox) labeled `label` within `scope`.
-const field = (scope, label) => scope.locator('.set-field, .set-check').filter({ has: page.locator('label', { hasText: new RegExp(`^\\s*${label}\\s*$`) }) }).first();
+// The panel of the service called `name`.
+const svc = name => page.locator(`#ddns-panel-svc-${name}`);
+// The side panel, and the form field (or checkbox) labeled `label` in it.
+const drawer = () => page.locator('aside.fl-drawer');
+const field = label => drawer().locator('.set-field, .set-check').filter({ has: page.locator('label', { hasText: new RegExp(`^\\s*${label}\\s*$`) }) }).first();
 // The input of that field.
-const input = (scope, label) => field(scope, label).locator('input, select').first();
-// All the notes under the form, joined into one string.
-const notes = () => page.locator('.set-notes .set-note').allInnerTexts().then(t => t.join(' | '));
-// How many error notes the form shows.
-const errorCount = () => page.locator('.set-notes .set-note.bad').count();
-// The save bar.
-const bar = () => page.locator('.set-bar');
-// The "Save and apply" button.
-const saveBtn = () => page.locator('button:has-text("Save and apply")');
-// The text of the review of pending changes.
-const changes = () => page.locator('.set-changes').evaluate(e => e.textContent);
+const input = label => field(label).locator('input, select').first();
+// The button that accepts the form of the side panel.
+const accept = () => drawer().locator('.fl-drawer-foot button.btn-primary');
+// Opens the options of the service `name` in the side panel.
+const openSettings = async name => { await svc(name).locator('.card-header button:has-text("Settings")').click(); await drawer().waitFor(); };
+// The errors and warnings in the side panel, joined into one string.
+const notes = () => drawer().locator('.set-note').allInnerTexts().then(t => t.join(' | '));
+// The Dynamic DNS tab builds the controls of both tabs, so the elements of this page are the last of their kind.
+const bar = () => page.locator('.set-bar').last();
+// The bell of the top row: the pending edits, with Discard and Save, are in its menu.
+const bell = () => page.locator('a[aria-label^="Show pending changes"]');
+const openBell = async () => { if (await bell().getAttribute('aria-expanded') !== 'true') await bell().click(); };
+// What the bell says is pending, and the review of the changes.
+const summaryText = () => page.locator('.set-bar-summary').last().innerText().then(t => t.trim());
+const changes = () => page.locator('.set-changes').last().evaluate(e => e.textContent);
+// The "Save and apply" button of the bell.
+const saveBtn = () => page.locator('.set-pending button:has-text("Save and apply")').last();
 // Saves a full-page screenshot named after `label`, when a screenshot folder is set.
 const shot = async label => { if (shots) await page.screenshot({ path: path.join(shots, `ddns-${label.replace(/\W+/g, '-')}.png`), fullPage: true }); };
 // Waits for the save bar to report the result of a save and returns its text.
-const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').first(); await n.waitFor({ timeout: 20000 }); return (await n.innerText()).trim(); };
+const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').last(); await n.waitFor({ timeout: 20000 }); return (await n.innerText()).trim(); };
 // Clicks Refresh and gives the page a moment to redraw.
 const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(700); };
+// Which panels are on show (the stylesheet of the test shows them all; the hidden attribute is what the page controls).
+const onShow = () => page.locator('.ddns-panel:not([hidden])').evaluateAll(n => n.map(x => x.id));
 
 //#region Navigation and the real router (read only)
 console.log('== navigation ==');
-const nav = (await page.locator('.nav-pane a.nav-link-fl').allInnerTexts()).map(t => t.trim());
+const nav = (await page.locator('.fl-menu .dropdown-item').allInnerTexts()).map(t => t.trim());
 check(!nav.includes('Dynamic DNS') && nav.includes('DNS'), 'Dynamic DNS is part of the DNS navigation entry', nav.join(' | '));
-check((await page.locator('.cmdbar h1').innerText()).trim() === 'DNS', 'the combined page title');
-check((await page.getByRole('tab', { name: 'Dynamic DNS' }).getAttribute('aria-selected')) === 'true', 'the compatibility route selects Dynamic DNS');
+check((await page.locator('.page-title').innerText()).trim() === 'DNS', 'the combined page title');
+check((await page.locator('select.cmd-view').evaluate(s => s.selectedOptions[0]?.textContent.trim())) === 'Dynamic DNS', 'the compatibility route selects Dynamic DNS');
 
 console.log('\n== the real router (read only, nothing is written or run) ==');
 const real = await page.evaluate(async () => {
@@ -209,11 +220,13 @@ const real = await page.evaluate(async () => {
   const r = (await (await fetch('/ubus', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'call', params: [sid, 'flab.ddns', 'status', {}] }) })).json()).result[1];
   return { sections: r.services.map(s => s.section), secrets: r.services.map(s => Boolean(s.secrets.password)), running: r.running };
 });
-check(real.sections.length >= 1 && await page.locator('.ddns-form .card').count() === real.sections.length + 1, 'every service of the router has a card, plus the global settings', JSON.stringify(real));
+check(real.sections.length >= 1 && await page.locator('.ddns-panel').count() === real.sections.length + 1, 'every service of the router has a panel, plus the global settings', JSON.stringify(real));
 check(await tile(0) === (real.running ? 'Running' : 'Stopped') && await saveBtn().isDisabled() && await bar().isHidden(), 'the updater state is shown, and nothing is pending');
-const pw = page.locator('.ddns-form input[type=password]');
-check(await pw.count() === real.secrets.filter(Boolean).length + real.secrets.filter(s => !s).length && await pw.evaluateAll(els => els.every(e => e.value === '')), 'a stored password is never shown: every password box is empty');
-check(real.secrets.every(s => !s) || (await pw.evaluateAll(els => els.some(e => /stored; leave empty/.test(e.placeholder)))), 'a box says when a password is stored');
+await openSettings(real.sections[0]);
+const pw = drawer().locator('input[type=password]');
+check(await pw.count() === 1 && await pw.evaluate(e => e.value === '') && (!real.secrets[0] || /stored; leave empty/.test(await pw.getAttribute('placeholder'))), 'a stored password is never shown: its box is empty, and says when one is stored');
+await page.keyboard.press('Escape');
+await drawer().waitFor({ state: 'detached' });
 await shot('real');
 //#endregion
 
@@ -222,11 +235,13 @@ mock.on = true;
 await page.reload();
 await page.waitForSelector('.ddns-form');
 console.log('\n== reading (mock router) ==');
-check(await tile(0) === 'Running' && /2 of 3 services enabled running · starts at boot/.test(await tileSub(0)), 'tile: the updater runs 2 of the 3 enabled services', `${await tile(0)} | ${await tileSub(0)}`);
-check(await tile(1) === '1 of 3' && /2 services with a problem/.test(await tileSub(1)), 'tile: 1 of 3 up to date, 2 with a problem', `${await tile(1)} | ${await tileSub(1)}`);
-check(/ago/.test(await tile(2)) && /sent for home/.test(await tileSub(2)) && /^in \d+s$/.test(await tile(3)), 'tiles: the last update and the next check', `${await tile(2)} | ${await tileSub(2)} | ${await tile(3)}`);
-// The verdict heading of the card of service `n`.
-const verdict = async n => (await svc(n).locator('.ddns-verdict strong').innerText()).trim();
+check(await tile(0) === 'Running' && /2 of 3 services enabled running · starts at boot/.test(await tileSub(0)), 'card: the updater runs 2 of the 3 enabled services', `${await tile(0)} | ${await tileSub(0)}`);
+check(await tile(1) === '1 of 3' && /2 services with a problem/.test(await tileSub(1)), 'card: 1 of 3 up to date, 2 with a problem', `${await tile(1)} | ${await tileSub(1)}`);
+check(/ago/.test(await tile(2)) && /sent for home/.test(await tileSub(2)) && /^in \d+s$/.test(await tile(3)), 'cards: the last update and the next check', `${await tile(2)} | ${await tileSub(2)} | ${await tile(3)}`);
+check((await page.locator('.ddns-tab .fw-medium').allInnerTexts()).map(t => t.trim()).join() === 'home,v6,custom,off,Global settings' && j(await onShow()) === '["ddns-panel-svc-home"]', 'the services and the global settings are listed on the left, the first service on show', j(await onShow()));
+check((await page.locator('#ddns-tab-svc-v6').innerText()).includes('Problem') && (await page.locator('#ddns-tab-svc-off').innerText()).includes('Disabled'), 'each entry says what the service is doing');
+// The verdict heading of the panel of service `n`.
+const verdict = async n => (await svc(n).locator('.ddns-verdict .alert-heading').innerText()).trim();
 check(await verdict('home') === 'Up to date' && await verdict('v6') === 'Problem' && await verdict('custom') === 'Not running' && await verdict('off') === 'Disabled', 'each service has its verdict', [await verdict('home'), await verdict('v6'), await verdict('custom'), await verdict('off')].join());
 const homeStatus = await svc('home').locator('.ddns-status').innerText();
 check(/203\.0\.113\.7[\s\S]*from network wan/.test(homeStatus) && /5 minutes/.test(homeStatus) && /process 4000/.test(homeStatus), 'the status block has the addresses, where the address comes from, the intervals and the process', homeStatus);
@@ -234,13 +249,26 @@ check(/2001:db8::5[\s\S]*device eth1/.test(await svc('v6').locator('.ddns-status
 check(/The updater stopped: No valid certificate/.test(await svc('custom').locator('.ddns-verdict').innerText()), 'a service that stopped on a fatal error says why');
 check(await svc('off').locator('.ddns-actions button:has-text("Check now")').isDisabled() && await svc('off').locator('.ddns-actions button:has-text("Force update")').isDisabled(), 'a disabled service cannot be checked or forced');
 check(/odd_option/.test(await svc('home').locator('.ddns-extra').innerText()) && await svc('v6').locator('.ddns-extra').count() === 0, 'an option the page has no control for is listed read only');
-const pwHome = input(svc('home'), 'Password or token');
-check(await pwHome.getAttribute('type') === 'password' && await pwHome.inputValue() === '' && /stored; leave empty/.test(await pwHome.getAttribute('placeholder')) && !(await page.locator('main').innerHTML()).includes(SECRET), 'the stored password is not in the page: its box is empty, with a note that one is stored');
-check(await input(svc('home'), 'Lookup host name').inputValue() === 'home.example.com' && await input(svc('home'), 'Provider').inputValue() === 'dyn.example', 'the options show their values');
-check(await field(svc('custom'), 'Update address').count() === 1 && await field(svc('home'), 'Update address').count() === 0, 'the custom provider fields show only for a service without a provider');
-const globalCard = page.locator('.card').filter({ has: page.locator('.card-header span:text-is("Global settings")') });
-check(await globalCard.locator('.set-fields').first().isHidden(), 'the global settings start folded');
-check(await bar().isHidden(), 'the banner is hidden while nothing is edited');
+check(await svc('home').locator('.card-header button[class*="btn"] use[href$="#gear"]').count() === 1, 'the button of the options is a cogwheel');
+// The options are in the side panel, not in the page.
+check(await page.locator('.ddns-form input[type=password]').count() === 0 && await drawer().count() === 0, 'the page holds only the global options; a service\'s options are in the side panel');
+await openSettings('home');
+const pwHome = input('Password or token');
+check(await page.locator('dialog[open]').count() === 0 && /Settings of home/.test(await drawer().locator('.fl-drawer-head').innerText()), 'the options open in a side panel, not in a modal dialog');
+check(await pwHome.getAttribute('type') === 'password' && await pwHome.inputValue() === '' && /stored; leave empty/.test(await pwHome.getAttribute('placeholder')) && !(await page.locator('body').innerHTML()).includes(SECRET), 'the stored password is not in the page: its box is empty, with a note that one is stored');
+check(await input('Lookup host name').inputValue() === 'home.example.com' && await input('Provider').inputValue() === 'dyn.example', 'the options show their values');
+check(await field('Update address').count() === 0, 'the custom provider fields show only for a service without a provider');
+check((await drawer().locator('.subheader').allInnerTexts()).map(t => t.trim().toLowerCase()).join().startsWith('provider and account,detecting the address,connection,intervals,logging'), 'the options are in their groups, all shown, none folded away');
+await shot('mock-drawer');
+await page.keyboard.press('Escape');
+await drawer().waitFor({ state: 'detached' });
+await openSettings('custom');
+check(await field('Update address').count() === 1, 'a service without a provider shows the fields of a custom one');
+await page.keyboard.press('Escape');
+await drawer().waitFor({ state: 'detached' });
+await page.locator('#ddns-tab-global').click();
+check(j(await onShow()) === '["ddns-panel-global"]' && await bar().locator('.set-note.bad').count() === 0 && /No unsaved changes/.test(await summaryText()), 'the global settings are a section of their own; nothing is pending', ` | ${await bar().innerText()} | ${await summaryText()}`);
+await page.locator('#ddns-tab-svc-home').click();
 await shot('mock-base');
 //#endregion
 
@@ -278,29 +306,38 @@ check(await svc('home').locator('.ddns-log').count() === 0, 'Hide log closes the
 //#endregion
 
 //#region Editing
-console.log('\n== editing ==');
-await input(svc('home'), 'Lookup host name').fill('bad host!');
-check(/Lookup host name/.test(await notes()) && await saveBtn().isDisabled() && await input(svc('home'), 'Lookup host name').evaluate(e => e.classList.contains('is-invalid')), 'a bad host name is marked and blocks Save', await notes());
-await input(svc('home'), 'Lookup host name').fill('home2.example.com');
-check(await bar().isVisible() && /1 unsaved change/.test(await page.locator('.set-bar-summary').innerText()) && await saveBtn().isEnabled(), 'a valid edit shows the banner and enables Save');
-await input(svc('home'), 'Password or token').fill(TYPED);
-check(/2 unsaved changes/.test(await page.locator('.set-bar-summary').innerText()), 'typing a password is a change');
-await input(svc('home'), 'Password or token').fill("it's a caffè \\ $");
-check(/does not pass a single quote, a backslash or a non-ASCII character in a password through unchanged/.test(await page.locator('.set-bar').innerText()) && await saveBtn().isEnabled(), 'a single quote, a backslash or a non-ASCII character in a password is a warning that does not block Save');
-await input(svc('home'), 'Password or token').fill("it's a $");
-check(/does not pass a single quote/.test(await page.locator('.set-bar').innerText()), 'a quote alone is enough');
-await input(svc('home'), 'Password or token').fill('plain$word');
-check(!/does not pass/.test(await page.locator('.set-bar').innerText()) && await saveBtn().isEnabled(), 'and a $ is no problem');
-await input(svc('home'), 'Password or token').fill(TYPED);
-await page.click('.set-bar button:has-text("Details")');
+console.log('\n== editing (the side panel) ==');
+await openSettings('home');
+check(/table-active|home/.test(await drawer().innerText()) && await accept().isEnabled() && /Update the changes/.test(await accept().innerText()), 'the form can be accepted as it is');
+await input('Lookup host name').fill('bad host!');
+check(/Lookup host name/.test(await notes()) && await accept().isDisabled() && await input('Lookup host name').evaluate(e => e.classList.contains('is-invalid')), 'a bad host name is marked in the form and blocks it', await notes());
+await input('Lookup host name').fill('home2.example.com');
+check(await accept().isEnabled() && /No unsaved changes/.test(await summaryText()), 'a valid edit can be accepted; nothing is pending until it is', ` | ${await summaryText()}`);
+await input('Password or token').fill("it's a caffè \\ $");
+check(/does not pass a single quote, a backslash or a non-ASCII character in a password through unchanged/.test(await notes()) && await accept().isEnabled(), 'a single quote, a backslash or a non-ASCII character in a password is a warning that does not block the form');
+await input('Password or token').fill("it's a $");
+check(/does not pass a single quote/.test(await notes()), 'a quote alone is enough');
+await input('Password or token').fill('plain$word');
+check(!/does not pass/.test(await notes()) && await accept().isEnabled(), 'and a $ is no problem');
+await input('Password or token').fill(TYPED);
+await input('Provider').selectOption({ label: '-- custom --' });
+check(await field('Update address').count() === 1, 'switching to a custom provider shows its fields');
+await input('Provider').selectOption('dyn.example');
+check(await field('Update address').count() === 0, 'and switching back hides them');
+await shot('mock-edited');
+await page.keyboard.press('Escape');
+await drawer().waitFor({ state: 'detached' });
+check(/No unsaved changes/.test(await summaryText()), 'Escape throws the edit away');
+await openSettings('home');
+check(await input('Lookup host name').inputValue() === 'home.example.com', 'and the form starts again from the draft');
+await input('Lookup host name').fill('home2.example.com');
+await input('Password or token').fill(TYPED);
+await accept().click();
+await drawer().waitFor({ state: 'detached' });
+check(/^2 unsaved changes$/.test(await summaryText()) && (await bell().getAttribute('aria-label')).includes('2 unsaved'), 'accepting the form puts the changes into the bell', await summaryText());
+await openBell();
 const review = await changes();
 check(/home2\.example\.com/.test(review) && /new value \(hidden\)/.test(review) && !review.includes(TYPED) && !review.includes(SECRET), 'the review shows the password only as "new value (hidden)"', review);
-await page.click('.set-bar button:has-text("Hide details")');
-await input(svc('home'), 'Provider').selectOption({ label: '-- custom --' });
-check(await field(svc('home'), 'Update address').count() === 1, 'switching to a custom provider shows its fields');
-await input(svc('home'), 'Provider').selectOption('dyn.example');
-check(await field(svc('home'), 'Update address').count() === 0, 'and switching back hides them');
-await shot('mock-edited');
 
 console.log('\n== saving ==');
 mock.calls = [];
@@ -309,28 +346,35 @@ const done = await outcome();
 check(/^Saved/.test(done), 'a successful save says so', done);
 check(/^uci\.changes( uci\.(set|add|delete))+ uci\.apply uci\.confirm/.test(mock.calls.join(' ')), 'checked for leftovers, staged, applied, confirmed', mock.calls.join(' '));
 check(mock.cfg.home.lookup_host === 'home2.example.com' && mock.cfg.home.password === TYPED && mock.cfg.home.odd_option === 'x' && mock.cfg.home.username === 'me', 'the changed options were written, the new password was stored, the rest was kept', JSON.stringify({ ...mock.cfg.home, password: '(set)' }));
-check(await input(svc('home'), 'Password or token').inputValue() === '' && /stored; leave empty/.test(await input(svc('home'), 'Password or token').getAttribute('placeholder')) && await bar().locator('.set-outcome.ok').count() === 1, 'afterwards the password box is empty again, and the outcome stays');
+await openSettings('home');
+check(await input('Password or token').inputValue() === '' && /stored; leave empty/.test(await input('Password or token').getAttribute('placeholder')) && await bar().locator('.set-outcome').count() === 1, 'afterwards the password box is empty again, and the outcome stays');
+await page.keyboard.press('Escape');
+await drawer().waitFor({ state: 'detached' });
 check(mock.reads.length === 0, 'the page never reads the config with uci get (so it can never receive a secret)', mock.reads.join());
 
 console.log('\n== adding and removing services ==');
 await page.click('button:has-text("Add service")');
-const fresh = page.locator('.ddns-new');
-check(await fresh.count() === 1 && /Not saved yet/.test(await fresh.innerText()), 'Add service opens a new card');
-await fresh.locator('input[placeholder="myddns"]').fill('bad-name');
-check(/name/i.test(await notes()) && await saveBtn().isDisabled(), 'a section name with a dash is refused', await notes());
-await fresh.locator('input[placeholder="myddns"]').fill('home');
+await drawer().waitFor();
+check(/Add a service/.test(await drawer().locator('.fl-drawer-head').innerText()) && await accept().isDisabled() && /Add to the changes/.test(await accept().innerText()), 'Add service opens an empty form in the side panel; it cannot be accepted yet');
+await drawer().locator('input[placeholder="myddns"]').fill('bad-name');
+check(/name/i.test(await notes()) && await accept().isDisabled(), 'a section name with a dash is refused', await notes());
+await drawer().locator('input[placeholder="myddns"]').fill('home');
 check(/already/.test(await notes()), 'so is a name that is taken', await notes());
-await fresh.locator('input[placeholder="myddns"]').fill('work_ip');
-await input(fresh, 'Provider').selectOption('duckdns.example');
-await input(fresh, 'Lookup host name').fill('work.example.com');
-await input(fresh, 'Domain').fill('work.example.com');
-await input(fresh, 'Password or token').fill(TYPED);
-check(await errorCount() === 0 && /work_ip/.test(await page.locator('.set-bar-summary').innerText()), 'a valid new service is listed in the banner (the missing network is only a warning)', await notes());
-await svc('off').locator('button:has-text("Remove service")').click();
+await drawer().locator('input[placeholder="myddns"]').fill('work_ip');
+await input('Provider').selectOption('duckdns.example');
+await input('Lookup host name').fill('work.example.com');
+await input('Domain').fill('work.example.com');
+await input('Password or token').fill(TYPED);
+check(await drawer().locator('.set-note.bad').count() === 0 && await accept().isEnabled(), 'a valid new service can be accepted (the missing network is only a warning)', await notes());
+await accept().click();
+await drawer().waitFor({ state: 'detached' });
+check(/work_ip/.test(await page.locator('#ddns-tab-svc-new1').innerText()) && j(await onShow()) === '["ddns-panel-svc-new1"]' && /not saved yet/i.test(await svc('new1').innerText()) && /New service work_ip/.test(await changes()), 'the new service is listed and on show, says it is not saved, and is in the review');
+await svc('off').locator('.card-header button:has-text("Remove")').click();
 check(/to be removed/.test(await svc('off').innerText()) && /Service off is removed when you save/.test(await svc('off').innerText()), 'Remove marks a service (it is not gone until saved)');
-await svc('off').locator('button:has-text("Undo")').click();
+await svc('off').locator('.card-header button:has-text("Undo")').click();
 check(!/to be removed/.test(await svc('off').innerText()), 'Undo brings it back');
-await svc('off').locator('button:has-text("Remove service")').click();
+await svc('off').locator('.card-header button:has-text("Remove")').click();
+await openBell();
 await saveBtn().click();
 check(/^Saved/.test(await outcome()), 'saving the new and the removed service works');
 check(mock.cfg.work_ip?.['.type'] === 'service' && mock.cfg.work_ip.service_name === 'duckdns.example' && mock.cfg.work_ip.lookup_host === 'work.example.com' && !mock.cfg.off, 'the new service was added with its options and the removed one is gone', JSON.stringify(mock.cfg.work_ip));
@@ -338,16 +382,24 @@ check(await svc('work_ip').count() === 1 && await svc('off').count() === 0, 'the
 
 console.log('\n== a change the router does not keep ==');
 mock.dropWrites = true;
-await input(svc('v6'), 'Lookup host name').fill('v6b.example.com');
+await openSettings('v6');
+await input('Lookup host name').fill('v6b.example.com');
+await accept().click();
+await drawer().waitFor({ state: 'detached' });
 mock.calls = [];
+await openBell();
 await saveBtn().click();
 const lost = await outcome();
 check(/rolled back/.test(lost) && /Lookup host name/.test(lost), 'a change that does not read back is rolled back and named', lost);
 check(mock.calls.includes('uci.rollback') && !mock.calls.includes('uci.confirm') && mock.staged.length === 0 && mock.cfg.v6.lookup_host === 'v6.example.com', 'rollback is called, confirm is not, nothing stays staged, and the router is unchanged', mock.calls.join(' '));
 mock.dropWrites = false;
-await page.click('button:has-text("Discard edits")');
+await openBell();
+await page.locator('.set-pending button:has-text("Discard edits")').last().click();
 await page.waitForTimeout(600);
-check(await bar().isHidden() && await input(svc('v6'), 'Lookup host name').inputValue() === 'v6.example.com', 'Discard edits returns to what the router has');
+await openSettings('v6');
+check(/No unsaved changes/.test(await summaryText()) && await input('Lookup host name').inputValue() === 'v6.example.com', 'Discard edits returns to what the router has');
+await page.keyboard.press('Escape');
+await drawer().waitFor({ state: 'detached' });
 
 console.log('\n== leftovers from an earlier attempt ==');
 mock.staged = [['set', 'home', 'enabled', '0']];
@@ -362,7 +414,7 @@ check(mock.staged.length === 0 && !/already staged/.test(await page.locator('mai
 console.log('\n== the updater is stopped ==');
 mock.running = false;
 await refresh();
-check(await tile(0) === 'Stopped' && /not running although a service is enabled/.test(await page.locator('main').innerText()), 'the tile and a note say that no address is being updated');
+check(await tile(0) === 'Stopped' && /not running although a service is enabled/.test(await page.locator('main').innerText()), 'the card and a note say that no address is being updated');
 mock.running = true;
 
 console.log('\n== ddns-scripts missing, plugin missing ==');
@@ -378,7 +430,10 @@ await refresh();
 
 console.log('\n== a login that may not write ==');
 const ro = await open({ ubus: { system: ['board', 'info'], service: ['list'], 'flab.ddns': ['status', 'log'], uci: ['get', 'changes'] } });
-check(/not allowed to change the configuration/.test(await ro.locator('main').innerText()) && await ro.locator('.ddns-form input').first().isDisabled() && await ro.locator('button:has-text("Add service")').isDisabled(), 'the controls are disabled and the page says why');
+check(/not allowed to change the configuration/.test(await ro.locator('main').innerText()) && await ro.locator('button:has-text("Add service")').isDisabled(), 'adding is off and the page says why');
+await ro.locator('#ddns-panel-svc-home .card-header button:has-text("Settings")').click();
+await ro.locator('aside.fl-drawer').waitFor();
+check(await ro.locator('aside.fl-drawer input').first().isDisabled() && await ro.locator('aside.fl-drawer .fl-drawer-foot button.btn-primary').isDisabled(), 'the options can be read, but not changed');
 check(await ro.locator('button:has-text("Check now")').first().isDisabled() && /not allowed to run actions/.test(await ro.locator('button:has-text("Check now")').first().getAttribute('title')) && await ro.locator('button:has-text("Log")').first().isEnabled(), 'actions on the updater are off, but the log can still be read');
 await ro.close();
 
@@ -389,9 +444,13 @@ await shot('dark');
 await page.emulateMedia({ colorScheme: 'light' });
 
 console.log('\n== the session expires ==');
-await input(svc('home'), 'Lookup host name').fill('x1.example.com');
+await openSettings('home');
+await input('Lookup host name').fill('x1.example.com');
+await accept().click();
+await drawer().waitFor({ state: 'detached' });
 mock.expired = true;
 // A poll may notice the expiry before the click lands; either way the sign-in screen must appear.
+await openBell().catch(() => {});
 await saveBtn().click({ timeout: 5000 }).catch(() => {});
 await page.waitForSelector('.login-form', { timeout: 20000 });
 check(/Session expired/.test(await page.locator('.login-error').innerText()), 'an expired session returns to the sign-in screen');
@@ -404,3 +463,6 @@ check(errors.length === 0, 'no console or page errors', errors.slice(0, 3).join(
 await browser.close();
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall Dynamic DNS browser checks passed');
 process.exit(failed ? 1 : 0);
+
+// Whether two values are equal as JSON.
+function j(o) { return JSON.stringify(o); }

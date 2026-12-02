@@ -1,8 +1,6 @@
-// Application entry point (loaded by index.html): applies the OS light/dark preference and starts the
-// shell, which handles routing, the navigation pane and the refresh loop (core/app.js).
-import { initTheme } from './core/theme.js';
+// Application entry point (loaded by index.html): starts the shell, which handles routing, the navbar and the refresh loop
+// (core/app.js). The color mode is applied by Tabler's theme script before this runs.
 import { start, watchSession } from './core/app.js';
 
-initTheme();
 start();
 watchSession();

@@ -6,14 +6,14 @@
 // number a number input, a name a text box and several values a list. Making them editable means a draft, a plan of UCI
 // operations and a save, as the System settings and DHCP pages have; the field tables below are already what those need.
 //
-// The options are shown in collapsible areas (UNBOUND_AREAS, DNSMASQ_AREAS), each with sections of options: General first
+// The options are shown in areas (UNBOUND_AREAS, DNSMASQ_AREAS), one panel each, with sections of options: General first
 // (listening, interfaces, the service and its monitoring), then Security and privacy (who may ask, rebind protection, query
-// privacy, DNSSEC), then the rest. An area has a title, a one-line explanation, whether it starts open, and its sections, each
+// privacy, DNSSEC), then the rest. An area has a title, a one-line explanation and its sections, each
 // a title and the keys in the order they appear; an option that is in no section lands in "Other options". A default is the one the
 // package applies when the option is absent (README column "Default"); an option without one has none worth showing.
 
 export const UNBOUND_AREAS = [
-  { id: 'general', title: 'General', open: false, legend: 'Where Unbound listens, how it runs and what it reports.',
+  { id: 'general', title: 'General', legend: 'Where Unbound listens, how it runs and what it reports.',
     sections: [
       { title: 'Service and monitoring', keys: ['enabled', 'manual_conf', 'unbound_control', 'extended_stats', 'verbosity'] },
       { title: 'Listening and interfaces', keys: ['listen_port', 'interface_auto', 'iface_lan', 'iface_wan', 'iface_trig', 'protocol', 'edns_size', 'dns64', 'dns64_prefix'] },
@@ -32,7 +32,7 @@ export const UNBOUND_AREAS = [
 ];
 
 export const DNSMASQ_AREAS = [
-  { id: 'general', title: 'General', open: false, legend: 'Where dnsmasq listens, which servers it asks and what it logs.',
+  { id: 'general', title: 'General', legend: 'Where dnsmasq listens, which servers it asks and what it logs.',
     sections: [
       { title: 'Monitoring', keys: ['logqueries'] },
       { title: 'Listening', keys: ['port', 'interface', 'ednspacket_max'] },
@@ -183,7 +183,7 @@ export const ZONE_FIELDS = [
     hint: 'The directory, by http or https, to fetch the zone files from; without it the servers are asked (AXFR).' },
 ];
 
-// The kinds of zone and which fields each one uses (in the order the dialog shows them). The words say what Unbound does.
+// The kinds of zone and which fields each one uses (in the order the zone panel shows them). The words say what Unbound does.
 export const ZONE_TYPES = {
   forward_zone: {
     label: 'Forward', words: 'Sends the queries for its domains to its servers, as dnsmasq does, instead of resolving them itself.',

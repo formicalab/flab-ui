@@ -3,9 +3,21 @@
     "description": "flab-ui system statistics (Overview page)",
     "read": {
       "ubus": {
-        "flab.system": ["cpu"]
+        "flab.system": [
+          "cpu"
+        ]
       }
     },
     "write": {}
+  },
+  "unauthenticated": {
+    "description": "flab-ui sign-in page: reports a refused sign-in so that it is written to the system log (rate limited)",
+    "read": {
+      "ubus": {
+        "flab.system": [
+          "signin_failed"
+        ]
+      }
+    }
   }
 }

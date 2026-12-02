@@ -275,19 +275,19 @@ export function hostNorm(v) {
 }
 
 // Whether a new static lease row is still empty (it is ignored, like a blank list row).
-const isBlank = row => row.section == null && HOST_FIELDS.every(f => row.values[f.key].trim() === '');
+export const isBlankHost = row => row.section == null && HOST_FIELDS.every(f => row.values[f.key].trim() === '');
 
 // What to call a static lease in messages: its name, else its address, else its MAC.
-const hostTitle = v => v.name.trim() || v.ip.trim() || tokens(v.mac)[0] || 'unnamed';
+export const hostTitle = v => v.name.trim() || v.ip.trim() || tokens(v.mac)[0] || 'unnamed';
 
 // A static lease in one line for the review list.
 const hostLine = v => [v.name.trim(), v.ip.trim(), tokens(v.mac).join(' '), tokens(v.duid).join(' '), v.hostid.trim() && `id ${v.hostid.trim()}`, v.leasetime.trim() && `lease ${v.leasetime.trim()}`].filter(Boolean).join(' · ') || 'empty';
 
 // Whether a new boot row is still empty.
-const isBlankBoot = row => row.section == null && BOOT6_FIELDS.every(f => row.values[f.key].trim() === '');
+export const isBlankBoot = row => row.section == null && BOOT6_FIELDS.every(f => row.values[f.key].trim() === '');
 
 // What to call a boot entry in messages, and its one-line form for the review list.
-const bootTitle = v => v.url.trim() || 'entry without an address';
+export const bootTitle = v => v.url.trim() || 'entry without an address';
 // The one-line form of a boot entry: its URL and architecture.
 const bootLine = v => [v.url.trim(), v.arch.trim() && `architecture ${v.arch.trim()}`].filter(Boolean).join(' · ') || 'empty';
 
@@ -319,7 +319,7 @@ export function changesOf(data, draft) {
 
   const baseHosts = new Map(data.hosts.map(h => [h.section, h.values]));
   for (const row of draft.hosts) {
-    if (isBlank(row)) continue;
+    if (isBlankHost(row)) continue;
     if (row.section == null) {
       if (!row.removed) out.push({ key: `host:${row.key}`, label: `New static lease ${hostTitle(row.values)}`, from: 'none', to: hostLine(hostNorm(row.values)) });
       continue;
@@ -411,7 +411,7 @@ export function problems(data, draft) {
   }
 
   // Static leases: every field, an identity, an address, and no repeats.
-  const active = draft.hosts.filter(r => !r.removed && !isBlank(r));
+  const active = draft.hosts.filter(r => !r.removed && !isBlankHost(r));
   const ips = new Map(), macs = new Map();
   const served = pools.filter(p => !p.removed && poolValue(draft, p.section, 'dhcpv4') === 'server' && p.info?.v4);
   const routers = new Set(data.interfaces.filter(i => i.v4).map(i => i.v4.address));
@@ -571,7 +571,7 @@ export function plan(data, draft) {
   };
   const baseHosts = new Map(data.hosts.map(h => [h.section, h.values]));
   for (const row of draft.hosts) {
-    if (isBlank(row)) continue;
+    if (isBlankHost(row)) continue;
     if (row.section == null) {
       if (row.removed) continue;
       const w = written(row.values);
@@ -641,7 +641,7 @@ export function checkApplied(after, draft) {
     else compare(POOL_FIELDS, found.values, values, iface);
   }
 
-  const wantHosts = draft.hosts.filter(r => !r.removed && !isBlank(r)).map(r => hostSignature(r.values)).sort();
+  const wantHosts = draft.hosts.filter(r => !r.removed && !isBlankHost(r)).map(r => hostSignature(r.values)).sort();
   const haveHosts = after.hosts.map(h => hostSignature(hostValues(h.values))).sort();
   if (wantHosts.join('\n') !== haveHosts.join('\n')) left.push('Static leases');
   const wantBoot = draft.boot6.filter(r => !r.removed && !isBlankBoot(r)).map(r => bootSignature(r.values)).sort();

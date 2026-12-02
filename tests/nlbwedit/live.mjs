@@ -117,8 +117,8 @@ function uci(method, args) {
 
 // The directory reply of the plugin for a path: a few places the tests type in, any other path is a new directory on flash.
 function dirReply(p) {
-  const base = { ok: true, path: p, resolved: p, exists: false, is_dir: true, blocked: false, mount: '/', fstype: 'overlay', device: 'overlayfs:/overlay', readonly: false, kind: 'flash', files: [], total: 0 };
-  if (p === '/var/lib/nlbwmon') return { ...base, resolved: '/tmp/lib/nlbwmon', exists: true, mount: '/tmp', fstype: 'tmpfs', device: 'tmpfs', kind: 'volatile', total: 2, files: [{ name: '20261101.db.gz', size: 11564, mtime: NOW - 7200 }, { name: '20261001.db.gz', size: 9000, mtime: NOW - 2000000 }] };
+  const base = { ok: true, path: p, linked: false, exists: false, is_dir: true, blocked: false, mount: '/', fstype: 'overlay', device: 'overlayfs:/overlay', readonly: false, kind: 'flash', files: [], total: 0 };
+  if (p === '/var/lib/nlbwmon') return { ...base, linked: true, exists: true, mount: '/tmp', fstype: 'tmpfs', device: 'tmpfs', kind: 'volatile', total: 2, files: [{ name: '20261101.db.gz', size: 11564, mtime: NOW - 7200 }, { name: '20261001.db.gz', size: 9000, mtime: NOW - 2000000 }] };
   if (p.startsWith('/mnt/usb')) return { ...base, mount: '/mnt/usb', fstype: 'ext4', device: '/dev/sda1', kind: 'storage' };
   if (p.startsWith('/mnt/ro')) return { ...base, mount: '/mnt/ro', fstype: 'vfat', device: '/dev/sdb1', kind: 'readonly', readonly: true };
   if (p === '/etc/passwd') return { ...base, exists: true, is_dir: false, blocked: true };
@@ -186,15 +186,17 @@ const open = async (acls, tab = 'Settings') => {
   if (page) await page.close();
   page = await ctx.newPage();
   page.on('pageerror', e => errors.push(String(e)));
+  // The form shows one section at a time; the checks below work on all of them, so every panel is shown at once (a stylesheet made in the page, which its CSP allows).
+  page.on('domcontentloaded', () => page.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('.nlbw-panel[hidden] { display: block !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }).catch(() => {}));
   page.on('console', m => { if (m.type() === 'error' && !/the server responded with a status of/.test(m.text())) errors.push(m.text()); });
   await page.addInitScript(([id, a]) => {
     sessionStorage.setItem('sid', id);
     sessionStorage.setItem('acls', JSON.stringify(a));
   }, [sid, acls ?? rootAcls]);
   await page.goto(`${baseUrl}#traffic`);
-  await page.waitForFunction(() => document.querySelector('.tr-live, .seg-tab, .login-form:not([hidden])'), null, { timeout: 30000 });
+  await page.waitForFunction(() => document.querySelector('.tr-live, select.cmd-view, .login-form:not([hidden])'), null, { timeout: 30000 });
   if (tab) {
-    await page.locator('.seg-tab', { hasText: tab }).click();
+    await page.locator('select.cmd-view').selectOption({ label: tab });
     await page.waitForSelector('.nlbw-form, main .set-note, main .empty, .login-form', { timeout: 20000 });
   }
   return page;
@@ -211,20 +213,27 @@ const input = label => field(label).locator('input, select').first();
 // The effect line under that field.
 const effect = label => field(label).locator('.nlbw-effect').innerText().then(t => t.trim()).catch(() => '');
 // The text of every note that reports an error or a warning in the review banner.
-const banner = () => page.locator('.set-bar .set-note').allInnerTexts().then(t => t.join(' | '));
+// The bell of the top row: the pending edits, with Discard and Save, are in its menu; it is opened before anything in it is read or pressed.
+const bell = () => page.locator('a[aria-label^="Show pending changes"]');
+const openBell = async () => { if (await bell().getAttribute('aria-expanded') !== 'true') await bell().click(); };
+const banner = async () => { await openBell(); return page.locator('.set-bar .set-note').allInnerTexts().then(t => t.join(' | ')); };
 // How many error notes the banner shows.
-const errorCount = () => page.locator('.set-bar .set-note.bad').count();
+const errorCount = async () => { await openBell(); return page.locator('.set-bar .set-note.bad').count(); };
 // The save bar and its Save button.
-const bar = () => page.locator('.set-bar');
-const saveBtn = () => page.locator('button:has-text("Save and apply")');
+const bar = async () => { await openBell(); return page.locator('.set-bar').last(); };
+// Whether nothing is pending.
+const clean = async () => { await openBell(); return /No unsaved changes/.test(await page.locator('.set-bar-summary').last().innerText()); };
+const saveBtn = async () => { await openBell(); return page.locator('.set-pending button:has-text("Save and apply")').last(); };
+// Throws the open edits away (the bell's Discard edits).
+const discard = async () => { await openBell(); await page.locator('.set-pending button:has-text("Discard edits")').last().click(); await page.waitForTimeout(600); };
 // The review list of pending changes (opens the details if they are closed).
-const changes = async () => { if (await page.locator('.set-bar-details').isHidden()) await page.locator('.set-bar button:has-text("Details")').click(); return page.locator('.set-changes').evaluate(e => e.textContent); };
+const changes = async () => { await openBell(); return page.locator('.set-changes').last().evaluate(e => e.textContent); };
 // Saves a full-page screenshot named after `label`, when a screenshot folder is set.
 const shot = async label => { if (shots) await page.screenshot({ path: path.join(shots, `nlbwedit-${label.replace(/\W+/g, '-')}.png`), fullPage: true }); };
 // Waits for the save bar to report the result of a save and returns its text.
-const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').first(); await n.waitFor({ timeout: 90000 }); return (await n.innerText()).trim(); };
+const outcome = async () => { await openBell(); const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').last(); await n.waitFor({ timeout: 90000 }); return (await n.innerText()).trim(); };
 // Clicks Refresh and gives the page a moment to redraw.
-const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(900); };
+const refresh = async () => { if (await bell().getAttribute('aria-expanded') === 'true') await bell().click(); await page.click('button:has-text("Refresh")'); await page.waitForTimeout(900); };
 // Starts a mock scenario: a fresh config and a daemon that follows it, and a freshly opened Settings tab.
 const fresh = async (acls, tab) => {
   mock.cfg = baseCfg(); mock.staged = []; mock.restage = []; mock.snapshot = null; mock.mode = 'follow';
@@ -237,10 +246,10 @@ const fresh = async (acls, tab) => {
 //#region The real router (read only)
 console.log('== the real router (read only, nothing is written) ==');
 await open(undefined, null);
-await page.locator('.seg-tab', { hasText: 'Settings' }).waitFor({ timeout: 20000 }).catch(() => {});
-const tabs = (await page.locator('.seg-tab').allInnerTexts()).map(t => t.trim());
+await page.locator('select.cmd-view option', { hasText: 'Settings' }).waitFor({ state: 'attached', timeout: 20000 }).catch(() => {});
+const tabs = (await page.locator('select.cmd-view option').allInnerTexts()).map(t => t.trim());
 check(tabs.at(-1) === 'Settings' && tabs.includes('Live'), 'the Settings tab is offered', tabs.join());
-await page.locator('.seg-tab', { hasText: 'Settings' }).click();
+await page.locator('select.cmd-view').selectOption({ label: 'Settings' });
 await page.waitForSelector('.nlbw-form, main .set-note', { timeout: 20000 });
 const real = await page.evaluate(async () => {
   const id = sessionStorage.getItem('sid');
@@ -251,13 +260,13 @@ const real = await page.evaluate(async () => {
 });
 if (real.section) {
   const v = real.section;
-  check(await page.locator('.nlbw-form .card').count() === 4 && await page.locator('.nlbw-form .set-field, .nlbw-form .set-check').count() === 11, 'four cards hold the eleven options of nlbwmon');
+  check(await page.locator('.nlbw-panel').count() === 4 && await page.locator('.nlbw-form .set-field, .nlbw-form .set-check').count() === 11, 'four cards hold the eleven options of nlbwmon');
   check(await input('Commit interval').inputValue() === (v.commit_interval ?? '') && await input('Database directory').inputValue() === (v.database_directory ?? '') && await input('Accounting period').inputValue() === (v.database_interval ?? ''), 'the values are the router\'s own');
   const list = [].concat(v.local_network ?? []);
   check(await field('Local networks').locator('.set-list input').evaluateAll(els => els.map(e => e.value)).then(x => x.join()) === list.join(), 'the local networks are listed one per row', list.join());
   check(await tile(0) === (real.running ? 'Running' : 'Stopped'), 'the daemon tile follows procd', await tile(0));
   check((await effect('Database directory')).length > 20, 'the directory says where it really is', await effect('Database directory'));
-  check(await bar().isHidden() && await saveBtn().isDisabled(), 'nothing is pending');
+  check(await clean() && await (await saveBtn()).isDisabled(), 'nothing is pending');
 } else {
   check(/not installed|cannot be read/.test(await page.locator('main').innerText()), 'a router without nlbwmon gets a note, not an error', await page.locator('main').innerText());
 }
@@ -268,12 +277,13 @@ await shot('real');
 mock.on = true;
 await fresh();
 console.log('\n== reading (mock router) ==');
-check((await page.locator('.seg-tab').allInnerTexts()).map(t => t.trim()).join() === 'Live,Connections,Usage,Settings' && await page.locator('.seg-tab.active').innerText() === 'Settings', 'the tab strip has four tabs and Settings is open');
+check((await page.locator('select.cmd-view option').allInnerTexts()).map(t => t.trim()).join() === 'Live,Connections,Usage,Settings' && await page.locator('select.cmd-view').evaluate(s => s.selectedOptions[0]?.textContent.trim()) === 'Settings', 'the tab strip has four tabs and Settings is open');
 check(await tile(0) === 'Running' && await tileSub(0) === 'process 8345 · runs with the saved settings', 'tile: the daemon runs with the saved settings', `${await tile(0)} | ${await tileSub(0)}`);
 check(await tile(1) === 'Day 14 of 30' && await tileSub(1) === '2026-11-01 to 2026-11-30 · the next one starts 2026-12-01', 'tile: the accounting period now', `${await tile(1)} | ${await tileSub(1)}`);
 check(await tile(2) === '5 of 10' && await tileSub(2) === '4 finished and the running one', 'tile: periods held against periods to keep', `${await tile(2)} | ${await tileSub(2)}`);
-check(await tile(3) === 'RAM' && await tileSub(3) === '/tmp/lib/nlbwmon on tmpfs · last written 2 hours ago', 'tile: the database is in RAM, and when it was last written', `${await tile(3)} | ${await tileSub(3)}`);
-check(await page.locator('.nlbw-form .card-header').allInnerTexts().then(t => t.map(x => x.trim()).join('|')) === 'What is counted|Accounting periods and history|Database storage|Polling, memory and protocols', 'the four cards');
+check(await tile(3) === 'RAM' && await tileSub(3) === '/var/lib/nlbwmon on tmpfs · last written 2 hours ago', 'tile: the database is in RAM, and when it was last written', `${await tile(3)} | ${await tileSub(3)}`);
+check(await page.locator('.nlbw-panel .card-header').allInnerTexts().then(t => t.map(x => x.trim()).join('|')) === 'What is counted|Accounting periods and history|Database storage|Polling, memory and protocols', 'the four cards');
+check((await page.locator('.nlbw-tab').allInnerTexts()).length === 4 && await page.locator('.nlbw-panel:not([hidden])').count() === 1 && await page.locator('.nlbw-panel:not([hidden])').getAttribute('id') === 'nlbw-panel-networks', 'the four groups are listed at the left as sections, and one is on show');
 const values = { 'Accounting period': '1', 'Periods to keep': '10', 'Database directory': '/var/lib/nlbwmon', 'Commit interval': '24h', 'Refresh interval': '30s', 'Entry limit': '10000', 'Netlink buffer': '524288', 'Protocol file': '/usr/share/nlbwmon/protocols' };
 let wrong = [];
 for (const [k, v] of Object.entries(values)) if (await input(k).inputValue() !== v) wrong.push(k);
@@ -284,10 +294,10 @@ check(await page.locator('.nlbw-form .set-hint:not(.nlbw-effect)').count() === 1
 check(/^The counters of open connections are read every 30 seconds \(120 times an hour\)\.$/.test(await effect('Refresh interval')) && /^Written every 1 day: at most once a day\./.test(await effect('Commit interval')), 'the effect lines say what the intervals mean', `${await effect('Refresh interval')} | ${await effect('Commit interval')}`);
 check(await effect('Accounting period') === 'The running period would be 2026-11-01 to 2026-11-30 (day 14 of 30); the next one starts 2026-12-01.', 'the accounting window', await effect('Accounting period'));
 check(/^4 finished periods stored \(2026-10-01, 2026-09-01, 2026-08-01, 2026-07-01\) besides the running one\. Nothing is deleted at the next start/.test(await effect('Periods to keep')), 'the stored periods against the number to keep', await effect('Periods to keep'));
-check(/^\/var\/lib\/nlbwmon is \/tmp\/lib\/nlbwmon\. On tmpfs \(RAM\): no flash wear, but the history is lost at every reboot\. It holds 2 database files \(20\.1 KiB\), the latest written 2 hours ago\.$/.test(await effect('Database directory')) && await field('Database directory').locator('.nlbw-effect.warn').count() === 1, 'the directory: a link resolved, the storage kind flagged, the files and the last write', await effect('Database directory'));
+check(/^\/var\/lib\/nlbwmon is reached through a link\. On tmpfs \(RAM\): no flash wear, but the history is lost at every reboot\. It holds 2 database files \(20\.1 KiB\), the latest written 2 hours ago\.$/.test(await effect('Database directory')) && await field('Database directory').locator('.nlbw-effect.warn').count() === 1, 'the directory: a link resolved, the storage kind flagged, the files and the last write', await effect('Database directory'));
 check(/^nlbwmon is counting 3 subnets now: 192\.168\.1\.0\/24, 192\.168\.1\.1\/24, 2001:db8::1\/64\. Networks of this router: lan, wan, wan6\.$/.test(await effect('Local networks')) === false && /nlbwmon is counting 4 subnets now/.test(await effect('Local networks')) && /Networks of this router: lan, wan, wan6\./.test(await effect('Local networks')), 'the local networks line shows what the daemon counts now and the router\'s networks', await effect('Local networks'));
 check(/^At most 10,000 entries, roughly 976\.6 KiB of RAM when full/.test(await effect('Entry limit')) && /^File found \(606 bytes\)\.$/.test(await effect('Protocol file')) && await effect('Netlink buffer') === '524288 bytes = 512.0 KiB.', 'the limit, the protocol file and the buffer');
-check(await bar().isHidden(), 'the banner is hidden while nothing is edited');
+check(await clean(), 'the banner is hidden while nothing is edited');
 check(/Nothing is changed until you press Save and apply/.test(await page.locator('main').innerText()), 'a note says nothing is saved until Save and apply');
 check(mock.probes.length === 0 && mock.loads >= 1, 'the saved paths are asked about once, together, when the tab loads, and typed paths are not', `${mock.probes.join()} ${mock.loads}`);
 await shot('mock-base');
@@ -306,16 +316,16 @@ await refresh();
 //#region Validation
 console.log('\n== validation ==');
 // Types `value` into the field `label`, then returns the number of errors the banner shows and whether Save is disabled.
-const tryValue = async (label, value) => { await input(label).fill(value); await page.waitForTimeout(80); return { errors: await errorCount(), disabled: await saveBtn().isDisabled(), invalid: await input(label).evaluate(e => e.classList.contains('is-invalid')) }; };
+const tryValue = async (label, value) => { await input(label).fill(value); await page.waitForTimeout(80); return { errors: await errorCount(), disabled: await (await saveBtn()).isDisabled(), invalid: await input(label).evaluate(e => e.classList.contains('is-invalid')) }; };
 // Restores a field to the router's value.
 const restoreValue = async (label, value) => { await input(label).fill(value); await page.waitForTimeout(80); };
 let t = await tryValue('Commit interval', '25d');
 check(t.errors === 1 && t.disabled && t.invalid && /Commit interval is too long: nlbwmon accepts at most 24 days \(2147483 seconds\)\./.test(await banner()), 'an interval over 24 days is an error, marks the field and blocks Save', await banner());
-check(await bar().evaluate(e => e.classList.contains('invalid')) && await page.locator('.set-bar .set-bar-head b').innerText() === '1 unsaved change', 'the banner turns red and counts the edit');
+check(await (await bar()).evaluate(e => e.classList.contains('invalid')) && await /^1 unsaved change/.test(await page.locator('.set-bar-summary').last().innerText()), 'the banner turns red and counts the edit');
 t = await tryValue('Commit interval', '10x');
 check(/must be a number with w, d, h, m or s/.test(await banner()) && t.errors === 1, 'a bad unit is explained');
 await restoreValue('Commit interval', '24h');
-check(await bar().isHidden(), 'putting the value back clears the banner');
+check(await clean(), 'putting the value back clears the banner');
 for (const [label, bad, text] of [
   ['Refresh interval', '0', /must be at least 1 second/],
   ['Netlink buffer', '1000', /must be at least 32768 bytes/],
@@ -335,7 +345,7 @@ for (const [label, bad, text] of [
   check(t.errors === 1 && t.disabled && t.invalid && text.test(await banner()), `${label}: "${bad}" is refused`, `${t.errors} ${await banner()}`);
   await restoreValue(label, values[label]);
 }
-check(await bar().isHidden(), 'every field is back to the router\'s value');
+check(await clean(), 'every field is back to the router\'s value');
 // Types `v` as the second row of the networks list.
 const row = async v => { await field('Local networks').locator('.set-list input').nth(1).fill(v); await page.waitForTimeout(80); };
 await row('lan-1');
@@ -345,9 +355,9 @@ check(/is not an IPv4 or IPv6 address with an optional prefix length or mask/.te
 await row('wan');
 check(await errorCount() === 1 && /"wan" is listed twice/.test(await banner()), 'a repeated network is refused');
 await row('guest');
-check(await errorCount() === 0 && /guest is not a network of this router \(it has lan, wan, wan6\)/.test(await banner()) && !(await saveBtn().isDisabled()), 'a network the router does not have is only a warning, so Save stays enabled', await banner());
+check(await errorCount() === 0 && /guest is not a network of this router \(it has lan, wan, wan6\)/.test(await banner()) && !(await (await saveBtn()).isDisabled()), 'a network the router does not have is only a warning, so Save stays enabled', await banner());
 await row('lan');
-check(await bar().isHidden(), 'the list is back to the router\'s');
+check(await clean(), 'the list is back to the router\'s');
 await page.locator('.nlbw-form').getByRole('button', { name: 'Add a network' }).click();
 await page.waitForTimeout(200);
 check(await field('Local networks').locator('.set-list input').count() === 5 && await field('Local networks').locator('.set-list input').nth(4).inputValue() === '', 'Add a network adds an empty row');
@@ -356,7 +366,7 @@ await page.waitForTimeout(100);
 check(await errorCount() === 0 && /Local networks: 192\.168\.1\.0\/24, lan, wan, wan6 → 192\.168\.1\.0\/24, lan, wan, wan6, 10\.9\.0\.0\/16/.test(await changes()), 'the new row is a change in the review list', await changes());
 await field('Local networks').locator('.set-row button').nth(4).click();
 await page.waitForTimeout(200);
-check(await field('Local networks').locator('.set-list input').count() === 4 && await bar().isHidden(), 'removing the row removes the change');
+check(await field('Local networks').locator('.set-list input').count() === 4 && await clean(), 'removing the row removes the change');
 //#endregion
 
 //#region Effects and warnings
@@ -364,7 +374,7 @@ console.log('\n== effects and warnings ==');
 await input('Periods to keep').fill('3');
 await page.waitForTimeout(100);
 check(/^4 finished periods stored .* The next start deletes 2026-08-01, 2026-07-01\.$/.test(await effect('Periods to keep')) && await field('Periods to keep').locator('.nlbw-effect.warn').count() === 1, 'keeping 3 periods says which stored periods the next start deletes', await effect('Periods to keep'));
-check(/When nlbwmon restarts \(it does when you save\) it deletes the stored periods 2026-08-01, 2026-07-01\. That cannot be undone\./.test(await banner()) && !(await saveBtn().isDisabled()), 'the banner warns about the data that goes', await banner());
+check(/When nlbwmon restarts \(it does when you save\) it deletes the stored periods 2026-08-01, 2026-07-01\. That cannot be undone\./.test(await banner()) && !(await (await saveBtn()).isDisabled()), 'the banner warns about the data that goes', await banner());
 await input('Periods to keep').fill('0');
 await page.waitForTimeout(100);
 check(/Nothing is ever deleted/.test(await effect('Periods to keep')) && /kept forever/.test(await banner()), '0 keeps every period and warns that the directory grows');
@@ -401,7 +411,7 @@ await input('Refresh interval').fill('2s');
 await page.waitForTimeout(100);
 check(/costs CPU time/.test(await banner()), 'a very short refresh interval warns');
 await restoreValue('Refresh interval', '30s');
-check(await bar().isHidden(), 'all edits are undone');
+check(await clean(), 'all edits are undone');
 
 console.log('\n== typed paths are checked by the router ==');
 mock.probes = [];
@@ -414,10 +424,10 @@ check(/^The directory does not exist yet: nlbwmon creates it\. On ext4 on \/dev\
 check(/Nothing is moved: the periods already stored stay in \/var\/lib\/nlbwmon, and the running period starts again from zero in \/mnt\/usb\/nlbw\./.test(await banner()) && await errorCount() === 0, 'changing the directory warns that the existing data stays in the old one', await banner());
 await input('Database directory').fill('/mnt/ro/nlbw');
 await page.waitForFunction(() => /read-only filesystem/.test(document.querySelector('.set-bar')?.innerText ?? ''), null, { timeout: 5000 });
-check(await errorCount() === 1 && await saveBtn().isDisabled() && /Database directory: \/mnt\/ro\/nlbw is on a read-only filesystem \(vfat\)/.test(await banner()), 'a directory on a read-only filesystem blocks Save', await banner());
+check(await errorCount() === 1 && await (await saveBtn()).isDisabled() && /Database directory: \/mnt\/ro\/nlbw is on a read-only filesystem \(vfat\)/.test(await banner()), 'a directory on a read-only filesystem blocks Save', await banner());
 await input('Database directory').fill('/etc/passwd');
 await page.waitForFunction(() => /is not a directory, or is below a file/.test(document.querySelector('.set-bar')?.innerText ?? ''), null, { timeout: 5000 });
-check(await errorCount() === 1 && await saveBtn().isDisabled(), 'a path that is a file blocks Save');
+check(await errorCount() === 1 && await (await saveBtn()).isDisabled(), 'a path that is a file blocks Save');
 await input('Database directory').fill('/var/lib/nlbwmon');
 await page.waitForTimeout(100);
 const asked = mock.probes.length;
@@ -430,7 +440,7 @@ check(mock.probes.length === asked && await errorCount() === 1, 'a path the page
 await restoreValue('Database directory', '/var/lib/nlbwmon');
 await input('Protocol file').fill('/nope');
 await page.waitForFunction(() => /does not exist, and nlbwmon does not start without it/.test(document.querySelector('.set-bar')?.innerText ?? ''), null, { timeout: 5000 });
-check(await errorCount() === 1 && await saveBtn().isDisabled() && /Protocol file: \/nope does not exist/.test(await banner()), 'a protocol file that does not exist blocks Save', await banner());
+check(await errorCount() === 1 && await (await saveBtn()).isDisabled() && /Protocol file: \/nope does not exist/.test(await banner()), 'a protocol file that does not exist blocks Save', await banner());
 await input('Protocol file').fill('/etc/shadow');
 await page.waitForFunction(() => /cannot be read/.test(document.querySelector('.set-bar')?.innerText ?? ''), null, { timeout: 5000 });
 check(await errorCount() === 1, 'a protocol file that cannot be read blocks Save');
@@ -438,7 +448,7 @@ await input('Protocol file').fill('/etc/nlbwmon/protocols');
 await page.waitForFunction(() => /File found/.test(document.querySelector('.nlbw-form').innerText), null, { timeout: 5000 });
 check(await errorCount() === 0 && /will not start if \/etc\/nlbwmon\/protocols is missing or unreadable/.test(await banner()) && /^File found \(606 bytes\)\.$/.test(await effect('Protocol file')), 'a file that is there is fine; the warning says nlbwmon needs it', await banner());
 await restoreValue('Protocol file', '/usr/share/nlbwmon/protocols');
-check(await bar().isHidden(), 'all edits are undone');
+check(await clean(), 'all edits are undone');
 //#endregion
 
 //#region Saving
@@ -451,13 +461,13 @@ await input('Compress the database files').uncheck();
 await page.locator('.nlbw-form').getByRole('button', { name: 'Add a network' }).click();
 await field('Local networks').locator('.set-list input').nth(4).fill('10.9.0.0/16');
 await page.waitForTimeout(150);
-check(await page.locator('.set-bar-head b').innerText() === '5 unsaved changes' && !(await saveBtn().isDisabled()), 'the banner counts the edits and Save is on');
+check(await /^5 unsaved changes/.test(await page.locator('.set-bar-summary').last().innerText()) && !(await (await saveBtn()).isDisabled()), 'the banner counts the edits and Save is on');
 const review = await changes();
 check(/Commit interval: 24h → 12h/.test(review) && /Periods to keep: 10 → 8/.test(review) && /Netlink buffer: 524288 → 1048576/.test(review) && /Compress the database files: on → off/.test(review) && /Local networks: .* → .*10\.9\.0\.0\/16/.test(review), 'the review lists every change from what to what (a size in bytes)', review);
 await shot('mock-edited');
 check(JSON.stringify(mock.cfg) === JSON.stringify(baseCfg()) && mock.staged.length === 0, 'nothing is staged or written before Save');
 mock.calls = [];
-await saveBtn().click();
+await (await saveBtn()).click();
 const saved = await outcome();
 check(/^Saved: the router applied the change and it was confirmed\.$/.test(saved), 'saving applies, verifies and confirms', saved);
 check(mock.calls.includes('uci.apply') && mock.calls.includes('uci.confirm') && !mock.calls.includes('uci.rollback') && mock.calls.filter(c => c === 'service.list').length >= 2, 'the page applied, looked at the daemon at least twice, and confirmed', mock.calls.join(' '));
@@ -465,10 +475,10 @@ check(mock.log.length === 1 && mock.log[0] === 'set {"local_network":["192.168.1
 const kept = mock.cfg.cfg0;
 check(kept.commit_interval === '12h' && kept.netlink_buffer_size === '1048576' && kept.database_compress === '0' && kept.database_generations === '8' && kept.local_network.length === 5 && kept.database_limit === '10000', 'the router holds the new settings and left the others alone');
 check(mock.daemon.command.join(' ').includes('-i 12h') && mock.daemon.command.includes('-b') && mock.daemon.pid >= 9000 && !mock.daemon.command.includes('-Z'), 'the daemon was restarted with them');
-check(await input('Commit interval').inputValue() === '12h' && await bar().locator('.set-outcome.ok').count() === 1 && await saveBtn().isHidden(), 'the page shows the saved values, with the outcome and nothing left to save');
+check(await input('Commit interval').inputValue() === '12h' && await (await bar()).locator('.set-outcome.ok').count() === 1 && !(await page.locator('.set-pending button:has-text("Save and apply")').last().isVisible()), 'the page shows the saved values, with the outcome and nothing left to save');
 await page.waitForTimeout(500);
 await page.click('.set-bar button[title="Dismiss"]');
-check(await bar().isHidden(), 'the outcome can be dismissed');
+check(await clean(), 'the outcome can be dismissed');
 await shot('mock-saved');
 
 console.log('\n== removing an option ==');
@@ -477,7 +487,7 @@ await input('Entry limit').fill('');
 await page.waitForTimeout(100);
 check(/Commit interval: 12h → default/.test(await changes()), 'an emptied option goes back to its default in the review');
 mock.log = [];
-await saveBtn().click();
+await (await saveBtn()).click();
 check(/^Saved/.test(await outcome()) && mock.log.join() === 'delete ["commit_interval","database_limit"]' && mock.cfg.cfg0.commit_interval === undefined && mock.cfg.cfg0.database_limit === undefined, 'the options are deleted, not set to an empty string', mock.log.join());
 check(await input('Commit interval').getAttribute('placeholder') === 'default: 24h' && await input('Commit interval').inputValue() === '', 'and the form shows the default again');
 
@@ -489,8 +499,8 @@ await refresh();
 await input('Commit interval').fill('12h');
 await page.waitForTimeout(100);
 check(await tile(0) === 'Stopped' && /nothing is being counted/.test(await tileSub(0)) && /nlbwmon is not running now/.test(await banner()), 'a stopped daemon is shown, and noted when editing', await banner());
-await saveBtn().click();
-check(/^Saved/.test(await outcome()), 'a change saves although there is no daemon to check', await bar().innerText());
+await (await saveBtn()).click();
+check(/^Saved/.test(await outcome()), 'a change saves although there is no daemon to check', await (await bar()).innerText());
 //#endregion
 
 //#region A change the router does not keep, or cannot run
@@ -499,22 +509,21 @@ await fresh();
 mock.dropWrites = true;
 await input('Commit interval').fill('6h');
 mock.calls = [];
-await saveBtn().click();
+await (await saveBtn()).click();
 let lost = await outcome();
 check(/^The change was rolled back \(confirmed by the router\) after verification failed: Commit interval was not saved/.test(lost), 'a change that does not read back is rolled back and named', lost);
 check(mock.calls.includes('uci.rollback') && !mock.calls.includes('uci.confirm') && mock.staged.length === 0 && mock.cfg.cfg0.commit_interval === '24h', 'rollback is called, confirm is not, nothing stays staged, and the router is unchanged', mock.calls.join(' '));
 mock.dropWrites = false;
 check(await input('Commit interval').inputValue() === '6h', 'the edit is still in the form');
-await page.click('button:has-text("Discard edits")');
-await page.waitForTimeout(700);
-check(await bar().isHidden() && await input('Commit interval').inputValue() === '24h', 'Discard edits returns to what the router has');
+await discard();
+check(await clean() && await input('Commit interval').inputValue() === '24h', 'Discard edits returns to what the router has');
 
 console.log('\n== a change that stops nlbwmon ==');
 await fresh();
 mock.mode = 'down';
 await input('Commit interval').fill('6h');
 mock.calls = [];
-await saveBtn().click();
+await (await saveBtn()).click();
 lost = await outcome();
 check(/^The change was rolled back \(confirmed by the router\) after verification failed: nlbwmon is not running with the new settings: it stopped or could not start$/.test(lost), 'a change after which nlbwmon is not running is rolled back', lost);
 check(mock.calls.includes('uci.rollback') && !mock.calls.includes('uci.confirm') && mock.cfg.cfg0.commit_interval === '24h' && mock.daemon.running && mock.daemon.command.includes('24h') && mock.staged.length === 0, 'the old config is back and the daemon runs on it', `${mock.calls.join(' ')} ${mock.daemon.running}`);
@@ -523,7 +532,7 @@ console.log('\n== a daemon that keeps the old settings ==');
 await fresh();
 mock.mode = 'stale';
 await input('Entry limit').fill('5000');
-await saveBtn().click();
+await (await saveBtn()).click();
 lost = await outcome();
 check(/^The change was rolled back \(confirmed by the router\) after verification failed: nlbwmon is running with other settings than the saved ones \(Entry limit: 10000\)$/.test(lost), 'a daemon that does not pick up the change is rolled back, naming the option', lost);
 
@@ -531,7 +540,7 @@ console.log('\n== a daemon that keeps restarting ==');
 await fresh();
 mock.mode = 'flap';
 await input('Entry limit').fill('5000');
-await saveBtn().click();
+await (await saveBtn()).click();
 lost = await outcome();
 check(/^The change was rolled back \(confirmed by the router\) after verification failed: nlbwmon does not stay running with the new settings$/.test(lost), 'a daemon that crashes and restarts over and over is rolled back', lost);
 mock.mode = 'follow';
@@ -540,7 +549,7 @@ console.log('\n== a confirmation the router refuses ==');
 await fresh();
 mock.confirmFails = true;
 await input('Commit interval').fill('6h');
-await saveBtn().click();
+await (await saveBtn()).click();
 lost = await outcome();
 check(/^Confirmation failed; the outcome is uncertain\./.test(lost) && /Rollback could not be confirmed/.test(lost) && !/was rolled back/.test(lost)
   && mock.cfg.cfg0.commit_interval === '24h' && mock.staged.length === 0, 'the mock restored the old config, but a refused confirmation without a rollback acknowledgement is reported as uncertain', lost);
@@ -569,7 +578,7 @@ await refresh();
 check(/no nlbwmon section; saving creates one/.test(await page.locator('main').innerText()), 'a config without a section says so');
 await input('Commit interval').fill('1h');
 mock.log = [];
-await saveBtn().click();
+await (await saveBtn()).click();
 check(/^Saved/.test(await outcome()) && mock.log[0] === 'add {"commit_interval":"1h"}' && mock.cfg.cfg9?.commit_interval === '1h', 'saving adds the section with the edited option', mock.log.join());
 await fresh();
 mock.noConfig = true;
@@ -583,23 +592,22 @@ mock.noConfig = false;
 mock.noPlugin = true;
 await refresh();
 await page.waitForSelector('.tr-live', { timeout: 10000 });
-check(await page.locator('.seg-tab:visible').count() === 0 && await page.locator('.tr-live').count() === 1 && await page.locator('.nlbw-form').count() === 0, 'without the plugin the Settings tab is not offered: the page falls back to the Live tab, the only one');
+check(!(await page.locator('select.cmd-view').isVisible()) && await page.locator('.tr-live').count() === 1 && await page.locator('.nlbw-form').count() === 0, 'without the plugin the Settings tab is not offered: the page falls back to the Live tab, the only one');
 mock.noPlugin = false;
 
 console.log('\n== unsaved edits survive a tab change and stop the polling ==');
 await fresh();
 await input('Commit interval').fill('6h');
-await page.locator('.seg-tab', { hasText: 'Live' }).click();
+await page.locator('select.cmd-view').selectOption({ label: 'Live' });
 await page.waitForSelector('.tr-live');
-check(!(await bar().isHidden()) && /Commit interval/.test(await bar().innerText()), 'the banner keeps the unsaved change on another tab');
-await page.locator('.seg-tab', { hasText: 'Settings' }).click();
+check(!(await clean()) && /Commit interval/.test(await changes()), 'the bell keeps the unsaved change on another tab');
+await page.locator('select.cmd-view').selectOption({ label: 'Settings' });
 await page.waitForSelector('.nlbw-form');
 check(await input('Commit interval').inputValue() === '6h', 'and the edit is still in the form when coming back');
 mock.calls = [];
 await page.waitForTimeout(7000);
 check(!mock.calls.includes('uci.get') && !mock.calls.includes('service.list'), 'the tab does not poll over unsaved edits', mock.calls.join(' '));
-await page.click('button:has-text("Discard edits")');
-await page.waitForTimeout(700);
+await discard();
 
 console.log('\n== a login that may not write ==');
 await fresh({ ubus: { system: ['board', 'info'], service: ['list'], 'network.interface': ['dump'], 'flab.network': ['status'], 'flab.traffic': ['status', 'connections', 'usage_periods', 'usage', 'nlbwmon_paths'], uci: ['get', 'changes'] } });
@@ -620,7 +628,7 @@ await fresh();
 await input('Commit interval').fill('6h');
 mock.expired = true;
 // A poll may notice the expiry before the click lands; either way the sign-in screen must appear.
-await saveBtn().click({ timeout: 5000 }).catch(() => {});
+await (await saveBtn()).click({ timeout: 5000 }).catch(() => {});
 await page.waitForSelector('.login-form', { timeout: 20000 });
 check(/Session expired/.test(await page.locator('.login-error').innerText()), 'an expired session returns to the sign-in screen');
 //#endregion

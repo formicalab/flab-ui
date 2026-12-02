@@ -8,14 +8,15 @@ Tests the VLAN editor of the Ethernet page without changing the router.
    list, validation and warnings, the UCI operations, the check after a save), for DSA bridges and swconfig switches.
 2. With -Browser, opens the deployed UI in Edge with a temporary rpcd session (tests/TestSession.ps1). The Ethernet page is first
    shown against the router's own configuration with every write blocked (and failing the test if one is attempted): the editor opens
-   and closes, reads only sections of one type from the network config (never the whole config, which holds secrets) and stages
+   and closes, reads the network config through flab.network config (never with uci get, whose whole-config reply holds secrets) and stages
    nothing. Then the whole editing flow is driven against a stateful mock of rpcd's uci object and a flab.network status that
    follows the mocked config: bridge VLANs (cells, adding and removing a VLAN, validation, VLAN filtering, warnings, a change the
    router does not keep, a refused confirmation, leftovers staged in the session), a swconfig switch (an older board; this
    repository's router has none, so it exists only in the mock), a login without write permission and an expired session. The
    router's configuration is never touched.
 
-There is no backend part: the editor adds no plugin and reads the config through rpcd's uci object.
+There is no backend part of its own: the editor reads the VLAN sections through the flab.network config method (tests/network covers
+the plugin) and writes through rpcd's uci object.
 
 Needs ssh access to the router and Node.js. -Browser also needs the deployed UI (tools/package.ps1) and installs playwright-core into the
 temporary work folder; the work folder is removed afterwards.

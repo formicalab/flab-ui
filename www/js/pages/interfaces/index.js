@@ -1,6 +1,6 @@
-// Devices and Interfaces page (route #interfaces): the network board. How the network is built on one screen. The page has two views, chosen by the tabs
-// in the command bar: the board (below) and the connected devices (connected/index.js). The ports and the radios are not edited here: their cards link to
-// the Ethernet ports and the Wi-Fi radios pages, which read and change that hardware.
+// Devices and Interfaces page (route #interfaces): the network board. How the network is built on one screen. The page has three views, chosen by the tabs
+// in the command bar: the board (below), the VLAN tables of the bridges and switches (vlans.js, edited by its own editor, vlanpage.js) and the connected devices
+// (connected/index.js). The ports and the radios are not edited here: their cards link to the Ethernet ports and the Wi-Fi radios pages, which read and change that hardware.
 //
 //   Ports and radios  ->  Devices (bridges, VLANs)  ->  Interfaces (protocol, addresses)  ->  Firewall zones and services
 //
@@ -11,47 +11,53 @@
 // page redraws on every poll and after every edit; the open panel is rebuilt each time and keeps its scroll position and focus. Polling is paused
 // while a panel for an editable item is open, so the form is never replaced under the user's hands.
 import { h } from '../../core/dom.js';
-import { tile, tiles, healthBanner, button, muted, spinner } from '../../core/ui.js';
+import { statCard, statCards, healthBanner, button, muted, spinner } from '../../core/ui.js';
 import { icon } from '../../core/icons.js';
 import { ubus, optional } from '../../core/ubus.js';
-import { pauseControl, refreshControl, tabsControl } from '../../core/controls.js';
+import { pauseControl, tabsControl } from '../../core/controls.js';
 import { openDrawer } from '../../core/drawer.js';
+import { focusedInput, restoreFocus } from '../../core/focus.js';
 import { bridgeFindings } from '../network/util.js';
-import { connected } from '../connected/index.js';
+import { loadWired } from '../network/shared.js';
+import { closePanel as closeDevicePanel, connected, takeJump } from '../connected/index.js';
 import { buildBoard, editSource } from './boardmodel.js';
 import { boardView } from './board.js';
 import { livePanel, zonePanel } from './livepanel.js';
-import { editContext, editNotes, editor, loadNetworkEdit, safetyNote } from './editor.js';
+import { editContext, editNotes, editor, loadNetworkEdit, onJump, safetyNote } from './editor.js';
 import { addDevice } from './model.js';
 import * as panels from './panels.js';
 import { wizardOpen } from './wizard.js';
+import { vlan } from './vlanpage.js';
+import { vlanView } from './vlans.js';
 
-// Module-level so the Pause button state, the chosen view and the open panel survive the redraw on every poll. `tab` is the view ('board' or 'connected'),
-// `open` is the id of the open board item (or 'globals'), `handle` the drawer, `editable` whether the open panel holds a form.
-const state = { tab: 'board', paused: false, open: null, handle: null, editable: false };
+// Module-level so the Pause button state, the chosen view and the open panel survive the redraw on every poll. `tab` is the view ('board', 'vlans' or 'connected'),
+// `open` is the id of the open board item (or 'globals'), `handle` the drawer, `editable` whether the open panel holds a form, `view` what the board shows
+// (the filter text, problems only, the compact density).
+const state = { tab: 'board', paused: false, open: null, handle: null, editable: false, view: { text: '', problems: false, compact: false } };
 
 // The views, as the tabs offer them.
-const TABS = [['board', 'Board'], ['connected', 'Connected devices']];
+const TABS = [['board', 'Board'], ['vlans', 'VLANs'], ['connected', 'Connected devices']];
 
 // The tab strip of the command bar.
 let tabs = null;
 // What the current view was built from, for the handlers of the board and the drawer.
 const cur = { board: null, ctx: null, data: null, node: null };
 
-// The shell's redraw and reload functions, handed over by controls().
-const shell = { rerender: () => {}, reload: () => {} };
-
-// KPI tiles over the logical interfaces, devices and radios.
+// The stat cards over the logical interfaces, devices and radios: five in one row.
 function summary(board) {
   const s = board.stats;
-  return tiles(
-    tile('Interfaces up', `${s.interfacesUp} / ${s.interfaces}`, s.interfaces - s.interfacesUp ? `${s.interfaces - s.interfacesUp} down or pending` : 'all configured interfaces', s.interfaces - s.interfacesUp ? 'text-warning' : 'text-success'),
-    tile('Bridges', s.bridges, 'devices grouping ports'),
-    tile('VLAN devices', s.vlans, s.vlanNames.join(', ') || 'none'),
-    tile('Protocol devices', s.protocolDevices, 'PPPoE sessions and tunnels'),
-    tile('Tunnels', s.tunnels, 'interfaces with a device of their own'),
-    tile('Radios', `${s.radiosUp} / ${s.radios}`, s.bands.join(', ') || 'none'),
-    tile('Wireless interfaces', s.wireless, `${s.wireless - s.mesh} Wi-Fi, ${s.mesh} mesh`));
+  const down = s.interfaces - s.interfacesUp;
+  const devices = s.bridges + s.vlans + s.protocolDevices;
+  const cards = statCards(
+    statCard('Interfaces up', `${s.interfacesUp} / ${s.interfaces}`, down ? `${down} down or pending` : 'all configured interfaces', { iconName: 'diagram-3', tone: down ? 'warning' : 'success', valueClass: down ? 'text-warning' : 'text-success' }),
+    statCard('Ports linked', `${s.portsUp} / ${s.ports}`, s.ports ? `${s.ports - s.portsUp} without a link` : 'no Ethernet port', { iconName: 'ethernet', tone: 'azure' }),
+    statCard('Devices', devices, `${s.bridges} bridge${s.bridges === 1 ? '' : 's'} · ${s.vlans} VLAN · ${s.protocolDevices} protocol`, { iconName: 'diagram-2', tone: 'primary' }),
+    statCard('Tunnels', s.tunnels, s.tunnels ? 'interfaces with no port or bridge' : 'none', { iconName: 'shield-lock', tone: 'purple' }),
+    statCard('Wi-Fi', `${s.radiosUp} / ${s.radios}`, `radios up · ${s.wireless} interface${s.wireless === 1 ? '' : 's'}`, { iconName: 'wifi', tone: 'teal' }));
+  // Five cards share one row from the extra-large breakpoint (statCards leaves that to six or more).
+  cards.classList.remove('row-cols-xxl-6');
+  cards.classList.add('row-cols-xl-5');
+  return cards;
 }
 
 // The icon of the drawer for an item.
@@ -61,7 +67,7 @@ const drawerIcon = item => icon(item?.kind === 'zone' ? 'shield-check' : item?.k
 function panelFor(id) {
   const { board, ctx, data } = cur;
   if (id === 'globals') {
-    const p = ctx ? panels.globalsPanel(ctx) : { title: 'Network-wide settings', subtitle: 'Not available', body: h('div', { className: 'nb-panel' }, muted('This router does not offer the global network options to this login.')), footer: [] };
+    const p = ctx ? panels.globalsPanel(ctx) : { title: 'Network-wide settings', subtitle: 'Not available', body: h('div', { className: 'vstack gap-3' }, muted('This router does not offer the global network options to this login.')), footer: [] };
     return { ...p, form: Boolean(ctx), icon: icon('gear', 20) };
   }
   const item = board.items.get(id);
@@ -73,33 +79,6 @@ function panelFor(id) {
   const form = Boolean(p);
   p ??= item.kind === 'zone' ? zonePanel(item) : livePanel(item, data);
   return { ...p, form, icon: drawerIcon(item) };
-}
-
-// The control the keyboard focus is on inside the drawer, as a key into the editing context's `inputs` (and, for a box that holds several controls,
-// which one of them), so it can be focused again after a redraw replaced it.
-function focusedInput(handle, inputs) {
-  const a = document.activeElement;
-  if (!a || !handle?.el.contains(a)) return null;
-  for (const [key, v] of Object.entries(inputs)) {
-    const list = [v].flat();
-    for (let index = 0; index < list.length; index++) {
-      const el = list[index];
-      if (!el) continue;
-      if (el === a) return { key, index, sub: null, from: a.selectionStart, to: a.selectionEnd };
-      if (el.contains?.(a)) return { key, index, sub: [...el.querySelectorAll('input, select, textarea, button')].indexOf(a), from: null, to: null };
-    }
-  }
-  return null;
-}
-
-// Puts the focus back on the control `at` (focusedInput's answer) in the rebuilt panel.
-function restoreFocus(at, inputs) {
-  if (!at) return;
-  const el = [inputs[at.key]].flat()[at.index];
-  const target = at.sub == null ? el : [...(el?.querySelectorAll?.('input, select, textarea, button') ?? [])][at.sub];
-  if (!target) return;
-  target.focus({ preventScroll: true });
-  if (at.from != null && target.setSelectionRange) { try { target.setSelectionRange(at.from, at.to); } catch { /* an input type without a selection */ } }
 }
 
 // Shows the panel of the open item in the drawer: opens the drawer, or rebuilds the content of the open one keeping its scroll position and focus.
@@ -152,19 +131,15 @@ function actionsOf(ctx) {
       ctx.touched();
       ctx.redraw();
     },
-    // Opens the wizard; what it adds to the draft opens in the drawer.
+    // Opens the wizard; what it adds to the draft is shown on the board at once, and its last page offers to open the new interface in the drawer.
     addNetwork() {
-      panels.openWizard(ctx, done => {
-        if (done?.iface) state.open = `if:${done.iface}`;
-        ctx.touched();
-        ctx.redraw();
-      });
+      panels.openWizard(ctx, () => { ctx.touched(); ctx.redraw(); }, done => { if (done?.iface) openItem(`if:${done.iface}`); });
     },
   };
 }
 
 // The board node for a board model: a click opens the item in the drawer; the header actions exist when there is an editor.
-const makeNode = (board, ctx) => boardView({ board, selected: state.open === 'globals' ? null : state.open, onOpen: item => openItem(item.id), actions: ctx ? actionsOf(ctx) : null });
+const makeNode = (board, ctx) => boardView({ board, selected: state.open === 'globals' ? null : state.open, onOpen: item => openItem(item.id), actions: ctx ? actionsOf(ctx) : null, view: state.view });
 
 // Rebuilds the board from the draft as it is now, in place, after an edit in the open panel (a typed name, a chosen device, a ticked port), so
 // the cards and connectors follow the form at once; the panel itself is not touched.
@@ -177,46 +152,96 @@ function refreshBoard() {
   Object.assign(cur, { board, node: next });
 }
 
+// The VLANs view: one section per bridge that has a VLAN table and per swconfig switch (who carries which VLAN, tagged or untagged, and each port's PVID), and the
+// editor behind each card's button. A router with no bridge or switch that uses VLANs says so.
+const vlansView = (data, rerender) => vlanView(data.net, vlan.view(data, rerender));
+
+// The review's Show button: the interface or device a change or an error is about opens in the drawer, the network-wide options as well (keys `if:<id>…`, `dev:<id>…`, `gl:…`).
+onJump(key => {
+  const [kind, id] = key.split(':');
+  if (state.tab !== 'board') return;
+  if (kind === 'gl') openItem('globals');
+  else if (kind === 'if' || kind === 'dev') openItem(`${kind}:${id}`);
+});
+
+// The line over the board, with the tools at its right: a filter box and "Problems only". They change what the board shows in place (board.js setView), so typing in
+// the box redraws nothing else.
+function boardTools() {
+  const set = patch => { Object.assign(state.view, patch); cur.node?.setView(state.view); };
+  const filter = h('input', { className: 'nb-filter form-control', type: 'search', placeholder: 'Filter: a name, an address, a zone…', value: state.view.text, autocomplete: 'off', spellcheck: false,
+    oninput: e => set({ text: e.target.value }) });
+  filter.setAttribute('aria-label', 'Filter the board');
+  const problems = h('input', { className: 'form-check-input', type: 'checkbox', checked: state.view.problems, onchange: e => set({ problems: e.target.checked }) });
+  return h('div', { className: 'nb-toolbar d-flex flex-wrap align-items-center justify-content-between gap-2' },
+    h('div', { className: 'nb-legend text-secondary' }, 'Click an interface, a device or a zone to open it; a port or a radio opens its own page. Hover a card to follow what it is connected to.'),
+    h('div', { className: 'd-flex flex-wrap align-items-center gap-3' },
+      h('div', { className: 'input-icon', style: 'width: 20rem; max-width: 100%' }, filter, h('span', { className: 'input-icon-addon' }, icon('search', 20))),
+      h('label', { className: 'form-check form-switch mb-0 text-nowrap' }, problems, h('span', { className: 'form-check-label' }, 'Problems only'))));
+}
+
+// The board's controls in the command bar, at the right: the density of the cards (a drop-down) and the network-wide settings (the cogwheel). They show on the board only;
+// `boardBar.settings` is hidden for a login or router without the editable config.
+const boardBar = { node: null, settings: null };
+function boardControls() {
+  const density = h('select', { className: 'form-select w-auto nb-density', title: 'Card density' },
+    [['detailed', 'Detailed'], ['compact', 'Compact']].map(([value, label]) => h('option', { value }, label)));
+  density.setAttribute('aria-label', 'Card density');
+  density.value = state.view.compact ? 'compact' : 'detailed';
+  density.onchange = () => { state.view.compact = density.value === 'compact'; cur.node?.setView(state.view); };
+  boardBar.settings = button('', 'gear', () => openItem('globals'), 'btn-outline-secondary btn-icon nb-settings',
+    { title: 'Network-wide settings: the ULA prefix, packet steering and other options that apply to the whole network configuration', ariaLabel: 'Network-wide settings' });
+  boardBar.settings.hidden = true;
+  boardBar.node = h('span', { className: 'gap-2 align-items-center', style: 'display: none' }, density, boardBar.settings);
+  return boardBar.node;
+}
+
 export default {
   interval: 5000,
-  css: ['css/forms.css', 'css/netedit.css', 'css/board.css', 'css/drawer.css', ...connected.css],
   // Board: no polling over unsaved edits, a focused control of the form, a save in progress, an open panel with a form or an open wizard (it adds to the
   // draft it was opened on, which a poll would replace).
-  isPaused: () => state.paused || (state.tab === 'connected' ? connected.isPaused() : state.editable || wizardOpen() || editor.paused('.ne-form')),
+  isPaused: () => state.paused || (state.tab === 'connected' ? connected.isPaused() : state.tab === 'vlans' ? vlan.paused() : state.editable || wizardOpen() || document.activeElement?.classList.contains('nb-filter') || editor.paused('.ne-form')),
 
   // The data of the chosen view. The flab.radio and flab.mesh calls of the board are optional: without them the page works with the wired layers only, and
   // bridges show no mesh peers; so is the editable config. The data says which view it is for, so a redraw between a tab click and its load shows nothing stale.
   load: async () => {
     if (state.tab === 'connected') return { tab: 'connected', ...(await connected.load()) };
+    // The VLAN tables read the editable config only while their editor is open (it holds secrets elsewhere), so this view needs no more than the wired data.
+    if (state.tab === 'vlans') return { tab: 'vlans', ...(await vlan.load(await loadWired())) };
     const [data, hw, mesh] = await Promise.all([loadNetworkEdit(), optional(ubus('flab.radio', 'status')), optional(ubus('flab.mesh', 'status'))]);
     return { tab: 'board', ...data, radios: hw?.radios ?? [], mesh };
   },
 
   controls({ rerender, reload }) {
-    shell.rerender = rerender;
-    shell.reload = reload;
     closeDrawer();
-    tabs = tabsControl(state, 'tab', () => { closeDrawer(); reload(); });
+    closeDevicePanel();
+    // A link from the Wi-Fi radios page opens the Connected devices view.
+    if (takeJump()) state.tab = 'connected';
+    tabs = tabsControl(state, 'tab', () => { closeDrawer(); closeDevicePanel(); reload(); });
     tabs.setOptions(TABS);
-    const filters = connected.attach(rerender);
-    connected.setActive(state.tab === 'connected');
+    connected.attach(rerender);
+    connected.bindReload(reload);
     return {
-      nodes: [tabs.node, filters, pauseControl(state), refreshControl(reload), editor.attach(reload)],
-      // The filter box and the radio selector show on the Connected devices view only.
-      update: data => { connected.setActive(data.tab === 'connected'); if (data.tab === 'connected') connected.update(data); },
+      nodes: [tabs.node, boardControls(), pauseControl(state), editor.attach(reload), vlan.attach(reload)],
+      // The density and the network-wide settings show on the board only; the Connected devices view keeps its filter in its own content.
+      update: data => {
+        boardBar.node.style.display = data.tab === 'board' ? 'flex' : 'none';
+        if (data.tab === 'connected') connected.update(data);
+      },
     };
   },
 
-  // The connected devices; or the board: summary tiles, the findings banner, the board and, over it, the drawer of the open item.
+  // The connected devices, the VLAN tables; or the board: stat cards, the findings banner, the line with the filter, the board and, beside it, the drawer of the open item.
   view(data, rerender) {
-    shell.rerender = rerender;
-    if (data.tab !== state.tab) return [h('div', { className: 'text-center muted p-5' }, spinner('Loading view…'))];
+    if (data.tab !== state.tab) return [h('div', { className: 'text-center text-secondary p-5' }, spinner('Loading view…'))];
     if (state.tab === 'connected') return connected.view(data, rerender);
+    if (state.tab === 'vlans') return vlansView(data, rerender);
     const before = focusedInput(state.handle, cur.ctx?.inputs ?? {});
-    const ctx = editContext(data, rerender, shell);
+    const ctx = editContext(data, rerender);
+    if (ctx) ctx.goView = view => tabs?.go(view);
     const board = buildBoard(data, ctx ? editSource(ctx.base, ctx.draft) : null);
     const node = makeNode(board, ctx);
     Object.assign(cur, { board, ctx, data, node });
+    boardBar.settings.hidden = !ctx;
     // The wizard asks for the page's latest context when it finishes (a redraw makes a new one).
     if (ctx) ctx.current = () => cur.ctx ?? ctx;
     ctx?.refresh(refreshBoard);
@@ -224,10 +249,7 @@ export default {
       summary(board),
       healthBanner([...board.findings, ...bridgeFindings(data.net)], 'All interfaces are up.'),
       ...editNotes(data),
-      ctx ? h('div', { className: 'nb-toolbar' }, button('Network-wide settings', 'gear', () => openItem('globals')), muted('The ULA prefix, packet steering and other options that apply to the whole network configuration.')) : null,
-      h('p', { className: 'muted small nb-legend' },
-        h('b', {}, 'How to read the board: '), 'a network device (a port, a Wi-Fi interface, a bridge or a VLAN device) carries frames; an interface puts a protocol and addresses on one device; the firewall zone groups interfaces. ',
-        'Click an interface, a device or a zone to see and change it; a port or a radio opens the page of that hardware. Hover a card to see what it is connected to.'),
+      boardTools(),
       node,
       ctx ? safetyNote() : null,
     ];

@@ -65,6 +65,28 @@ export function deviceSettings(type) {
   return { essential, advanced, groups: groupFields(advanced, DEVICE_GROUPS) };
 }
 
+// The topics of a bridge's panel. Each one holds the options of one subject, the ones to show at once (`essential`) and the rest (`more`, folded). The
+// ports of the bridge are the first topic, whose controls are the ports picker and `bridge_empty`.
+const BRIDGE_TOPICS = [
+  { id: 'ports', title: 'Ports', icon: 'ethernet', lead: 'The devices the bridge joins into one layer 2 network, like the ports of a software switch. An interface then sits on the bridge, not on its ports.', essential: ['bridge_empty'], more: [] },
+  { id: 'stp', title: 'Spanning tree', icon: 'diagram-3', lead: 'Spanning tree keeps a loop between bridges from flooding the network: the bridges elect a root and block the redundant links. The timers only matter when it is on.', essential: ['stp', 'priority'], more: ['forward_delay', 'hello_time', 'max_age'] },
+  { id: 'vlan', title: 'VLANs and MAC table', icon: 'grid-3x3-gap', lead: 'With VLAN filtering the bridge sorts frames by their VLAN tag; the VLANs themselves are in the VLANs view. The MAC table remembers which port each address was seen on.', essential: ['vlan_filtering', 'ageing_time'], more: [] },
+  { id: 'multicast', title: 'Multicast', icon: 'broadcast', lead: 'IGMP snooping sends multicast only to the ports that asked for it. The intervals are in hundredths of a second.', essential: ['igmp_snooping', 'multicast_querier'], more: ['query_interval', 'query_response_interval', 'last_member_interval', 'hash_max', 'robustness'] },
+  { id: 'packet', title: 'Addressing and packets', icon: 'gear', lead: 'The MAC address and MTU of the bridge and the kernel settings of the device.', essential: ['macaddr', 'mtu'], more: [] },
+];
+
+// The topics of a bridge's panel with the schema's fields in them: [{ id, title, icon, lead, essential, more }]. An option no topic names goes with the packet
+// handling ones, so nothing the schema describes is left without a control.
+export function bridgeTopics() {
+  const { essential, advanced } = deviceSettings('bridge');
+  const all = [...essential, ...advanced];
+  const used = new Set();
+  const pick = ids => ids.map(id => all.find(f => idOf(f) === id)).filter(Boolean).map(f => { used.add(f); return f; });
+  const topics = BRIDGE_TOPICS.map(t => ({ ...t, essential: pick(t.essential), more: pick(t.more) }));
+  topics.find(t => t.id === 'packet').more = all.filter(f => !used.has(f));
+  return topics;
+}
+
 // Whether a draft value of a field holds something that is not the field's own default (used to say how many advanced options are set).
 export function isSet(f, value) {
   if (f.type === 'list') return Array.isArray(value) && value.some(x => String(x).trim());

@@ -1,13 +1,10 @@
-// The smaller cards of the DNS page: Configuration and Activity.
+// The panels of the DNS page that are not the zones: the areas of the resolver's configuration and Activity (Tabler cards, badges, tables and progress bars).
 import { h } from '../../core/dom.js';
-import { disclosure } from '../../core/fold.js';
-import { icon } from '../../core/icons.js';
-import { badge, card, meter } from '../../core/ui.js';
+import { badge, cardHead, muted } from '../../core/ui.js';
 import { fmtNum, fmtSpan } from '../../core/format.js';
-import { fieldRow, legend } from '../../core/forms.js';
+import { fieldRow } from '../../core/forms.js';
 import { activity, configAreas, engineName, fmtPct, listenerChips, subject } from './model.js';
 import { isEditable } from './edit.js';
-import { foldCard } from './fold.js';
 
 //#region Configuration
 
@@ -16,14 +13,14 @@ import { foldCard } from './fold.js';
 function listeningPart(data, chips) {
   const both = data.engines?.unbound?.running && data.engines?.dnsmasq?.running;
   return chips.length
-    ? h('div', {},
-      h('p', { className: 'muted small dns-area-legend' }, '0.0.0.0 and [::] mean every IPv4 or IPv6 address of the router; any other address is one interface only. Clients reach the resolver on these.'),
-      h('div', { className: 'chips' }, chips.map(c => h('span', { className: 'dns-sock' },
-        h('span', { className: 'mono' }, c.text),
-        h('span', { className: 'dns-proto' }, c.protos.join('/')),
+    ? h('div', { className: 'vstack gap-2' },
+      h('p', { className: 'text-secondary small mb-0 dns-area-legend' }, '0.0.0.0 and [::] mean every IPv4 or IPv6 address of the router; any other address is one interface only. Clients reach the resolver on these.'),
+      h('div', { className: 'd-flex flex-wrap gap-2' }, chips.map(c => h('span', { className: 'dns-sock d-inline-flex flex-wrap align-items-center gap-2 border rounded px-2 py-1' },
+        h('span', { className: 'font-monospace' }, c.text),
+        h('span', { className: 'text-secondary small fw-bold text-uppercase' }, c.protos.join('/')),
         c.wildcard ? badge('all addresses', 'info') : null,
         both ? badge(engineName(c.engine), '') : null))))
-    : h('div', { className: 'muted' }, data.engine ? 'The resolver is running, but no listening socket was found for it.' : 'No resolver is listening: nothing answers DNS queries on this router.');
+    : h('div', { className: 'text-secondary' }, data.engine ? 'The resolver is running, but no listening socket was found for it.' : 'No resolver is listening: nothing answers DNS queries on this router.');
 }
 
 // The control for one option, connected to the draft. `edit` is { canEdit, draft, inputs, touched, redraw } from the page: a
@@ -41,122 +38,127 @@ function control(f, edit) {
   });
 }
 
+// Each control takes a column of the row of its section; a long text takes the whole row.
+const column = node => {
+  node.classList.add(...(node.classList.contains('wide') ? ['col-12'] : ['col-md-6', 'col-xl-4']));
+  return node;
+};
+
 // The controls of a section's fields. Fields that share a `group` in the schema and follow one another (DNS64 and its prefix) are
-// drawn in one cell of the grid, one above the other, so a dependent option is never left alone on a row of its own.
+// drawn in one column, one above the other, so a dependent option is never left alone on a row of its own.
 function controls(fields, edit) {
   const out = [];
   for (let i = 0; i < fields.length; i++) {
     const f = fields[i];
-    if (!f.group) { out.push(control(f, edit)); continue; }
+    if (!f.group) { out.push(column(control(f, edit))); continue; }
     const members = [f];
     while (fields[i + 1]?.group === f.group) members.push(fields[++i]);
-    out.push(h('div', { className: 'set-group' }, members.map(m => control(m, edit))));
+    out.push(column(h('div', { className: 'vstack gap-3' }, members.map(m => control(m, edit)))));
   }
   return out;
 }
 
-// Which areas are open, kept across the redraws of the poll (an area missing here starts as the schema says).
-const opened = new Map();
-
 // The domains Unbound exempts from rebind protection (`private-domain:`), as the plugin read them from UCI's generated
 // configuration and from the srv file: a read-only block of the Security and privacy area. There is no UCI option for the list,
-// so it is changed in /etc/unbound/unbound_srv.conf; the page only shows it, folded, because it can be long.
+// so it is changed in /etc/unbound/unbound_srv.conf; the page only shows it, in a scrolling list because it can be long.
 function privateDomainsBlock(data) {
   const list = data.private_domains ?? [];
   const file = list.filter(x => x.source === 'file').length;
   const uci = list.length - file;
   const names = [...list].sort((a, b) => a.name.localeCompare(b.name));
-  return h('section', { className: 'dns-sec dns-priv-sec' },
-    h('h4', { className: 'dns-sec-title' }, 'Rebind exceptions from the files'),
-    h('p', { className: 'muted small dns-area-legend' }, list.length
+  return h('div', { className: 'dns-priv-sec vstack gap-2' },
+    h('div', { className: 'subheader dns-sec-title' }, 'Rebind exceptions from the files'),
+    h('p', { className: 'text-secondary small mb-0 dns-area-legend' }, list.length
       ? `${list.length} domain${list.length === 1 ? '' : 's'} may resolve to private addresses although rebind protection is on${data.truncated?.private_domains ? ' (list cut)' : ''}: ${uci} generated by UCI for the local names and ${file} listed in /etc/unbound/unbound_srv.conf. There is no UCI option for this list (OpenWrt's Unbound scripts only write private-domain for the local domain and the router's own name), so this page cannot change it; edit that file and restart Unbound.`
       : 'No domain is exempt from rebind protection.'),
-    list.length ? disclosure({
-      cls: 'dns-priv', summary: 'Show the domains', open: opened.get('private') ?? false, onToggle: open => opened.set('private', open),
-      body: h('div', { className: 'dns-priv-list mono' }, names.map(x => h('span', { title: x.source === 'file' ? 'Listed in /etc/unbound/unbound_srv.conf' : 'Generated by UCI for the local names' }, x.name))),
-    }) : null);
+    list.length ? h('div', { className: 'dns-priv-list d-flex flex-wrap column-gap-4 row-gap-1 font-monospace small overflow-auto border rounded bg-surface-secondary p-2', style: 'max-height: 16rem' },
+      names.map(x => h('span', { title: x.source === 'file' ? 'Listed in /etc/unbound/unbound_srv.conf' : 'Generated by UCI for the local names' }, x.name))) : null);
 }
 
-// The resolver's options as the shared controls, in collapsible areas (General first, then Security and privacy, then the
-// rest), each with its sections: a checkbox for a yes/no option, a drop-down for a fixed set of values, a number input for a
-// number, a text box for a name and a list for several values. A folded area still shows its state in one line. The General
-// area also shows where the resolver listens, after its service and monitoring options. Edits are
-// saved with the review banner of the command bar (see index.js).
-function configPart(data, e, file, edit, chips) {
-  // One collapsible area: its sections of controls and a one-line state summary in the header.
-  const area = a => {
-    const sections = a.sections.map(s => h('section', { className: 'dns-sec' },
-      s.title ? h('h4', { className: 'dns-sec-title' }, s.title) : null,
-      h('div', { className: 'set-fields' }, controls(s.fields, edit))));
-    if (a.id === 'general') sections.splice(1, 0, h('section', { className: 'dns-sec dns-listen' }, h('h4', { className: 'dns-sec-title' }, 'Listening on'), listeningPart(data, chips)));
-    return disclosure({
-      cls: 'dns-area fl-disclosure-bar', open: opened.get(a.id) ?? a.open, onToggle: open => opened.set(a.id, open),
-      summary: [h('span', { className: 'dns-area-title' }, a.title), h('span', { className: 'dns-area-count muted' }, `${a.count} options`), a.summary ? h('span', { className: 'dns-area-sum muted' }, a.summary) : null],
-      body: h('div', { className: 'dns-area-body' },
-        h('p', { className: 'muted small dns-area-legend' }, a.legend),
-        sections,
-        a.id === 'security' && e === 'unbound' ? privateDomainsBlock(data) : null),
-    });
-  };
-  return h('div', {},
-    legend(edit.canEdit ? [
-      `These are the settings of ${engineName(e)} in ${file}. Saving applies a change at once. If it breaks something, the router restores the previous settings within 30 seconds.`,
-      `An empty box or a "Default" choice means the option is not set, so the default applies. Options not listed here can only be edited by hand in ${file}. Zones are edited in the Zones card.`]
-      : [`Read only: this page shows the settings of ${engineName(e)} but this login cannot change them. Edit ${file} and restart the service to change one.`,
-        'An empty box or a "Default" choice means the option is not set, so the default applies.']),
-    h('div', { className: 'dns-areas' }, configAreas(data).map(area)));
-}
+// The icon of each area of the configuration.
+const AREA_ICON = { general: 'gear', security: 'shield-lock', local: 'router', perf: 'speedometer2', cache: 'speedometer2', dhcp: 'list-ul', other: 'tools' };
 
-// The full-width card at the top: the resolver's configuration, with where it listens in the General area. Without a
-// resolver there is nothing to configure, and the card is only the listening part.
-export function resolverCard(data, edit) {
-  const chips = listenerChips(data);
+// The areas of the resolver's configuration, one panel each: [{ id, title, iconName, blurb, subtitle, end, body }]. An area holds its sections of controls
+// (a checkbox for a yes/no option, a drop-down for a fixed set of values, a number input for a number, a text box for a name and a list for several
+// values), after what the area is and how the options are saved. The General area also shows where the resolver listens, after its service and
+// monitoring options. `end` says whether the resolver runs. Edits are saved with the review banner (see resolver.js).
+export function configPanels(data, edit) {
   const e = subject(data);
+  const chips = listenerChips(data);
   const file = e === 'unbound' ? '/etc/config/unbound' : '/etc/config/dhcp';
-  const listening = chips.length ? `${chips.length} address${chips.length === 1 ? '' : 'es'} and port${chips.length === 1 ? '' : 's'}${data.truncated?.listeners ? ' (cut)' : ''}` : 'not listening';
-  if (!e) return card([icon('broadcast'), 'Listening on', h('span', { className: 'sub' }, listening)], h('div', { className: 'dns-pad' }, listeningPart(data, chips)));
-  // Like the daemon card of the DHCP page: green when the resolver this card describes runs, red when it does not.
+  // Green when the resolver this panel describes runs, red when it does not (like the daemon card of the DHCP page).
   const running = data.engines?.[e]?.running ?? Boolean(data.engine);
   const port = data.engines?.[e]?.port;
-  const state = badge(`${engineName(e)} ${running ? 'running' : 'not running'}`, running ? 'success' : 'danger',
+  const state = () => badge(`${engineName(e)} ${running ? 'running' : 'not running'}`, running ? 'success' : 'danger',
     running ? `${engineName(e)} is running${port ? ` and answers on port ${port}` : ''}.` : `${engineName(e)} is configured but not running, so nothing answers DNS queries from it.`);
-  return card([icon('gear'), 'Configuration', state, h('span', { className: 'sub' }, `${file} · ${listening}`)],
-    configPart(data, e, file, edit, chips));
+  // How the options are saved, said under the explanation of each area.
+  const notice = () => (edit.canEdit ? [
+    `These are the settings of ${engineName(e)} in ${file}. Saving applies a change at once. If it breaks something, the router restores the previous settings within 30 seconds.`,
+    `An empty box or a "Default" choice means the option is not set, so the default applies. Options not listed here can only be edited by hand in ${file}. Zones are edited in the Zones panel.`]
+    : [`Read only: this page shows the settings of ${engineName(e)} but this login cannot change them. Edit ${file} and restart the service to change one.`,
+      'An empty box or a "Default" choice means the option is not set, so the default applies.']);
+  return configAreas(data).map(a => {
+    const sections = a.sections.map(s => h('div', { className: 'vstack gap-2' },
+      s.title ? h('div', { className: 'subheader dns-sec-title' }, s.title) : null,
+      h('div', { className: 'row g-3' }, controls(s.fields, edit))));
+    if (a.id === 'general') sections.splice(1, 0, h('div', { className: 'dns-listen vstack gap-2' }, h('div', { className: 'subheader dns-sec-title' }, 'Listening on'), listeningPart(data, chips)));
+    return {
+      id: a.id, title: a.title, iconName: AREA_ICON[a.id] ?? 'gear', blurb: `${a.count} options`, subtitle: a.summary || `${a.count} options`, end: state(),
+      body: h('div', { className: 'vstack gap-4' },
+        // What the area is, then how its options are saved: one block of small text, set apart from the controls by a rule.
+        h('div', { className: 'text-secondary small vstack gap-1 border-bottom pb-3 dns-area-legend' }, h('p', { className: 'mb-0 text-body' }, a.legend), notice().map(p => h('p', { className: 'mb-0' }, p))),
+        sections,
+        a.id === 'security' && e === 'unbound' ? privateDomainsBlock(data) : null),
+    };
+  });
+}
+
+// Where the resolver listens, for a router with no resolver installed: the card that stands in for the whole page.
+export function listeningCard(data) {
+  const chips = listenerChips(data);
+  return h('div', { className: 'card' }, cardHead({ iconName: 'broadcast', title: 'Listening on', subtitle: chips.length ? `${chips.length} address${chips.length === 1 ? '' : 'es'} and port${chips.length === 1 ? '' : 's'}${data.truncated?.listeners ? ' (cut)' : ''}` : 'not listening' }),
+    h('div', { className: 'card-body' }, listeningPart(data, chips)));
 }
 
 //#endregion
-
 //#region Activity
+
+// How the bar of a share is coloured, as the level of the row says: green for good (and for a plain share), amber for fair, red for weak.
+const BAR = { good: ' bg-success', fair: ' bg-warning', weak: ' bg-danger' };
 
 // One row of the counters table: the label with its explanation, the value and a share bar when it has one.
 function activityRow(r) {
   return h('tr', {},
-    h('td', {}, h('div', {}, r.label), r.hint ? h('div', { className: 'dns-hint muted' }, r.hint) : null),
-    h('td', { className: 'dns-num' }, h('strong', {}, fmtNum(r.value))),
-    h('td', { className: 'dns-share' }, r.fraction != null
-      ? h('div', { className: 'dns-bar' }, meter(Math.min(1, r.fraction), 1, r.level || 'good'), h('span', {}, fmtPct(r.fraction * 100)))
+    h('td', {}, h('div', {}, r.label), r.hint ? h('div', { className: 'text-secondary small' }, r.hint) : null),
+    h('td', { className: 'text-end' }, h('strong', {}, fmtNum(r.value))),
+    h('td', {}, r.fraction != null
+      ? h('div', { className: 'd-flex align-items-center gap-2' },
+        h('div', { className: 'progress progress-sm flex-fill', style: 'min-width: 4rem', role: 'progressbar', ariaLabel: `${r.label}: share`,
+          ariaValueMin: '0', ariaValueMax: '100', ariaValueNow: String(Math.round(Math.min(1, r.fraction) * 100)) },
+        h('div', { className: `progress-bar${BAR[r.level || 'good']}`, style: `width:${Math.min(100, r.fraction * 100)}%` })),
+        h('span', { className: 'text-secondary small text-end', style: 'min-width: 2.6rem' }, fmtPct(r.fraction * 100)))
       : null));
 }
 
 // A counters table with its header.
-const activityTable = (head, rows) => h('div', { className: 'table-responsive' }, h('table', { className: 'table dns-act' },
-  h('thead', {}, h('tr', {}, h('th', {}, head), h('th', { className: 'dns-num' }, 'Count'), h('th', {}, 'Share'))),
+const activityTable = (head, rows) => h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter' },
+  h('thead', {}, h('tr', {}, h('th', {}, head), h('th', { className: 'text-end' }, 'Count'), h('th', {}, 'Share'))),
   h('tbody', {}, rows.map(activityRow))));
 
-// The engine's counters (and, for Unbound with extended statistics, the answer codes), in a card that is folded until opened.
-export function activityCard(data, state) {
+// The engine's counters (and, for Unbound with extended statistics, the answer codes): { sub, body } for the Activity panel.
+export function activityBody(data) {
   const a = activity(data);
-  const sub = a.since != null ? `since the resolver started ${fmtSpan(a.since)} ago` : '';
+  const sub = a.since != null ? `since the resolver started ${fmtSpan(a.since)} ago` : 'counters';
   let body;
-  if (!a.rows.length) body = h('div', { className: 'card-body muted' }, a.note);
+  if (!a.rows.length) body = muted(a.note);
   else {
-    const hint = a.codes.length ? null : data.engine === 'unbound' ? h('div', { className: 'dns-pad muted' }, "Answer codes (NOERROR, NXDOMAIN, SERVFAIL…) are not counted: set option extended_stats '1' in /etc/config/unbound to see them.") : null;
+    const hint = a.codes.length ? null : data.engine === 'unbound' ? h('p', { className: 'text-secondary mb-0' }, "Answer codes (NOERROR, NXDOMAIN, SERVFAIL…) are not counted: set option extended_stats '1' in /etc/config/unbound to see them.") : null;
     const second = a.codes.length ? activityTable('Answer code', a.codes) : hint;
-    body = h('div', {},
-      legend([a.note]),
-      h('div', { className: `dns-act-grid${second ? '' : ' one'}` }, activityTable('Counter', a.rows), second));
+    body = h('div', { className: 'vstack gap-3' },
+      h('p', { className: 'text-secondary small mb-0' }, a.note),
+      h('div', { className: 'row g-3' }, h('div', { className: second ? 'col-xl-6' : 'col-12' }, activityTable('Counter', a.rows)), second ? h('div', { className: 'col-xl-6' }, second) : null));
   }
-  return foldCard(state, 'activity', [icon('activity'), 'Activity', sub ? h('span', { className: 'sub' }, sub) : null], body);
+  return { sub, body };
 }
 
 //#endregion

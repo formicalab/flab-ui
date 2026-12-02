@@ -1,11 +1,11 @@
 // Dialplan tab, Number tester: where would a dialed number go? The page walks the loaded dialplan the way Asterisk searches it (own extensions in
 // order, then the includes) and also asks Asterisk itself (`dialplan show <exten>@<context>`) so a difference shows. No call is placed.
 import { h } from '../../core/dom.js';
-import { icon } from '../../core/icons.js';
 import { ubus } from '../../core/ubus.js';
-import { badge, button, card, kv, mono, muted } from '../../core/ui.js';
+import { alert, badge, button, mono, muted } from '../../core/ui.js';
 import { describePattern, extensionDials, findExtension, globalVars } from './dialplanmodel.js';
 import { endpointKind } from './pjsipmodel.js';
+import { acard, dot, facts } from './parts.js';
 import { jumpTo, stepsTable } from './steps.js';
 import { rerender, state } from './state.js';
 
@@ -55,6 +55,8 @@ function agreement(t) {
   return { kind: 'success', text: s.found ? 'Asterisk agrees: it chooses the same extension.' : 'Asterisk agrees: nothing matches.' };
 }
 
+const AGREEMENT_ICON = { success: 'check-circle', info: 'info-circle', warning: 'exclamation-triangle', danger: 'x-circle' };
+
 // What the call does after the match: the endpoints it can dial (with their live state), also through the subroutines and contexts it jumps to.
 function outcome(dp, map, local) {
   const rows = [];
@@ -62,11 +64,11 @@ function outcome(dp, map, local) {
     const through = d.through ? muted(` · through ${d.through}`) : null;
     if (d.kind === 'endpoint') {
       const tg = map.targets.find(x => x.id === `tg:${d.endpoint}`);
-      rows.push(h('li', {}, h('span', { className: `ast-dot ${tg?.known ? endpointKind({ state: tg.state, role: tg.role }) || 'neutral' : 'danger'}` }), ` calls endpoint `, mono(d.endpoint), tg?.known ? muted(` · ${tg.state}`) : badge('no such endpoint', 'warning'), through));
+      rows.push(h('li', {}, dot(tg?.known ? endpointKind({ state: tg.state, role: tg.role }) : 'danger'), ' calls endpoint ', mono(d.endpoint), tg?.known ? muted(` · ${tg.state}`) : badge('no such endpoint', 'warning'), through));
     } else if (d.kind === 'dynamic') rows.push(h('li', {}, 'calls an endpoint chosen at run time (the dialed number or a variable names it)', through));
     else if (d.kind === 'local') rows.push(h('li', {}, `calls a Local channel into context ${d.context ?? '?'}`, through));
   }
-  return rows.length ? h('ul', { className: 'ast-outcome' }, rows) : h('div', { className: 'muted' }, 'The extension places no call: it plays media, runs a script or jumps on.');
+  return rows.length ? h('ul', { className: 'list-unstyled mb-0' }, rows) : h('div', { className: 'text-secondary' }, 'The extension places no call: it plays media, runs a script or jumps on.');
 }
 
 // The tester view; `list` comes from sources(), `map` from buildMap().
@@ -76,34 +78,35 @@ export function testerView(dp, map, list) {
   const select = h('select', { className: 'form-select form-select-sm', id: 'ast-from', title: 'Where the call enters the dialplan', onchange: e => { t.from = e.target.value; } },
     list.eps.length ? h('optgroup', { label: 'Endpoints' }, list.eps.map(s => h('option', { value: s.value, selected: s.value === t.from }, s.label))) : null,
     h('optgroup', { label: 'Contexts' }, list.ctxs.map(s => h('option', { value: s.value, selected: s.value === t.from }, s.label))));
-  const input = h('input', { className: 'form-control form-control-sm mono', id: 'ast-digits', type: 'text', placeholder: 'e.g. 1002, 0612345678, +390612345678', value: t.digits, autocomplete: 'off', spellcheck: false,
+  const input = h('input', { className: 'form-control form-control-sm font-monospace', id: 'ast-digits', type: 'text', placeholder: 'e.g. 1002, 0612345678, +390612345678', value: t.digits, autocomplete: 'off', spellcheck: false,
     oninput: e => { t.digits = e.target.value; } });
-  const form = h('form', { className: 'ast-tester-form', onsubmit: e => { e.preventDefault(); check(dp, list); } },
-    h('label', { className: 'form-label small muted', htmlFor: 'ast-from' }, 'Dial from'), select,
-    h('label', { className: 'form-label small muted', htmlFor: 'ast-digits' }, 'Number'), input,
-    button('Where does it go?', 'search', () => {}, 'btn-primary btn-sm', { type: 'submit' }));
+  const label = (text, id) => h('div', { className: 'col-auto' }, h('label', { className: 'form-label small text-secondary mb-0', htmlFor: id }, text));
+  const form = h('form', { className: 'row g-2 align-items-center', onsubmit: e => { e.preventDefault(); check(dp, list); } },
+    label('Dial from', 'ast-from'), h('div', { className: 'col-12 col-lg' }, select),
+    label('Number', 'ast-digits'), h('div', { className: 'col-12 col-lg' }, input),
+    h('div', { className: 'col-auto' }, button('Where does it go?', 'search', () => {}, 'btn-primary', { type: 'submit' })));
 
-  const nodes = [card([icon('search'), 'Number tester'], h('div', { className: 'card-body ast-tester' }, form,
-    h('div', { className: 'muted small mt-2' }, 'Nothing is dialed. The page follows the loaded dialplan the way Asterisk does: the context’s own extensions in the order Asterisk lists them (exact names first, then the most specific pattern), then the contexts it includes.'),
+  const nodes = [acard('search', 'Number tester', h('div', { className: 'card-body ast-tester' }, form,
+    h('div', { className: 'text-secondary mt-2' }, 'Nothing is dialed. The page follows the loaded dialplan the way Asterisk does: the context’s own extensions in the order Asterisk lists them (exact names first, then the most specific pattern), then the contexts it includes.'),
     t.error ? h('div', { className: 'text-danger mt-2' }, t.error) : null))];
 
   if (t.dialed && t.source && t.local !== undefined) {
     const ag = agreement(t);
     const r = t.local;
-    nodes.push(card([icon('signpost-split'), `Dialing ${t.dialed} from ${t.source.label.replace(/ \(.*/, '')}`], h('div', { className: 'card-body' },
-      ag ? h('div', { className: `alert alert-${ag.kind === 'danger' ? 'danger' : ag.kind === 'success' ? 'success' : ag.kind === 'warning' ? 'warning' : 'info'} py-2` }, ag.text) : null,
+    nodes.push(acard('signpost-split', `Dialing ${t.dialed} from ${t.source.label.replace(/ \(.*/, '')}`, h('div', { className: 'card-body vstack gap-3' },
+      ag ? alert(ag.kind, AGREEMENT_ICON[ag.kind], null, ag.text) : null,
       r ? h('div', {},
-        kv([
+        facts([
           ['Context searched', mono(t.source.context)],
           ['Found in', r.via.length ? h('span', {}, mono(r.context), muted(` through the include${r.via.length > 1 ? 's' : ''} ${r.via.join(' → ')}`)) : mono(r.context)],
-          ['Extension', h('span', {}, h('span', { className: 'ast-pattern mono' }, r.extension.pattern), ' ', muted(describePattern(r.extension.pattern)))],
+          ['Extension', h('span', {}, h('span', { className: 'font-monospace fw-semibold' }, r.extension.pattern), ' ', muted(describePattern(r.extension.pattern)))],
           ['Then', outcome(dp, map, r)],
-        ]),
-        h('div', { className: 'mt-3 d-flex gap-2' }, button('Show it in the browser', 'diagram-3', () => jumpTo(r.context, r.extension.pattern, null), 'btn-outline-primary btn-sm')))
+        ], '16rem'),
+        h('div', { className: 'mt-3 d-flex gap-2' }, button('Show it in the browser', 'diagram-3', () => jumpTo(r.context, r.extension.pattern, null), 'btn-outline-primary')))
         : h('div', {}, h('div', { className: 'fw-semibold' }, `No extension in ${t.source.context} (or the contexts it includes) matches “${t.dialed}”.`),
-          t.invalid ? h('div', { className: 'muted mt-1' }, `The caller would reach the invalid-number extension “i” in ${t.invalid.context}.`) : h('div', { className: 'muted mt-1' }, 'There is no “i” extension either, so Asterisk plays its invalid-number message and hangs up.')),
+          t.invalid ? h('div', { className: 'text-secondary mt-1' }, `The caller would reach the invalid-number extension “i” in ${t.invalid.context}.`) : h('div', { className: 'text-secondary mt-1' }, 'There is no “i” extension either, so Asterisk plays its invalid-number message and hangs up.')),
     )));
-    if (r) nodes.push(card([icon('list-ul'), `Steps of ${r.extension.pattern} in ${r.context}`], h('div', { className: 'card-body p-0' }, stepsTable(dp, map, r.extension, { context: r.context, exten: r.extension.pattern }))));
+    if (r) nodes.push(acard('list-ul', `Steps of ${r.extension.pattern} in ${r.context}`, stepsTable(dp, map, r.extension, { context: r.context, exten: r.extension.pattern })));
   }
   return nodes;
 }

@@ -43,9 +43,7 @@ function Invoke-Native {
     if ($File -eq 'git') {
         if ($Arguments -contains 'branch') { return 'main' }
         if ($Arguments -contains 'rev-parse') { return '0123456789abcdef' }
-        if ($Arguments -contains 'status' -or $Arguments -contains 'tag' -or $Arguments -contains 'ls-remote') {
-            return @()
-        }
+        # Every other Git query (status, tag, ls-remote, fetch) reports nothing.
         return @()
     }
     if ($Arguments.Count -ge 2 -and $Arguments[0] -eq 'run' -and $Arguments[1] -eq 'list') {
@@ -53,7 +51,7 @@ function Invoke-Native {
         return '[{"databaseId":' + $runId + ',"createdAt":"' + $createdAt + '"}]'
     }
     if ($Arguments.Count -ge 2 -and $Arguments[0] -eq 'run' -and $Arguments[1] -eq 'view') {
-        return 'https://github.com/example/flab-ui/actions/runs/' + $runId
+        return '{"status":"completed","conclusion":"success","url":"https://github.com/example/flab-ui/actions/runs/' + $runId + '"}'
     }
     return @()
 }
@@ -78,7 +76,7 @@ Assert-HostedRelease ($dispatch[0] -like '*notes_file=CHANGELOG.md*') 'The relea
 Assert-HostedRelease ($dispatch[0] -like '*amend=true*') 'The amend option was not dispatched.'
 Assert-HostedRelease ($dispatch[0] -like '*draft=true*') 'The draft option was not dispatched.'
 Assert-HostedRelease ($dispatch[0] -like '*dry_run=true*') 'The dry-run option was not dispatched.'
-Assert-HostedRelease ([bool]($calls | Where-Object { $_ -like "gh run watch $runId *" })) 'The dispatcher did not wait for the workflow.'
+Assert-HostedRelease ([bool]($calls | Where-Object { $_ -like "gh run view $runId *" })) 'The dispatcher did not wait for the workflow.'
 Assert-HostedRelease (-not [bool]($calls | Where-Object { $_ -like 'git *tag *' -or $_ -like 'git *push *' })) 'The local release dispatcher created or pushed Git state.'
 Write-Host 'PASS hosted release: dispatch and wait'
 

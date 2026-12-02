@@ -5,40 +5,52 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { copyButton } from '../../core/clipboard.js';
-import { disclosure } from '../../core/fold.js';
-import { badge, button, mono, muted, spinner } from '../../core/ui.js';
+import { alert, badge, button, datagrid, mono, muted, spinner } from '../../core/ui.js';
 import { PUBLIC_RESOLVERS, fmtMs, hostOf, parseCheck, parseCompare, parseTls } from './diagmodel.js';
-import { LEVEL_ICON, banner, day, timeBar, working } from './parts.js';
+import { LEVEL_ICON, LEVEL_TEXT, banner, cardHead, day, findingList, fold, tableFrame, timeBar, working } from './parts.js';
 import { chainDiagram, expiryTimeline } from './tlsdiagram.js';
 
-// The icon and color class of a check step's state.
-const STATE_ICON = { ok: ['check-circle', 'ok'], warn: ['exclamation-triangle', 'warn'], bad: ['x-circle', 'bad'], skip: ['info-circle', 'skip'], pending: ['hourglass-split', 'pending'] };
+// The icon and text colour of a check step's state.
+const STATE_ICON = { ok: ['check-circle', 'text-success'], warn: ['exclamation-triangle', 'text-warning'], bad: ['x-circle', 'text-danger'], skip: ['info-circle', 'text-secondary'], pending: ['hourglass-split', 'text-secondary'] };
 
-// One figure of a summary row (the ping's sent, received and loss; an iperf3 test's rate): a large value over a small label,
-// colored by `kind` ('ok', 'warn' or 'bad').
-export const stat = (label, value, kind = '') => h('div', { className: `rt-stat ${kind}` }, h('div', { className: 'v' }, value), h('div', { className: 'l' }, label));
+// The Tabler alert variant of a verdict level.
+const VERDICT = { ok: 'success', warn: 'warning', bad: 'danger' };
+
+// One figure of a summary row (the ping's sent, received and loss; an iperf3 test's rate): a large value under a small label, colored by
+// `kind` ('ok', 'warn' or 'bad'); `big` is false for a value that is words (a protocol, a cipher).
+export const stat = (label, value, kind = '', big = true) => h('div', { className: `rt-stat col ${kind}`.trim() },
+  h('div', { className: 'card card-sm h-100' },
+    kind ? h('div', { className: `card-status-start bg-${{ ok: 'success', warn: 'warning', bad: 'danger' }[kind] ?? 'secondary'}` }) : null,
+    h('div', { className: 'card-body py-2 px-3' },
+      h('div', { className: 'l subheader' }, label),
+      h('div', { className: `v ${big ? 'h3 mb-0' : 'rt-small text-break fw-medium'} ${LEVEL_TEXT[kind] ?? ''}`.trim() }, value))));
+
+// A row of figures (see stat): Tabler's small cards, two to a row on a narrow screen and four on a wide one.
+export const statGrid = stats => h('div', { className: 'rt-stats row g-2 row-cols-2 row-cols-md-4' }, stats);
 
 //#region Connectivity check
 
 // One step of the check: its state icon, the title and what was found.
 function stepRow(s) {
-  const row = h('div', { className: `rt-step ${s.state}` });
-  const [name, cls] = STATE_ICON[s.state] ?? [];
-  row.append(
-    s.state === 'running' ? spinner('Diagnostic step running', 'rt-step-icon') : h('span', { className: `rt-step-icon ${cls}` }, icon(name)),
-    h('div', { className: 'rt-step-main' }, h('div', { className: 'rt-step-title' }, s.title), h('div', { className: 'rt-step-text' }, s.text || (s.state === 'pending' ? 'Waiting…' : s.state === 'running' ? 'Running…' : ''))));
-  return row;
+  const [name, color] = STATE_ICON[s.state] ?? [];
+  const tone = { ok: 'success', warn: 'warning', bad: 'danger' }[s.state];
+  const mark = s.state === 'running' ? h('span', { className: 'avatar avatar-sm rounded-circle bg-primary-lt' }, spinner('Diagnostic step running', 'rt-step-icon'))
+    : h('span', { className: `avatar avatar-sm rounded-circle ${tone ?`bg-${tone}-lt ` : 'bg-secondary-lt '}rt-step-icon ${color}` }, icon(name, 18));
+  return h('div', { className: `rt-step ${s.state} list-group-item` },
+    h('div', { className: 'row g-3 flex-nowrap align-items-center' },
+      h('div', { className: 'col-auto' }, mark),
+      h('div', { className: 'col' },
+        h('div', { className: `rt-step-title ${s.state === 'pending' ? 'text-secondary' : 'fw-medium'}` }, s.title),
+        h('div', { className: 'text-secondary small text-break' }, s.text || (s.state === 'pending' ? 'Waiting…' : s.state === 'running' ? 'Running…' : '')))));
 }
 
 // The connectivity check: the verdict first (once there is one), then the steps with their findings.
 export function checkBody(job) {
   const c = parseCheck(job.text, job.running, { name: job.host, port: job.port });
   const v = c.verdict;
-  return h('div', { className: 'rt-checkbody' },
-    v ? h('div', { className: `rt-verdict ${v.level}` },
-      h('div', { className: 'rt-headline' }, icon(LEVEL_ICON[v.level]), v.text),
-      ...v.notes.map(n => h('div', { className: 'rt-text' }, n))) : null,
-    h('div', { className: 'rt-steps' }, c.steps.map(stepRow)));
+  return h('div', { className: 'vstack gap-3' },
+    v ? alert(VERDICT[v.level], LEVEL_ICON[v.level], v.text, v.notes.map(n => h('div', {}, n)), null, { className: `mb-0 rt-verdict ${v.level}` }) : null,
+    h('div', { className: 'card card-sm overflow-hidden' }, h('div', { className: 'list-group list-group-flush' }, c.steps.map(stepRow))));
 }
 
 //#endregion
@@ -75,11 +87,15 @@ function responseChart(rows, fastest, upstream) {
   if (timed.length < 2) return null;
   const max = Math.max(...timed.map(r => r.ms));
   const sorted = [...rows].sort((a, b) => (a.ms ?? Infinity) - (b.ms ?? Infinity));
-  return h('div', { className: 'rt-hchart', role: 'img', 'aria-label': 'Response time of each server' }, sorted.map(r => h('div', { className: 'rt-hrow' },
-    h('div', { className: 'rt-hlabel', title: r.server }, chartLabel(r.server, upstream)),
-    h('div', { className: 'rt-hbar-wrap' }, r.ms == null
-      ? h('span', { className: 'muted' }, r.running ? 'asking…' : 'no reply')
-      : [h('div', { className: `rt-hbar${r.server === fastest ? ' best' : ''}${r.verdict && r.verdict !== 'ok' ? ' bad' : ''}`, style: `width:${Math.max(2, r.ms / max * 85).toFixed(1)}%` }), h('span', { className: 'rt-hval' }, fmtMs(r.ms))]))));
+  return h('div', { className: 'rt-hchart vstack gap-2 col-lg-8', role: 'img', 'aria-label': 'Response time of each server' }, sorted.map(r => {
+    const tone = r.server === fastest ? ' best bg-success' : r.verdict && r.verdict !== 'ok' ? ' bad bg-danger' : '';
+    return h('div', { className: 'rt-hrow row g-2 align-items-center' },
+      h('div', { className: 'col-md-4 small text-truncate', title: r.server }, chartLabel(r.server, upstream)),
+      h('div', { className: 'col-md-8 d-flex align-items-center gap-2' }, r.ms == null
+        ? h('span', { className: 'text-secondary' }, r.running ? 'asking…' : 'no reply')
+        : [h('div', { className: 'progress flex-fill' }, h('div', { className: `rt-hbar progress-bar${tone}`, style: `width:${Math.max(2, r.ms / max * 100).toFixed(1)}%` })),
+          h('span', { className: 'rt-hval font-monospace small text-secondary text-nowrap' }, fmtMs(r.ms))]));
+  }));
 }
 
 // The DNS comparison: a chart of the response times, then a row per server with what it answered and how fast, and whether
@@ -91,23 +107,23 @@ export function compareBody(job, status) {
   const first = c.rows.find(r => r.verdict === 'ok');
   const rows = c.rows.map(r => {
     const differs = first && r.verdict === 'ok' && r.data.join('|') !== first.data.join('|');
-    return h('tr', { className: r.verdict && r.verdict !== 'ok' ? 'rt-down' : '' },
-      h('td', {}, h('div', { className: 'rt-server' }, serverLabel(r.server, upstream))),
+    return h('tr', { className: r.verdict && r.verdict !== 'ok' ? 'rt-down table-danger' : '' },
+      h('td', {}, h('div', { className: 'd-flex flex-column' }, serverLabel(r.server, upstream))),
       h('td', {}, r.running ? working('Asking…') : badge(REPLY[r.verdict][1], REPLY[r.verdict][0]),
         r.ad ? h('span', { className: 'ms-2' }, badge('DNSSEC', 'info', 'The resolver validated the answer with DNSSEC (the AD flag)')) : null),
-      h('td', { className: differs ? 'rt-differs' : '' }, r.answers.length ? h('div', { className: 'rt-answers' }, r.answers.map(a => h('div', {}, mono(a.data), a.type && a.type !== 'A' ? muted(` ${a.type}`) : null))) : muted('–')),
-      h('td', { className: 'num' }, r.ms == null ? muted('–') : timeBar(fmtMs(r.ms), r.ms, max)),
+      h('td', { className: differs ? 'rt-differs table-warning' : '' }, r.answers.length ? h('div', { className: 'd-flex flex-column' }, r.answers.map(a => h('div', {}, mono(a.data), a.type && a.type !== 'A' ? muted(` ${a.type}`) : null))) : muted('–')),
+      h('td', { className: 'text-end text-nowrap' }, r.ms == null ? muted('–') : timeBar(fmtMs(r.ms), r.ms, max)),
       h('td', {}, r.server === c.fastest ? badge('fastest', 'success') : null));
   });
   const summary = !c.done ? null
     : c.agree === true ? banner('Every server that answered gave the same addresses.', 'ok')
     : c.agree === false ? banner('The servers gave different answers. That is normal for names behind a CDN, which hands each resolver the addresses nearest to it; for a name that should be fixed, it can mean a stale cache or a tampered resolver.', 'warn')
     : null;
-  return h('div', {},
+  return h('div', { className: 'vstack gap-3' },
     responseChart(c.rows, c.fastest, upstream),
-    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-hover rt-compare' },
-      h('thead', {}, h('tr', {}, ['Server', 'Result', 'Answers', 'Time', ''].map((t, i) => h('th', { className: i === 3 ? 'num' : '' }, t)))),
-      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 5, className: 'muted' }, 'Waiting for the first answer…'))))),
+    tableFrame(h('table', { className: 'table table-vcenter table-hover card-table mb-0 rt-compare' },
+      h('thead', {}, h('tr', {}, ['Server', 'Result', 'Answers', 'Time', ''].map((t, i) => h('th', { className: i === 3 ? 'text-end' : '' }, t)))),
+      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 5, className: 'text-secondary' }, 'Waiting for the first answer…'))))),
     summary);
 }
 
@@ -123,11 +139,12 @@ export function wolBody(job, status, openPing) {
   const host = hostOf(status?.hosts, r.mac);
   const who = host?.name ? `${host.name} (${r.mac})` : r.mac;
   const how = r.method === 'etherwake' ? 'an Ethernet frame (etherwake)' : 'a UDP broadcast to port 9 (socat)';
-  return h('div', { className: 'rt-wolbody' },
-    h('div', { className: 'rt-verdict ok' },
-      h('div', { className: 'rt-headline' }, icon('check-circle'), `Magic packet sent to ${who}.`),
-      h('div', { className: 'rt-text' }, `It left the router on ${r.iface} as ${how}. That is all the router can tell: a host that is off does not answer, so whether it woke up has to be checked.`)),
-    host?.ip ? h('div', { className: 'rt-actions' }, button(`Ping ${host.ip}`, 'activity', () => openPing(host.ip)), muted('Waking takes a few seconds; the first pings may get no reply.')) : muted('The router does not know this host\'s address, so it cannot ping it for you.'));
+  const ping = host?.ip ? button(`Ping ${host.ip}`, 'activity', () => openPing(host.ip)) : null;
+  return h('div', { className: 'rt-wolbody vstack gap-3' },
+    alert('success', 'check-circle', `Magic packet sent to ${who}.`, h('div', {}, `It left the router on ${r.iface} as ${how}. That is all the router can tell: a host that is off does not answer, so whether it woke up has to be checked.`), null, { className: 'mb-0 rt-verdict ok' }),
+    h('div', { className: 'card card-sm' },
+      h('div', { className: 'card-body' }, datagrid([['Host', host?.name ?? muted('not in the router\'s lists')], ['MAC address', mono(r.mac)], ['Address', host?.ip ? mono(host.ip) : null], ['Sent from', r.iface], ['Method', r.method === 'etherwake' ? 'Ethernet frame (etherwake)' : 'UDP broadcast to port 9 (socat)']])),
+      h('div', { className: 'card-footer rt-actions d-flex align-items-center flex-wrap gap-2' }, ping, host?.ip ? muted('Waking takes a few seconds; the first pings may get no reply.') : muted('The router does not know this host\'s address, so it cannot ping it for you.'))));
 }
 
 //#endregion
@@ -141,32 +158,33 @@ function expiryBadge(c) {
   return badge(`${c.daysLeft} days left`, c.daysLeft <= 14 ? 'warning' : 'success');
 }
 
-// One certificate of the chain: who it is for and who issued it, its key, its dates, its names and fingerprint, and the
-// PEM text to copy.
-function certCard(c) {
-  const copy = copyButton(c.pem, 'Copy PEM');
-  // One label/value line of the certificate; null (no line) when the value is empty.
-  const row = (label, value) => value == null || value === '' ? null : h('div', { className: 'rt-cert-row' }, h('span', { className: 'l' }, label), h('span', { className: 'v' }, value));
-  return h('div', { className: `rt-cert ${c.n === 0 ? 'leaf' : ''}` },
-    h('div', { className: 'rt-cert-head' }, badge(c.role, c.n === 0 ? 'info' : ''), h('strong', { className: 'rt-cert-name' }, c.subject), expiryBadge(c)),
-    h('div', { className: 'rt-cert-body' },
-      row('Issued by', c.selfSigned ? 'itself (self-signed)' : c.issuer),
-      row('Key', [c.key, c.sigalg ? ` · signed with ${c.sigalg}` : ''].join('')),
-      row('Valid', `${day(c.notBefore)} to ${day(c.notAfter)}`),
-      c.sans.length ? row('Names', h('span', { className: 'chips' }, c.sans.map(s => h('span', { className: 'chip' }, s.replace(/^DNS:/, ''))))) : null,
-      row('Certificate authority', c.ca == null ? null : c.ca ? 'yes' : 'no'),
-      row('Serial', c.serial ? mono(c.serial) : null),
-      row('SHA-256', c.sha256 ? h('span', { className: 'mono rt-fp' }, c.sha256) : null),
-      c.pem ? disclosure({ cls: 'rt-raw', summary: 'PEM', body: [h('div', { className: 'rt-pem-actions' }, copy), h('pre', {}, c.pem)] }) : null));
-}
+// The Tabler colour of a certificate's dates: red when expired, amber when close, otherwise green.
+const dateTone = c => (c.daysLeft == null ? 'secondary' : c.daysLeft < 0 ? 'danger' : c.daysLeft <= 14 ? 'warning' : 'success');
 
+// One certificate of the chain, as a card: who it is for (with the role and the "valid until" badge in the header), a datagrid of who
+// issued it, its key, its dates, its names and fingerprint, and the PEM text to copy under the footer's fold.
+function certCard(c) {
+  const tone = dateTone(c);
+  return h('div', { className: `rt-cert card card-sm ${c.n === 0 ? 'leaf' : ''}`.trim() },
+    h('div', { className: `card-status-start bg-${tone}` }),
+    cardHead({ iconName: c.n === 0 ? 'shield-check' : 'key', tone, title: h('span', {}, c.subject), subtitle: h('span', {}, badge(c.role, c.n === 0 ? 'info' : '')), end: expiryBadge(c) }),
+    h('div', { className: 'card-body' }, datagrid([
+      ['Issued by', c.selfSigned ? 'itself (self-signed)' : c.issuer],
+      ['Key', [c.key, c.sigalg ? ` · signed with ${c.sigalg}` : ''].join('')],
+      ['Valid', `${day(c.notBefore)} to ${day(c.notAfter)}`],
+      ['Certificate authority', c.ca == null ? null : c.ca ? 'yes' : 'no'],
+      ['Names', c.sans.length ? h('span', { className: 'badge-list' }, c.sans.map(s => h('span', { className: 'badge badge-outline' }, s.replace(/^DNS:/, '')))) : null, true],
+      ['Serial', c.serial ? mono(c.serial) : null, true],
+      ['SHA-256', c.sha256 ? h('span', { className: 'font-monospace' }, c.sha256) : null, true]], 'rt-cert-body')),
+    c.pem ? h('div', { className: 'card-footer' }, fold(`tb-pem-${c.n}`, 'PEM', [h('div', { className: 'mb-2' }, copyButton(c.pem, 'Copy PEM')), h('pre', { className: 'mb-0' }, c.pem)], { cls: 'rt-raw' })) : null);
+}
 // What the chain lacks, drawn where it lacks it: after a certificate that the next one did not issue (a gap), and at the
 // end when the last certificate has no issuer in the chain and is not a root. A lone certificate gets the stronger text.
 function missingNote(c, kind, count) {
   const text = kind === 'gap' ? ['Gap. ', `This certificate was issued by ${c.issuer}, but the server did not send that certificate next.`]
     : count === 1 ? ['Issuer not sent. ', `The server sent no certificate for ${c.issuer}.`]
       : ['End of the chain. ', `The server did not send the issuer of this certificate, ${c.issuer}. Servers usually leave out the root; a missing intermediate would show as a failed verification.`];
-  return h('div', { className: 'rt-chain-missing' }, h('strong', {}, text[0]), text[1]);
+  return alert('warning', 'exclamation-triangle', null, [h('strong', {}, text[0]), text[1]], null, { className: 'mb-0 rt-chain-missing' });
 }
 
 // The certificate check: the verdicts first, then the session and the chain exactly as the server sent it.
@@ -174,15 +192,16 @@ export function tlsBody(job) {
   const t = parseTls(job.text, { name: job.name, target: job.target });
   if (t.running && !t.chain.length) return working('Connecting…');
   const session = [['Protocol', t.protocol], ['Cipher', t.cipher], ['Key exchange', t.group], ['Address', t.address]].filter(([, v]) => v);
-  return h('div', { className: 'rt-tlsbody' },
-    h('div', { className: 'rt-findings' }, t.findings.map(f => h('div', { className: `rt-finding ${f.level}` }, icon(LEVEL_ICON[f.level]), f.text))),
-    session.length ? h('div', { className: 'rt-stats' }, session.map(([l, v]) => h('div', { className: 'rt-stat' }, h('div', { className: 'v rt-small' }, v), h('div', { className: 'l' }, l)))) : null,
-    t.chain.length ? h('div', { className: 'rt-chain' },
-      h('h3', {}, 'Chain and expiry'),
-      h('div', { className: 'rt-tls-visual' }, chainDiagram(t), expiryTimeline(t))) : null,
-    t.chain.length ? h('div', { className: 'rt-chain' },
-      h('h3', {}, `Certificate chain sent by the server (${t.chain.length})`),
-      h('p', { className: 'rt-chain-note' }, 'The certificates exactly as the server sent them, in order. The router\'s own certificate authorities are not used to add any.'),
+  const diagram = chainDiagram(t), timeline = expiryTimeline(t);
+  return h('div', { className: 'vstack gap-3' },
+    findingList(t.findings),
+    session.length ? statGrid(session.map(([l, v]) => stat(l, v, '', false))) : null,
+    t.chain.length ? h('div', { className: 'rt-chain card' },
+      cardHead({ iconName: 'diagram-3', title: 'Chain and expiry', subtitle: 'Who signed whom, and when each certificate is valid' }),
+      h('div', { className: 'card-body row g-4' }, diagram ? h('div', { className: 'col-lg-6' }, diagram) : null, timeline ? h('div', { className: 'col-lg-6' }, timeline) : null)) : null,
+    t.chain.length ? h('div', { className: 'rt-chain vstack gap-3' },
+      h('h4', { className: 'mb-0' }, `Certificate chain sent by the server (${t.chain.length})`),
+      h('p', { className: 'rt-chain-note text-secondary small mb-0' }, 'The certificates exactly as the server sent them, in order. The router\'s own certificate authorities are not used to add any.'),
       t.chain.flatMap((c, i) => [certCard(c), t.gaps.includes(i) ? missingNote(c, 'gap') : null]),
       t.chain.at(-1).selfSigned || (t.chain.length > 1 && t.verify?.code !== 20 && t.verify?.code !== 21) ? null : missingNote(t.chain.at(-1), 'end', t.chain.length)) : null);
 }

@@ -1,5 +1,8 @@
 'use strict';
 
+// Run on the router by tests/execution/run.mjs, outside rpcd: exercises the helper libraries for real (the validators, flab.exec's
+// time, output and request budget limits, flab.jobs' output cap and streaming, flab.diag-jobs reads) and prints the results as JSON.
+
 import { command_result, begin_budget } from 'flab.exec';
 import { launch_job, MAX_JOB_OUTPUT } from 'flab.jobs';
 import { command_line, int_in, valid_host } from 'flab.diag-validation';

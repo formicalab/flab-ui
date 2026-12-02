@@ -1,12 +1,14 @@
+// Module manifests (www/modules/*.json) and the page registry built from them (pages/index.js installedPages()): one ordered registry with unique ids, and invalid entries ignored.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..', '..');
-const manifests = ['network', 'wireless', 'firewall', 'vpn', 'dhcp', 'dns', 'routing', 'traffic', 'services', 'toolbox', 'logs']
-  .map(async name => JSON.parse(await readFile(path.join(root, 'www', 'modules', `${name}.json`), 'utf8')));
+// Every manifest the feature packages install under /www/flab/modules.
+const manifests = (await readdir(path.join(root, 'www', 'modules'))).filter(name => name.endsWith('.json'))
+  .map(async name => JSON.parse(await readFile(path.join(root, 'www', 'modules', name), 'utf8')));
 const resolved = await Promise.all(manifests);
 globalThis.location = { hash: '#overview' };
 const { basePages, installedPages } = await import(pathToFileURL(path.join(root, 'www', 'js', 'pages', 'index.js')));
@@ -17,7 +19,7 @@ test('installed feature manifests create one ordered, unique registry', () => {
   assert.equal(pages.at(-1).id, 'settings');
   assert.equal(new Set(pages.map(p => p.id)).size, pages.length);
   assert.deepEqual(pages.slice(1, -1).map(p => p.id),
-    ['network', 'radios', 'firewall', 'ipsec', 'wireguard', 'interfaces', 'dhcp', 'dns', 'ddns', 'routing', 'traffic', 'services', 'toolbox', 'logs']);
+    ['network', 'radios', 'firewall', 'ipsec', 'wireguard', 'interfaces', 'dhcp', 'dns', 'ddns', 'routing', 'asterisk', 'traffic', 'services', 'toolbox', 'logs']);
 });
 
 test('invalid and duplicate module entries are ignored and base pages remain', () => {

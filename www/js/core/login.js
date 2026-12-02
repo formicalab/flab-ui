@@ -1,83 +1,67 @@
-// Sign-in screen: a branded hero next to the form, over a faint network motif. Everything is inline SVG and
-// CSS, so there is nothing to download and it works offline.
+// Sign-in screen: Tabler's sign-in page (https://preview.tabler.io/sign-in.html) as a centered card, with only Tabler's classes.
 
 import { h, byId } from './dom.js';
 import { icon } from './icons.js';
-import { login } from './ubus.js';
+import { login, reportSignin } from './ubus.js';
+import { alert } from './ui.js';
 
-// The logo: a router with antennas, status LEDs and Wi-Fi arcs on a gradient tile.
-const LOGO = `<svg viewBox="0 0 64 64" width="76" height="76" aria-hidden="true">
-  <defs><linearGradient id="login-logo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4cc2ff"/><stop offset="1" stop-color="#7a5cff"/></linearGradient></defs>
-  <rect width="64" height="64" rx="16" fill="url(#login-logo)"/>
-  <g stroke="#fff" stroke-width="3" stroke-linecap="round" fill="none"><path d="M19 27 15 13"/><path d="M45 27 49 13"/></g>
-  <rect x="9" y="26" width="46" height="18" rx="6" fill="#fff"/>
-  <circle cx="19" cy="35" r="2.7" fill="#2dd4a0"/><circle cx="27.5" cy="35" r="2.7" fill="#4cc2ff"/><circle cx="36" cy="35" r="2.7" fill="#ffb84d"/>
-  <path d="M43 33.5h8M43 37.5h5" stroke="#7a5cff" stroke-width="2.4" stroke-linecap="round"/>
-  <g stroke="#fff" stroke-width="2.6" stroke-linecap="round" fill="none"><path d="M22 51c5.5-4.5 14.5-4.5 20 0"/><path d="M27 55.5c3-2 7-2 10 0"/></g>
-</svg>`;
+// The sign-in screen: builds the card, signs in on submit and calls `onSuccess`; a failed attempt
+// shows the screen again with `message` (also used for "Session expired"); `name` is the user name to keep in the box, so a wrong password can be retyped at once.
+export function showLogin(onSuccess, message, name = '') {
+  const user = h('input', { className: 'form-control', id: 'signin-user', name: 'username', value: name, autocomplete: 'off', autocapitalize: 'none', spellcheck: false, placeholder: 'User name', required: true });
+  const pass = h('input', { className: 'form-control', id: 'signin-password', name: 'password', type: 'password', autocomplete: 'new-password', placeholder: 'password', required: true });
+  // Browsers ignore autocomplete=off on a password field, so it says new-password (nothing saved to fill in); the data attributes are the opt-outs of the common password managers.
+  for (const input of [user, pass]) for (const a of ['data-lpignore', 'data-1p-ignore', 'data-bwignore', 'data-form-type']) input.setAttribute(a, a === 'data-form-type' ? 'other' : 'true');
 
-// A scatter of nodes joined by lines, drawn behind the card. Purely decorative.
-const NODES = [[90, 90], [260, 160], [120, 330], [330, 430], [520, 90], [690, 210], [610, 400], [760, 540], [440, 280], [60, 520], [250, 560]];
-const LINKS = [[0, 1], [1, 4], [4, 5], [1, 8], [8, 5], [8, 3], [2, 1], [2, 3], [3, 6], [6, 5], [6, 7], [9, 2], [9, 10], [10, 3]];
-const MOTIF = `<svg viewBox="0 0 800 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-  <g class="links">${LINKS.map(([a, b]) => `<line x1="${NODES[a][0]}" y1="${NODES[a][1]}" x2="${NODES[b][0]}" y2="${NODES[b][1]}"/>`).join('')}</g>
-  <g class="nodes">${NODES.map(([x, y], i) => `<circle cx="${x}" cy="${y}" r="${i % 3 === 0 ? 7 : 5}" style="animation-delay:${(i * 0.7).toFixed(1)}s"/>`).join('')}</g>
-</svg>`;
-
-// Static markup only (the strings above), never router data.
-const svgBox = (cls, markup) => {
-  const el = h('div', { className: cls });
-  el.innerHTML = markup;
-  return el;
-};
-
-// An input with an icon in front, as one control.
-const field = (iconName, input, ...after) => h('div', { className: 'login-field' }, icon(iconName, 18), input, ...after);
-
-// The sign-in screen: builds the hero and the form, signs in on submit and calls `onSuccess`; a failed attempt
-// shows the screen again with `message` (also used for "Session expired").
-export function showLogin(onSuccess, message) {
-  const user = h('input', { className: 'form-control', name: 'username', value: 'root', autocomplete: 'username', placeholder: 'User name' });
-  const pass = h('input', { className: 'form-control', name: 'password', type: 'password', autocomplete: 'current-password', autofocus: true, placeholder: 'Password' });
-
-  // Not a submit button, so the form still has exactly one.
-  const reveal = h('button', { type: 'button', className: 'login-reveal', title: 'Show or hide the password' }, icon('eye', 18));
-  reveal.setAttribute('aria-label', 'Show or hide the password');
+  // Shows or hides the password, like the toggle of Tabler's own sign-in page. A button, and not a submit button, so the form has exactly one.
+  const reveal = h('button', { type: 'button', className: 'link-secondary input-group-link border-0 bg-transparent p-0', title: 'Show password' }, icon('eye', 20));
+  reveal.setAttribute('aria-label', 'Show password');
+  reveal.setAttribute('aria-pressed', 'false');
   reveal.onclick = () => {
     const show = pass.type === 'password';
     pass.type = show ? 'text' : 'password';
-    reveal.replaceChildren(icon(show ? 'eye-slash' : 'eye', 18));
+    reveal.replaceChildren(icon(show ? 'eye-slash' : 'eye', 20));
+    reveal.title = show ? 'Hide password' : 'Show password';
+    reveal.setAttribute('aria-label', reveal.title);
+    reveal.setAttribute('aria-pressed', String(show));
     pass.focus();
   };
 
-  const submit = h('button', { type: 'submit', className: 'btn btn-primary login-submit' }, 'Sign in', icon('arrow-right', 18));
-  const form = h('form', { className: 'login-form' },
-    h('div', { className: 'login-head' }, h('h1', {}, 'Welcome back'), h('p', { className: 'muted' }, 'Sign in to manage this router.')),
-    message ? h('div', { className: 'alert alert-danger login-error', role: 'alert' }, icon('exclamation-triangle', 18), message) : null,
-    h('label', {}, h('span', { className: 'form-label' }, 'User name'), field('person', user)),
-    h('label', {}, h('span', { className: 'form-label' }, 'Password'), field('key', pass, reveal)),
-    submit,
-    h('div', { className: 'login-note muted small' }, icon('shield-check', 14), 'Sign in with the router login. The session ends when you close this tab.'));
-
+  const submit = h('button', { type: 'submit', className: 'btn btn-primary w-100' }, icon('lock', 18), 'Sign in');
+  const addon = name => h('span', { className: 'input-group-text justify-content-center px-3' }, icon(name, 20));
+  const form = h('form', { className: 'login-form', noValidate: true, autocomplete: 'off' },
+    message ? alert('danger', 'exclamation-triangle', null, message, null, { className: 'mb-3 login-error' }) : null,
+    h('div', { className: 'mb-3' }, h('label', { className: 'form-label', htmlFor: 'signin-user' }, 'User name'),
+      h('div', { className: 'input-group input-group-flat' }, addon('person'), user)),
+    h('div', { className: 'mb-2' },
+      h('label', { className: 'form-label', htmlFor: 'signin-password' }, 'Password'),
+      h('div', { className: 'input-group input-group-flat' }, addon('key'), pass, h('span', { className: 'input-group-text justify-content-center px-3' }, reveal))),
+    h('div', { className: 'form-footer' }, submit));
   form.onsubmit = async ev => {
     ev.preventDefault();
     submit.disabled = true;
     try {
       await login(user.value, pass.value);
+      reportSignin(user.value, true);
       onSuccess();
     } catch (e) {
+      if (e.denied) reportSignin(user.value, false);
       // A refused login is a ubus "permission denied"; anything else (router unreachable, no session storage) is reported as it is.
-      showLogin(onSuccess, e.denied || !e.message ? 'Sign-in failed. Check the user name and password.' : e.message);
+      showLogin(onSuccess, e.denied || !e.message ? 'Sign-in failed. Check the user name and password.' : e.message, user.value);
     }
   };
 
-  const hero = h('div', { className: 'login-hero' },
-    svgBox('login-logo', LOGO),
-    h('h2', {}, 'OpenWrt'),
-    h('div', { className: 'login-host' }, icon('hdd-stack', 14), location.hostname || 'this router'));
-
-  byId('app').replaceChildren(h('div', { className: 'login' },
-    svgBox('login-motif', MOTIF),
-    h('div', { className: 'login-card' }, hero, form)));
-  pass.focus();
+  byId('app').replaceChildren(h('main', { className: 'page page-center min-vh-100 bg-primary-lt', id: 'content' },
+    h('div', { className: 'container container-tight py-4' },
+      h('div', { className: 'card card-md shadow-lg' },
+        h('div', { className: 'card-status-top bg-primary' }),
+        h('div', { className: 'card-stamp' }, h('div', { className: 'card-stamp-icon bg-primary' }, icon('router', 48))),
+        h('div', { className: 'card-body' },
+          h('div', { className: 'd-flex flex-column align-items-center gap-3 mb-4' },
+            h('span', { className: 'avatar avatar-xl rounded-circle bg-primary text-primary-fg' }, icon('router', 40)),
+            h('span', { className: 'badge bg-primary-lt d-inline-flex align-items-center gap-1' }, icon('hdd-stack', 14), location.hostname || 'OpenWrt')),
+          form),
+        h('div', { className: 'card-footer text-center text-secondary d-flex align-items-center justify-content-center gap-2' },
+          icon('shield-check', 16), 'Your session ends when you close this tab.')))));
+  (name ? pass : user).focus();
 }

@@ -2,7 +2,7 @@
 
 A lightweight web administration UI for OpenWrt. It is a static single-page app served by `uhttpd` that talks to the
 router through the standard `ubus` JSON-RPC endpoint and `rpcd` ucode plugins. There is no frontend build step or
-runtime framework, and Bootstrap is bundled, so the interface assets need no external CDN.
+runtime framework, and Tabler (which includes Bootstrap) is bundled, so the interface assets need no external CDN.
 
 Developed and tested on a GL.iNet GL-MT6000 running an OpenWrt snapshot. Ports, bridges, radios, tunnels, zones and
 peers are discovered at run time, so other boards are shown as they are, but they are untested.
@@ -14,14 +14,14 @@ peers are discovered at run time, so other boards are shown as they are, but the
 | Overview | WAN connectivity, IPv6 delegated prefixes, uptime, CPU, load, memory and temperatures. |
 | Ethernet ports | The Ethernet ports as hardware: link, negotiation, traffic, errors, optical modules, cable test; change a port's device settings (MTU, MAC address, speed, flow control); the bridge VLAN tables, which can be edited. |
 | Wi-Fi radios | The radios as hardware, with what runs on them: state, live figures, channel utilization; change the channel, the width, the country, the power and the other radio options; the access points, client networks and 802.11s mesh points on each radio (clients, peers, paths), and edit them. |
-| IPsec VPN | strongSwan connections, tunnels, traffic and a security score (read only). |
-| WireGuard | Interfaces and peers; edit them. |
+| VPN: IPsec | strongSwan connections, tunnels, traffic and a security score (read only). |
+| VPN: WireGuard | Interfaces and peers; edit them. |
 | Firewall | Zones, rules and port forwards with live nftables counters; edit them. |
 | DHCP | odhcpd and dnsmasq leases joined to static leases in one client list, prefixes, network boot and pools; edit them. |
 | DNS | Resolver status, options and zones in one tab; ddns-scripts services, status and logs in another tab. |
 | Devices and Interfaces | The network as a board, from cable to interface, with bridges; edit it. A second view lists the connected Wi-Fi clients. The ports and the radios open their own pages. |
 | Routing | Kernel routes and rules; edit the static routes; BGP when BIRD is installed. |
-| Telephony: Asterisk | The Asterisk PBX when it is installed (read only apart from three reload buttons): daemon status, PJSIP registrations, endpoints and contacts, the calls in progress with their codecs, the recent calls, the loaded dialplan as a browser, a routing map and a number tester, and the configuration files with secrets hidden. |
+| Asterisk | The Asterisk PBX when it is installed (read only apart from three reload buttons): daemon status, PJSIP registrations, endpoints and contacts, the calls in progress with their codecs, the recent calls, the loaded dialplan as a browser, a routing map and a number tester, and the configuration files with secrets hidden. |
 | Traffic | Bandwidth, connections and nlbwmon usage; edit the nlbwmon settings. |
 | Services | List, start, stop, restart, enable and disable services. |
 | Toolbox | Ping, traceroute, MTR, DNS, TLS checks, a packet capture with pcap download, an iperf3 server and Wake-on-LAN. |
@@ -54,7 +54,8 @@ For a smaller installation, install `flab-ui-base` and only the desired
 
 The router must already serve `/www` and `/ubus` through uhttpd. Configure HTTPS, its certificate and an HTTP-to-HTTPS
 redirect before signing in; flab-ui does not configure TLS or firewall access. Manage it from a trusted LAN or VPN,
-not an exposed WAN port. The page enforces a restrictive same-origin Content Security Policy; a reverse proxy or
+not an exposed WAN port, and keep untrusted devices off every network that can reach it: the sign-in has no
+password-guessing lockout (see [Deployment assumptions](docs/architecture.md)). The page enforces a restrictive same-origin Content Security Policy; a reverse proxy or
 uhttpd header configuration should additionally send the policy and the other security headers described in the
 [frontend documentation](docs/frontend.md).
 
@@ -107,5 +108,5 @@ Details are in the [security model](docs/architecture.md#security-model).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The bundled Bootstrap 5.3.3 CSS, Bootstrap Icons 1.11.3 paths and qrcode-generator 2.0.4 are
-also MIT licensed. The [distributed notices](www/LICENSE) cover all four and are installed with the web files.
+MIT, see [LICENSE](LICENSE). The bundled Tabler 1.7.5 (CSS and JavaScript, which include Bootstrap), Tabler Icons and qrcode-generator 2.0.4 are
+also MIT licensed. The [distributed notices](www/LICENSE) cover all of them and are installed with the web files.

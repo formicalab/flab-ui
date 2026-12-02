@@ -110,6 +110,16 @@ check(j(m.plan(w, d)) === j([{ op: 'set', config: 'wireless', section: 'radio0',
 p = m.problems(w, draftOf(w, x => { x.radios.radio0.channel = 'auto'; x.radios.radio0.channels = ['11-1', 'abc']; x.radios.radio1.basic_rate = ['6 Mbit']; x.radios.radio1.supported_rates = ['0']; x.radios.radio1.ht_capab = ['no good']; }));
 check(errorOf(p, 'radio0:channels') && errorOf(p, 'radio1:basic_rate') && errorOf(p, 'radio1:supported_rates') && errorOf(p, 'radio1:ht_capab') && p.errors.length === 5, 'a reversed range, a word that is not a channel, a rate that is not kb/s, and a capability with a space are errors', j(p));
 check(!m.isShown(RADIO_FIELD('channels'), draftOf(w).radios.radio1, m.radioCtx(w.radios[1])) && m.isShown(RADIO_FIELD('channels'), { ...draftOf(w).radios.radio1, channel: 'auto' }, m.radioCtx(w.radios[1])), 'the channels for automatic selection are offered while the channel is automatic');
+
+console.log('\n== a raw option list whose secret entry the router hides ==');
+const hidden = world(c => { c.radios[0].values.hostapd_options = ['vendor_elements=dd0a0017f206010103010000', 'sae_password=<redacted>']; });
+check(!m.isDirty(hidden, m.draftFrom(hidden)) && !m.problems(hidden, m.draftFrom(hidden)).errors.length && m.plan(hidden, m.draftFrom(hidden)).length === 0, 'an untouched list that holds a hidden entry changes nothing and is no error');
+p = m.problems(hidden, draftOf(hidden, x => { x.radios.radio0.hostapd_options = [...x.radios.radio0.hostapd_options, 'noeq=1']; }));
+check(errorOf(p, 'radio0:hostapd_options') && /holds a secret that the router does not show/.test(errorOf(p, 'radio0:hostapd_options').text), 'a changed list that still holds the hidden entry cannot be saved: the marker would replace the secret', j(p));
+p = m.problems(hidden, draftOf(hidden, x => { x.radios.radio0.hostapd_options = ['vendor_elements=dd0a0017f206010103010000']; }));
+check(!errorOf(p, 'radio0:hostapd_options') && j(m.plan(hidden, draftOf(hidden, x => { x.radios.radio0.hostapd_options = ['vendor_elements=dd0a0017f206010103010000']; }))) === j([{ op: 'set', config: 'wireless', section: 'radio0', values: { hostapd_options: ['vendor_elements=dd0a0017f206010103010000'] } }]), 'deleting the hidden entry is allowed, and writes the list without it', j(p));
+p = m.problems(hidden, draftOf(hidden, x => { x.radios.radio0.hostapd_options = ['sae_password=new-one']; }));
+check(!errorOf(p, 'radio0:hostapd_options'), 'a secret entry typed in full is allowed');
 check(!m.isShown(RADIO_FIELD('chanbw'), draftOf(w).radios.radio1, m.radioCtx(w.radios[1])), 'the narrow channel width is offered only where the file already sets it (ath9k and ath5k only)');
 
 p = m.problems(w, draftOf(w, x => { x.radios.radio1.txpower = '30'; }));

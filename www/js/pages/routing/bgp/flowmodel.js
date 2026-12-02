@@ -15,7 +15,7 @@ import { channelPolicy, protocolBlocks } from './configmodel.js';
 export const FLOW = { width: 1040, outsideW: 130, laneX: 172, laneW: 172, tableW: 150, pad: 12, edgeGap: 22, laneMin: 50, laneGap: 7, tableMin: 78, tableGap: 18 };
 
 // Width of a chip's text in the drawing (an estimate: the SVG has no layout engine to measure with), at the diagram's font size.
-export const textWidth = s => Math.ceil(String(s).length * 5.4);
+const textWidth = s => Math.ceil(String(s).length * 5.4);
 
 const DEFAULT_TABLE = { ipv4: 'master4', ipv6: 'master6' };
 

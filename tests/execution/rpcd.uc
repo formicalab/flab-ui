@@ -1,5 +1,8 @@
 'use strict';
 
+// Test plugin for tests/execution/run.mjs, loaded by a throwaway rpcd in a chroot: methods that sleep, fail, time out, flood, crash, return nothing or
+// too much or loop forever, to check what flab.worker's deferred() does with each (replies, serialization of mutating methods, deadline, worker budget).
+
 import { deferred } from 'flab.worker';
 import { command_result } from 'flab.exec';
 import { timer } from 'uloop';

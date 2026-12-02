@@ -1,12 +1,13 @@
-// "Add client": the dialog that sets up a client (a phone, a laptop) for an interface. It makes the client's key pair in the browser,
+// "Add client": the side panel that sets up a client (a phone, a laptop) for an interface. It makes the client's key pair in the browser,
 // adds the client as a peer of the interface in the form (its public key and the next free tunnel address; nothing is saved until
 // "Save and apply"), and shows the client's WireGuard configuration once, as a QR code (for the WireGuard app of a phone) and as text with
-// copy and download buttons. The client's private key exists only in this dialog: the router never receives it. The dialog is closed
-// (and its contents dropped) when the route changes.
+// copy and download buttons. The client's private key exists only in this panel: the router never receives it. The panel is closed
+// (and its contents dropped) when the route changes, like every drawer.
 import { h } from '../../core/dom.js';
+import { icon } from '../../core/icons.js';
 import { copyButton } from '../../core/clipboard.js';
 import { saveFile } from '../../core/download.js';
-import { openDialog } from '../../core/modal.js';
+import { openDrawer } from '../../core/drawer.js';
 import { button, muted } from '../../core/ui.js';
 import { qrBox } from '../../core/qr.js';
 import { note } from '../../core/forms.js';
@@ -15,25 +16,31 @@ import { generateKeyPair, generatePresharedKey } from './keys.js';
 import { isHostname } from './addr.js';
 import { parseAddress } from '../../core/ip.js';
 
-// The form of the dialog: a labeled row with a control and an optional hint.
-const row = (label, control, hint) => h('div', { className: 'set-field' }, h('label', { className: 'form-label' }, label), control, hint ? h('div', { className: 'muted small set-hint' }, hint) : null);
+// A row of the form: a label, a control and an optional hint.
+const row = (label, control, hint) => h('div', { className: 'set-field' }, h('label', { className: 'form-label' }, label), control, hint ? h('div', { className: 'text-secondary set-hint' }, hint) : null);
 
-// Opens the dialog for the interface `item` of ifaceList(). `ctx` is the page's context (data, draft, touched, redraw); `onClosed()` is
-// called when the dialog closes, however it was closed.
-export function openClientDialog(ctx, item, onClosed) {
+// The QR code of `text` in a bordered box (Tabler utilities). The square is as large as the panel allows, up to 340 px; the box keeps its size while the
+// encoder loads, so the panel does not jump.
+function qr(text, label) {
+  const size = Math.min(340, Math.max(200, document.documentElement.clientWidth - 120));
+  const box = qrBox(text, muted('The configuration is too long for a QR code.'), { ecc: 'L', label, size });
+  box.classList.add('d-flex', 'border', 'rounded', 'overflow-hidden');
+  box.style.minWidth = box.style.minHeight = `${size}px`;
+  return box;
+}
+
+// Opens the panel for the interface `item` of ifaceList(). `ctx` is the page's context (data, draft, touched, redraw); `onClosed()` is
+// called when the panel closes, however it was closed. Returns the drawer.
+export function openClientDrawer(ctx, item, onClosed) {
   const plan = clientPlan(ctx.data, ctx.draft, item.id);
-  // The dialog lives in <body>, so it would outlive a route change with the private key still shown.
-  const leave = () => dialog.close();
-  addEventListener('hashchange', leave);
-  const dialog = openDialog({ title: `Add a client to ${item.name}`, subtitle: 'A phone, a laptop or any other WireGuard client', body: h('div', {}), footer: [], size: 'xl', staticBackdrop: true,
-    onClose: () => { removeEventListener('hashchange', leave); onClosed(); } });
-  // Closes the dialog.
-  const close = () => dialog.close();
+  const drawer = openDrawer({ title: `Add a client to ${item.name}`, subtitle: 'A phone, a laptop or any other WireGuard client', icon: icon('gear', 20), body: h('div', {}), footer: [], onClose: () => onClosed?.() });
+  // Closes the panel.
+  const close = () => drawer.close();
 
   if (plan.error) {
-    dialog.setBody(note('warn', plan.error));
-    dialog.setFooter(button('Close', 'x-lg', close));
-    return;
+    drawer.setBody(note('warn', plan.error));
+    drawer.setFooter(button('Close', 'x-lg', close));
+    return drawer;
   }
 
   const d = ctx.draft.interfaces[item.id];
@@ -53,17 +60,16 @@ export function openClientDialog(ctx, item, onClosed) {
   const usePsk = h('input', { className: 'form-check-input', type: 'checkbox', checked: true });
   const error = h('div', {});
 
-  const form = h('div', {},
-    h('p', { className: 'muted small' }, `The client gets the address ${plan.addresses.join(' and ')} in the tunnel. Its keys are made now, in your browser; only its public key goes to the router.`),
-    h('div', { className: 'set-fields' },
-      row('Client name', name, 'A label for the client. It becomes the description of the peer.'),
-      row('Router address the client connects to', host, 'The public name or address of this router as the client sees it, not necessarily the one you use now (a dynamic DNS name is a good choice).'),
-      row('Router UDP port', port, 'The listen port of the interface; the firewall must allow it from where the client connects.'),
-      row('What the client sends through the tunnel', routes, 'The client decides what it routes into the tunnel: only the tunnel network, everything, or the networks you list.'),
-      customRow,
-      row('DNS server for the client (optional)', dns, 'An address the client asks for names while connected, for example the router\'s tunnel address when it runs a DNS server the tunnel may reach.'),
-      row('Keepalive (seconds)', keepalive, 'Keeps the path open through the client\'s NAT. 25 is the usual value; empty turns it off.'),
-      h('label', { className: 'form-check set-check' }, usePsk, h('span', {}, 'Use a pre-shared key', h('div', { className: 'muted small set-hint' }, 'An extra shared secret for this client (made now, stored on the router, never shown again here).')))),
+  const form = h('div', { className: 'vstack gap-3' },
+    h('p', { className: 'text-secondary mb-0' }, `The client gets the address ${plan.addresses.join(' and ')} in the tunnel. Its keys are made now, in your browser; only its public key goes to the router.`),
+    row('Client name', name, 'A label for the client. It becomes the description of the peer.'),
+    row('Router address the client connects to', host, 'The public name or address of this router as the client sees it, not necessarily the one you use now (a dynamic DNS name is a good choice).'),
+    row('Router UDP port', port, 'The listen port of the interface; the firewall must allow it from where the client connects.'),
+    row('What the client sends through the tunnel', routes, 'The client decides what it routes into the tunnel: only the tunnel network, everything, or the networks you list.'),
+    customRow,
+    row('DNS server for the client (optional)', dns, 'An address the client asks for names while connected, for example the router\'s tunnel address when it runs a DNS server the tunnel may reach.'),
+    row('Keepalive (seconds)', keepalive, 'Keeps the path open through the client\'s NAT. 25 is the usual value; empty turns it off.'),
+    h('label', { className: 'form-check set-check' }, usePsk, h('span', {}, 'Use a pre-shared key', h('div', { className: 'text-secondary set-hint' }, 'An extra shared secret for this client (made now, stored on the router, never shown again here).'))),
     error);
 
   // Checks the form and returns the settings, or shows the first problem and returns null.
@@ -100,18 +106,19 @@ export function openClientDialog(ctx, item, onClosed) {
     ctx.redraw();
     const text = clientConfig({ privateKey: pair.privateKey, addresses: plan.addresses, dns: s.dns, serverKey: plan.serverKey, presharedKey: psk, endpoint: endpointText(s.host, s.port), allowedIps: s.allowed, keepalive: s.keepalive });
     const file = clientFileName(item.name, s.name);
-    dialog.setBody(h('div', {},
+    drawer.setTitle(`Client ${s.name}`, `Added to ${item.name} in the form`);
+    drawer.setBody(h('div', { className: 'vstack gap-3' },
       note('warn', 'This is the only time the client\'s configuration is shown: its private key exists only here and is not stored on the router. Scan the QR code, or copy or download the configuration, now.'),
       note('info', `The client was added to ${item.name} in the form. It works only after you press "Save and apply".`),
-      h('div', { className: 'wg-result' },
-        h('div', { className: 'wg-qr' },
-          qrBox(text, muted('The configuration is too long for a QR code.'), { ecc: 'L', label: `QR code of the configuration of ${s.name}` }),
-          h('div', { className: 'muted small' }, 'In the WireGuard app, add a tunnel and scan this QR code.')),
-        h('pre', { className: 'wg-conf mono' }, text))));
-    dialog.setFooter([copyButton(text, 'Copy'), button('Download', 'download', () => saveFile(file, text)), button('Close', 'x-lg', close, 'btn-primary')]);
+      h('div', { className: 'd-flex flex-column align-items-center gap-2 text-center' },
+        qr(text, `QR code of the configuration of ${s.name}`),
+        h('div', { className: 'text-secondary' }, 'In the WireGuard app, add a tunnel and scan this QR code.')),
+      h('pre', { className: 'wg-conf font-monospace text-body user-select-all border rounded bg-surface-secondary p-3 mb-0', style: 'white-space: pre-wrap; word-break: break-all' }, text)));
+    drawer.setFooter([copyButton(text, 'Copy'), button('Download', 'download', () => saveFile(file, text)), button('Close', 'x-lg', close, 'btn-primary')]);
   };
 
-  dialog.setBody(form);
-  dialog.setFooter([button('Cancel', 'x-lg', close), button('Create the client', 'key', create, 'btn-primary')]);
+  drawer.setBody(form);
+  drawer.setFooter([button('Cancel', 'x-lg', close), button('Create the client', 'key', create, 'btn-primary')]);
   name.focus();
+  return drawer;
 }

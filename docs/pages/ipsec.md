@@ -1,12 +1,23 @@
 # IPsec VPN (route `#ipsec`)
-One card per strongSwan connection: header with state and security grade, a router-to-gateway flow diagram,
-IKE SA details, tunnel (child SA) details, live traffic with interface counters and a chart, and a 0-100 score
-breakdown with warnings. Below the tiles come the daemon card, which is about the daemon rather than any one
-connection, then the score explanation (IKE encryption 20, IKE PRF/integrity 10,
-IKE key exchange 20, authentication 10, ESP encryption 20, PFS 15, rekeying and liveness 5) and the connection
-cards. Compact/detailed toggle. When charon is not running, the daemon card is a red error if connections are
-configured, and a plain note when `/etc/config/swanctl` has no sections (the init script then never starts charon);
-the plugin reports this as `daemon.configured`.
+The page shows the strongSwan state and changes nothing on the router. Refreshed every 5 s, from `flab.ipsec`. From the top:
+
+- **Stat cards**: tunnels established (n of all), the weakest security grade (and which connection), live throughput (all tunnels, measured in
+  the browser from the `xfrmN` interface counters), total traffic since the interfaces came up, and the soonest IKE or child SA rekey.
+- **Health banner**: what needs attention (a stopped daemon, a connection with no IKE SA, a connection that is not in the loaded configuration,
+  anti-replay failures the kernel counted), or an all-clear.
+- **Sections** (Tabler's settings layout, `core/sections.js`; the parts are listed at the left, the picked one is shown at the right):
+  - *All connections* (Overview): one row per IKE SA with its name, state, remote gateway, tunnels (child SAs), live rate, next rekey and
+    security grade, with a search box and a state filter in the card. A click on a row (or its arrow) shows the connection's section and takes a
+    browser-history entry, so Back returns to the overview.
+  - One section per connection (Connections): a header card with the state, the grade and the router-to-gateway flow diagram; the *Security
+    score* card (the 0-100 breakdown and its warnings); the *IKE security association* card; and, for each tunnel, a *Tunnel* card (ESP
+    cipher, kernel XFRM state, lifetimes) and a *Traffic* card (live rate with a sparkline, interface counters, SA totals).
+  - *strongSwan daemon* (Daemon): version, uptime, IKE SA counts, worker threads and loaded plugins. When charon is not running it is a red
+    error if connections are configured, and a plain note when `/etc/config/swanctl` has no sections (the init script then never starts
+    charon); the plugin reports this as `daemon.configured`.
+  - *Security score* (Daemon): how the score is worked out (IKE encryption 20, IKE PRF/integrity 10, IKE key exchange 20, authentication 10,
+    ESP encryption 20, PFS 15, rekeying and liveness 5) and the grade thresholds.
+  The section on show survives the refresh of the poll. Nothing is folded.
 
 - IKE may float to UDP/4500 while ESP stays native (no UDP encapsulation); these are reported separately.
 - `xfrmN` interfaces are matched to child SAs by `if_id` (hex in VICI, decimal in uci `ifid`).
@@ -14,7 +25,7 @@ the plugin reports this as `daemon.configured`.
   entropy cannot be observed.
 - The page is rebuilt from the backend reply on every poll, so connections, rekeys and state changes show up
   without a reload. The backend lists every configured connection (DOWN when it has no SA) and every live IKE
-  SA. A connection with several IKE SAs (`unique = no`) gets one card per SA (`instance` = IKE SA id, `key` =
+  SA. A connection with several IKE SAs (`unique = no`) gets one section per SA (`instance` = IKE SA id, `key` =
   `name#id`). An SA whose connection is not in the loaded configuration, or a child SA whose child config is
   absent, is still shown and flagged `orphan`; its authentication and lifetime policy cannot be seen, so those
   score parts are neutral (`unknown`) instead of producing false pre-shared-key or lifetime advice. Global

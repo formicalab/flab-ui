@@ -1,18 +1,9 @@
 // What the common dialplan applications do, for the step listing of the Dialplan tab. Asterisk 23 on OpenWrt ships without its XML
 // documentation (`core show application` is empty), so the descriptions are kept here, written from the Asterisk 23 application reference
 // (https://docs.asterisk.org/Asterisk_23_Documentation/API_Documentation/Dialplan_Applications/). Unknown applications simply have no text.
+// Exports appInfo(name); the category (dial | flow | vars | media | end | script | other) colors the application badge (steps.js, APP_CLASS).
 
-// Category -> label shown in the legend; the category also colors the application chip (css/asterisk.css, .ast-app.<category>).
-export const APP_CATEGORIES = {
-  dial: 'Places a call',
-  flow: 'Controls the flow',
-  media: 'Plays or reads media',
-  vars: 'Variables and logging',
-  end: 'Ends the call',
-  script: 'Runs a script',
-  other: 'Other',
-};
-
+// Application name -> [category, what it does].
 const APPS = {
   Dial: ['dial', 'Calls one or more channels (PJSIP/…, Local/…) and bridges the caller to the first that answers. Sets DIALSTATUS.'],
   Queue: ['dial', 'Puts the caller in a call queue.'],

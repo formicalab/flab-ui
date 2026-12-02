@@ -1,25 +1,36 @@
 // Small view parts the Toolbox's views share: the message lines under a form or a result, the icon of a finding's level, the
-// "working" spinner line, a date and the bar of a time. Kept here so that every view words and draws them the same way.
+// "working" spinner line, a date, the bar of a time and the Tabler accordion that folds a part away. Kept here so that every view
+// words and draws them the same way.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { AuthError } from '../../core/ubus.js';
-import { spinner } from '../../core/ui.js';
+import { accordion, accordionItem, alert, spinner } from '../../core/ui.js';
 
-// The icon and the extra class of each kind of message line (`rt-error` is the base class: it is the one the page's tests and
-// css/routing.css know).
-const BANNER = { error: ['x-circle', ''], warn: ['exclamation-triangle', ' warn'], ok: ['check-circle', ' ok'] };
+// The Tabler alert variant, the icon and the extra hook class of each kind of message line (`rt-error` is the base class: it is the
+// one the page's tests know).
+const BANNER = { error: ['danger', 'x-circle', ''], warn: ['warning', 'exclamation-triangle', ' warn'], ok: ['success', 'check-circle', ' ok'] };
 
 // A message line with its icon: `kind` is 'error' (red), 'warn' (amber) or 'ok' (green).
-export const banner = (text, kind = 'error') => h('div', { className: `rt-error${BANNER[kind][1]}` }, icon(BANNER[kind][0]), text);
+export const banner = (text, kind = 'error') => alert(BANNER[kind][0], BANNER[kind][1], null, text, null, { className: `mb-0 rt-error${BANNER[kind][2]}` });
 
 // The icon of a finding or verdict level: 'ok', 'warn' or 'bad'.
 export const LEVEL_ICON = { ok: 'check-circle', warn: 'exclamation-triangle', bad: 'x-circle' };
 
+// The text colour of each level.
+export const LEVEL_TEXT = { ok: 'text-success', warn: 'text-warning', bad: 'text-danger' };
+
+// The icon of a level, in the colour of the level.
+function levelIcon(level) {
+  const el = icon(LEVEL_ICON[level]);
+  el.classList.add(LEVEL_TEXT[level], 'flex-shrink-0');
+  return el;
+}
+
 // A list of findings ({ level, text }) as the check lines of a result, or null when there are none.
-export const findingList = list => (list.length ? h('div', { className: 'rt-findings' }, list.map(n => h('div', { className: `rt-finding ${n.level}` }, icon(LEVEL_ICON[n.level]), n.text))) : null);
+export const findingList = list => (list.length ? h('div', { className: 'rt-findings vstack gap-1' }, list.map(n => h('div', { className: `rt-finding ${n.level} d-flex align-items-start gap-2` }, levelIcon(n.level), h('span', {}, n.text)))) : null);
 
 // A spinner with `text`, for a part of a result that is still being worked on.
-export const working = text => h('span', { className: 'rt-running' }, spinner(text), text);
+export const working = text => h('span', { className: 'rt-running d-inline-flex align-items-center gap-2 text-secondary' }, spinner(text), text);
 
 // The words of a failed ubus call: the plugin's own message, or a hint when the session has ended.
 export const failure = e => (e instanceof AuthError ? 'The session has expired. Sign in again.' : e.message);
@@ -28,4 +39,24 @@ export const failure = e => (e instanceof AuthError ? 'The session has expired. 
 export const day = ms => (ms == null ? '–' : new Date(ms).toISOString().slice(0, 10));
 
 // A time with a small bar next to it, as long as the time is compared with the largest one `max` (never narrower than 3%).
-export const timeBar = (text, ms, max) => h('span', { className: 'rt-avg' }, text, h('span', { className: 'rt-bar' }, h('i', { style: `width:${Math.max(3, ms / max * 100).toFixed(0)}%` })));
+export const timeBar = (text, ms, max) => h('span', { className: 'd-inline-flex align-items-center justify-content-end gap-2' }, text,
+  h('span', { className: 'rt-bar progress progress-sm', style: 'width: 7rem' }, h('span', { className: 'progress-bar', style: `width:${Math.max(3, ms / max * 100).toFixed(0)}%` })));
+
+// A table in a card of its own, scrolling sideways when it is wider than the screen (Tabler's card-table inside a small card): the frame every result table uses.
+export const tableFrame = table => h('div', { className: 'card card-sm overflow-hidden' }, h('div', { className: 'table-responsive' }, table));
+
+export { cardHead } from '../../core/ui.js';
+
+// Which folds are open, by id: the views are rebuilt every time output arrives, so the choice is kept here.
+const folds = new Map();
+
+// A one-section Tabler accordion that folds `body` away under `title`. `cls` adds hook classes. The open state is remembered under `id`
+// (shared by the redraws), or by the caller through `open` and `onToggle`.
+export function fold(id, title, body, { cls = '', iconName = null, open, onToggle } = {}) {
+  const el = accordion([accordionItem({
+    id, title, iconName, body, open: open ?? folds.get(id) ?? false,
+    onToggle: on => { folds.set(id, on); onToggle?.(on); },
+  })]);
+  if (cls) el.classList.add(...cls.split(' '));
+  return el;
+}

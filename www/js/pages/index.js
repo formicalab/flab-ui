@@ -1,32 +1,46 @@
-// Page registry. The order here is the order of the navigation pane; the first page is the default.
+// Page registry: which pages exist, the menu they are grouped into, and the deep link into the Toolbox. Exports basePages, installedPages(),
+// aliases, buildMenu(), groupName(), toolboxAvailable() and openTool(); the shell (core/app.js) uses them. This module
+// imports no page: a page's code is fetched only when its route is first opened (the entry's `resolve`).
+//
+// Where the pages come from: Overview and System settings are `basePages` below and always exist. Every other page belongs to an installable
+// module, which describes its pages in www/modules/<module>.json; the shell reads the installed ones (flab.system modules) and installedPages()
+// validates them. The order of the menu is the `order` of the entries, with the System settings link last; Overview, the first of `basePages`, is the
+// page that opens when the URL has no route.
 //
 // To add a page:
-//   1. Create js/pages/<name>.js (or a js/pages/<name>/ folder) that default-exports a page object.
-//   2. Add its navigation metadata and dynamic import below.
+//   1. Create js/pages/<name>/index.js that default-exports a page object (below).
+//   2. Describe it in the entries of a www/modules/*.json manifest (below); its `module` must be "./<name>/index.js".
 //   3. If it needs server-side data that rpcd's own objects (uci, system, service, ...) do not give, add
 //      rpcd/ucode/flab.<name>.uc; the package installs every file in that folder automatically.
+//   4. Put it in a group of `menuGroups` below, or it appears under "More".
 //
 // A page object (the default export of its module) holds only behavior; its navigation metadata is the registry
-// entry below or in a module manifest (www/modules/*.json), so the two can never disagree.
+// entry below or in a module manifest, so the two can never disagree.
 //
 // Registry entry (basePages, or a manifest entry; id, label, icon and the module are required):
 //   id        route name, used as the URL hash (#id)
 //   label     navigation and command-bar text
-//   title?    command-bar heading override
+//   title?    page title override
 //   icon      icon name from core/icons.js
-//   nav       'bottom' places the link below the spacer, next to Sign out; 'hidden' keeps a route without a link
+//   order     (manifest entries) position in the menu; a number
+//   module    (manifest entries) "./<name>/index.js", the page module
+//   group?    (manifest entries) the menu group the page sits under, instead of the one `menuGroups` gives it
+//   nav       'bottom' places the link after the other pages (System settings); 'hidden' keeps a route without a link
 //   navId?    the entry whose link is highlighted for a hidden route
 //   tab?      (manifest entries) a tab of the page module to open: the module's openTab(tab) is called on activation
 //   activation?  'toolbox': hands a pending openTool request to the page module on activation
 //
-// Page object (interval, load and view are required; the rest is optional):
+// Page object (interval, load and view are required; the rest is optional). The shell calls them in this order for a route: controls(), then
+// load() and view(), then load() again every `interval`:
 //   interval  auto-refresh period in ms, or a function that returns it (read again before each poll, for a page whose views poll at different rates)
 //   load()    async; returns the page data (usually one ubus call)
-//   view(data, rerender)  returns an array of nodes; rerender() redraws from cached data
-//   controls({ rerender, reload })  returns { nodes, update?(data) } for persistent command-bar controls
-//   isPaused()  return true to suspend auto-refresh
-//   css       stylesheet (or array of stylesheets) loaded the first time the page opens
-
+//   view(data, rerender)  returns an array of nodes, one card (or section layout) each; stat cards (statCards() of core/ui.js) in it are moved to the
+//             pinned block above the cards; rerender() redraws from cached data
+//   controls({ rerender, reload })  returns { nodes, update?(data) } for persistent command-bar controls; update(data) runs after each load. The shell
+//             sorts the nodes by class (see core/app.js): `cmd-pause` (pauseControl) to the top row, `set-bar` (the review banner of an editing page)
+//             to the banner slot and the bell, `cmd-view` (tabsControl) and `cmd-left` beside the title, the others to the right of it
+//   isPaused()  return true to suspend auto-refresh (also while a redraw would rebuild a form or a panel the user is working in)
+//   onRefresh()  called when the user presses the shell's Refresh button, before the page is loaded again (a page that reuses an answer for a while drops it here)
 let pendingTool = null;
 // Whether the Toolbox module is installed (it is an optional package); set when the installed modules are read.
 let toolboxInstalled = false;
@@ -50,8 +64,8 @@ function activateToolbox(module) {
   module.openTool(tool, host);
 }
 
-// Keep this module free of page imports, including Toolbox's openTool helper: the login screen only needs
-// navigation metadata. Native ES modules cache successful imports and preserve each page's state on return.
+// Keep this module free of page imports, including Toolbox's openTool helper, so that pages can import it without pulling in the Toolbox.
+// Native ES modules cache successful imports and preserve each page's state on return.
 export const basePages = [
   { id: 'overview', label: 'Overview', icon: 'speedometer2', resolve: () => import('./overview/index.js') },
   { id: 'settings', label: 'System settings', icon: 'gear', nav: 'bottom', resolve: () => import('./settings/index.js') },
@@ -89,3 +103,35 @@ export function installedPages(manifests = []) {
 
 // Routes that were pages once and now open another page: #bridges is part of the Devices and Interfaces board, #wifi and #mesh are part of the Wi-Fi radios page.
 export const aliases = { bridges: 'interfaces', wifi: 'radios', mesh: 'radios' };
+
+// The horizontal menu: the group each page sits under, in menu order. A group with one installed page is a plain link, a group with
+// several is a drop-down (`dropdown: true` makes it one whatever the count, for a group that is a home for more to come, like Apps), and a
+// page that no group lists (a new module) goes under 'More' until it is added here. A manifest entry may name its own group with `group`,
+// which wins over this table.
+const menuGroups = [
+  { name: 'Network', icon: 'diagram-3', pages: ['network', 'radios', 'interfaces', 'dhcp', 'dns', 'routing', 'traffic'] },
+  { name: 'Security', icon: 'shield-lock', pages: ['firewall', 'ipsec', 'wireguard'] },
+  { name: 'Apps', icon: 'grid-3x3-gap', dropdown: true, pages: ['asterisk'] },
+  { name: 'System', icon: 'gear', pages: ['services', 'toolbox', 'logs', 'settings'] },
+];
+
+// The menu for the registered pages: [{ name, icon, items: [page] }], Overview first as a group of its own. `hidden` routes have no entry.
+export function buildMenu(pages) {
+  const visible = pages.filter(p => p.nav !== 'hidden');
+  const groupOf = p => p.group ?? menuGroups.find(g => g.pages.includes(p.id))?.name ?? (p.id === visible[0]?.id ? p.label : 'More');
+  const order = [...menuGroups.map(g => g.name), 'More'];
+  const menu = [];
+  const first = visible[0];
+  if (first) menu.push({ name: first.label, icon: first.icon, items: [first] });
+  for (const name of order) {
+    const items = visible.filter(p => p !== first && groupOf(p) === name);
+    if (items.length) menu.push({ name, icon: menuGroups.find(g => g.name === name)?.icon ?? 'list-ul', dropdown: Boolean(menuGroups.find(g => g.name === name)?.dropdown), items });
+  }
+  return menu;
+}
+
+// The group name a page sits under (shown above the page title), or null for the first page.
+export function groupName(pages, page) {
+  const entry = buildMenu(pages).find(g => g.items.includes(page));
+  return entry && entry.items.length > 0 && entry.items[0] !== pages[0] ? entry.name : null;
+}

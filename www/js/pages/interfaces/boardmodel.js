@@ -65,7 +65,7 @@ export function editSource(base, draft) {
 //   items    Map(id -> item), every item with `id`, `kind` (port, wifi, mesh, radio, device, interface, zone) and `lane`
 //   edges    [{ id, from, to, kind }] from the left item to the right one (kind: carry, rides, tunlink, zone)
 //   lanes    { ports: [{ id, title, band, up, enabled, items, radio }] (groups; `radio` is the radio's own item, null for the Ethernet ports), devices: [item], interfaces: [item], zones: [item] }
-//   findings [{ level, text }]      stats  the counts behind the summary tiles
+//   findings [{ level, text }]      stats  the counts behind the stat cards
 export function buildBoard(data, edit = null) {
   const net = data.net ?? {};
   const ifs = (data.ifs ?? []).filter(i => i.interface !== 'loopback');
@@ -88,7 +88,7 @@ export function buildBoard(data, edit = null) {
   const portsGroup = { id: 'pg', title: 'Ethernet ports', band: null, up: null, enabled: true, items: [] };
   for (const p of net.ports ?? []) {
     const item = add({ id: `port:${p.name}`, kind: 'port', lane: 'ports', devName: p.name, name: p.name, up: Boolean(p.carrier), speed: p.speed ?? null, role: p.board?.role ?? null,
-      index: p.board?.index ?? null, hw: hwSummary(p), hidden: p.role === 'conduit' || p.type === 'swconfig', settings: null });
+      index: p.board?.index ?? null, hw: hwSummary(p), hidden: p.role === 'conduit' || p.type === 'swconfig', settings: null, runtime: p });
     portsGroup.items.push(item);
   }
   // One group per radio: the radio is an item of its own (`group.radio`, its interfaces are its `children`) and its Wi-Fi and mesh interfaces are the items.
@@ -309,11 +309,12 @@ export function buildBoard(data, edit = null) {
   const mesh = wl.filter(w => w.mode === 'mesh').length;
   board.stats = {
     interfacesUp: ifaces.filter(i => i.up).length, interfaces: ifaces.length,
-    bridges: (net.bridges ?? []).length, vlans: (net.vlans ?? []).length, vlanNames: (net.vlans ?? []).map(v => v.name),
+    bridges: (net.bridges ?? []).length, vlans: (net.vlans ?? []).length,
     protocolDevices: ifaces.filter(i => i.protoDevice && !i.protoDevice.shared).length,
     tunnels: ifaces.filter(i => !i.device).length,
-    radiosUp: radios.filter(r => r.up).length, radios: radios.length, bands: radios.map(r => r.band).filter(Boolean),
+    radiosUp: radios.filter(r => r.up).length, radios: radios.length,
     wireless: wl.length, mesh,
+    ports: portsGroup.items.length, portsUp: portsGroup.items.filter(p => p.up).length,
   };
   //#endregion
   return board;

@@ -1,6 +1,6 @@
 // Browser test for the Static routes tab of the Routing page. A real browser opens the deployed UI.
 // 1. Against the real router, read only: the tab opens, every uci write it might send is blocked and fails the test, the network config
-//    is read only by section type (the whole config holds secrets), and nothing is staged.
+//    is read only through flab.network config (the whole config holds secrets and `uci get` of it is not granted), and nothing is staged.
 // 2. Against a stateful mock of rpcd's `uci` object, a `network.interface dump` and a `flab.routing status` whose kernel routes follow the
 //    mocked config: reading, the state of each route, editing cells, validation, adding and removing a route, an older netmask, the
 //    confirmation before a change to a default route, a change the router does not keep, a refused confirmation, leftovers staged in
@@ -26,11 +26,11 @@ const WRITES = ['set', 'add', 'delete', 'apply', 'confirm', 'rollback', 'revert'
 const SECRET = 'mock-pppoe-password-never-read';
 const mock = {
   on: false, cfg: null, staged: [], restage: [], snapshot: null, calls: [], gets: [], dropWrites: false, confirmFails: false, expired: false,
-  unsafe: [], whole: [], realGets: [],
+  unsafe: [], networkGets: [], realGets: [], configReads: 0, realConfigReads: 0,
 };
 let nextId = 1;
 
-// The network config of the mock router: an interface with a secret (which the page must never ask for), and the route sections of
+// The network config of the mock router: an interface with a secret (which flab.network config leaves out), and the route sections of
 // the sample router: a default route, a route with an older netmask, a disabled one, a blackhole in a table of its own, an IPv6 default.
 const makeConfig = () => ({
   wan: { '.type': 'interface', proto: 'pppoe', username: 'me', password: SECRET },
@@ -78,11 +78,8 @@ const restore = () => { mock.cfg = mock.snapshot; mock.staged = mock.restage; mo
 
 // One uci method of the mock: [ubus status, data].
 function uci(method, args) {
-  if (method === 'get') {
-    mock.gets.push(args);
-    if (!args.type) { mock.whole.push(args.config); return [0, { values: mock.cfg }]; }
-    return [0, { values: Object.fromEntries(Object.entries(mock.cfg).filter(([, s]) => s['.type'] === args.type).map(([name, s]) => [name, { '.anonymous': true, '.name': name, '.index': Object.keys(mock.cfg).indexOf(name), ...s }])) }];
-  }
+  // The ACL does not grant `uci get` of the network config: any attempt is recorded and refused.
+  if (method === 'get') { mock.networkGets.push(args); return [6]; }
   if (method === 'changes') {
     const changes = mock.staged.map(c => c.slice(0, 4));
     return [0, { changes: args.config ? changes : changes.length ? { network: changes } : {} }];
@@ -115,6 +112,14 @@ function uci(method, args) {
   return [0, {}];
 }
 
+// What flab.network config answers for the mock's config: the route sections in full, an interface without its secrets.
+function networkConfig() {
+  const sections = type => Object.entries(mock.cfg).filter(([, s]) => s['.type'] === type)
+    .map(([name, { '.type': _, ...values }]) => ({ section: name, anonymous: name.startsWith('cfg'), values, secrets: {} }));
+  const interfaces = sections('interface').map(({ values: { password, ...values }, ...s }) => ({ ...s, values, secrets: password ? { password: true } : {} }));
+  return { generated: 0, interfaces, devices: [], globals: null, other: {}, bridge_vlans: [], sections: { route: sections('route'), route6: sections('route6'), 'bridge-vlan': [], switch: [], switch_vlan: [], switch_port: [] } };
+}
+
 // Answers the ubus calls the mock handles; null lets a call through to the real router.
 async function answer(body, route) {
   const [, obj, method, args] = body.params;
@@ -126,11 +131,13 @@ async function answer(body, route) {
     // The real router: reads only. A write would change something, so it is blocked and the test fails.
     if (obj === 'uci' && WRITES.includes(method)) { mock.unsafe.push(`${obj}.${method}`); return ok([6]); }
     if (obj === 'uci' && method === 'get') mock.realGets.push(args);
+    if (obj === 'flab.network' && method === 'config') mock.realConfigReads++;
     return null;
   }
   mock.cfg ??= makeConfig();
   if (mock.expired && ['uci', 'flab.routing', 'network.interface', 'session'].includes(obj)) return denied;
-  if (mock.noRead && obj === 'uci' && method === 'get') return denied;
+  if (mock.noRead && obj === 'flab.network' && method === 'config') return denied;
+  if (obj === 'flab.network' && method === 'config') { mock.calls.push('flab.network.config'); mock.configReads++; return ok([0, networkConfig()]); }
   if (obj === 'uci') { mock.calls.push(`uci.${method}`); return ok(uci(method, args)); }
   if (obj === 'network.interface' && method === 'dump') return ok([0, { interface: interfaces() }]);
   if (obj === 'flab.routing' && method === 'status') {
@@ -160,53 +167,61 @@ const open = async acls => {
     sessionStorage.setItem('sid', id);
     sessionStorage.setItem('acls', JSON.stringify(a));
   }, [sid, acls ?? rootAcls]);
+  // The page shows one section at a time; the checks below work on all of them, so every panel is shown at once (a stylesheet made in the page, which its CSP allows).
+  p.on('domcontentloaded', () => p.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('.rt-panel[hidden] { display: block !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }).catch(() => {}));
   await p.goto(`${baseUrl}#routing`);
-  await p.waitForSelector('.rt-static, .set-note.bad, .login-form', { timeout: 20000 });
+  await p.waitForSelector('.rt-sections, .set-note.bad, .login-form', { state: 'attached', timeout: 20000 });
   return p;
 };
 // The ACLs of a login that may read the config but not change it, and of one that may change it but not read it.
-const readOnlyAcls = (() => { const a = clone(rootAcls); a.ubus.uci = a.ubus.uci.filter(m => ['get', 'changes', 'configs'].includes(m)); return a; })();
-const noReadAcls = (() => { const a = clone(rootAcls); a.ubus.uci = a.ubus.uci.filter(m => !['get'].includes(m)); return a; })();
+const readOnlyAcls = (() => { const a = clone(rootAcls); a.ubus.uci = a.ubus.uci.filter(m => ['changes', 'configs'].includes(m)); return a; })();
+const noReadAcls = (() => { const a = clone(rootAcls); a.ubus['flab.network'] = a.ubus['flab.network'].filter(m => m !== 'config'); return a; })();
 let page = await open();
 
-// Helpers: the banner, the rows, the dialog and screenshots.
-// All the notes of the review banner, joined into one string.
-const notes = () => page.locator('.set-notes .set-note').allInnerTexts().then(t => t.join(' | '));
-const bar = () => page.locator('.set-bar');
-// Whether the banner reports unsaved edits (the outcome of the last save keeps it visible).
-const pending = async () => await bar().isVisible() && /\d+ unsaved change/.test(await bar().innerText());
-const saveBtn = () => page.locator('button:has-text("Save and apply")');
-// The text of the banner's summary line and of the review of pending changes.
-const summary = () => page.locator('.set-bar-summary').innerText();
-const changes = () => page.locator('.set-changes').evaluate(e => e.textContent);
-// The row whose Target box holds `target`.
-const rowOf = async target => {
-  const id = await page.evaluate(t => [...document.querySelectorAll('tr[id^="rt-static-"]')].find(r => r.querySelector('input[title="Target"]').value === t)?.id, target);
-  return id ? page.locator(`#${id}`) : page.locator('#rt-static-none');
-};
-// The box (or drop-down) of a column in a row, and the badge of the state column.
-const cell = (row, title) => row.locator(`[title="${title}"]`).first();
-const badgeOf = async row => (await row.locator('td:not(.rt-s-reach) .fl-badge').allInnerTexts()).join('|').trim();
+// Helpers: the bell, the rows, the side panel and screenshots.
+const bar = () => page.locator('.set-bar').first();
+// The bell of the top row: the pending edits, with Discard and Save, are in its menu.
+const bell = () => page.locator('a[aria-label^="Show pending changes"]');
+const openBell = async () => { if (await bell().getAttribute('aria-expanded') !== 'true') await bell().click(); };
+// Whether the bell reports unsaved edits.
+const pending = async () => /^Show pending changes: \d+ unsaved/.test(await bell().getAttribute('aria-label'));
+const saveBtn = () => page.locator('.set-pending button:has-text("Save and apply")').first();
+// Saves the pending edits: opens the bell and presses Save and apply.
+const save = async () => { await openBell(); await saveBtn().click(); };
+const summary = () => page.locator('.set-bar-summary').first().innerText().then(t => t.trim());
+const changes = () => page.locator('.set-changes').first().evaluate(e => e.textContent);
+// The row of the route with this target.
+const rowOf = target => page.locator('tr[id^="rt-static-"]').filter({ has: page.locator('td:first-child', { hasText: new RegExp(`^\\s*${target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![0-9a-f:./])`) }) });
+// The text of a column of a row (0 target, 1 gateway, 2 interface, 3 metric, 4 table, 5 type), and the badge of the state column.
+const colOf = async (row, n) => (await row.locator('td').nth(n).innerText()).replace(/\s+/g, ' ').trim();
+const badgeOf = async row => (await row.locator('td').nth(-2).locator('.badge').allInnerTexts()).join('|').trim();
 // What the "Consulted by" column says: the table and the policy rules that look it up.
 const reachOf = async row => (await row.locator('.rt-s-reach').innerText()).replace(/\s+/g, ' ').trim();
-// The two checkboxes of a row: On-link, then Enabled.
-const boxes = row => row.locator('input[type=checkbox]');
+// The side panel and its form.
+const drawer = () => page.locator('aside.fl-drawer');
+const field = label => drawer().locator('.set-field').filter({ has: page.locator('label', { hasText: new RegExp(`^\\s*${label}\\s*$`) }) }).or(drawer().locator('.set-check', { hasText: new RegExp(`^\\s*${label}`) })).first();
+const input = label => field(label).locator('input, select').first();
+const accept = () => drawer().locator('.fl-drawer-foot button.btn-primary');
+const notes = () => drawer().locator('.set-note').allInnerTexts().then(t => t.join(' | '));
+// Opens the options of the route with this target in the side panel.
+const openRoute = async target => { await rowOf(target).locator('button[aria-label="Route settings"]').click(); await drawer().waitFor(); };
+// Accepts the form of the side panel and waits for it to close.
+const done = async () => { await accept().click(); await drawer().waitFor({ state: 'detached' }); };
 const shot = async label => { if (shots) await page.screenshot({ path: path.join(shots, `routeedit-${label.replace(/\W+/g, '-')}.png`), fullPage: true }); };
-// Waits for the review banner to report the result of a save and returns its text.
+// Waits for the review to report the result of a save and returns its text.
 const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').first(); await n.waitFor({ timeout: 20000 }); return (await n.innerText()).trim(); };
 const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(800); };
-const discard = async () => { await page.click('.set-bar button:has-text("Discard edits")'); await bar().waitFor({ state: 'hidden' }); };
+const discard = async () => { await openBell(); await page.locator('.set-pending button:has-text("Discard edits")').first().click(); await page.waitForTimeout(600); };
 // The confirmation before a change to a default route.
-const confirmation = () => page.locator('.modal:has-text("This change affects the default route")');
+const confirmation = () => page.locator('dialog[open]:has-text("This change affects the default route")');
 // The routes of one family in the mock config, by target.
 const sectionOf = target => Object.entries(mock.cfg).find(([, s]) => s.target === target);
 
 //#region The real router (read only)
 console.log('== the real router (read only: nothing is written, nothing is staged) ==');
-check(await page.locator('.rt-static-table').count() === 2 && await page.locator('.rt-routes').count() === 1, 'one Routes view shows static editors and the final route list', await page.locator('main').innerText());
+check(await page.locator('.rt-static-table').count() === 2 && await page.locator('.rt-routes').count() === 1, 'one Routes view shows the static tables and the final route list', await page.locator('main').innerText());
 check(await bar().isHidden() && await page.locator('.rt-static button:has-text("Add IPv4 route")').count() === 1, 'nothing is pending, and a route can be added');
-const realTypes = mock.realGets.filter(g => g.config === 'network').map(g => g.type);
-check(realTypes.length >= 2 && realTypes.every(Boolean) && realTypes.includes('route') && realTypes.includes('route6'), 'the tab read the network config only by section type (route, route6) and never the whole config', JSON.stringify(mock.realGets));
+check(mock.realConfigReads >= 1 && !mock.realGets.some(g => g.config === 'network'), 'the tab read the network config through flab.network config and never with uci get', JSON.stringify({ reads: mock.realConfigReads, gets: mock.realGets }));
 await shot('real');
 const staged = await page.evaluate(async () => {
   const sid = sessionStorage.getItem('sid');
@@ -221,24 +236,24 @@ await page.close();
 page = await open();
 console.log('\n== reading (mock router) ==');
 check(await page.locator('.rt-static-table').nth(0).locator('tbody tr').count() === 4 && await page.locator('.rt-static-table').nth(1).locator('tbody tr').count() === 1, 'four IPv4 routes and one IPv6 route', await page.locator('main').innerText());
-check((await cell(await rowOf('10.9.0.0/16'), 'MTU').inputValue()) === '1400', 'an older netmask is shown as one prefix in the target');
-const rDef = await rowOf('0.0.0.0/0'), rOld = await rowOf('10.9.0.0/16'), rOff = await rowOf('172.16.0.0/12'), rBh = await rowOf('203.0.113.0/24'), r6 = await rowOf('::/0');
-check(await cell(rDef, 'Interface').inputValue() === 'wan' && await cell(rBh, 'Type').inputValue() === 'blackhole' && await cell(rBh, 'Table').inputValue() === 'voip', 'interface, type and table are shown');
-check(await boxes(rOff).nth(1).isChecked() === false && await boxes(rDef).nth(1).isChecked() === true, 'a disabled route has Enabled unchecked');
+check(/MTU 1400/.test(await colOf(rowOf('10.9.0.0/16'), 0)) && !/255\.255/.test(await colOf(rowOf('10.9.0.0/16'), 0)), 'an older netmask is shown as one prefix in the target, with the MTU beside it');
+const rDef = rowOf('0.0.0.0/0'), rOld = rowOf('10.9.0.0/16'), rOff = rowOf('172.16.0.0/12'), rBh = rowOf('203.0.113.0/24'), r6 = rowOf('::/0');
+check(await colOf(rDef, 2) === 'wan' && await colOf(rBh, 5) === 'blackhole' && await colOf(rBh, 4) === 'voip', 'interface, type and table are shown');
 const states = [await badgeOf(rDef), await badgeOf(rOld), await badgeOf(rOff), await badgeOf(rBh), await badgeOf(r6)];
-check(states.join() === 'installed,installed,disabled,installed,installed', 'the state column says what the kernel holds of each route', states.join());
+check(states.join() === 'installed,installed,disabled,installed,installed', 'the state column says what the kernel holds of each route (a disabled route says disabled)', states.join());
 const reach = [await reachOf(rDef), await reachOf(r6)];
 check(/^main\b.*rule 32766/.test(reach[0]) && /^main\b.*rule 32766/.test(reach[1]), 'the Consulted by column names the table and the kernel rule that looks it up', reach.join(' | '));
 check(/^voip\b/.test(await reachOf(rBh)), 'a route in a named table shows that table', await reachOf(rBh));
 const tileText = (await page.locator('.tile:has(.label:text-is("Static routes"))').innerText()).replace(/\s+/g, ' ').trim();
-check(/Static routes 5 4 installed · 0 not installed · 1 disabled/.test(tileText), 'one tile counts the routes: configured, installed, not installed, disabled', tileText);
-check(mock.gets.length >= 2 && mock.gets.every(g => g.type) && mock.whole.length === 0 && !(await page.locator('main').innerHTML()).includes(SECRET), 'in the mock too the config is read by section type only, and a secret is never in the page');
-check(!(await page.locator('.seg-tab').allInnerTexts()).includes('Static routes'), 'static routes are not hidden on a separate tab');
-const order = await page.evaluate(() => ['.rt-how', '.rt-rules', '.rt-static', '.rt-tables', '.rt-routes'].map(s => document.querySelector(s)).map((n, i, all) => i === 0 || Boolean(all[i - 1].compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)));
-check(order.every(Boolean), 'the view follows the lookup: how it works, policy rules, static routes, routing tables, final list', JSON.stringify(order));
-const topTiles = await page.locator('.fl-summary .tile .label').allInnerTexts();
-check(topTiles.includes('Static routes') && topTiles.length >= 7 && await page.locator('.rt-static-section .tile').count() === 0, 'the static-route tile is with the other tiles at the top', topTiles.join('|'));
-check(/Where static routes fit[\s\S]*Consulted by/.test(await page.locator('.rt-how').innerText()) && await page.locator('.rt-static .set-legend').count() === 1, 'the static-route description is part of "How the kernel picks a route"');
+check(/static routes 5 4 installed · 0 not installed · 1 disabled/i.test(tileText), 'one card counts the routes: configured, installed, not installed, disabled', tileText);
+check(mock.configReads >= 1 && mock.networkGets.length === 0 && !(await page.locator('main').innerHTML()).includes(SECRET), 'in the mock too the config is read through flab.network config only, and a secret is never in the page', JSON.stringify(mock.networkGets));
+check((await page.locator('.rt-tab .fw-medium').allInnerTexts()).map(t => t.trim()).join() === 'Next-hop lookup,Policy rules,Routing tables,Static routes,Routes', 'the sections are listed on the left');
+const order = await page.evaluate(() => ['.rt-how', '.rt-rules', '.rt-tables', '.rt-static', '.rt-routes'].map(s => document.querySelector(s)).map((n, i, all) => i === 0 || Boolean(all[i - 1].compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)));
+check(order.every(Boolean), 'the sections follow the lookup: how it works, policy rules, routing tables, static routes, final list', JSON.stringify(order));
+const topTiles = await page.locator('.fl-summary .tile .label').allTextContents();
+check(topTiles.includes('Static routes') && topTiles.length >= 7 && await page.locator('.rt-static-section .tile').count() === 0, 'the static-route card is with the other cards at the top', topTiles.join('|'));
+check(/Where static routes fit[\s\S]*Consulted by/.test(await page.locator('.rt-how').innerText()) && await page.locator('.rt-static > p').count() === 1, 'the static-route description is part of "How the kernel picks a route"');
+check(await page.locator('.rt-static-table button[aria-label="Route settings"] use[href$="#gear"]').count() >= 5 && await page.locator('.rt-static-table input').count() === 0, 'a route has a cogwheel for its options and no input in the table');
 const finalRoutes = await page.locator('.rt-routes tbody').innerText();
 check(/172\.16\.0\.0\/12[\s\S]*disabled/.test(finalRoutes) && /203\.0\.113\.0\/24/.test(finalRoutes),
   'the final list includes disabled and custom-table static routes', finalRoutes);
@@ -252,59 +267,72 @@ await refresh();
 //#endregion
 
 //#region Editing
-console.log('\n== editing cells ==');
-await cell(rOld, 'Target').fill('not a network');
-check(await saveBtn().isDisabled() && await cell(rOld, 'Target').evaluate(e => e.classList.contains('is-invalid')), 'an invalid target is marked and blocks Save', await notes());
-await cell(rOld, 'Target').fill('10.9.0.0/24');
-check(await bar().isVisible() && /1 unsaved change/.test(await summary()) && await saveBtn().isEnabled(), 'a valid edit shows the banner and enables Save', await summary());
-await page.click('.set-bar button:has-text("Details")');
+console.log('\n== editing a route (the side panel) ==');
+await openRoute('10.9.0.0/16');
+check(await page.locator('dialog[open]').count() === 0 && /IPv4 route 10\.9\.0\.0\/16/.test(await drawer().locator('.fl-drawer-head').innerText()) && /table-active/.test(await rOld.getAttribute('class')), 'the route opens in a side panel, not a dialog, and its row is marked');
+check(await input('Target').inputValue() === '10.9.0.0/16' && await input('MTU').inputValue() === '1400' && await accept().isEnabled(), 'the form holds the values of the route and can be accepted as it is');
+await input('Target').fill('not a network');
+check(await accept().isDisabled() && await input('Target').evaluate(e => e.classList.contains('is-invalid')) && /not an IPv4 address/.test(await notes()), 'an invalid target is marked in the form and blocks it', await notes());
+await input('Target').fill('10.9.0.0/24');
+check(await accept().isEnabled() && !await pending(), 'a valid edit can be accepted; nothing is pending until it is');
+await page.keyboard.press('Escape');
+await drawer().waitFor({ state: 'detached' });
+check(!await pending() && !/table-active/.test(await rOld.getAttribute('class')), 'Escape throws the edit away and unmarks the row');
+await openRoute('10.9.0.0/16');
+await input('Target').fill('10.9.0.0/24');
+await done();
+check(await pending() && /1 unsaved change/.test(await summary()), 'accepting the form puts the change into the bell', await summary());
+await openBell();
 check(/IPv4 route 10\.9\.0\.0\/16: Target.*10\.9\.0\.0\/16.*→.*10\.9\.0\.0\/24/.test(await changes()), 'the review says what the route was and becomes', await changes());
-await page.click('.set-bar button:has-text("Hide details")');
 await shot('edited');
 mock.calls = [];
-await saveBtn().click();
+await save();
 check(/^Saved/.test(await outcome()), 'a successful save says so');
-check(/^uci\.changes( uci\.(set|add|delete))+ uci\.apply( uci\.get)+/.test(mock.calls.join(' ')), 'it checked all leftovers, staged, applied and read back by type', mock.calls.join(' '));
+check(/^uci\.changes( uci\.(set|add|delete))+ uci\.apply( flab\.network\.config)+/.test(mock.calls.join(' ')), 'it checked all leftovers, staged, applied and read back through flab.network config', mock.calls.join(' '));
 check(mock.cfg.cfg03.target === '10.9.0.0/24' && !('netmask' in mock.cfg.cfg03) && mock.cfg.cfg03.mtu === '1400', 'the prefix went into target, the older netmask option was removed and the other options kept', JSON.stringify(mock.cfg.cfg03));
 
 console.log('\n== adding and removing routes ==');
 await page.click('button:has-text("Add IPv4 route")');
-const fresh = page.locator('tr.rt-s-new');
-await page.waitForTimeout(300);
-check(await fresh.count() === 1 && await fresh.locator('[title="Target"]').evaluate(e => e === document.activeElement), 'a new row opens and its target box has the focus');
-check(!await pending(), 'an empty new row is not a change');
-await fresh.locator('[title="Target"]').fill('10.20.0.0/16');
-await fresh.locator('[title="Gateway"]').fill('192.168.1.253');
-await fresh.locator('[title="Interface"]').selectOption('lan');
-check(/1 unsaved change/.test(await summary()), 'a filled-in row is one change', await summary());
-await saveBtn().click();
+await drawer().waitFor();
+check(/Add an IPv4 route/.test(await drawer().locator('.fl-drawer-head').innerText()) && await accept().isDisabled() && /Add to the changes/.test(await accept().innerText()) && !await pending(), 'Add route opens an empty form in the side panel; it cannot be accepted yet and is not a change');
+await input('Target').fill('10.20.0.0/16');
+await input('Gateway').fill('192.168.1.253');
+await input('Interface').selectOption('lan');
+check(await accept().isEnabled(), 'a filled-in form can be accepted');
+await done();
+check(/1 unsaved change/.test(await summary()), 'a new route is one change', await summary());
+check(/new/.test(await badgeOf(rowOf('10.20.0.0/16'))) && /rt-s-new/.test(await rowOf('10.20.0.0/16').getAttribute('class')), 'its row says it is new');
+await save();
 check(/^Saved/.test(await outcome()), 'the new route is saved without a question (it is not a default route)');
 const added = sectionOf('10.20.0.0/16');
 check(added && added[1]['.type'] === 'route' && added[1].interface === 'lan' && added[1].gateway === '192.168.1.253' && !('disabled' in added[1]), 'the route was added as a route section with its options', JSON.stringify(added));
-check(await badgeOf(await rowOf('10.20.0.0/16')) === 'installed', 'and the kernel now holds it');
+check(await badgeOf(rowOf('10.20.0.0/16')) === 'installed', 'and the kernel now holds it');
 await page.click('button:has-text("Add IPv6 route")');
-await page.locator('tr.rt-s-new [title="Target"]').fill('2001:db8:5::/48');
-await page.locator('tr.rt-s-new [title="Gateway"]').fill('fd00::fe');
-await page.locator('tr.rt-s-new [title="Interface"]').selectOption('lan');
-await saveBtn().click();
+await drawer().waitFor();
+await input('Target').fill('2001:db8:5::/48');
+await input('Gateway').fill('fd00::fe');
+await input('Interface').selectOption('lan');
+await done();
+await save();
 await outcome();
 check(sectionOf('2001:db8:5::/48')?.[1]['.type'] === 'route6', 'an IPv6 route is added as a route6 section');
-await (await rowOf('172.16.0.0/12')).locator('button[title="Remove this route"]').click();
-check(await (await rowOf('172.16.0.0/12')).evaluate(e => e.classList.contains('rt-s-removed')) && /to be removed/.test(await badgeOf(await rowOf('172.16.0.0/12'))), 'a removed route is struck through until saved');
-await (await rowOf('172.16.0.0/12')).locator('button:has-text("Undo")').click();
+await rowOf('172.16.0.0/12').locator('button[aria-label="Remove this route"]').click();
+check(/rt-s-removed/.test(await rowOf('172.16.0.0/12').getAttribute('class')) && /to be removed/.test(await badgeOf(rowOf('172.16.0.0/12'))), 'a removed route is struck through until saved');
+await rowOf('172.16.0.0/12').locator('button:has-text("Undo")').click();
 check(!await pending(), 'Undo puts it back, and nothing is pending');
-await (await rowOf('172.16.0.0/12')).locator('button[title="Remove this route"]').click();
-await saveBtn().click();
+await rowOf('172.16.0.0/12').locator('button[aria-label="Remove this route"]').click();
+await save();
 check(/^Saved/.test(await outcome()) && !sectionOf('172.16.0.0/12'), 'a removed route is deleted from the config');
 await shot('after-save');
 //#endregion
 
 //#region The default route
 console.log('\n== a change to a default route ==');
-const dRow = await rowOf('0.0.0.0/0');
-await boxes(dRow).nth(1).uncheck();
+await openRoute('0.0.0.0/0');
+await input('Enabled').uncheck();
+await done();
 mock.calls = [];
-await saveBtn().click();
+await save();
 await confirmation().waitFor({ timeout: 10000 });
 check(/default route/.test(await confirmation().innerText()) && !mock.calls.includes('uci.apply'), 'the page asks first, and nothing is applied yet', await confirmation().innerText());
 await shot('confirm');
@@ -312,36 +340,40 @@ await confirmation().locator('button:has-text("Cancel")').click();
 await confirmation().waitFor({ state: 'detached' });
 await page.waitForTimeout(500);
 check(!mock.calls.includes('uci.apply') && mock.staged.length === 0 && mock.cfg.cfg01.disabled === undefined, 'Cancel leaves the router as it was and nothing staged', mock.calls.join(' '));
-check(await bar().isVisible() && await boxes(dRow).nth(1).isChecked() === false, 'the edit stays in the form');
-await saveBtn().click();
+check(await pending(), 'the edit stays pending');
+await save();
 await confirmation().waitFor({ timeout: 10000 });
 await confirmation().locator('button:has-text("Apply the change")').click();
 check(/^Saved/.test(await outcome()) && mock.cfg.cfg01.disabled === '1', 'Apply the change saves it', JSON.stringify(mock.cfg.cfg01));
-check(await badgeOf(await rowOf('0.0.0.0/0')) === 'disabled', 'and the route shows as disabled');
+check(await badgeOf(rowOf('0.0.0.0/0')) === 'disabled', 'and the route shows as disabled');
 //#endregion
 
 //#region Failures
 console.log('\n== a change the router does not keep ==');
 mock.dropWrites = true;
-await cell(await rowOf('203.0.113.0/24'), 'MTU').fill('1300');
-await saveBtn().click();
+await openRoute('203.0.113.0/24');
+await input('MTU').fill('1300');
+await done();
+await save();
 const bad = await outcome();
 check(/rolled back/.test(bad) && /does not hold the routes that were saved/.test(bad), 'a router that applies nothing is detected, and the outcome says the change was rolled back', bad);
-check(mock.staged.length === 0 && mock.cfg.cfg05.mtu === undefined && /1 unsaved change/.test(await summary()), 'nothing is left staged, the config is as before and the edit stays in the form');
+check(mock.staged.length === 0 && mock.cfg.cfg05.mtu === undefined && /1 unsaved change/.test(await summary()), 'nothing is left staged, the config is as before and the edit stays pending');
 mock.dropWrites = false;
 mock.confirmFails = true;
-await saveBtn().click();
+await save();
 const refused = await outcome();
 check(/confirmation failed/i.test(refused) && /outcome is uncertain/.test(refused) && mock.cfg.cfg05.mtu === undefined,
   'an expired confirmation with no active rollback snapshot is reported as uncertain, not as acknowledged recovery', refused);
 mock.confirmFails = false;
-await saveBtn().click();
+await save();
 check(/^Saved/.test(await outcome()) && mock.cfg.cfg05.mtu === '1300', 'and the retry succeeds');
 
 console.log('\n== a saved route that never reaches the kernel ==');
 mock.hideRoute = '10.9.0.0/24';
-await cell(await rowOf('10.9.0.0/24'), 'Metric').fill('13');
-await saveBtn().click();
+await openRoute('10.9.0.0/24');
+await input('Metric').fill('13');
+await done();
+await save();
 const absent = await outcome();
 check(/installation.*could not be verified/.test(absent) && /confirmed by the router/.test(absent)
   && mock.cfg.cfg03.metric === undefined, 'failed kernel installation is detected and rolled back even though UCI saved it', absent);
@@ -362,7 +394,10 @@ console.log('\n== a login that may not write ==');
 mock.cfg = null;
 await page.close();
 page = await open(readOnlyAcls);
-check(await page.locator('.rt-static-table input[type=text], .rt-static-table input:not([type])').first().isDisabled() && await page.locator('button:has-text("Add IPv4 route")').isDisabled(), 'the tables are read only and no route can be added', await notes());
+check(await page.locator('button:has-text("Add IPv4 route")').isDisabled(), 'no route can be added');
+await rowOf('0.0.0.0/0').locator('button[aria-label="Route settings"]').click();
+await drawer().waitFor();
+check(await input('Target').isDisabled() && await accept().isDisabled(), 'the options can be read in the side panel, but not changed');
 check(/not allowed to change the configuration/.test(await page.locator('main').innerText()), 'and the page says why');
 await shot('no-write');
 await page.close();
@@ -374,9 +409,12 @@ mock.noRead = false;
 
 console.log('\n== the session expires while saving ==');
 page = await open();
-await cell(await rowOf('203.0.113.0/24'), 'MTU').fill('1200');
+await openRoute('203.0.113.0/24');
+await input('MTU').fill('1200');
+await done();
 mock.expired = true;
-await saveBtn().click();
+await openBell().catch(() => {});
+await saveBtn().click({ timeout: 5000 }).catch(() => {});
 await page.waitForSelector('.login-form', { timeout: 20000 });
 check(await page.locator('.login-form').isVisible(), 'the page returns to the sign-in screen');
 mock.expired = false;

@@ -22,7 +22,7 @@ export async function qrMatrix(text, ecc = 'M') {
 
 // The QR code of `text` as an <svg> element (see qrMatrix for the errors). The colors are fixed, black on white with a quiet zone
 // of `margin` modules, because scanners need that contrast whatever theme the page uses. `size` is the width in CSS pixels.
-export async function qrSvg(text, { ecc = 'M', margin = 4, size = 340, label = 'QR code' } = {}) {
+async function qrSvg(text, { ecc = 'M', margin = 4, size = 340, label = 'QR code' } = {}) {
   const rows = await qrMatrix(text, ecc);
   const n = rows.length;
   // One path for every dark module: a unit square at (col, row).

@@ -175,6 +175,39 @@ export function normalize_mac(raw) {
 	return join(':', slice(match(hex, /(..)(..)(..)(..)(..)(..)/), 1));
 };
 
+// What odhcpd's DHCPv6 server has handed out, per client MAC, as { mac: { addresses: [...], prefixes: ['2001:db8:1::/64', ...] } }: the addresses of the IA_NA leases and the
+// prefixes delegated through IA_PD (a phone that shares its connection, a router behind this one). A lease is by DUID, not by MAC, so it is tied to a device two ways: a
+// link-layer DUID (type 1, LLT, or type 3, LL, with an Ethernet address) has the MAC in its last six bytes, and any other DUID is matched through its hostname with
+// `hosts` ({ lowercase hostname: mac }, from the DHCPv4 leases and the static hosts). A lease that matches neither is left out. The neighbor table only knows what the router
+// talked to lately, and has no prefixes at all, so this is what completes the list of addresses of a device.
+export function dhcpv6_by_mac(conn, hosts) {
+	let out = {};
+	let reply = ubus_call(conn, 'dhcp', 'ipv6leases', {}) ?? {};
+	for (let dev, d in reply.device ?? {})
+		for (let l in d.leases ?? []) {
+			let mac = null;
+			let duid = lc(l.duid ?? '');
+			let m = match(duid, /^00010001[0-9a-f]{8}([0-9a-f]{12})$/) ?? match(duid, /^00030001([0-9a-f]{12})$/);
+			if (m)
+				mac = normalize_mac(m[1]);
+			let name = l.hostname ? lc(split(l.hostname, '.')[0]) : null;
+			if (!mac && name && hosts?.[name])
+				mac = hosts[name];
+			if (!mac)
+				continue;
+			out[mac] ??= { addresses: [], prefixes: [] };
+			for (let a in l['ipv6-addr'] ?? [])
+				if (a.address && index(out[mac].addresses, a.address) < 0)
+					push(out[mac].addresses, a.address);
+			for (let p in l['ipv6-prefix'] ?? []) {
+				let text = p.address + '/' + (p['prefix-length'] ?? 64);
+				if (p.address && index(out[mac].prefixes, text) < 0)
+					push(out[mac].prefixes, text);
+			}
+		}
+	return out;
+};
+
 // Numeric value of a string field, or null when absent or empty.
 export function num(v) {
 	return (v == null || v == '') ? null : +v;

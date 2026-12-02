@@ -1,4 +1,4 @@
-// The Toolbox tools: a connectivity check, ping, traceroute / MTR (one tab, two methods), DNS lookups (one server, or several to compare), a DNS
+// The Toolbox tools: a connectivity check, ping, traceroute / MTR (one entry, two methods), DNS lookups (one server, or several to compare), a DNS
 // trace, a certificate check, a packet capture, an iperf3 server and Wake-on-LAN. Each runs on the router with its output
 // streaming in as it is produced, shown as statistics, a hop table, the answers, a certificate chain or a checklist (the
 // views of the richer tools are in diagviews.js and the files next to it).
@@ -11,10 +11,10 @@
 import { h, onEnter } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { can, ubus } from '../../core/ubus.js';
-import { disclosure } from '../../core/fold.js';
-import { badge, button, card, mono, muted } from '../../core/ui.js';
-import { CAPTURE, DNS_TYPES, IPERF_MINUTES, MAX_SERVERS, PUBLIC_RESOLVERS, STARTTLS, WEAK_NSLOOKUP, blankForm, endOf, fmtMs, hostOf, isAddress, isMac, normMac, parseBlocks, parseDns, parsePing, parseTraceroute, pingVerdict, requestOf, scriptProblem } from './diagmodel.js';
-import { checkBody, compareBody, stat, tlsBody, wolBody } from './diagviews.js';
+import { copyButton } from '../../core/clipboard.js';
+import { badge, button, mono, muted, spinner } from '../../core/ui.js';
+import { CAPTURE, DNS_TYPES, dnsReply, IPERF_MINUTES, MAX_SERVERS, PUBLIC_RESOLVERS, STARTTLS, WEAK_NSLOOKUP, blankForm, endOf, fmtMs, hostOf, isAddress, isMac, normMac, parseBlocks, parsePing, parseTraceroute, pingVerdict, requestOf, scriptProblem } from './diagmodel.js';
+import { checkBody, compareBody, stat, statGrid, tlsBody, wolBody } from './diagviews.js';
 import { pingChart } from './charts.js';
 import { captureBody } from './captureview.js';
 import { iperfBody } from './iperfview.js';
@@ -22,7 +22,7 @@ import { dnsTraceBody } from './dnstraceview.js';
 import { asnLine, asPathView, mtrBody } from './pathview.js';
 import { parseAsn } from './pathmodel.js';
 import { retainOutput } from './output.js';
-import { banner, failure, timeBar, working } from './parts.js';
+import { banner, failure, tableFrame, timeBar, working } from './parts.js';
 
 // How often a running job is read, in milliseconds.
 const READ_EVERY = 500;
@@ -32,10 +32,10 @@ const STATUS_TTL = 60000;
 // The tools offered, with their labels: [id, label]. The label is also the heading of the tool's result.
 const TOOLS = [['check', 'Connectivity check'], ['ping', 'Ping'], ['traceroute', 'Traceroute / MTR'], ['dns', 'DNS'], ['tls', 'TLS certificate'], ['capture', 'Packet capture'], ['iperf', 'iperf3 server'], ['wol', 'Wake-on-LAN']];
 
-// The heading of a result for each job. The DNS tab runs three jobs: a lookup of one server (`dns`), of several (the plugin's`n// `compare` tool) and a trace from the root servers (`trace`, chosen with the tab's Method).
+// The heading of a result for each job. The DNS entry runs three jobs: a lookup of one server (`dns`), of several (the plugin's `compare` tool) and a trace from the root servers (`trace`, chosen with the entry's Method).
 const TITLES = { ...Object.fromEntries(TOOLS), traceroute: 'Traceroute', mtr: 'MTR', dns: 'DNS lookup', compare: 'DNS lookup', trace: 'DNS trace' };
 
-// The tab that holds a tool that has none of its own: the Traceroute / MTR tab runs either, the DNS tab a lookup or a trace.
+// The entry of the tool list that holds a tool that has none of its own: Traceroute / MTR runs either, DNS a lookup or a trace.
 const TAB_OF = { mtr: 'traceroute', trace: 'dns' };
 
 // Whether the router has what `tool` needs (`status` is the plugin's answer).
@@ -54,7 +54,7 @@ const WOL_OTHER = '__other';
 let cached = null;
 let cachedAt = 0;
 
-// The state of this tab: the form, the error under it, the current job with its poll timer (and whether a read is under way)
+// The state of the page: the form, the error under it, the current job with its poll timer (and whether a read is under way)
 // and result element, whether a button elsewhere asked for a run (`autorun`), the plugin's last `status`, whether the
 // result's "Raw output" is open, what each tool's form and last result looked like when another tool was chosen (`saved`, so a tool
 // comes back as it was left), and the hosts run before (`recent`, newest first).
@@ -67,7 +67,7 @@ export async function loadDiag() {
     cached = await ubus('flab.diag', 'status');
     cachedAt = Date.now();
   }
-  return { tab: 'diag', status: cached };
+  return { status: cached };
 }
 
 //#region Running a job
@@ -196,37 +196,54 @@ export function track(state) {
 // Repaints the result card's content from the job.
 function paint(state) {
   const d = state.diag;
-  if (d.resultEl?.isConnected) d.resultEl.replaceChildren(...resultNodes(d));
+  if (d.resultEl?.isConnected) d.resultEl.replaceChildren(...resultNodes(d, state));
 }
 
 //#endregion
 
 //#region The form
 
-// The tools of each button group of the tool selector, in order; a group with no available tool is left out.
-const GROUPS = [['check', 'ping', 'traceroute'], ['dns', 'tls'], ['capture', 'iperf'], ['wol']];
+// What each tool is for, with the icon of its entry in the tool list: [icon, one line].
+const TOOL_INFO = {
+  check: ['check-circle', 'Is the router online? Follows the route, the name lookups and a secure connection, and says where it breaks.'],
+  ping: ['activity', 'How fast and how reliably a host answers: round trip, jitter and loss, live.'],
+  traceroute: ['signpost-split', 'The routers a packet crosses on its way to a host, with the delay and loss of each.'],
+  dns: ['globe2', 'Look a name up, compare servers, or follow it from the root servers down.'],
+  tls: ['shield-lock', 'The TLS session and the certificate chain a server sends, with the expiry of each.'],
+  capture: ['broadcast', 'Record packets on an interface, see who talks to whom, and download the capture.'],
+  iperf: ['hdd-network', 'Measure the throughput between a computer and the router.'],
+  wol: ['power', 'Wake a host that is switched off with a magic packet.'],
+};
 
-// The tool selector: groups of tabs (reachability, names and certificates, traffic, Wake-on-LAN). Options are [value, label]; a click picks one.
-function segment(options, value, onpick, disabled) {
-  const tab = ([v, label]) => h('button', {
-    type: 'button', role: 'tab', ariaSelected: String(v === value), className: `btn btn-outline-secondary seg-tab ${v === value ? 'active' : ''}`, disabled, onclick: () => { if (v !== value) onpick(v); },
-  }, label);
-  const groups = GROUPS.map(ids => options.filter(([v]) => ids.includes(v))).filter(g => g.length);
-  return h('div', { className: 'btn-toolbar gap-2 rt-seg', role: 'tablist', ariaLabel: 'Tool' },
-    groups.map(g => h('div', { className: 'btn-group btn-group-sm', role: 'presentation' }, g.map(tab))));
+// The tools of each group of the tool list, in order; a group with no available tool is left out.
+const GROUPS = [['Reachability', ['check', 'ping', 'traceroute']], ['Names and certificates', ['dns', 'tls']], ['Traffic', ['capture', 'iperf']], ['Wake', ['wol']]];
+
+// The tool list: Tabler's settings-page navigation, a list group with a heading per group and, for each tool, its icon, name and what it is for. Options
+// are [value, label]; a click picks one.
+function toolNav(options, value, onpick, disabled) {
+  const item = ([v, label]) => h('button', {
+    type: 'button', role: 'tab', ariaSelected: String(v === value), disabled,
+    className: `seg-tab list-group-item list-group-item-action d-flex align-items-center gap-3${v === value ? ' active' : ''}`, onclick: () => { if (v !== value) onpick(v); },
+  }, h('span', { className: `avatar avatar-sm flex-shrink-0 ${v === value ? 'bg-primary text-primary-fg' : 'bg-primary-lt'}` }, icon(TOOL_INFO[v][0], 18)),
+  h('span', { className: 'd-flex flex-column text-start min-width-0' }, h('span', { className: 'rt-tool-name fw-medium' }, label), h('span', { className: 'small text-secondary d-none d-xl-block' }, TOOL_INFO[v][1])));
+  const groups = GROUPS.map(([title, ids]) => [title, options.filter(([v]) => ids.includes(v))]).filter(([, g]) => g.length);
+  return h('div', { className: 'card' }, h('div', { className: 'rt-seg list-group list-group-flush', role: 'tablist', ariaLabel: 'Tool' },
+    groups.flatMap(([title, g]) => [h('div', { className: 'list-group-header' }, title), ...g.map(item)])));
 }
 
-// A collapsed explanation of the tool under the form (the warnings that matter stay visible as notes).
-const about = (...kids) => disclosure({ cls: 'rt-about', summary: [icon('info-circle'), 'About this tool'], body: h('div', { className: 'rt-about-body muted' }, ...kids) });
-// One labeled input or select of the form (`control` is the element; `title` is the hint shown on hover).
-function field(label, title, control, className = '') {
-  return h('label', { className: `rt-field ${className}`, title }, h('span', {}, label), control);
+// What the tool is, under its title: always shown (not folded), with the cautions that matter. The element carries `rt-about` so that the form can put it first.
+const about = (tool, ...kids) => h('p', { className: 'rt-about text-secondary mb-0', 'data-tool': tool }, ...kids);
+
+// One labeled input or select of the form (`control` is the element; `title` is the hint shown on hover); `col` is the label's
+// column in the form's row.
+function field(label, title, control, className = '', col = 'col-sm-6 col-lg-4 col-xl-3') {
+  return h('label', { className: `rt-field ${col} ${className}`.trim(), title }, h('span', { className: 'form-label' }, label), control);
 }
 
 // A text or number input bound to form[key].
 function textInput(state, key, { placeholder = '', mono: m = false, disabled = false, type = 'text', width = '' } = {}) {
   const input = h('input', {
-    className: `form-control form-control-sm ${m ? 'mono' : ''}`, type, placeholder, value: state.diag.form[key], spellcheck: false, autocomplete: 'off', disabled,
+    className: `form-control form-control-sm ${m ? 'font-monospace' : ''}`.trim(), type, placeholder, value: state.diag.form[key], spellcheck: false, autocomplete: 'off', disabled,
     oninput: e => { state.diag.form[key] = e.target.value; },
     onkeydown: onEnter(() => start(state)),
   });
@@ -268,10 +285,10 @@ function serverPicker(state, status, disabled) {
     const box = h('input', { type: 'checkbox', className: 'form-check-input', checked: f.servers.includes(value), disabled, onchange: e => {
       f.servers = e.target.checked ? [...f.servers, value] : f.servers.filter(s => s !== value);
     } });
-    return h('label', { className: 'rt-check form-check' }, box, h('span', {}, label));
+    return h('label', { className: 'rt-check form-check form-check-inline mb-0' }, box, h('span', { className: 'form-check-label' }, label));
   });
-  return h('div', { className: 'rt-servers' }, h('span', { className: 'rt-servers-title' }, `Servers to ask (up to ${MAX_SERVERS}): one for a plain lookup, two or more to compare`), h('div', { className: 'rt-checks' }, boxes),
-    field('One more (optional)', 'Any other DNS server, by address or name', textInput(state, 'extraServer', { placeholder: 'e.g. 192.168.1.53', mono: true, disabled })));
+  return h('div', { className: 'rt-servers vstack gap-2 mt-3' }, h('span', { className: 'text-secondary small' }, `Servers to ask (up to ${MAX_SERVERS}): one for a plain lookup, two or more to compare`), h('div', { className: 'd-flex flex-wrap row-gap-1 column-gap-3' }, boxes),
+    h('div', { className: 'row' }, field('One more (optional)', 'Any other DNS server, by address or name', textInput(state, 'extraServer', { placeholder: 'e.g. 192.168.1.53', mono: true, disabled }))));
 }
 
 // The host choice of Wake-on-LAN: a list of the hosts the router knows (its DHCP reservations first, then the other hosts it
@@ -314,7 +331,7 @@ function hostChoices(d, status, tool) {
   return out.slice(0, 60);
 }
 
-// Chooses the tool  in the tool selector: the form and result of the tool being left are kept, and the ones of  come back as they
+// Chooses the tool `v` in the tool list (`tab` is the entry being left): the form and result of the tool being left are kept, and the ones of `v` come back as they
 // were left (a tool seen for the first time starts from the current form, with an empty result).
 function pickTool(state, tab, v) {
   const d = state.diag;
@@ -334,28 +351,35 @@ function pickTool(state, tab, v) {
   state.rerender();
 }
 
-// The form card: the tool, the host and the options that tool has, and Run / Stop.
-function formCard(state, status) {
-  const d = state.diag;
-  const f = d.form;
-  const running = Boolean(d.job?.running);
-  const allowed = can('flab.diag', f.tool === 'wol' ? 'wake' : 'start');
+// The tools this router offers and the list entry of the chosen one (the tool is corrected when the router lacks what it needs).
+function toolsOf(state, status) {
+  const f = state.diag.form;
   const tools = TOOLS.filter(([t]) => available(status, t));
   if (f.tool === 'trace' && !available(status, 'trace')) f.tool = 'dns';
   if (f.tool === 'mtr' && !status.tools?.mtr) f.tool = 'traceroute';
   if (f.tool === 'traceroute' && !status.tools?.traceroute && status.tools?.mtr) f.tool = 'mtr';
   const tab = TAB_OF[f.tool] ?? f.tool;
   if (!tools.some(([t]) => t === tab) && tools.length) f.tool = tools[0][0];
+  return { tools, tab: TAB_OF[f.tool] ?? f.tool };
+}
+
+// The form card: the tool's name and purpose, the host and the options that tool has, the cautions, and Run / Stop.
+function formCard(state, status) {
+  const d = state.diag;
+  const f = d.form;
+  const running = Boolean(d.job?.running);
+  const allowed = can('flab.diag', f.tool === 'wol' ? 'wake' : 'start');
+  const { tab } = toolsOf(state, status);
   // A capture starts on the LAN bridge when the router has one, otherwise on every interface.
   if (f.tool === 'capture' && !f.capIface) f.capIface = (status.devices ?? []).includes('br-lan') ? 'br-lan' : 'any';
   // The address family field, shared by the tools that resolve names.
   const family = () => field('Address family', 'Force IPv4 or IPv6 name resolution', selectInput(state, 'family', [['', 'automatic'], ['4', 'IPv4'], ['6', 'IPv6']], running));
-  // The DNS tab's method: ask servers (lookup and comparison), or follow the delegations from the root servers (trace, which needs kdig).
+  // The DNS entry's method: ask servers (lookup and comparison), or follow the delegations from the root servers (trace, which needs kdig).
   const method = () => available(status, 'trace') ? field('Method', 'Ask one or more servers for the answer, or trace it from the root servers down to the zone\'s own server, step by step', h('select', {
     className: 'form-select form-select-sm', disabled: running,
     onchange: e => { f.tool = e.target.value; if (f.tool === 'trace' && f.type === 'PTR') f.type = 'A'; d.formError = null; state.rerender(); },
   }, [['dns', 'ask servers'], ['trace', 'trace from the root']].map(([value, label]) => h('option', { value, selected: f.tool === value }, label)))) : null;
-  // The Traceroute / MTR tab's method: MTR (repeated rounds, with loss and delay per hop) or a single traceroute pass, when the router has both.
+  // The Traceroute / MTR entry's method: MTR (repeated rounds, with loss and delay per hop) or a single traceroute pass, when the router has both.
   const routeMethod = () => status.tools?.mtr && status.tools?.traceroute ? field('Method', 'MTR probes every hop for several rounds and shows its loss and delay, which tells a router that limits its replies from a real fault; traceroute makes one pass and lists every router of a load-balanced hop', h('select', {
     className: 'form-select form-select-sm', disabled: running,
     onchange: e => { f.tool = e.target.value; d.formError = null; state.rerender(); },
@@ -405,7 +429,7 @@ function formCard(state, status) {
     field('Interface', 'Where to listen: one network device, or every interface at once (any)', selectInput(state, 'capIface', [['any', 'all interfaces (any)'], ...(status.devices ?? []).map(x => [x, x])], running)),
     field('Protocol', 'Only packets of this protocol', selectInput(state, 'capProto', [['', 'all'], ...CAPTURE.protos], running)),
     !f.capProto || f.capProto === 'tcp' || f.capProto === 'udp' ? field('Port', 'Only packets to or from this port', textInput(state, 'capPort', { type: 'number', placeholder: 'any', disabled: running })) : null,
-    field('Advanced filter (optional)', 'A tcpdump (BPF) expression, combined with the choices above by "and". Examples: not port 443 · host 10.0.0.1 or host 10.0.0.2 · tcp[tcpflags] & tcp-syn != 0 · net 192.168.1.0/24 and not arp', textInput(state, 'capFilter', { placeholder: 'e.g. not port 443', mono: true, disabled: running }), 'rt-capfilter'),
+    field('Advanced filter (optional)', 'A tcpdump (BPF) expression, combined with the choices above by "and". Examples: not port 443 · host 10.0.0.1 or host 10.0.0.2 · tcp[tcpflags] & tcp-syn != 0 · net 192.168.1.0/24 and not arp', textInput(state, 'capFilter', { placeholder: 'e.g. not port 443', mono: true, disabled: running }), 'rt-capfilter', 'col-sm-12 col-lg-8 col-xl-6'),
     field('Duration', 'The capture stops by itself after this time', selectInput(state, 'capSeconds', CAPTURE.seconds.map(s => [String(s), s < 60 ? `${s} seconds` : `${s / 60} minute${s === 60 ? '' : 's'}`]), running)),
     field('Packets', 'It also stops after this many packets', selectInput(state, 'capPackets', CAPTURE.packets.map(n => [String(n), n.toLocaleString('en')]), running)),
     field('Keep per packet', 'How much of each packet is stored. Headers are enough to see who talks to whom; whole packets also keep what is not encrypted', selectInput(state, 'capSnap', [['96', 'headers only (96 bytes)'], ['256', '256 bytes'], ['1514', 'whole packets (1514 bytes)']], running)),
@@ -424,31 +448,41 @@ function formCard(state, status) {
     : choices.length ? [hostInput, h('datalist', { id: 'rt-host-list' }, choices.map(([value, label]) => h('option', { value, label })))] : hostInput;
   const serving = f.tool === 'iperf';
   const capturing = f.tool === 'capture';
-  return card([icon('activity'), 'Diagnostics', h('span', { className: 'sub' }, 'Run a tool on the router and watch its output as it arrives')],
-    h('div', { className: 'card-body rt-diag' },
-      segment(tools, tab, v => pickTool(state, tab, v), running),
-      h('div', { className: 'rt-diagform' },
-        serving ? null : field(hostLabel, hostHint, hostControl, 'rt-host'),
-        ...options,
-        h('div', { className: 'rt-actions' },
-          running ? button(serving ? 'Stop server' : capturing ? 'Stop capture' : 'Stop', 'x-lg', () => stop(state)) : runButton(state, allowed, serving ? 'Start server' : capturing ? 'Start capture' : 'Run'),
-          d.job && !running ? button('Clear', 'trash', () => { d.job = null; d.formError = null; state.rerender(); }) : null)),
+  // An explanation or caution line under the form: an icon and small muted text.
+  const note = (iconName, text) => h('div', { className: 'rt-note d-flex align-items-center gap-2 small text-secondary' }, icon(iconName), text);
+  const notes = [
+    d.formError ? banner(d.formError) : null,
+    !allowed ? banner('This login is not allowed to run diagnostics.') : null,
+    weak ? note('info-circle', `This router only has busybox nslookup, which cannot show ${f.type} records in full. Installing bind-dig, knot-dig or ldns-drill gives complete answers.`) : null,
+    ['dns', 'check'].includes(f.tool) && status.dns_tool && status.dns_tool !== 'nslookup' ? note('info-circle', `Using ${status.dns_tool}.`) : null,
+    capturing ? note('exclamation-triangle', 'A capture sees everyone\'s traffic, including what is not encrypted, so keep the filter narrow and the capture short.') : null,
+    f.tool === 'ping' ? about('ping', 'Sends echo requests to a host and shows how many were answered, the fastest, average and slowest round trip and the jitter, updating as it runs, with a chart of every ping. A gap in the sequence numbers is a lost packet. Use it to see whether a host is reachable and how fast; the interface in "From" chooses where the packets leave, and the address family forces IPv4 or IPv6.') : null,
+    f.tool === 'traceroute' ? about('traceroute', 'Lists the routers a packet crosses on its way to a host, one row per hop as it arrives, with the round-trip time of each probe (* is a lost probe) and the routers that answered. A hop that says "no reply" is a router that does not answer such probes, not necessarily a fault. "Networks (AS)" adds which network and organization each public router belongs to.') : null,
+    f.tool === 'dns' ? about('dns', 'Asks the DNS servers you tick for a record of a name (an address for a PTR lookup) and shows how it went: the answers, the server that replied and its own output. Tick two or more servers to compare them, with a chart of their response times and whether each validated the answer with DNSSEC. Different answers are normal for names served by a CDN. The Method "trace from the root" follows the delegations instead.') : null,
+    f.tool === 'tls' ? about('tls', 'Connects to a host and port and shows the TLS session (protocol, cipher, key exchange) and the certificates exactly as the server sent them, with a picture of the chain and when each certificate expires. Use the server name when it differs from the host, and STARTTLS for mail and FTP servers that begin in plain text.') : null,
+    f.tool === 'check' ? about('check', 'Walks down the stack: default route, next hop, internet, DNS (through the router and a public resolver), IPv6 and a connection to the host (a secure one on port 443; with another port, a plain TCP connection unless the service speaks TLS). About 15 seconds.') : null,
+    f.tool === 'trace' ? about('trace', 'Asks a root server, then the servers it points to, down to the one that answers: the way a resolver finds a name. It shows who answered, how long each step took and the DNSSEC records on the way, and ends with what the router\'s own resolver says.') : null,
+    f.tool === 'mtr' ? about('mtr', 'Probes every hop once a second for the chosen number of rounds and keeps its loss and delay up to date, like ping and traceroute in one. Loss that does not reach the last hop is a router limiting its own replies, not a fault. It follows one path per run, so it does not show the alternatives of a load-balanced hop; Traceroute does.') : null,
+    serving ? about('iperf', 'Starts an iperf3 server on the router that stops by itself. From a computer in the network run the command shown once it listens; the test measures the path to the router (and the router\'s CPU), not to the internet.') : null,
+    capturing ? about('capture', 'Records the packets that cross the chosen interface with tcpdump and lists them as they arrive. The capture stops by itself at the time or the packet count, is kept in the router\'s memory (the newest only, for ten minutes after it ends) and can be downloaded as a .pcap file for Wireshark. Traffic between two devices on the same switch port does not pass the router and is not seen; the page\'s own connection to the router is, when you capture its address.') : null,
+    f.tool === 'wol' ? about('wol', `Sends one magic packet${status.wol === 'etherwake' ? ' as an Ethernet frame (etherwake)' : ' as a UDP broadcast to port 9 (socat)'}. The host has to be switched off but connected, with Wake-on-LAN enabled in its firmware and operating system, and on the same network as the chosen interface.`) : null,
+  ];
+  const lead = notes.filter(n => n?.classList?.contains('rt-about'));
+  const rest = notes.filter(n => n && !n.classList.contains('rt-about'));
+  return h('div', { className: 'card' },
+    h('div', { className: 'card-header' },
+      h('span', { className: 'avatar avatar-sm bg-primary-lt me-3' }, icon(TOOL_INFO[tab][0], 20)),
+      h('h3', { className: 'card-title' }, TOOLS.find(([t]) => t === tab)?.[1] ?? tab)),
+    h('div', { className: 'card-body rt-diag vstack gap-3' },
+      ...lead,
+      h('div', { className: 'rt-diagform row g-3' },
+        serving ? null : field(hostLabel, hostHint, hostControl, 'rt-host', 'col-12 col-lg-8 col-xl-6'),
+        ...options),
       f.tool === 'dns' ? serverPicker(state, status, running) : null,
-      d.formError ? banner(d.formError) : null,
-      !allowed ? banner('This login is not allowed to run diagnostics.') : null,
-      weak ? h('div', { className: 'rt-note muted' }, icon('info-circle'), `This router only has busybox nslookup, which cannot show ${f.type} records in full. Installing bind-dig, knot-dig or ldns-drill gives complete answers.`) : null,
-      ['dns', 'check'].includes(f.tool) && status.dns_tool && status.dns_tool !== 'nslookup' ? h('div', { className: 'rt-note muted' }, icon('info-circle'), `Using ${status.dns_tool}.`) : null,
-      f.tool === 'ping' ? about('Sends echo requests to a host and shows how many were answered, the fastest, average and slowest round trip and the jitter, updating as it runs, with a chart of every ping. A gap in the sequence numbers is a lost packet. Use it to see whether a host is reachable and how fast; the interface in "From" chooses where the packets leave, and the address family forces IPv4 or IPv6.') : null,
-      f.tool === 'traceroute' ? about('Lists the routers a packet crosses on its way to a host, one row per hop as it arrives, with the round-trip time of each probe (* is a lost probe) and the routers that answered. A hop that says "no reply" is a router that does not answer such probes, not necessarily a fault. "Networks (AS)" adds which network and organization each public router belongs to.') : null,
-      f.tool === 'dns' ? about('Asks the DNS servers you tick for a record of a name (an address for a PTR lookup) and shows how it went: the answers, the server that replied and its own output. Tick two or more servers to compare them, with a chart of their response times and whether each validated the answer with DNSSEC. Different answers are normal for names served by a CDN. The Method "trace from the root" follows the delegations instead.') : null,
-      f.tool === 'tls' ? about('Connects to a host and port and shows the TLS session (protocol, cipher, key exchange) and the certificates exactly as the server sent them, with a picture of the chain and when each certificate expires. Use the server name when it differs from the host, and STARTTLS for mail and FTP servers that begin in plain text.') : null,
-      f.tool === 'check' ? about('Walks down the stack: default route, next hop, internet, DNS (through the router and a public resolver), IPv6 and a connection to the host (a secure one on port 443; with another port, a plain TCP connection unless the service speaks TLS). About 15 seconds.') : null,
-      f.tool === 'trace' ? about('Asks a root server, then the servers it points to, down to the one that answers: the way a resolver finds a name. It shows who answered, how long each step took and the DNSSEC records on the way, and ends with what the router\'s own resolver says.') : null,
-      f.tool === 'mtr' ? about('Probes every hop once a second for the chosen number of rounds and keeps its loss and delay up to date, like ping and traceroute in one. Loss that does not reach the last hop is a router limiting its own replies, not a fault. It follows one path per run, so it does not show the alternatives of a load-balanced hop; Traceroute does.') : null,
-      serving ? about('Starts an iperf3 server on the router that stops by itself. From a computer in the network run the command shown once it listens; the test measures the path to the router (and the router\'s CPU), not to the internet.') : null,
-      capturing ? h('div', { className: 'rt-note muted' }, icon('exclamation-triangle'), 'A capture sees everyone\'s traffic, including what is not encrypted, so keep the filter narrow and the capture short.') : null,
-      capturing ? about('Records the packets that cross the chosen interface with tcpdump and lists them as they arrive. The capture stops by itself at the time or the packet count, is kept in the router\'s memory (the newest only, for ten minutes after it ends) and can be downloaded as a .pcap file for Wireshark. Traffic between two devices on the same switch port does not pass the router and is not seen; the page\'s own connection to the router is, when you capture its address.') : null,
-      f.tool === 'wol' ? about(`Sends one magic packet${status.wol === 'etherwake' ? ' as an Ethernet frame (etherwake)' : ' as a UDP broadcast to port 9 (socat)'}. The host has to be switched off but connected, with Wake-on-LAN enabled in its firmware and operating system, and on the same network as the chosen interface.`) : null));
+      rest.length ? h('div', { className: 'vstack gap-2' }, rest) : null,
+      h('div', { className: 'rt-actions d-flex align-items-center gap-2 pt-3 border-top' },
+        running ? button(serving ? 'Stop server' : capturing ? 'Stop capture' : 'Stop', 'x-lg', () => stop(state)) : runButton(state, allowed, serving ? 'Start server' : capturing ? 'Start capture' : 'Run'),
+        d.job && !running ? button('Clear', 'trash', () => { d.job = null; d.formError = null; state.rerender(); }) : null)));
 }
 
 //#endregion
@@ -468,13 +502,13 @@ function pingBody(job) {
   if (p.error && !p.replies.length) return banner(`ping failed: ${p.error}`);
   const verdict = pingVerdict(p);
   const kind = { ok: 'ok', lossy: 'warn', down: 'bad' }[verdict] ?? '';
-  return h('div', { className: 'rt-pingbody' },
-    h('div', { className: 'rt-stats' },
+  return h('div', { className: 'vstack gap-3' },
+    statGrid([
       stat('Sent', p.sent ? String(p.sent) : '–'),
       stat('Received', p.sent ? String(p.sent - p.lost) : '–'),
       stat('Loss', p.lossPct == null ? '–' : `${p.lossPct}%`, kind),
       stat('Fastest', fmtMs(p.stats?.min)), stat('Average', fmtMs(p.stats?.avg)), stat('Slowest', fmtMs(p.stats?.max)),
-      stat('Jitter', fmtMs(p.stats?.jitter))),
+      stat('Jitter', fmtMs(p.stats?.jitter))]),
     pingChart(p, !job.running),
     !job.running && verdict === 'down' ? banner(`No reply from ${p.target?.ip ?? job.host}. It may be down, unreachable, or it may not answer pings.`) : null,
     !job.running && verdict === 'lossy' ? banner(`${p.lossPct}% of the pings were lost.`, 'warn') : null);
@@ -487,32 +521,51 @@ function traceBody(job) {
   if (t.error && !t.hops.length) return banner(`traceroute failed: ${t.error}`);
   const asn = job.asn ? parseAsn(job.text) : null;
   const max = Math.max(1, ...t.hops.map(x => x.avg ?? 0));
-  const rows = t.hops.map(hop => h('tr', { className: hop.addrs.includes(t.target?.ip) ? 'rt-hit' : '' },
-    h('td', { className: 'num mono' }, String(hop.n)),
-    h('td', {}, hop.silent ? muted('no reply') : h('div', { className: 'rt-hops' }, hop.routers.map(r => h('div', { className: 'rt-router' },
-      r.name ? [h('span', { className: 'rt-rname', title: r.name }, r.name), h('span', { className: 'rt-raddr mono' }, r.addr)] : mono(r.addr), asn ? asnLine(asn, r.addr) : null)))),
-    h('td', {}, h('span', { className: 'chips' }, hop.probes.map(p => p ? h('span', { className: 'chip' }, fmtMs(p.rtt)) : h('span', { className: 'chip muted' }, '*')))),
-    h('td', { className: 'num' }, hop.avg == null ? muted('–') : timeBar(fmtMs(hop.avg), hop.avg, max)),
+  const rows = t.hops.map(hop => h('tr', { className: hop.addrs.includes(t.target?.ip) ? 'rt-hit table-success' : '' },
+    h('td', { className: 'text-end font-monospace' }, String(hop.n)),
+    h('td', {}, hop.silent ? muted('no reply') : h('div', { className: 'vstack gap-1' }, hop.routers.map(r => h('div', { className: 'd-flex flex-column align-items-start' },
+      r.name ? [h('span', { className: 'rt-rname fw-bold', title: r.name }, r.name), h('span', { className: 'rt-raddr text-secondary font-monospace' }, r.addr)] : mono(r.addr), asn ? asnLine(asn, r.addr) : null)))),
+    h('td', {}, h('span', { className: 'badge-list' }, hop.probes.map(p => p ? h('span', { className: 'badge badge-outline' }, fmtMs(p.rtt)) : h('span', { className: 'badge badge-outline text-secondary' }, '*')))),
+    h('td', { className: 'text-end text-nowrap' }, hop.avg == null ? muted('–') : timeBar(fmtMs(hop.avg), hop.avg, max)),
     h('td', {}, hop.addrs.includes(t.target?.ip) ? badge('destination', 'success') : null)));
-  return h('div', {},
-    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-hover rt-trace' },
-      h('thead', {}, h('tr', {}, ['Hop', 'Router', 'Round trips', 'Average', ''].map((c, i) => h('th', { className: i === 0 || i === 3 ? 'num' : '' }, c)))),
-      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 5, className: 'muted' }, job.running ? 'Waiting for the first hop…' : 'No hops'))))),
+  return h('div', { className: 'vstack gap-3' },
+    tableFrame(h('table', { className: 'table table-vcenter table-hover card-table mb-0 rt-trace' },
+      h('thead', {}, h('tr', {}, ['Hop', 'Router', 'Round trips', 'Average', ''].map((c, i) => h('th', { className: i === 0 || i === 3 ? 'text-end' : '' }, c)))),
+      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 5, className: 'text-secondary' }, job.running ? 'Waiting for the first hop…' : 'No hops'))))),
     asn ? asPathView(t.hops, asn) : null,
     !job.running && t.hops.length && !t.reached ? banner(`The destination did not answer within ${t.maxHops ?? t.hops.length} hops. Routers that do not send replies show as "no reply"; the trace may still have passed through them.`, 'warn') : null);
 }
 
-// The DNS result: how the lookup went, then what the tool said.
+// A command's output as a Tabler card holding a monospace block (Tabler's own dark `pre`; long lines scroll).
+const outputPane = text => h('div', { className: 'card card-sm overflow-hidden' }, h('pre', { className: 'rt-raw-out mb-0 rounded-0' }, text));
+
+// The DNS result: how the lookup went as figures, the answers as a table (the record's name, TTL, type and data) and, when the lookup gave none (a failure, a
+// name that does not exist), what the tool said.
 function dnsBody(job) {
-  const d = parseDns(job.text);
-  const verdict = { ok: ['success', `${d.answers} answer${d.answers === 1 ? '' : 's'}`], empty: ['warning', 'No answer'], nxdomain: ['danger', 'Name does not exist (NXDOMAIN)'], servfail: ['danger', 'Server failure (SERVFAIL)'], refused: ['danger', 'Refused'], timeout: ['danger', 'No reply from the server'] }[d.verdict];
-  return h('div', {},
-    job.text ? h('div', { className: 'rt-dnshead' }, badge(verdict[1], verdict[0]), d.server ? h('span', { className: 'muted' }, ['answered by ', mono(d.server)]) : null) : null,
-    h('pre', { className: 'rt-raw-out' }, job.text || (job.running ? 'Waiting for the answer…' : '')));
+  const d = dnsReply(job.text);
+  const n = d.answers.length;
+  const verdict = { ok: ['success', n ? `${n} answer${n === 1 ? '' : 's'}` : 'Answered'], empty: ['warning', 'No answer'], nxdomain: ['danger', 'Name does not exist (NXDOMAIN)'], servfail: ['danger', 'Server failure (SERVFAIL)'], refused: ['danger', 'Refused'], timeout: ['danger', 'No reply from the server'] }[d.verdict];
+  const kind = { ok: 'ok', empty: 'warn' }[d.verdict] ?? 'bad';
+  return h('div', { className: 'vstack gap-3' },
+    job.text ? h('div', { className: 'rt-dnshead d-flex align-items-center flex-wrap gap-2' }, badge(verdict[1], verdict[0]), d.server ? h('span', { className: 'text-secondary' }, ['answered by ', mono(d.server)]) : null) : null,
+    job.text && !job.running ? statGrid([stat('Result', verdict[1].split(' (')[0], kind, false), stat('Answers', String(n), '', true), stat('Time', d.ms == null ? '–' : fmtMs(d.ms)), stat('DNSSEC', d.ad ? 'validated' : 'not validated', d.ad ? 'ok' : '', false)]) : null,
+    n ? tableFrame(h('table', { className: 'table table-vcenter card-table mb-0 rt-answers-table' },
+      h('thead', {}, h('tr', {}, ['Name', 'TTL', 'Type', 'Data'].map(c => h('th', {}, c)))),
+      h('tbody', {}, d.answers.map(a => h('tr', {}, h('td', { className: 'text-break' }, a.name ?? muted('–')), h('td', { className: 'text-nowrap' }, a.ttl == null ? muted('–') : `${a.ttl} s`), h('td', {}, a.type ? badge(a.type) : muted('–')), h('td', { className: 'font-monospace text-break' }, a.data)))))) : null,
+    n ? null : outputPane(job.text || (job.running ? 'Waiting for the answer…' : '')));
 }
 
-// The nodes of the result card for the job in `d` (none without a job).
-function resultNodes(d) {
+// The tone, icon and label of a job's state in the result's header: running, or how it ended.
+function frameTone(job) {
+  if (job.running) return { tone: 'primary', mark: spinner('Running') };
+  const kind = endOf(job, job.limit).kind;
+  const tone = { ok: 'success', stopped: 'info', limit: 'warning', failed: 'danger' }[kind];
+  return { tone, mark: icon({ ok: 'check-circle', stopped: 'info-circle', limit: 'exclamation-triangle', failed: 'x-circle' }[kind], 18) };
+}
+
+// The nodes of the result card for the job in `d` (none without a job): a header with the state of the run, what was run and the way to see the raw output or copy it,
+// and the tool's own view (or the raw text) as its body.
+function resultNodes(d, state) {
   const job = d.job;
   if (!job) return [];
   const bodies = {
@@ -529,27 +582,44 @@ function resultNodes(d) {
     body = banner(`The result could not be shown: ${e.message}`);
   }
   const subject = job.tool === 'iperf' ? '' : job.tool === 'capture' ? ` · ${job.cap.iface}${job.cap.filter ? ` · ${job.cap.filter}` : ''}` : ` · ${job.tool === 'tls' || job.tool === 'check' ? job.target : job.host}`;
-  return [card([icon('activity'), `${TITLES[job.tool]}${subject}`, job.command ? h('span', { className: 'sub mono' }, job.command) : null, h('span', { className: 'rt-state' }, statusBadge(job))],
-    h('div', { className: 'card-body' },
+  const { tone, mark } = frameTone(job);
+  // Result | Raw output: the raw text of the job (not for a capture, whose packets are in the table). The choice is kept in the page state, because the result is rebuilt every time output arrives.
+  const hasRaw = job.text && job.tool !== 'capture' && job.tool !== 'wol';
+  const raw = hasRaw && d.rawOpen;
+  const view = (label, on) => h('button', { type: 'button', role: 'tab', ariaSelected: String(raw === on), className: `nav-link${raw === on ? ' active' : ''}`, onclick: () => { d.rawOpen = on; state.rerender(); } }, label);
+  const actions = h('div', { className: 'card-actions d-flex align-items-center flex-wrap gap-2 justify-content-end' },
+    h('span', { className: 'rt-state' }, statusBadge(job)),
+    hasRaw ? h('div', { className: 'nav nav-segmented nav-sm rt-rawtabs', role: 'tablist', ariaLabel: 'Result view' }, view('Result', false), view('Raw output', true)) : null,
+    job.text && job.tool !== 'capture' ? copyButton(job.text, 'Copy output') : null);
+  return [h('div', { className: 'card rt-result' },
+    h('div', { className: 'card-status-top bg-' + tone }),
+    h('div', { className: 'card-header' },
+      h('span', { className: `avatar avatar-sm bg-${tone}-lt text-${tone} me-3 flex-shrink-0` }, mark),
+      h('div', { className: 'flex-fill min-width-0' }, h('h3', { className: 'card-title text-truncate' }, `${TITLES[job.tool]}${subject}`),
+        job.command ? h('div', { className: 'card-subtitle font-monospace text-truncate' }, job.command) : null),
+      actions),
+    h('div', { className: 'card-body vstack gap-3' },
       problem ? banner(problem) : null,
-      body,
-      job.error && job.text ? banner(job.error) : null,
-      // The open state of "Raw output" is kept in the page state, because the result is rebuilt every time output arrives.
-      job.tool !== 'dns' && job.tool !== 'capture' && job.text ? disclosure({ cls: 'rt-raw', summary: 'Raw output', body: h('pre', {}, job.text), open: d.rawOpen, onToggle: open => { d.rawOpen = open; } }) : null))];
+      raw ? h('pre', { className: 'rt-raw-out mb-0 rounded' }, job.text) : body,
+      job.error && job.text ? banner(job.error) : null))];
 }
 
 //#endregion
 
-// The nodes of the tab. `state` is the page's state (it holds `diag`, `rerender` and `reload`).
+// The nodes of the page. `state` is the page's state (it holds `diag` and `rerender`).
 export function diagView(data, state) {
   const d = state.diag;
   d.status = data.status;
-  const result = h('div', { className: 'rt-result-slot' }, ...resultNodes(d));
+  const result = h('div', { className: 'rt-result-slot vstack gap-3' }, ...resultNodes(d, state));
   d.resultEl = result;
   // The Wake-on-LAN result offers a ping of the host it woke: fill the form in and run it.
   d.openPing = ip => { Object.assign(d.form, { tool: 'ping', host: ip }); d.job = null; d.formError = null; d.autorun = true; state.rerender(); };
   if (d.job?.running) track(state);
   // A "ping / trace this address" button on the lookup answer opens the Toolbox with the job ready to start.
   if (d.autorun) { d.autorun = false; queueMicrotask(() => start(state)); }
-  return [formCard(state, data.status), result];
+  const { tools, tab } = toolsOf(state, data.status);
+  // The tool list beside the tool and its result (Tabler's settings-page layout; the list stacks above them on a narrow screen).
+  return [h('div', { className: 'row g-3 align-items-start' },
+    h('div', { className: 'col-12 col-lg-4 col-xl-3' }, toolNav(tools, tab, v => pickTool(state, tab, v), Boolean(d.job?.running))),
+    h('div', { className: 'col-12 col-lg-8 col-xl-9 vstack gap-3' }, formCard(state, data.status), result))];
 }

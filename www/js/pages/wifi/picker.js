@@ -1,7 +1,8 @@
-// The channel picker of a radio card: the channels the regulatory domain allows as clickable tiles. Hovering (or
-// focusing) a tile previews the block of channels the radio would occupy at the width of its mode, in blue, or in red
-// when the block does not fit; clicking selects the channel, and the Auto chip hands the choice to the radio. Nothing
-// is saved here: the choice goes into the page's draft and the review banner takes it from there.
+// The channel picker of a radio's settings panel: the channels the regulatory domain allows as clickable tiles (Tabler buttons, one colour per state: see paint()). Hovering
+// (or focusing) a tile previews the block of channels the radio would occupy at the width of its mode, in blue, or in red
+// when the block does not fit; clicking selects the channel, and the Auto button hands the choice to the radio. Nothing
+// is saved here: the choice goes into the page's draft and the review banner takes it from there. The state classes of the tiles (`cur`, `span`,
+// `pv`...) are hooks as much as styles: the Tabler button variant of each state is chosen next to them.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { runningBlock, spanOf, widthOf } from './channels.js';
@@ -22,6 +23,16 @@ function describeSpan(s, channel) {
   return text;
 }
 
+// The Tabler button classes of a tile in the states `state` (the strongest state wins): your choice and a preview are filled, the running channel is blue and
+// its block outlined, what a preview covers or touches is outlined in the info colour, and what the radio cannot use is dimmed.
+const VARIANTS = [['pv-bad', 'btn-danger'], ['pv', 'btn-info'], ['sel', 'btn-success'], ['pend', 'btn-outline-success'], ['cur', 'btn-primary'],
+  ['in', 'btn-outline-info'], ['ov', 'btn-ghost-info'], ['span', 'btn-outline-primary'], ['span-in', 'btn-ghost-primary']];
+function variant(state) {
+  const base = VARIANTS.find(([s]) => state.includes(s))?.[1] ?? 'btn-outline-secondary';
+  return [base, state.includes('cfg') ? 'border-primary border-2' : '', state.includes('pv-main') ? 'fw-bold' : '',
+    state.includes('off') ? 'opacity-50 text-decoration-line-through' : '', state.includes('nofit') ? 'opacity-50 cursor-not-allowed' : ''].filter(Boolean).join(' ');
+}
+
 // The picker for radio `r`. `edit` connects it to the page's draft:
 //   draft       the form's draft (draft.radios[name].channel is edited in place)
 //   inputs      receives the picker element under `<radio>:channel`, so an error can mark it
@@ -40,8 +51,8 @@ export function channelPicker(r, edit) {
   let previewed = null;
 
   const tiles = new Map();
-  const summary = h('div', { className: 'rd-pick-sum' });
-  const autoChip = h('button', { type: 'button', className: 'rd-auto', disabled: !edit.canEdit, title: 'Let the radio choose its channel when it starts (automatic channel selection)',
+  const summary = h('div', { className: 'rd-pick-sum small' });
+  const autoChip = h('button', { type: 'button', className: 'btn btn-sm btn-pill rd-auto', disabled: !edit.canEdit, title: 'Let the radio choose its channel when it starts (automatic channel selection)',
     onclick: () => choose('auto') }, icon('broadcast'), 'Auto');
 
   // The sentence under the tiles: what a hovered channel would use, else what the draft changes, else a hint.
@@ -69,17 +80,18 @@ export function channelPicker(r, edit) {
     const shown = hovered ?? picked;
     for (const [n, el] of tiles) {
       const c = byNo.get(n);
-      const cls = ['chn', c.disabled ? 'off' : '', c.dfs ? 'dfs' : '', !c.disabled && !fits.get(n) ? 'nofit' : '',
+      const state = ['chn', c.disabled ? 'off' : '', c.dfs ? 'dfs' : '', !c.disabled && !fits.get(n) ? 'nofit' : '',
         running.channels.includes(n) ? 'span' : running.inside.includes(n) ? 'span-in' : '', n === live.channel ? 'cur' : '',
         String(n) === configured && n !== live.channel ? 'cfg' : '',
         picked?.channels.includes(n) ? 'pend' : '', String(n) === chosen && chosen !== configured ? 'sel' : '',
         hovered?.channels.includes(n) ? (fits.get(previewed) ? 'pv' : 'pv-bad') : '', n === previewed ? 'pv-main' : '',
-        shown?.inside.includes(n) ? 'in' : '', shown?.overlap.includes(n) ? 'ov' : ''].filter(Boolean).join(' ');
-      el.className = cls;
+        shown?.inside.includes(n) ? 'in' : '', shown?.overlap.includes(n) ? 'ov' : ''].filter(Boolean);
+      el.className = `btn px-2 py-1 d-inline-flex flex-column align-items-center lh-sm ${variant(state)} ${state.join(' ')}`;
       el.setAttribute('aria-pressed', String(String(n) === chosen));
     }
-    autoChip.classList.toggle('on', chosen === 'auto');
-    autoChip.setAttribute('aria-pressed', String(chosen === 'auto'));
+    const auto = chosen === 'auto';
+    autoChip.className = `btn btn-sm btn-pill rd-auto ${auto ? 'btn-primary on' : 'btn-outline-secondary'}`;
+    autoChip.setAttribute('aria-pressed', String(auto));
     summary.replaceChildren(...describe());
   }
 
@@ -97,19 +109,20 @@ export function channelPicker(r, edit) {
       onclick: () => choose(c.channel),
       onmouseenter: () => { previewed = c.channel; paint(); }, onmouseleave: () => { previewed = null; paint(); },
       onfocus: () => { previewed = c.channel; paint(); }, onblur: () => { previewed = null; paint(); } },
-    h('span', { className: 'n' }, c.channel), h('span', { className: 'f' }, c.freq));
+    h('span', { className: 'n' }, c.channel), h('span', { className: 'f small opacity-75' }, c.freq),
+    c.dfs ? h('span', { className: 'badge badge-notification bg-warning' }) : null);
     tiles.set(c.channel, el);
   }
 
-  const root = h('div', { className: 'rd-pick' },
-    h('div', { className: 'rd-pick-head' },
-      h('div', { className: 'label' }, `Channel · ${r.channels.filter(c => !c.disabled).length} allowed · frequency in MHz`), autoChip),
-    h('div', { className: 'chans' }, [...tiles.values()]),
+  // The legend: a dot in the colour of each state.
+  const key = (kind, text) => h('span', { className: 'd-inline-flex align-items-center gap-1' }, h('span', { className: `status-dot status-${kind}` }), text);
+  const root = h('div', { className: 'rd-pick form-control h-auto vstack gap-3' },
+    h('div', { className: 'rd-pick-head d-flex flex-wrap align-items-center justify-content-between gap-2' },
+      h('div', { className: 'label subheader' }, `Channel · ${r.channels.filter(c => !c.disabled).length} allowed · frequency in MHz`), autoChip),
+    h('div', { className: 'chans d-flex flex-wrap gap-2' }, [...tiles.values()]),
     summary,
-    h('div', { className: 'rd-pick-key muted small' },
-      h('span', { className: 'key running' }), 'running ', h('span', { className: 'key sel' }), 'your choice ',
-      h('span', { className: 'key pv' }), 'preview ', h('span', { className: 'key in' }), 'covered between ', h('span', { className: 'key ov' }), 'partly overlapped ', h('span', { className: 'key bad' }), 'does not fit ',
-      h('span', { className: 'key dfs' }), 'radar (DFS) ', h('span', { className: 'key off' }), 'not allowed'));
+    h('div', { className: 'd-flex flex-wrap gap-2 gap-md-3 text-secondary small' },
+      key('primary', 'running'), key('success', 'your choice'), key('info', 'preview or covered'), key('danger', 'does not fit'), key('warning', 'radar (DFS)'), key('secondary', 'not allowed')));
   edit.inputs[`${r.name}:channel`] = root;
   paint();
   return root;

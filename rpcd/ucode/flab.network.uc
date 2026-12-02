@@ -23,7 +23,7 @@ import { deferred } from 'flab.worker';
 
 import { connect } from 'ubus';
 import { readfile } from 'fs';
-import { fixture, record_file, run, command_result, ubus_call, uci_all, sysfs, sysfs_raw, safe_ifname, num, as_list, normalize_mac } from 'flab.util';
+import { fixture, record_file, run, command_result, ubus_call, uci_all, sysfs, sysfs_raw, safe_ifname, num, as_list, normalize_mac, dhcpv6_by_mac } from 'flab.util';
 
 // Names of the kernel's bridge port STP states, indexed by the number in brport/state.
 const STP_STATES = [ 'disabled', 'listening', 'learning', 'forwarding', 'blocking' ];
@@ -283,7 +283,7 @@ function ethernet_names(leases) {
 	return names;
 }
 
-function ethernet_addresses(leases) {
+function ethernet_addresses(leases, assigned) {
 	let ipv4 = {}, ipv6 = {};
 	for (let mac, lease in leases)
 		if (lease.address)
@@ -305,6 +305,13 @@ function ethernet_addresses(leases) {
 				push(ipv6[mac], p[0]);
 		}
 	}
+	// What DHCPv6 assigned completes it: an address the router has not talked to lately is not in the neighbor table.
+	for (let mac, a in assigned) {
+		ipv6[mac] ??= [];
+		for (let addr in a.addresses)
+			if (index(ipv6[mac], addr) < 0)
+				push(ipv6[mac], addr);
+	}
 	return { ipv4, ipv6 };
 }
 
@@ -315,7 +322,12 @@ function ethernet_clients() {
 	let devices = ubus_call(conn, 'network.device', 'status', {}) ?? {};
 	let leases = ethernet_leases(conn);
 	let names = ethernet_names(leases);
-	let addresses = ethernet_addresses(leases);
+	// DHCPv6 leases are by DUID: a hostname ties the ones that have no MAC in their DUID to a device.
+	let by_name = {};
+	for (let mac, name in names)
+		by_name[lc(split(name, '.')[0])] = mac;
+	let assigned = dhcpv6_by_mac(conn, by_name);
+	let addresses = ethernet_addresses(leases, assigned);
 	let clients = [];
 	let links = {};
 
@@ -344,6 +356,7 @@ function ethernet_clients() {
 				mac: entry.mac,
 				ipv4: addresses.ipv4[entry.mac],
 				ipv6: addresses.ipv6[entry.mac] ?? [],
+				ipv6_prefixes: assigned[entry.mac]?.prefixes ?? [],
 				hostname: names[entry.mac],
 				speed: deviceView.speed,
 				duplex: deviceView.duplex,
@@ -1089,11 +1102,16 @@ function sections_of(all, kind) {
 
 // Builds the flab.network config reply: the `interface` and `device` sections of /etc/config/network without any secret (they are only
 // reported as set), the `globals` section (its options are network-wide settings, none a secret), the number of sections of every other
-// type, and the devices that have `bridge-vlan` sections. Everything the Devices and Interfaces page edits is here; the other sections
-// (routes, rules, WireGuard peers, switch VLANs) are not.
+// type, and the devices that have `bridge-vlan` sections. Everything the Devices and Interfaces page edits is here. `sections` carries
+// the section types that other pages edit without having the right to read the whole config (the static routes, the VLAN editor), in
+// full: their options hold no secret. Rules and WireGuard peers are not here.
+const SECTION_TYPES = ['route', 'route6', 'bridge-vlan', 'switch', 'switch_vlan', 'switch_port'];
+
 function network_config() {
 	let all = uci_all('network');
-	let other = {}, bridge_vlans = [];
+	let other = {}, bridge_vlans = [], sections = {};
+	for (let t in SECTION_TYPES)
+		sections[t] = sections_of(all, t);
 	let globals = sections_of(all, 'globals');
 	for (let name, s in all) {
 		let t = s['.type'];
@@ -1109,7 +1127,7 @@ function network_config() {
 		if (!other.globals)
 			delete other.globals;
 	}
-	return { generated: time(), interfaces: sections_of(all, 'interface'), devices: sections_of(all, 'device'), globals: globals[0] ?? null, other, bridge_vlans };
+	return { generated: time(), interfaces: sections_of(all, 'interface'), devices: sections_of(all, 'device'), globals: globals[0] ?? null, other, bridge_vlans, sections };
 }
 
 // rpcd registration: ubus object flab.network. `status` takes no arguments; `clients` reports learned Ethernet devices;

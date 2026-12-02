@@ -1,5 +1,9 @@
 // ubus JSON-RPC transport over uhttpd's /ubus endpoint, plus session handling.
 //
+// Exports: ubus() (the one call every page makes), optional() and can() (for features a login or an install may lack), the error classes
+// AuthError, AccessError and UnavailableError, and the session functions login, logout, clearSession, hasSession, sessionStatus, sessionNotice and
+// reportSignin (the sign-in screen and the shell use those).
+//
 // Session state lives in sessionStorage, scoped to this tab (browser session restoration may preserve it). The ACLs
 // granted at login are cached next to the session id; `can()` answers "may this login call that method?"
 // without a round trip, so a page can disable controls the login is not allowed to use.
@@ -7,10 +11,15 @@
 const NULL_SID = '00000000000000000000000000000000';   // the anonymous session rpcd gives to unauthenticated calls
 // Idle time after which rpcd ends a session (every call restarts the countdown).
 export const SESSION_TIMEOUT_S = 900;
+// Longest a session lasts from sign-in, however active it is: the shell signs out then and ends the session on the router. It is enforced by this page, so it
+// bounds a browser left signed in; it cannot cut off a token that was copied (rpcd only has the idle timeout).
+export const SESSION_MAX_AGE_S = 8 * 3600;
 // How long before an end of the session the shell warns the user.
 export const SESSION_WARNING_S = 60;
 
-// Leaves time for verification and confirmation in the 30s normal / 90s network rollback windows.
+// Request deadlines. Every call has one, covering the response body and not only the headers, so a router that stops answering never leaves
+// a page waiting. The short one is for native objects, and leaves time for verification and confirmation inside the 30 s (90 s for
+// network changes) rollback window of uci.js.
 export const REQUEST_TIMEOUT_MS = 5000;
 // Flab workers have a 24s deadline; allow their result to arrive before rpcd's own 30s request timeout.
 export const PLUGIN_REQUEST_TIMEOUT_MS = 27000;
@@ -35,11 +44,11 @@ let meta = (() => {
 })();
 const saveMeta = () => globalThis.sessionStorage?.setItem('sessionMeta', JSON.stringify(meta));
 
-// Raised when the session is gone (expired or destroyed); the shell answers by showing the sign-in screen.
+// Raised when the session is gone (expired or destroyed); the shell answers by showing the sign-in screen, so pages let it propagate.
 export class AuthError extends Error {}
 
 // An RPC target exists only when its ACL/object/method is installed. Optional page data may omit only this
-// class of failure; timeouts, transport errors and backend failures must remain visible.
+// class of failure (see optional()); timeouts, transport errors and backend failures must remain visible.
 export class UnavailableError extends Error {}
 
 // The session is alive, but its ACL does not permit the requested call.
@@ -84,6 +93,7 @@ async function rpc(obj, method, args = {}, token = sid || NULL_SID, timeoutMs = 
       try { j = await res.json(); } catch { throw new Error(`The router sent an unreadable reply to ${obj}.${method}.`); }
       if (j?.error) {
         const message = j.error.message || 'The router rejected the ubus call.';
+        // A missing object or method is an optional feature that is not installed; it is recognized by the JSON-RPC code or by the message text.
         if (j.error.code === -32601 || /not found|unknown (object|method)|method not found/i.test(message))
           throw unavailable(message, j.error.code);
         throw Object.assign(new Error(message), { denied: j.error.code === -32002 });
@@ -108,9 +118,10 @@ async function rpc(obj, method, args = {}, token = sid || NULL_SID, timeoutMs = 
   }
 }
 
-// Calls a ubus method. Flab workers may need 27s; native calls default to 5s. A caller may set timeoutMs,
-// capped at 27s (always 5s for UCI writes/recovery). A -32002 reply means expiry or an ACL denial;
-// session.access tells them apart without ever retrying the original call.
+// Calls a ubus method. Flab workers (`flab.*` objects) may need 27 s; native calls default to 5 s. A caller may set timeoutMs,
+// capped at 27 s (always 5 s for uci calls: writes, apply, confirm and rollback must fit the rollback window, and a lost reply there is
+// handled by uci.js, never by waiting longer). A -32002 reply means expiry or an ACL denial: rpcd answers the same for both, so
+// session.access tells them apart (never retrying the original call, which may have had side effects).
 export async function ubus(obj, method, args, { timeoutMs = obj.startsWith('flab.') ? PLUGIN_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS } = {}) {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error('The request deadline must be a positive finite number of milliseconds.');
   const deadlineMs = Math.min(timeoutMs, obj === 'uci' ? REQUEST_TIMEOUT_MS : PLUGIN_REQUEST_TIMEOUT_MS);
@@ -144,9 +155,9 @@ export function can(obj, method) {
 }
 
 // Signs in with the rpcd login, keeps the session id (and the granted ACLs) for this tab only. `timeoutS` is the
-// idle time after which rpcd ends the session; `maxAgeS`, when set, is an absolute limit that the shell enforces
+// idle time after which rpcd ends the session; `maxAgeS` (SESSION_MAX_AGE_S unless given; null for none) is an absolute limit that the shell enforces
 // by signing out (rpcd itself would keep a session that stays active alive indefinitely).
-export async function login(username, password, { timeoutS = SESSION_TIMEOUT_S, maxAgeS = null } = {}) {
+export async function login(username, password, { timeoutS = SESSION_TIMEOUT_S, maxAgeS = SESSION_MAX_AGE_S } = {}) {
   const storage = globalThis.sessionStorage;
   if (!storage) throw new Error('Browser session storage is required to sign in.');
   if (!Number.isFinite(timeoutS) || timeoutS <= 0) throw new Error('The session timeout must be a positive number of seconds.');
@@ -159,6 +170,12 @@ export async function login(username, password, { timeoutS = SESSION_TIMEOUT_S, 
   storage.setItem('sid', sid);
   storage.setItem('acls', JSON.stringify(acls));
   saveMeta();
+}
+
+// Tells the router a sign-in happened or was refused, so that its system log has it (flab.system signin and signin_failed; rpcd and uhttpd log neither). The report
+// is the page's own, so it has no address and a client that talks to /ubus without this page is not in it. Never fails: the log is a courtesy, not part of signing in.
+export async function reportSignin(user, ok) {
+  try { await rpc('flab.system', ok ? 'signin' : 'signin_failed', { user: String(user ?? '') }, ok ? undefined : NULL_SID, 3000); } catch { /* not worth failing a sign-in for */ }
 }
 
 // Forgets the session locally (the router-side session simply times out).

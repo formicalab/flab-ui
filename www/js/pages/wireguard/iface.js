@@ -1,16 +1,16 @@
-// One card per WireGuard interface: its identity and settings, and a table of its peers with the state of the
-// last handshake, endpoint, allowed IPs and traffic (live rates are derived from successive byte counters). The card also holds
-// the editing controls: add a client or a peer, remove the interface, edit a peer in place, and the interface's settings form.
+// The cards of one WireGuard interface, which together are its section of the page: the interface card (its state, firewall zone, addresses, port,
+// public key, MTU, and the buttons for its settings and for removing it) and the peers card (a table of the peers with the state of the last handshake, endpoint,
+// allowed IPs and traffic, whose live rates are derived from successive byte counters; the buttons for adding a client or a site-to-site peer, and per row the
+// cogwheel that opens the peer's settings). The options themselves are edited in the side panels of drawers.js.
 // Also exports the findings (what looks wrong) and the rate recorder.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { badge, button, kv, muted, mono } from '../../core/ui.js';
+import { badge, button, cardHead, datagrid, muted, mono } from '../../core/ui.js';
 import { legend, note } from '../../core/forms.js';
 import { createTracker, latest } from '../../core/rates.js';
 import { fmtBytes, fmtLine, fmtSpan } from '../../core/format.js';
-import { adminLinks, adminSentence, addPeer, peerList, removeInterface, removePeer, restoreInterface, restorePeer, shortKey } from './model.js';
-import { confirmDanger, interfaceForm, opened, peerEditor } from './edit.js';
-import { openClientDialog } from './client.js';
+import { adminLinks, adminSentence, peerList, removeInterface, removePeer, restoreInterface, restorePeer, shortKey } from './model.js';
+import { confirmDanger } from './edit.js';
 
 // Module-level so the rate history survives the redraw on every poll; a peer series is keyed by the
 // interface and the peer's public key.
@@ -71,31 +71,79 @@ const stateBadge = p => ({
   down: badge('not loaded', 'danger', 'Configured, but the kernel does not have this peer'),
 })[p.state];
 
-// Card header: state dot, name, state, firewall zone and total traffic of the interface. A new interface (`item.data` is null) has only its name.
-function header(item) {
+// The words under an interface's name in the list on the left.
+export function interfaceBlurb(item) {
+  if (item.removed) return 'removed when saved';
+  if (item.isNew) return 'new, not saved yet';
   const i = item.data;
-  if (!i) return h('div', { className: 'wg-head' }, icon('key', 20), h('strong', { className: 'name' }, item.name.trim() || 'New interface'), badge('new', 'info', 'Not saved yet'));
-  const state = !i.enabled ? ['disabled', ''] : i.up ? ['up', 'success'] : ['down', 'danger'];
-  return h('div', { className: 'wg-head' },
-    h('span', { className: `dot ${i.up ? 'up' : 'down'}` }), icon('key', 20),
-    h('strong', { className: 'name' }, i.name),
-    badge(state[0], state[1]),
-    item.removed ? badge('to be removed', 'danger') : null,
-    i.zone ? badge(`zone ${i.zone}`, 'info', 'Firewall zone of this interface') : badge('no firewall zone', 'warning'),
-    h('span', { className: 'wg-traffic' }, i.rx_bytes != null ? `↓ ${fmtBytes(i.rx_bytes)}  ↑ ${fmtBytes(i.tx_bytes)}` : ''));
+  const state = !i.enabled ? 'disabled' : i.up ? 'up' : 'down';
+  return `${state} · ${i.peers.length} peer${i.peers.length === 1 ? '' : 's'}`;
 }
 
-// Interface settings: addresses, listen port, public key (not secret; the private key never reaches the
-// browser), MTU and firewall mark when set.
-function settings(i) {
-  return kv([
-    ['Addresses', i.addresses.length ? h('div', {}, i.addresses.map(a => h('div', {}, mono(a)))) : muted('none')],
-    ['Listen port', i.listen_port != null ? `UDP ${i.listen_port}` : muted('random')],
-    ['Public key', i.public_key ? h('span', { className: 'mono wg-key', title: 'Share this with peers; it is not secret' }, i.public_key) : muted('not running')],
-    ['MTU', i.mtu ?? '–'],
-    i.fwmark && i.fwmark !== 'off' ? ['Firewall mark', mono(i.fwmark)] : null,
-  ]);
+//#region The interface card
+
+// The header of the interface card: name and what it is, its state and firewall zone, and the buttons for its settings and for removing it (or taking the
+// removal back). A new interface (`item.data` is null) is only a name and what the form holds.
+function ifaceHead(ctx, item) {
+  const i = item.data;
+  const key = `if:${item.id}`;
+  const name = item.name.trim() || 'New interface';
+  if (item.removed) {
+    return cardHead({ iconName: 'trash', tone: 'danger', title: name, subtitle: `${name} and its peers are removed when you save`,
+      end: [badge('to be removed', 'danger'), button('Undo', 'arrow-counterclockwise', () => { restoreInterface(ctx.draft, item.id); ctx.touched(); ctx.redraw(); })] });
+  }
+  const settings = item.editable ? button('Settings', 'gear', () => ctx.openInterface(item.id), 'btn-outline-secondary', { title: `Every option of the interface ${name}` }) : null;
+  const remove = item.editable ? button(item.isNew ? 'Discard' : 'Remove', 'trash', async () => {
+    const you = item.data ? adminSentence(adminLinks(ctx.data), item.name) : null;
+    if (you && !(await ctx.hold(() => confirmDanger({ title: `Remove ${item.name}?`, paragraphs: [you, `Removing ${item.name} and its peers ends that connection once you save. If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.`], confirmLabel: 'Remove interface' })))) return;
+    removeInterface(ctx.draft, item.id);
+    ctx.touched();
+    ctx.redraw();
+  }, 'btn-outline-secondary', { disabled: !ctx.canEdit, title: item.isNew ? 'Throw this interface away' : `Remove ${name} and its peers` }) : null;
+  if (!i) return cardHead({ iconName: 'key', tone: 'info', title: name, subtitle: 'Not saved yet', end: [badge('new', 'info', 'Not saved yet'), settings, remove] });
+  const state = !i.enabled ? ['disabled', ''] : i.up ? ['up', 'success'] : ['down', 'danger'];
+  const tone = !i.enabled ? 'secondary' : i.up ? 'success' : 'danger';
+  return cardHead({
+    iconName: 'key', tone, title: i.name, subtitle: `${i.peers.length} peer${i.peers.length === 1 ? '' : 's'} · ${i.peers.filter(p => p.state === 'connected').length} connected`,
+    end: [badge(state[0], state[1]), i.zone ? badge(`zone ${i.zone}`, 'info', 'Firewall zone of this interface') : badge('no firewall zone', 'warning'), settings, remove],
+  });
 }
+
+// The interface card: header, notes, then the live settings: addresses, listen port, public key (not secret; the private key never reaches the browser), MTU and
+// firewall mark when set, and the totals.
+function interfaceCard(ctx, item) {
+  const i = item.data;
+  const head = ifaceHead(ctx, item);
+  if (item.removed) return h('div', { className: 'card wg-card' }, head);
+  const editable = item.editable;
+  const d = ctx.draft.interfaces[item.id];
+  const notes = [
+    !editable ? note('info', `${item.name} is not in /etc/config/network (it was created at run time, for example with wg-quick), so it cannot be edited here.`) : null,
+    editable && i && i.enabled && !i.zone ? note('warn', `${item.name} is in no firewall zone, so the default policies apply and its peers cannot reach the router or other networks. Assign it to a zone on the Firewall page. `, h('a', { href: '#firewall' }, 'Open the Firewall page')) : null,
+    item.isNew ? note('info', 'This interface is not saved yet. Review the changes in the bell at the top and save, and the router brings it up; then you can add clients. Put it in a firewall zone on the Firewall page afterwards.') : null,
+  ].filter(Boolean);
+  const body = i
+    ? datagrid([
+      ['Addresses', i.addresses.length ? h('div', {}, i.addresses.map(a => h('div', {}, mono(a)))) : muted('none')],
+      ['Listen port', i.listen_port != null ? `UDP ${i.listen_port}` : muted('random')],
+      ['Public key', i.public_key ? h('span', { className: 'font-monospace wg-key', title: 'Share this with peers; it is not secret' }, i.public_key) : muted('not running')],
+      ['MTU', i.mtu ?? '–'],
+      i.fwmark && i.fwmark !== 'off' ? ['Firewall mark', mono(i.fwmark)] : null,
+      i.rx_bytes != null ? ['Traffic since it came up', `↓ ${fmtBytes(i.rx_bytes)} · ↑ ${fmtBytes(i.tx_bytes)}`] : null,
+    ])
+    : datagrid([
+      ['Addresses', d.values.addresses.some(a => a.trim()) ? h('div', {}, d.values.addresses.filter(a => a.trim()).map(a => h('div', {}, mono(a.trim())))) : muted('none yet')],
+      ['Listen port', d.values.listen_port.trim() ? `UDP ${d.values.listen_port.trim()}` : muted('random')],
+    ]);
+  return h('div', { className: `card wg-card${item.isNew ? ' wg-new border-info' : ''}` },
+    h('div', { className: `card-status-top ${!i ? 'bg-info' : !i.enabled ? 'bg-secondary' : i.up ? 'bg-success' : 'bg-danger'}` }),
+    head,
+    h('div', { className: 'card-body vstack gap-3' }, ...notes, body));
+}
+
+//#endregion
+
+//#region The peers card
 
 // The peer as the table shows it: the live view when the plugin has one, else (a peer added in the form) a view made from the draft.
 function viewOf(ctx, item, pe) {
@@ -110,90 +158,74 @@ function viewOf(ctx, item, pe) {
   };
 }
 
-// The cell with the buttons of a peer row: edit (opens the editor under the row), remove (asks first when this is probably the
+// The cell with the buttons of a peer row: the cogwheel (opens the side panel of the peer's options), remove (asks first when this is probably the
 // administrator's own tunnel) and undo. A peer that is not in the configuration has none.
 function peerActions(ctx, item, pe, p) {
   if (!pe.editable) return h('td', {});
-  const key = `peer:${item.id}:${pe.id}`;
   const label = p.name ?? (shortKey(p.public_key) || 'this peer');
-  if (pe.removed) return h('td', { className: 'wg-actions' }, button('Undo', 'arrow-counterclockwise', () => { restorePeer(ctx.draft, item.id, pe.id); ctx.touched(); ctx.redraw(); }));
-  const edit = button(opened.has(key) ? 'Close' : 'Edit', 'pencil', () => { if (opened.has(key)) opened.delete(key); else opened.add(key); ctx.redraw(); }, 'btn-outline-secondary', { disabled: !ctx.canEdit });
-  const remove = button('Remove', 'trash', async () => {
+  if (pe.removed) return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' },
+    button('Undo', 'arrow-counterclockwise', () => { restorePeer(ctx.draft, item.id, pe.id); ctx.touched(); ctx.redraw(); })));
+  const settings = button('', 'gear', () => ctx.openPeer(item.id, pe.id), 'btn-icon btn-ghost-secondary', { title: `Settings of peer ${label}`, ariaLabel: `Settings of peer ${label}` });
+  const remove = button('', 'x-lg', async () => {
     const you = pe.p ? adminSentence(adminLinks(ctx.data), item.name, pe.p) : null;
-    if (you && !(await confirmDanger({ title: `Remove peer ${label}?`, paragraphs: [you, 'Removing this peer ends that connection once you save. If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.'], confirmLabel: 'Remove peer' }))) return;
+    if (you && !(await ctx.hold(() => confirmDanger({ title: `Remove peer ${label}?`, paragraphs: [you, 'Removing this peer ends that connection once you save. If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.'], confirmLabel: 'Remove peer' })))) return;
     removePeer(ctx.draft, item.id, pe.id);
-    opened.delete(key);
     ctx.touched();
     ctx.redraw();
-  }, 'btn-outline-secondary', { disabled: !ctx.canEdit });
-  return h('td', { className: 'wg-actions' }, edit, remove);
+  }, 'btn-icon btn-ghost-secondary', { disabled: !ctx.canEdit, title: `Remove peer ${label}`, ariaLabel: `Remove peer ${label}` });
+  return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, settings, remove));
 }
 
-// One peer row: identity and role, endpoint, allowed IPs (networks highlighted), handshake state, keepalive
-// and traffic, and the buttons. Disabled peers are dimmed; peers added with `wg set` are flagged as not in the configuration.
+// One peer row: identity and role, endpoint, allowed IPs (networks highlighted), handshake state and traffic, and the buttons. Disabled peers are dimmed;
+// peers added with `wg set` are flagged as not in the configuration. A click on the row opens the peer's side panel.
 function peerRow(ctx, item, pe) {
   const i = item.data;
   const p = viewOf(ctx, item, pe);
   const [roleText, roleTitle] = ROLE[roleOf(p)];
   const rx = i && pe.p ? rateNow(i, p, 'rx') : null, tx = i && pe.p ? rateNow(i, p, 'tx') : null;
-  return h('tr', { className: p.enabled && !pe.removed ? '' : 'wg-off' },
-    h('td', {}, p.name ? h('strong', {}, p.name) : muted('unnamed'), ' ', badge(roleText, 'info', roleTitle),
+  const dot = { connected: 'status-green', stale: 'status-secondary' }[p.state] ?? 'status-red';
+  const mark = `peer:${item.id}:${pe.id}`;
+  const tint = pe.removed ? 'table-danger' : pe.isNew ? 'table-info' : '';
+  const open = e => { if (!e.target.closest('button, a')) ctx.openPeer(item.id, pe.id); };
+  const click = pe.editable && !pe.removed ? { onclick: open, title: 'Open the settings of this peer' } : {};
+  return h('tr', { id: `wg-${mark.replace(/[^A-Za-z0-9_-]/g, '-')}`, className: [p.enabled && !pe.removed ? '' : 'wg-off opacity-50', tint, ctx.active === mark ? 'table-active' : '', click.onclick ? 'cursor-pointer' : ''].filter(Boolean).join(' '), ...click },
+    h('td', { style: 'min-width: 13rem' }, p.name ? h('strong', {}, p.name) : muted('unnamed'), ' ', badge(roleText, 'info', roleTitle),
       pe.isNew ? [' ', badge('new', 'info', 'Not saved yet')] : null, pe.removed ? [' ', badge('to be removed', 'danger')] : null,
-      h('div', {}, p.public_key ? h('span', { className: 'mono small muted', title: p.public_key }, shortKey(p.public_key)) : h('span', { className: 'small muted' }, 'no valid public key')),
-      pe.isNew || p.configured ? null : h('div', { className: 'muted small' }, 'not in the configuration (added at run time)')),
-    h('td', {}, p.endpoint ? mono(p.endpoint) : muted('none yet (roaming peer)')),
-    h('td', {}, h('div', { className: 'wg-allowed' }, p.allowed_ips.map(a => h('span', { className: `mono wg-ip ${isNetwork(a) ? 'net' : ''}` }, a))),
-      p.allowed_ips.some(isNetwork) ? h('div', { className: 'muted small' }, p.route_allowed_ips ? 'routes installed' : 'routes not installed') : null),
-    h('td', {}, pe.isNew ? muted('not saved yet') : [h('div', {}, h('span', { className: `dot ${p.state === 'connected' ? 'up' : p.state === 'stale' ? 'idle' : 'down'}` }), ' ', stateBadge(p)),
-      p.handshake_age != null ? h('div', { className: 'muted small' }, `${fmtSpan(p.handshake_age)} ago`) : null]),
-    h('td', { className: 'num' }, p.keepalive ? `${p.keepalive}s` : muted('off')),
-    h('td', { className: 'num' }, pe.isNew ? null : [h('div', {}, icon('arrow-down', 12), fmtLine(rx)), h('div', {}, icon('arrow-up', 12), fmtLine(tx))]),
-    h('td', { className: 'num' }, pe.isNew ? null : [h('div', {}, icon('arrow-down', 12), fmtBytes(p.rx_bytes ?? 0)), h('div', {}, icon('arrow-up', 12), fmtBytes(p.tx_bytes ?? 0))]),
+      h('div', {}, p.public_key ? h('span', { className: 'font-monospace small text-secondary', title: p.public_key }, shortKey(p.public_key)) : h('span', { className: 'small text-secondary' }, 'no valid public key')),
+      pe.isNew || p.configured ? null : h('div', { className: 'text-secondary small' }, 'not in the configuration (added at run time)')),
+    h('td', { className: 'text-nowrap' }, p.endpoint ? mono(p.endpoint) : muted('none yet (roaming peer)'),
+      p.keepalive ? h('div', { className: 'text-secondary small' }, `keepalive ${p.keepalive}s`) : null),
+    h('td', {}, h('div', { className: 'badge-list' }, p.allowed_ips.map(a => h('span', { className: `badge font-monospace ${isNetwork(a) ? 'bg-primary-lt' : 'badge-outline'}` }, a))),
+      p.allowed_ips.some(isNetwork) ? h('div', { className: 'text-secondary small mt-1' }, p.route_allowed_ips ? 'routes installed' : 'routes not installed') : null),
+    h('td', {}, pe.isNew ? muted('not saved yet') : [h('div', { className: 'd-flex align-items-center gap-2 text-nowrap' }, h('span', { className: `status-dot ${dot}` }), stateBadge(p)),
+      p.handshake_age != null ? h('div', { className: 'text-secondary small' }, `${fmtSpan(p.handshake_age)} ago`) : null]),
+    h('td', { className: 'text-end text-nowrap' }, pe.isNew ? null : [h('div', {}, icon('arrow-down', 12), fmtLine(rx)), h('div', {}, icon('arrow-up', 12), fmtLine(tx))]),
+    h('td', { className: 'text-end text-nowrap' }, pe.isNew ? null : [h('div', {}, icon('arrow-down', 12), fmtBytes(p.rx_bytes ?? 0)), h('div', {}, icon('arrow-up', 12), fmtBytes(p.tx_bytes ?? 0))]),
     peerActions(ctx, item, pe, p));
 }
 
-// Table of an interface's peers, each configured peer followed by its editor when that is open.
-function peersTable(ctx, item) {
-  const cols = ['Peer', 'Endpoint', 'Allowed IPs', 'Handshake', 'Keepalive', 'Traffic now', 'Total', ''];
+// The peers card: the buttons that add a client or a site-to-site peer, the legend and the table of the interface's peers.
+function peersCard(ctx, item) {
+  const cols = ['Peer', 'Endpoint', 'Allowed IPs', 'Handshake', 'Traffic now', 'Total', ''];
   const peers = peerList(item, ctx.draft);
-  const rows = peers.flatMap(pe => [peerRow(ctx, item, pe), pe.editable && !pe.removed && (pe.isNew || opened.has(`peer:${item.id}:${pe.id}`)) ? peerEditor(ctx, item, pe, cols.length) : null]);
-  return h('div', {},
-    peers.length ? legend(['The badge after a peer\'s name says what it is. client: a single host, such as a phone or a laptop. site-to-site: a whole network behind another router (make one with Add site-to-site peer). all traffic: a gateway that carries every address.']) : null,
-    h('div', { className: 'table-responsive' }, h('table', { className: 'table wg-table' },
-      h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, c)))),
-      h('tbody', {}, peers.length ? rows : h('tr', {}, h('td', { colSpan: cols.length, className: 'muted' }, 'No peers are configured on this interface.'))))));
-}
-
-// The row of buttons under the header: add a client, add a site-to-site peer, and remove the interface (or discard it when it is new, or undo).
-function toolbar(ctx, item, onDialog) {
-  const key = `if:${item.id}`;
-  if (item.removed) return h('div', { className: 'wg-toolbar' }, muted(`${item.name} and its peers are removed when you save.`), h('span', { className: 'wg-spacer' }),
-    button('Undo', 'arrow-counterclockwise', () => { restoreInterface(ctx.draft, item.id); ctx.touched(); ctx.redraw(); }));
+  const live = peers.filter(pe => !pe.removed).length;
   const canEdit = ctx.canEdit;
-  const client = button('Add client', 'plus-lg', () => { onDialog(true); openClientDialog(ctx, item, () => onDialog(false)); }, 'btn-primary',
+  const client = button('Add client', 'plus-lg', () => ctx.openClient(item), 'btn-outline-primary',
     item.isNew ? { disabled: true, title: 'Save the interface first: the client needs the interface\'s public key.' } : { disabled: !canEdit, title: 'Set up a phone, a laptop or another client: its keys are made here and its configuration is shown once, as a QR code and as text' });
-  const peer = button('Add site-to-site peer', 'plus-lg', () => { opened.add(`peer:${item.id}:${addPeer(ctx.draft, item.id, { route_allowed_ips: true })}`); ctx.touched(); ctx.redraw(); }, 'btn-outline-secondary', { disabled: !canEdit, title: 'Connect another router, so that its network and yours can reach each other (a site-to-site link): you need its public key, its endpoint and the networks behind it. Routes for those networks are created.' });
-  const remove = button(item.isNew ? 'Discard interface' : 'Remove interface', 'trash', async () => {
-    const you = item.data ? adminSentence(adminLinks(ctx.data), item.name) : null;
-    if (you && !(await confirmDanger({ title: `Remove ${item.name}?`, paragraphs: [you, `Removing ${item.name} and its peers ends that connection once you save. If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.`], confirmLabel: 'Remove interface' }))) return;
-    removeInterface(ctx.draft, item.id);
-    opened.delete(key);
-    ctx.touched();
-    ctx.redraw();
-  }, 'btn-outline-secondary', { disabled: !canEdit });
-  return h('div', { className: 'wg-toolbar' }, client, peer, h('span', { className: 'wg-spacer' }), remove);
+  const site = button('Add site-to-site peer', 'plus-lg', () => ctx.openPeer(item.id, null, { route_allowed_ips: true }), 'btn-outline-secondary',
+    { disabled: !canEdit, title: 'Connect another router, so that its network and yours can reach each other (a site-to-site link): you need its public key, its endpoint and the networks behind it. Routes for those networks are created.' });
+  return h('div', { className: 'card wg-peers' },
+    cardHead({ iconName: 'people', title: 'Peers', subtitle: `${live} peer${live === 1 ? '' : 's'} on ${item.name.trim() || 'this interface'}`, end: item.editable ? [client, site] : null }),
+    peers.length ? legend(['The badge after a peer\'s name says what it is. client: a single host, such as a phone or a laptop. site-to-site: a whole network behind another router (make one with Add site-to-site peer). all traffic: a gateway that carries every address. A click on a row, or its cogwheel, opens the peer\'s settings.']) : null,
+    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table wg-table', style: 'min-width: 52rem' },
+      h('thead', {}, h('tr', {}, cols.map((c, n) => h('th', { className: n >= 4 && n <= 5 ? 'text-end' : '' }, c)))),
+      h('tbody', {}, peers.length ? peers.map(pe => peerRow(ctx, item, pe)) : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' },
+        item.isNew ? 'No peers yet. Save the interface, then add a client; a site-to-site peer can be added now.' : 'No peers are configured on this interface. Add a client for a phone or a laptop, or a site-to-site peer for another router.'))))));
 }
 
-// The card for one interface of ifaceList(): header, the buttons, notes, the settings form (folded), then the live settings next to the peers table.
-// `onDialog(open)` tells the page that a dialog is open, so it does not poll under it.
-export function interfaceCard(ctx, item, onDialog) {
-  const i = item.data;
-  const editable = item.editable && !item.removed;
-  return h('div', { className: `card wg-card ${i && !i.up ? 'is-down' : ''} ${item.removed ? 'wg-removed' : ''} ${item.isNew ? 'wg-new' : ''}` },
-    header(item),
-    item.editable ? toolbar(ctx, item, onDialog) : null,
-    !item.editable ? h('div', { className: 'wg-notes' }, note('info', `${item.name} is not in /etc/config/network (it was created at run time, for example with wg-quick), so it cannot be edited here.`)) : null,
-    editable && i && i.enabled && !i.zone ? h('div', { className: 'wg-notes' }, note('warn', `${item.name} is in no firewall zone, so the default policies apply and its peers cannot reach the router or other networks. Assign it to a zone on the Firewall page. `, h('a', { href: '#firewall' }, 'Open the Firewall page'))) : null,
-    editable ? h('div', { className: 'wg-panels' }, interfaceForm(ctx, item)) : null,
-    item.removed ? null : h('div', { className: 'wg-body' }, i ? settings(i) : null, peersTable(ctx, item)));
+//#endregion
+
+// The cards of an interface's section, one under the other: the interface and its peers (a removed interface is only its card, with Undo).
+export function interfaceCards(ctx, item) {
+  return item.removed ? [interfaceCard(ctx, item)] : [interfaceCard(ctx, item), peersCard(ctx, item)];
 }

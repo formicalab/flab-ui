@@ -24,6 +24,8 @@ export const SECRETS = {
   key1: 'CANARY-wep-key-1', key2: 'CANARY-wep-key-2', r0kh: 'ff:ff:ff:ff:ff:ff,*,CANARY-r0kh-key', r1kh: '00:00:00:00:00:00,00:00:00:00:00:00,CANARY-r1kh-key',
   note_secret: 'CANARY-odd-secret', api_token: 'CANARY-odd-token', station_psk: 'CANARY-station-psk',
   hex: 'CANARY0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  // The values of secret entries in the raw option lists (hostapd_options, supplicant_options).
+  raw_sae: 'CANARY-raw-sae', raw_psk: 'CANARY-raw-psk', raw_pass: 'CANARY-raw-passphrase', raw_single: 'CANARY-raw-single', raw_supp: 'CANARY-raw-supplicant',
 };
 
 // The secret options of each section of the fake config, by section name (what the page must be told only the names of).

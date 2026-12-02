@@ -17,13 +17,7 @@ const run = (cmd, args, options = {}) => {
 };
 const ssh = script => run('ssh', [router, script.replace(/\r/g, '')]);
 const call = method => JSON.parse(ssh(`ubus -s ${jail}/run/bus -t 28 call flab.execution-test ${method}`));
-const failure = (method, pattern) => {
-  const r = spawnSync('ssh', [router, `ubus -s ${jail}/run/bus -t 28 call flab.execution-test ${method}`], { encoding: 'utf8' });
-  if (r.error) throw r.error;
-  assert.notEqual(r.status, 0, `${method} must fail at the ubus transport level`);
-  assert.match(r.stdout, pattern, `${method} must also carry a useful error payload`);
-  return JSON.parse(r.stdout);
-};
+// A call that must fail at the ubus level (non-zero exit) and still print a JSON error payload that matches `pattern`.
 const failureFor = (object, method, pattern) => {
   const r = spawnSync('ssh', [router, `ubus -s ${jail}/run/bus -t 28 call ${object} ${method}`], { encoding: 'utf8' });
   if (r.error) throw r.error;
@@ -31,6 +25,7 @@ const failureFor = (object, method, pattern) => {
   assert.match(r.stdout, pattern, `${object}.${method} must carry a useful error payload`);
   return JSON.parse(r.stdout);
 };
+const failure = (method, pattern) => failureFor('flab.execution-test', method, pattern);
 const pending = method => new Promise((resolve, reject) => {
   const p = spawn('ssh', [router, `ubus -s ${jail}/run/bus -t 28 call flab.execution-test ${method}`]);
   let text = '', error = '';

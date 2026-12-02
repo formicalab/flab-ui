@@ -12,7 +12,6 @@ import { button, muted } from '../../core/ui.js';
 import { note } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
 import { openDialog } from '../../core/modal.js';
-import { reveal } from '../../core/fold.js';
 import { loadWired } from '../network/shared.js';
 import { APPLY_SECONDS, CONFIG, SETTLE_MS, changesOf, checkApplied, downAfter, draftFrom, isDirty, plan, problems, readNetwork, risksOf } from './model.js';
 
@@ -54,14 +53,18 @@ function confirmSave(base, draft) {
       title: 'This change can cut your connection',
       subtitle: `${risks.length} risk${risks.length === 1 ? '' : 's'}`,
       staticBackdrop: true,
-      body: h('div', { className: 'ne-risks' },
-        h('ul', {}, risks.map(r => h('li', {}, r))),
-        h('p', { className: 'muted small' }, `The router applies the change and this page then checks that it can still read the configuration and that the interfaces that were up still are. If it cannot, or if you close the page, the router restores the previous configuration by itself after ${APPLY_SECONDS} seconds. Keep a second way to reach the router (a console or another port) while you do this.`)),
+      body: h('div', { className: 'vstack gap-3' },
+        h('ul', { className: 'mb-0 ps-3' }, risks.map(r => h('li', { className: 'mb-2' }, r))),
+        h('p', { className: 'text-secondary small mb-0' }, `The router applies the change and this page then checks that it can still read the configuration and that the interfaces that were up still are. If it cannot, or if you close the page, the router restores the previous configuration by itself after ${APPLY_SECONDS} seconds. Keep a second way to reach the router (a console or another port) while you do this.`)),
       footer: [cancel, apply],
       onClose: () => resolve(go),
     });
   });
 }
+
+// What the review's Show button does, set by the page (it opens the item in the drawer).
+let jumpHandler = null;
+export const onJump = fn => { jumpHandler = fn; };
 
 // The editor: the draft, the review banner, saving and discarding (core/editpage.js).
 export const editor = createEditor({
@@ -72,6 +75,7 @@ export const editor = createEditor({
   timeoutS: APPLY_SECONDS,
   settleMs: SETTLE_MS,
   confirmSave,
+  jump: key => jumpHandler?.(key),
 });
 
 // Loads the wired-network data the page shows plus the editable config, and how many changes are already staged in this session. The config
@@ -90,13 +94,13 @@ export async function loadNetworkEdit() {
 //   inputs    the controls by name, so errors can mark them (filled in while the panel is built)
 //   touched() after every edit; redraw() redraws the page; sync() marks the errors; refresh(fn) registers a function that runs after every edit
 //   current() (set by the page) returns the page's latest context, for the wizard that outlives a redraw
-export function editContext(data, rerender, shell) {
+export function editContext(data, rerender) {
   if (!data.cfg?.available) return null;
   const canEdit = editor.begin(data, rerender);
-  const ctx = { base: editor.state.base, live: data, draft: editor.state.draft, canEdit, inputs: {}, rerender, reload: () => shell.reload(), redraw: () => editor.redraw(), refreshers: [], touched: () => {}, sync: () => {} };
+  const ctx = { base: editor.state.base, live: data, draft: editor.state.draft, canEdit, inputs: {}, redraw: () => editor.redraw(), refreshers: [], touched: () => {}, sync: () => {} };
   ctx.refresh = fn => ctx.refreshers.push(fn);
-  // Marks the controls that hold an error and refreshes the banner; a control with an error must not stay hidden in a closed Advanced block.
-  ctx.sync = () => editor.markErrors(ctx.inputs, canEdit, reveal);
+  // Marks the controls that hold an error and refreshes the banner.
+  ctx.sync = () => editor.markErrors(ctx.inputs, canEdit);
   const touched = editor.touched(ctx);
   ctx.touched = () => { touched(); for (const fn of ctx.refreshers) fn(); };
   return ctx;

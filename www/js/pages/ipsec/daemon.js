@@ -1,11 +1,10 @@
-// Daemon status and scoring-model cards shown below the connection cards.
+// The daemon status card and the explanation of the security score: the two sections of the page that are about strongSwan as a whole rather than one connection.
 
 import { h } from '../../core/dom.js';
-import { disclosure } from '../../core/fold.js';
-import { icon } from '../../core/icons.js';
-import { badge, card, chip, kv, meter } from '../../core/ui.js';
+import { badge, cardHead, datagrid } from '../../core/ui.js';
+import { alg, levelBar } from './parts.js';
 
-// Plugin name -> what it does, shown as a tooltip on the loaded-plugin chips.
+// Plugin name -> what it does, shown as a tooltip on the loaded-plugin badges.
 const PLUGIN_ROLE = {
   charon: 'IKE daemon core', vici: 'management interface (swanctl)',
   'kernel-netlink': 'kernel IPsec (XFRM) interface', 'socket-default': 'UDP sockets',
@@ -30,38 +29,39 @@ const SCORE_MODEL = [
 // not running the backend reports `running: false` and only a message is shown: an error when connections are
 // configured (they should be up), a plain note when none are (the init script then does not start charon).
 export function daemonCard(daemon) {
+  const head = (subtitle, tone = 'primary') => cardHead({ iconName: 'cpu', tone, title: 'strongSwan daemon', subtitle });
   if (!daemon.running) {
-    return card([icon('cpu'), 'strongSwan daemon'], daemon.configured === false
-      ? h('div', { className: 'card-body muted' }, 'strongSwan is not running because no connection is configured (/etc/config/swanctl is empty).')
-      : h('div', { className: 'card-body text-danger' }, 'charon is not running or its VICI socket is unreachable.'));
+    return h('div', { className: 'card' },
+      head(daemon.configured === false ? 'Not running, nothing to run' : 'Not running', daemon.configured === false ? 'secondary' : 'danger'),
+      daemon.configured === false
+        ? h('div', { className: 'card-body text-secondary' }, 'strongSwan is not running because no connection is configured (/etc/config/swanctl is empty). Add a connection there and start the ipsec service.')
+        : h('div', { className: 'card-body text-danger' }, 'charon is not running or its VICI socket is unreachable.'));
   }
   const w = daemon.workers;
   const active = Object.entries(w.active ?? {}).map(([k, v]) => `${k} ${v}`).join(' · ');
 
-  const body = h('div', { className: 'card-body vpn-daemon' },
-    kv([
-      ['Status', badge('running', 'success')],
-      ['Version', `strongSwan ${daemon.version ?? '?'}`],
-      ['Daemon uptime', `${daemon.uptime ?? '–'} (since ${daemon.since ?? '–'})`],
-      ['IKE SAs', `${daemon.ike_sas.total} total · ${daemon.ike_sas.half_open} half-open`],
-      ['Worker threads', h('div', {}, meter(w.total - w.idle, w.total, 'good'),
-        h('div', { className: 'muted small' }, `${w.idle} idle of ${w.total} · active: ${active}`))],
-      ['Scheduled jobs', String(daemon.scheduled ?? '–')],
-    ]),
-    h('div', {}, h('div', { className: 'fw-semibold mb-2' }, 'Loaded plugins'),
-      h('div', { className: 'chips' }, daemon.plugins.map(p => chip(p, 'info', PLUGIN_ROLE[p] ?? '')))));
-  return card([icon('cpu'), 'strongSwan daemon'], body);
+  return h('div', { className: 'card' },
+    head(`Running · version ${daemon.version ?? '?'}`, 'success'),
+    h('div', { className: 'card-body vstack gap-4' },
+      datagrid([
+        ['Status', badge('running', 'success')],
+        ['Version', `strongSwan ${daemon.version ?? '?'}`],
+        ['Daemon uptime', `${daemon.uptime ?? '–'} (since ${daemon.since ?? '–'})`],
+        ['IKE SAs', `${daemon.ike_sas.total} total · ${daemon.ike_sas.half_open} half-open`],
+        ['Worker threads', h('div', {}, levelBar(w.total - w.idle, w.total, 'good', 'Worker threads in use'),
+          h('div', { className: 'text-secondary small mt-1' }, `${w.idle} idle of ${w.total} · active: ${active}`))],
+        ['Scheduled jobs', String(daemon.scheduled ?? '–')],
+      ]),
+      h('div', {}, h('div', { className: 'subheader mb-2' }, 'Loaded plugins'),
+        h('div', { className: 'badge-list' }, daemon.plugins.map(p => alg(p, 'info', PLUGIN_ROLE[p] ?? ''))))));
 }
 
-// Collapsible explanation of how the security score and grade are computed (static text, SCORE_MODEL).
+// How the security score and grade are computed (static text, SCORE_MODEL), as a table.
 export function scoringCard() {
-  return disclosure({
-    cls: 'legend card card-body',
-    summary: 'How the security score is calculated (100 points)',
-    body: [
-      h('div', { className: 'mt-2' }, SCORE_MODEL.map(([name, max, text]) => h('div', { className: 'score-model' },
-        h('b', {}, `${name} · ${max}`), h('span', { className: 'muted' }, text)))),
-      h('div', { className: 'mt-2 muted' }, 'Grades: A+ ≥ 95, A ≥ 85, B ≥ 70, C ≥ 50, otherwise D. The negotiated algorithms are rated; weaker algorithms that the configuration also offers are listed as warnings.'),
-    ],
-  });
+  return h('div', { className: 'card' },
+    cardHead({ iconName: 'shield-check', title: 'How the security score is calculated', subtitle: 'Each connection gets up to 100 points from the algorithms it negotiated' }),
+    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table score-model' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Part'), h('th', { className: 'text-end' }, 'Points'), h('th', {}, 'What scores'))),
+      h('tbody', {}, SCORE_MODEL.map(([name, max, text]) => h('tr', {}, h('td', { className: 'text-nowrap fw-medium' }, name), h('td', { className: 'text-end' }, String(max)), h('td', { className: 'text-secondary' }, text)))))),
+    h('div', { className: 'card-footer text-secondary' }, 'Grades: A+ ≥ 95, A ≥ 85, B ≥ 70, C ≥ 50, otherwise D. The negotiated algorithms are rated; weaker algorithms that the configuration also offers are listed as warnings.'));
 }

@@ -1,7 +1,7 @@
 // Browser test for the VLAN editor of the Ethernet page. A real browser opens the deployed UI.
 // 1. Against the real router, read only: the page shows the Ethernet page, the editor opens and closes, and every uci write it
-//    might send is blocked and fails the test. The editor must read the network config only by section type (the whole config holds
-//    secrets), and nothing may be staged.
+//    might send is blocked and fails the test. The editor must read the network config through flab.network config (the whole
+//    config holds secrets and `uci get` of it is not granted), and nothing may be staged.
 // 2. Against a stateful mock of rpcd's `uci` object and a flab.network status that follows the mocked config: the editing flow of a
 //    bridge (cells, validation, adding and removing a VLAN, VLAN filtering, warnings, a change the router does not keep, a refused
 //    confirmation, leftovers staged in the session, the kernel table differing from the config), of a swconfig switch (an older board:
@@ -26,13 +26,13 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const WRITES = ['set', 'add', 'delete', 'apply', 'confirm', 'rollback', 'revert', 'commit', 'order', 'rename'];
 const SECRET = 'mock-pppoe-password-never-read';
 const mock = {
-  on: false, mode: 'bridge', cfg: null, staged: [], restage: [], snapshot: null, calls: [], gets: [], dropWrites: false, confirmFails: false, expired: false,
-  kernel: false, unsafe: [], whole: [], realGets: [],
+  on: false, mode: 'bridge', cfg: null, staged: [], restage: [], snapshot: null, calls: [], dropWrites: false, confirmFails: false, expired: false,
+  kernel: false, unsafe: [], networkGets: [], realGets: [], configReads: 0, realConfigReads: 0,
 };
 let nextId = 1;
 
 // The network config of the mock router for a mode, built from the real status so the port names are the real ones. Besides the
-// VLAN sections it holds an interface with a secret, which the page must never ask for.
+// VLAN sections it holds an interface with a secret, which flab.network config leaves out.
 function makeConfig(real) {
   if (mock.mode === 'switch') {
     return {
@@ -130,11 +130,8 @@ const restore = () => { mock.cfg = mock.snapshot; mock.staged = mock.restage; mo
 
 // One uci method of the mock: [ubus status, data].
 function uci(method, args) {
-  if (method === 'get') {
-    mock.gets.push(args);
-    if (!args.type) { mock.whole.push(args.config); return [0, { values: mock.cfg }]; }
-    return [0, { values: Object.fromEntries(Object.entries(mock.cfg).filter(([, s]) => s['.type'] === args.type).map(([name, s]) => [name, { '.anonymous': false, '.name': name, '.index': Object.keys(mock.cfg).indexOf(name), ...s }])) }];
-  }
+  // The ACL does not grant `uci get` of the network config: any attempt is recorded and refused.
+  if (method === 'get') { mock.networkGets.push(args); return [6]; }
   if (method === 'changes') {
     const list = args.config && args.config !== 'network' ? [] : mock.staged.map(c => c.slice(0, 4));
     return [0, { changes: args.config ? list : (list.length ? { network: list } : {}) }];
@@ -168,6 +165,13 @@ function uci(method, args) {
   return [0, {}];
 }
 
+// The flab.network config answer for the mocked config: the real one, with the devices and the VLAN section types of the mock (no secrets).
+function configFor(real) {
+  const list = type => Object.entries(mock.cfg).filter(([, s]) => s['.type'] === type)
+    .map(([name, { '.type': _, ...values }]) => ({ section: name, anonymous: false, values, secrets: {} }));
+  return { ...real, devices: list('device'), sections: { route: [], route6: [], 'bridge-vlan': list('bridge-vlan'), switch: list('switch'), switch_vlan: list('switch_vlan'), switch_port: list('switch_port') } };
+}
+
 // Answers the ubus calls the mock handles; null lets a call through to the real router.
 async function answer(body, route) {
   const [, obj, method, args] = body.params;
@@ -179,6 +183,7 @@ async function answer(body, route) {
     // The real router: reads only. A write would change something, so it is blocked and the test fails.
     if (obj === 'uci' && WRITES.includes(method)) { mock.unsafe.push(`${obj}.${method}`); return ok([6]); }
     if (obj === 'uci' && method === 'get') mock.realGets.push(args);
+    if (obj === 'flab.network' && method === 'config') mock.realConfigReads++;
     return null;
   }
   if (mock.expired && ['uci', 'flab.network', 'network.interface', 'session'].includes(obj)) return denied;
@@ -188,6 +193,14 @@ async function answer(body, route) {
     const real = (await (await route.fetch()).json()).result[1];
     mock.cfg ??= makeConfig(real);
     return ok([0, statusFor(real)]);
+  }
+  if (obj === 'flab.network' && method === 'config') {
+    // The mocked config is made from the first status reply; until then the real answer goes through.
+    if (!mock.cfg) return null;
+    const real = (await (await route.fetch()).json()).result[1];
+    mock.calls.push('flab.network.config');
+    mock.configReads++;
+    return ok([0, configFor(real)]);
   }
   return null;
 }
@@ -202,7 +215,7 @@ await ctx.route('**/ubus', async route => {
   const reply = body ? await answer(body, route) : null;
   return reply ? route.fulfill({ contentType: 'application/json', body: JSON.stringify(reply) }) : route.continue();
 });
-// Opens the Ethernet page with a session in sessionStorage, the way a real sign-in leaves the tab.
+// Opens the VLANs view of Devices and Interfaces with a session in sessionStorage, the way a real sign-in leaves the tab.
 const open = async acls => {
   const p = await ctx.newPage();
   p.on('pageerror', e => errors.push(String(e)));
@@ -211,27 +224,42 @@ const open = async acls => {
     sessionStorage.setItem('sid', id);
     sessionStorage.setItem('acls', JSON.stringify(a));
   }, [sid, acls ?? rootAcls]);
-  await p.goto(`${baseUrl}#network`);
-  await p.waitForSelector('.port-ic, .login-form', { timeout: 20000 });
+  // A section of the settings layout is shown at a time; the test shows them all (the hidden attribute is what the page controls).
+  p.on('domcontentloaded', () => p.evaluate(() => { const css = new CSSStyleSheet(); css.replaceSync('.vl-panel[hidden]{display:block!important}'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, css]; }).catch(() => {}));
+  await p.goto(`${baseUrl}#interfaces`);
+  await p.waitForSelector('select.cmd-view, .login-form', { timeout: 20000 });
+  await p.waitForTimeout(500);
+  if (await p.locator('select.cmd-view').count()) { await p.locator('select.cmd-view').first().selectOption({ label: 'VLANs' }); await p.waitForSelector('.vl-panel, .empty', { state: 'attached', timeout: 20000 }); }
   return p;
 };
 // The ACLs of a login that may read the config but not change it, and of one that may change it but not read it.
-const readOnlyAcls = (() => { const a = clone(rootAcls); a.ubus.uci = a.ubus.uci.filter(m => ['get', 'changes', 'configs'].includes(m)); return a; })();
-const noReadAcls = (() => { const a = clone(rootAcls); a.ubus.uci = a.ubus.uci.filter(m => !['get'].includes(m)); return a; })();
+const readOnlyAcls = (() => { const a = clone(rootAcls); a.ubus.uci = a.ubus.uci.filter(m => ['changes', 'configs'].includes(m)); return a; })();
+const noReadAcls = (() => { const a = clone(rootAcls); a.ubus['flab.network'] = a.ubus['flab.network'].filter(m => m !== 'config'); return a; })();
 let page = await open();
 
 // Helpers: the cards, the matrix cells, the banner, and screenshots.
 // All the notes of the review banner, joined into one string.
-const notes = () => page.locator('.set-notes .set-note').allInnerTexts().then(t => t.join(' | '));
-// The review banner and its buttons.
-const bar = () => page.locator('.set-bar:not([hidden])');
-const saveBtn = () => page.locator('.set-bar:not([hidden]) button:has-text("Save and apply")');
+const notes = () => page.locator('.set-bar .set-note').allInnerTexts().then(t => t.join(' | '));
+// The review: errors and the outcome are in the header slot (`.set-bar`), the pending edits with Discard edits and Save and apply in the bell of the top row (`.set-pending`).
+// The page has two editors (the board's and the VLAN tables'): the VLAN tables' comes second.
+const bell = () => page.locator('a[aria-label^="Show pending changes"]');
+const openBell = async () => { if (await bell().getAttribute('aria-expanded') !== 'true') await bell().click(); };
+const pendingBox = () => page.locator('.set-pending').last();
+const slot = () => page.locator('.set-bar').last();
+// Whether there is anything to report: pending edits, an error, a warning or an outcome.
+const bar = () => ({ isHidden: async () => await pendingBox().isHidden() && await slot().isHidden(), isVisible: async () => !(await bar().isHidden()), locator: s => slot().locator(s), waitFor: async () => { await page.waitForFunction(() => [...document.querySelectorAll('.set-pending')].every(e => e.hidden)); } });
+const saveBtn = () => {
+  const button = pendingBox().locator('button:has-text("Save and apply")');
+  const click = button.click.bind(button);
+  button.click = async options => { await openBell(); return click(options); };
+  return button;
+};
 // The text of the review of pending changes.
-const changes = () => page.locator('.set-bar:not([hidden]) .set-changes').evaluate(e => e.textContent);
-// The text of the banner's summary line.
-const summary = () => page.locator('.set-bar:not([hidden]) .set-bar-summary').innerText();
+const changes = () => pendingBox().locator('.set-changes').evaluate(e => e.textContent);
+// The text of the summary line.
+const summary = () => pendingBox().locator('.set-bar-summary').innerText();
 // The matrix of the editor, the headings of its columns, the row of VLAN `vid`, and the drop-down of a port in a VLAN.
-const heads = () => page.locator('.vlan-edit-table thead th').allInnerTexts().then(t => t.map(x => x.replace(/\s+/g, ' ').trim()));
+const heads = () => page.locator('.vlan-edit-table thead th').allTextContents().then(t => t.map(x => x.replace(/\s+/g, ' ').trim()));
 const rowOf = vid => page.locator('.vlan-edit-table tbody tr').filter({ has: page.locator(`td.vlan-edit-vid strong:text-is("${vid}")`) });
 const cellOf = async (vid, port) => rowOf(vid).locator('td').nth((await heads()).findIndex(t => t === port || t.startsWith(`${port} `)));
 const selectOf = async (vid, port) => (await cellOf(vid, port)).locator('select');
@@ -242,21 +270,21 @@ const stateOf = async (vid, port) => (await selectOf(vid, port)).inputValue();
 // Saves a full-page screenshot named after `label`, when a screenshot folder is set.
 const shot = async label => { if (shots) await page.screenshot({ path: path.join(shots, `vlanedit-${label.replace(/\W+/g, '-')}.png`), fullPage: true }); };
 // Waits for the review banner to report the result of a save and returns its text.
-const outcome = async () => { const n = page.locator('.set-bar:not([hidden]) .set-outcome.ok, .set-bar:not([hidden]) .set-outcome.bad').first(); await n.waitFor({ timeout: 20000 }); return (await n.innerText()).trim(); };
+const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').first(); await n.waitFor({ timeout: 20000 }); return (await n.innerText()).trim(); };
 // Clicks Refresh and gives the page a moment to redraw.
 const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(800); };
 // Opens the editor (the button of the card whose header says `name`) and waits for the matrix.
-const openEditor = async (name = 'Edit VLANs') => { await page.locator(`button:has-text("${name}")`).first().click(); await page.waitForSelector('.vlan-edit', { timeout: 15000 }); };
+const openEditor = async (name = 'Edit VLANs') => { await page.locator(`.vl-panel:not([hidden]) button:has-text("${name}"), .vl-panel button:has-text("${name}")`).first().click(); await page.waitForSelector('.vlan-edit', { timeout: 15000 }); };
 // Discards the edits with the banner's button and waits for the banner to go away.
-const discard = async () => { await page.click('.set-bar:not([hidden]) button:has-text("Discard edits")'); await bar().waitFor({ state: 'hidden' }); };
+const discard = async () => { await openBell(); await pendingBox().locator('button:has-text("Discard edits")').click(); await bar().waitFor(); };
 // The "Done" button that closes the editor.
-const done = () => page.locator('.card-header button:has-text("Done")').first();
+const done = () => page.locator('.vl-panel .card-header button:has-text("Done")').first();
 // The port names of the bridge in the mock (what the real router's br-lan has).
 let eth = [];
 
 //#region The real router (read only)
 console.log('== the real router (read only: nothing is written, nothing is staged) ==');
-check(await page.locator('.port-table tbody tr strong').count() >= 5, 'the Ethernet page shows the real router\'s ports');
+check(await page.locator('.vl-tab').count() >= 1, 'the VLANs view lists the real router\'s bridges in its sections');
 const setup = page.locator('.card:has(.card-header:has-text("Bridge br-lan · VLAN filtering"))');
 check(await page.locator('.vlan-table').count() === 0, 'a router that does not filter VLANs has no VLAN matrix');
 check(await setup.count() === 1 && await setup.locator('button:has-text("Set up VLAN filtering")').count() === 1 && !/VLANs/.test(await setup.locator('.card-header').innerText()), 'its bridge offers a way into the editor (and the card does not take the name of the VLAN tables)', await page.locator('main').innerText());
@@ -267,8 +295,7 @@ const ed = page.locator('.vlan-edit').first();
 check(/Bridge br-lan · VLANs/.test(await page.locator('.card-header').filter({ hasText: 'Bridge br-lan' }).first().innerText()) && await page.locator('.vlan-add-id').count() === 1, 'the editor opens with the bridge\'s card and a box to add a VLAN');
 check(await ed.locator('input[type=checkbox]').first().isChecked() === false && /VLAN filtering/.test(await ed.innerText()), 'it shows VLAN filtering of the bridge as the config has it');
 check(/No VLAN in the config yet/.test(await ed.innerText()) && await bar().isHidden(), 'no VLAN is configured on the real router, and nothing is pending');
-const realTypes = mock.realGets.filter(g => g.config === 'network').map(g => g.type);
-check(realTypes.length >= 4 && realTypes.every(Boolean) && ['bridge-vlan', 'device'].every(t => realTypes.includes(t)), 'the editor read the network config only by section type (bridge-vlan, device, ...) and never the whole config', JSON.stringify(mock.realGets));
+check(mock.realConfigReads >= 1 && !mock.realGets.some(g => g.config === 'network'), 'the editor read the network config through flab.network config and never with uci get', JSON.stringify({ reads: mock.realConfigReads, gets: mock.realGets }));
 await shot('real-editor');
 await done().click();
 await page.waitForSelector('.vlan-edit', { state: 'detached' });
@@ -284,8 +311,10 @@ check(Object.keys(staged).length === 0 && mock.unsafe.length === 0, 'nothing is 
 //#region Mock: reading
 mock.on = true;
 await page.reload();
-await page.evaluate(() => { location.hash = '#network'; });
-await page.waitForSelector('.port-ic');
+await page.waitForSelector('select.cmd-view');
+await page.waitForTimeout(500);
+await page.locator('select.cmd-view').first().selectOption({ label: 'VLANs' });
+await page.waitForSelector('.vl-panel', { state: 'attached', timeout: 20000 });
 console.log('\n== a bridge with VLANs (mock router) ==');
 eth = (await page.evaluate(async () => {
   const sid = sessionStorage.getItem('sid');
@@ -304,7 +333,7 @@ check(await stateOf('1', eth[0]) === 'u*' && await stateOf('1', eth[2]) === 'u' 
 check(await rowOf('90').locator('input[type=checkbox]').isChecked() === false && await rowOf('1').locator('input[type=checkbox]').isChecked() === true, 'the Router column is the local option of each VLAN');
 check(await bar().isHidden() && await done().isEnabled(), 'nothing is pending yet, and the editor can be closed');
 check(/The router has addresses on:\s*lan \(192\.168\.1\.1\/24, VLAN 1\), iot \(192\.168\.20\.1\/24, VLAN 20\)/.test(await page.locator('.vlan-edit').innerText()), 'the interfaces of the router on the bridge\'s VLANs are listed under the matrix');
-check(mock.gets.length >= 4 && mock.gets.every(g => g.type) && mock.whole.length === 0, 'in the mock too the config is read by section type only', JSON.stringify(mock.gets));
+check(mock.configReads >= 1 && mock.networkGets.length === 0, 'in the mock too the config is read through flab.network config only', JSON.stringify(mock.networkGets));
 check(!(await page.locator('main').innerHTML()).includes(SECRET), 'a secret of the config is never in the page');
 check(await page.locator('.set-note', { hasText: 'differs' }).count() === 0, 'a table that matches what the router runs shows no difference note');
 await shot('editor');
@@ -316,16 +345,14 @@ await pick('20', eth[0], 'u*');
 check(await saveBtn().isDisabled() && /is the PVID of VLAN 1 and VLAN 20/.test(await notes()) && (await (await selectOf('20', eth[0])).evaluate(e => e.classList.contains('is-invalid'))) && (await (await selectOf('1', eth[0])).evaluate(e => e.classList.contains('is-invalid'))), 'a second PVID on a port is an error that marks both cells and blocks Save', await notes());
 await pick('20', eth[0], 't');
 check(await bar().isVisible() && /1 unsaved change/.test(await summary()) && await saveBtn().isEnabled() && await done().isDisabled(), 'a valid edit shows the banner, enables Save and keeps the editor open');
-await page.click('.set-bar:not([hidden]) button:has-text("Details")');
 check(new RegExp(`br-lan VLAN 20: .*${eth[2]} tagged.* → .*${eth[0]} tagged`).test(await changes()), 'the review says what the VLAN was and becomes', await changes());
-await page.click('.set-bar:not([hidden]) button:has-text("Hide details")');
 await shot('edited');
 mock.calls = [];
 await saveBtn().click();
 check(/^Saved/.test(await outcome()), 'a successful save says so');
-check(/^uci\.changes( uci\.(set|add|delete))+ uci\.apply( uci\.get)+ uci\.confirm/.test(mock.calls.join(' ')), 'it checked the whole session for leftovers, staged, applied, read back by type and confirmed', mock.calls.join(' '));
+check(/^uci\.changes( uci\.(set|add|delete))+ uci\.apply( flab\.network\.config)+ uci\.confirm/.test(mock.calls.join(' ')), 'it checked the whole session for leftovers, staged, applied, read back through flab.network config and confirmed', mock.calls.join(' '));
 check(JSON.stringify(mock.cfg.v20.ports) === JSON.stringify([`${eth[2]}:t`, `${eth[3]}:t`, `${eth[0]}:t`]) && mock.cfg.v1.ports.join() === `${eth[0]}:u*,${eth[1]}:u*,${eth[2]},${eth[3]}:t`, 'only the ports of that VLAN changed, in the notation of the file (an untouched untagged port kept its spelling)', JSON.stringify(mock.cfg.v20.ports));
-check(mock.gets.every(g => g.type) && mock.whole.length === 0 && await stateOf('20', eth[0]) === 't' && await page.locator('.set-outcome.ok').count() === 1 && await done().isEnabled(), 'afterwards the form shows the stored state, the outcome stays and the editor can be closed');
+check(mock.networkGets.length === 0 && await stateOf('20', eth[0]) === 't' && await page.locator('.set-outcome.ok').count() === 1 && await done().isEnabled(), 'afterwards the form shows the stored state, the outcome stays and the editor can be closed');
 
 console.log('\n== adding and removing a VLAN ==');
 await page.fill('.vlan-add-id', '0');
@@ -336,7 +363,7 @@ await page.click('.vlan-add button');
 check(/VLAN 20 is already in the table/.test(await page.locator('.vlan-add-error').innerText()) && await rowOf('20').count() === 1, 'so is one that is already in the table');
 await page.fill('.vlan-add-id', '30');
 await page.press('.vlan-add-id', 'Enter');
-check(await rowOf('30').count() === 1 && await rowOf('30').locator('.fl-badge:text-is("new")').count() === 1 && await rowOf('30').locator('input[type=checkbox]').isChecked() && /1 unsaved change/.test(await summary()) && /VLAN 30 added/.test(await summary()), 'Enter adds the VLAN as a new row with the router as a member');
+check(await rowOf('30').count() === 1 && await rowOf('30').locator('.badge:text-is("new")').count() === 1 && await rowOf('30').locator('input[type=checkbox]').isChecked() && /1 unsaved change/.test(await summary()) && /VLAN 30 added/.test(await changes()), 'Enter adds the VLAN as a new row with the router as a member');
 await pick('30', eth[1], 't');
 await pick('30', eth[0], 'u*');
 check(/is the PVID of VLAN 1 and VLAN 30/.test(await notes()), 'the new row takes part in the validation');
@@ -347,9 +374,9 @@ await saveBtn().click();
 await outcome();
 const sec30 = Object.entries(mock.cfg).find(([, s]) => s.vlan === '30');
 check(sec30 && sec30[1]['.type'] === 'bridge-vlan' && sec30[1].device === 'br-lan' && JSON.stringify(sec30[1].ports) === JSON.stringify([`${eth[1]}:t`]) && sec30[1].local === undefined, 'the new VLAN is a bridge-vlan section with its device, id and ports', JSON.stringify(sec30));
-check(await rowOf('30').count() === 1 && await rowOf('30').locator('.fl-badge:text-is("new")').count() === 0, 'after the save it is an ordinary row');
+check(await rowOf('30').count() === 1 && await rowOf('30').locator('.badge:text-is("new")').count() === 0, 'after the save it is an ordinary row');
 await rowOf('30').locator('button[title="Remove VLAN 30"]').click();
-check(await rowOf('30').count() === 0 && /VLAN 30 removed/.test(await summary()), 'Remove takes the row out and the review lists it');
+check(await rowOf('30').count() === 0 && /VLAN 30 removed/.test(await changes()), 'Remove takes the row out and the review lists it');
 await saveBtn().click();
 await outcome();
 check(!Object.values(mock.cfg).some(s => s.vlan === '30') && Object.values(mock.cfg).some(s => s.vlan === '20'), 'saving deleted that section and no other');
@@ -363,7 +390,7 @@ await rowOf('20').locator('button[title="Remove VLAN 20"]').click();
 check(/VLAN 20 carries iot .*loses its traffic/.test(await notes()) && /br-lan\.20 is a VLAN device on br-lan/.test(await notes()), 'removing a VLAN that carries an interface names the interface (and the VLAN device that needs it)', await notes());
 await discard();
 await page.locator('.vlan-switch input').uncheck();
-check(/Turning VLAN filtering off removes the separation/.test(await notes()) && /VLAN filtering/.test(await summary()), 'turning VLAN filtering off is its own change, with a warning');
+check(/Turning VLAN filtering off removes the separation/.test(await notes()) && /VLAN filtering/.test(await changes()), 'turning VLAN filtering off is its own change, with a warning');
 await discard();
 
 console.log('\n== VLAN filtering off ==');
@@ -425,8 +452,10 @@ console.log('\n== a switch driven through swconfig (an older board, mock only) =
 mock.mode = 'switch';
 mock.cfg = null;
 await page.reload();
-await page.evaluate(() => { location.hash = '#network'; });
-await page.waitForSelector('.port-ic');
+await page.waitForSelector('select.cmd-view');
+await page.waitForTimeout(500);
+await page.locator('select.cmd-view').first().selectOption({ label: 'VLANs' });
+await page.waitForSelector('.vl-panel', { state: 'attached', timeout: 20000 });
 const scard = page.locator('.card:has(.card-header:has-text("VLAN groups"))');
 check(await scard.count() === 1 && /Switch AR8327 · VLAN groups/.test(await scard.locator('.card-header').innerText()) && await scard.locator('tbody tr').count() === 2, 'the read-only card shows the two groups');
 await shot('switch-read-only');
@@ -434,7 +463,7 @@ await openEditor();
 const sh = await heads();
 check(sh.join() === 'VLAN,port1,port2,port3,port4,CPU (0),', 'the editor has a column per user port and the CPU port', sh.join());
 check(await stateOf('1', 'port1') === 'u' && await stateOf('1', 'CPU (0)') === 't' && await stateOf('1036', 'port4') === 'u' && await stateOf('1036', 'port1') === '', 'the cells follow the ports option of each group (a trailing t is tagged)');
-check(await rowOf('1036').locator('.muted:has-text("group 2")').count() === 1, 'a group whose id differs from its number says so');
+check(await rowOf('1036').locator('.text-secondary:has-text("group 2")').count() === 1, 'a group whose id differs from its number says so');
 check(/switch_port section sets the PVID of port 4 \(VLAN 1036\)/.test(await page.locator('.vlan-edit').innerText()), 'the PVID of a switch_port section is mentioned and left alone');
 check(await page.locator('.vlan-switch input').isChecked() && /The router has addresses on:\s*lan \(192\.168\.1\.1\/24, VLAN 1\)/.test(await page.locator('.vlan-edit').innerText()), 'enable_vlan is shown, and so is the interface of the router that sits on VLAN 1');
 await pick('1', 'port4', 'u');
@@ -449,14 +478,14 @@ await page.press('.vlan-add-id', 'Enter');
 check(await rowOf('50').count() === 1 && await stateOf('50', 'CPU (0)') === 't', 'a new group starts with the CPU port tagged');
 await pick('50', 'port3', 'u');
 await shot('switch-edited');
-check(/2 unsaved changes/.test(await summary()) && /VLAN 1\b/.test(await summary()) && /VLAN 50 \(group 3\) added/.test(await summary()), 'the review lists the edited group and the new one', await summary());
+check(/2 unsaved changes/.test(await summary()) && /VLAN 1\b/.test(await changes()) && /VLAN 50 \(group 3\) added/.test(await changes()), 'the review lists the edited group and the new one', await changes());
 await saveBtn().click();
 check(/^Saved/.test(await outcome()), 'the save goes through the same safety net');
 check(mock.cfg.s1.ports === '0t 1 2 4t' && mock.cfg.s2.ports === '0t 4', 'the ports option of the edited group is rewritten as tokens, in order; the other group is untouched', `${mock.cfg.s1.ports} | ${mock.cfg.s2.ports}`);
 const g50 = Object.values(mock.cfg).find(s => s.vid === '50');
 check(g50 && g50['.type'] === 'switch_vlan' && g50.device === 'switch0' && g50.vlan === '3' && g50.ports === '0t 3' && mock.cfg.sp.pvid === '1036', 'the new group is a switch_vlan section with the lowest free group number and its vid; the switch_port section was not touched', JSON.stringify(g50));
 await page.locator('.vlan-switch input').uncheck();
-check(/Turning VLANs off on switch0/.test(await notes()) && /enable_vlan/.test(await summary()), 'turning the switch\'s VLANs off is its own change, with a warning');
+check(/Turning VLANs off on switch0/.test(await notes()) && /enable_vlan/.test(await changes()), 'turning the switch\'s VLANs off is its own change, with a warning');
 await saveBtn().click();
 await outcome();
 check(mock.cfg.sw.enable_vlan === '0', 'enable_vlan was written on the switch section');

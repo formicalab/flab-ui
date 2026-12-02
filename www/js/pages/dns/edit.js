@@ -5,7 +5,7 @@
 // Only the options of the resolver's own section can be changed through the option controls, and only the single-valued
 // ones: a yes/no option, a choice, a number or a name. Lists (the interfaces, the domains) and options the page has no
 // description for are shown but not editable there. The zones (Unbound's `config zone` sections, dnsmasq's `server` entries)
-// have their own part of the draft, `forwarders`, edited in a dialog (see zones.js).
+// have their own part of the draft, `forwarders`, edited in a side panel (see zones.js and zoneform.js).
 //
 // The data is the reply of `flab.dns status`: `config` holds the options that are set, `config_section` the UCI section that
 // holds them ({ config, name }), `engines` and `configured` say whether the engine runs.

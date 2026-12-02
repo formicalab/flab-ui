@@ -1,6 +1,6 @@
 {
   "flab": {
-    "description": "flab-ui Dynamic DNS page: the ddns config without its secrets and what each service is doing (flab.ddns status and log), restarting one service's updater (control), and the ddns config through staged uci edits with automatic rollback",
+    "description": "flab-ui Dynamic DNS page: the ddns config without its secrets and what each service is doing (flab.ddns status and log), restarting one service's updater (control), and the ddns config through staged uci edits with automatic rollback. The write group can make the router run a command as root (the ip_script and update_script options of a service are run through the shell by ddns-scripts), so it is root-equivalent: give it to administrators only",
     "read": {
       "ubus": {
         "flab.ddns": ["status", "log"],

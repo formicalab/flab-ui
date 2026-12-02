@@ -88,10 +88,13 @@ await page.addInitScript(([id, granted]) => {
   sessionStorage.setItem('sid', id);
   sessionStorage.setItem('acls', JSON.stringify(granted));
 }, [sid, acls]);
-await page.goto(baseUrl);
-await page.waitForSelector('.cmdbar h1');
-await page.click('a[href="#routing"]');
-await page.click('.seg-tab:has-text("BGP")');
+// The page shows one section at a time; the checks below work on all of them, so every panel is shown at once (a stylesheet made in the page, which its CSP allows).
+page.on('domcontentloaded', () => page.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('.bgp-panel[hidden], .rt-panel[hidden] { display: block !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }).catch(() => {}));
+// The section panel that is on show.
+const onShow = () => page.locator('.bgp-panel:not([hidden])').evaluateAll(n => n.map(x => x.id || x.className));
+await page.goto(`${baseUrl}#routing`);
+await page.waitForSelector('.page-title', { timeout: 20000 });
+await page.locator('select.cmd-view').selectOption({ label: 'BGP' });
 await page.waitForSelector('.bgp-card');
 
 console.log('== live router (pass-through) ==');
@@ -102,9 +105,8 @@ const baseline = { ...liveColors };
 
 console.log('\n== configuration file (read only) ==');
 const cfgCard = page.locator('.card', { has: page.locator('.card-header', { hasText: 'BIRD configuration' }) });
-check(await cfgCard.count() === 1 && await cfgCard.evaluate(e => e.classList.contains('fl-folded')), 'the configuration card is there, folded at first');
-await cfgCard.locator('.card-header').click();
-check(await cfgCard.locator('.cfg-line').count() >= 170 && /router id 192\.168\.1\.1/.test(await cfgCard.innerText()), 'unfolded, it shows the file with line numbers');
+check(await cfgCard.count() === 1 && await cfgCard.locator('[aria-expanded]').count() === 0, 'the configuration card is a plain card, with no fold');
+check(await cfgCard.locator('.cfg-line').count() >= 170 && /router id 192\.168\.1\.1/.test(await cfgCard.innerText()), 'it shows the file with line numbers');
 const chipsText = await cfgCard.locator('.cfg-chip').allInnerTexts();
 check(chipsText.includes('template azure_vwan') && chipsText.includes('azure_xfrm0') && chipsText.includes('filter bgp_azure_import'), 'the block index lists protocols, template and filters', chipsText.join());
 await cfgCard.locator('.cfg-chip', { hasText: 'azure_xfrm1' }).click();
@@ -122,25 +124,26 @@ await page.waitForTimeout(6000);
 check(await page.locator('.cfg-check').count() === 0, 'a closed outcome does not come back with the next poll');
 
 console.log('\n== where a peer comes from ==');
-const peerCfg = page.locator('.bgp-card').first().locator('.blk', { has: page.locator('h3', { hasText: 'Configuration' }) });
+const peerCfg = page.locator('.bgp-card').first().locator('.vstack', { has: page.locator('> .subheader', { hasText: /^Configuration$/ }) });
 check(await peerCfg.count() === 1 && /azure_vwan/.test(await peerCfg.innerText()) && /lines 14\d–14\d/.test(await peerCfg.innerText()), 'each peer card names its template and its lines in the file', await peerCfg.innerText());
-await peerCfg.locator('summary', { hasText: 'Protocol block' }).click();
-check(/neighbor 10\.0\.0\.12 as AZURE_AS/.test(await peerCfg.locator('pre').first().innerText()), 'the protocol block source is shown', await peerCfg.locator('pre').first().innerText());
-await peerCfg.locator('summary', { hasText: 'Filter bgp_azure_export' }).click();
-check(/net = 192\.168\.0\.0\/16/.test(await peerCfg.locator('pre').last().innerText()), 'and the source of its export filter');
+check(await peerCfg.locator('details, summary, pre').count() === 0, 'it has no folds or source blocks of its own: its blocks are in the Configuration section');
+await peerCfg.locator('button', { hasText: 'Protocol block' }).click();
+check((await onShow()).join() === 'bgp-panel-config' && (await page.locator('.cfg-hit').allInnerTexts()).some(t => /neighbor 10\.0\.0\.12 as AZURE_AS/.test(t)), 'the Protocol block button puts the Configuration section on show with the block highlighted', (await onShow()).join());
+await peerCfg.locator('button', { hasText: 'Filter bgp_azure_export' }).click();
+check((await page.locator('.cfg-hit').allInnerTexts()).some(t => /net = 192\.168\.0\.0\/16/.test(t)), 'and the Filter button highlights the source of its export filter');
 await page.waitForTimeout(6000);
-check(await peerCfg.locator('details[open]').count() === 2, 'the open folds stay open across a poll');
+check((await onShow()).join() === 'bgp-panel-config' && await page.locator('.cfg-hit').count() > 0, 'the section on show and the highlight stay across a poll');
 
 console.log('\n== protocol filters ==');
 const protoCard = page.locator('.card', { has: page.locator('.card-header', { hasText: 'BIRD protocols' }) });
-check((await cfgCard.boundingBox()).y < (await protoCard.boundingBox()).y, 'the configuration card sits above the BIRD protocols card');
+check(await cfgCard.evaluate(e => e.closest('.bgp-panel')?.id) === 'bgp-panel-config' && await protoCard.evaluate(e => e.closest('.bgp-panel')?.id) === 'bgp-panel-protocols', 'the configuration and the BIRD protocols are sections of their own');
 const importChip = protoCard.locator('button.cfg-chip-link', { hasText: 'bgp_azure_import' }).first();
 const importTip = await importChip.getAttribute('title');
 check(/Import filter: applied to every route received from the peer/.test(importTip) && /Validate every prefix received from an Azure Virtual WAN peer\./.test(importTip), 'a named filter explains itself: what an import filter is, then its own comment from the file', importTip);
 check(/Export filter: decides which routes of the table are announced to the peer/.test(await protoCard.locator('button.cfg-chip-link', { hasText: 'bgp_azure_export' }).first().getAttribute('title')), 'the export filter says it decides what is announced');
-check(/does not decide what BGP peers are sent/.test(await protoCard.locator('table .alg-chip', { hasText: 'REJECT' }).first().getAttribute('title')) || /does not decide what BGP peers are sent/.test(await protoCard.locator('tr', { hasText: 'direct1' }).first().locator('.alg-chip').last().getAttribute('title')), 'a Direct or Static REJECT says it is not what BGP peers are sent');
+check(/does not decide what BGP peers are sent/.test(await protoCard.locator('table .badge', { hasText: 'REJECT' }).first().getAttribute('title')) || /does not decide what BGP peers are sent/.test(await protoCard.locator('tr', { hasText: 'direct1' }).first().locator('.badge').last().getAttribute('title')), 'a Direct or Static REJECT says it is not what BGP peers are sent');
 check(/imports all routes \(except for external BGP\)/.test(await protoCard.locator('#bgp-flow-caption').innerText()) && /exports none \(except for external BGP and L3VPN\)/.test(await protoCard.locator('#bgp-flow-caption').innerText()), 'the diagram\'s caption says where ACCEPT · REJECT come from: the defaults of the BIRD guide');
-check(/ACCEPT lets every route through/.test(await protoCard.locator('table .alg-chip', { hasText: 'ACCEPT' }).first().getAttribute('title')), 'ACCEPT explains itself');
+check(/ACCEPT lets every route through/.test(await protoCard.locator('table .badge', { hasText: 'ACCEPT' }).first().getAttribute('title')), 'ACCEPT explains itself');
 check(/RFC 8212/.test(await protoCard.locator('.bgp-legend').innerText()) && /import.*export/s.test(await protoCard.locator('.bgp-legend').innerText()), 'a legend above the table says what in and out mean');
 const typeNames = await protoCard.locator('.bgp-types dt').allInnerTexts();
 check(typeNames.join() === 'Kernel,Device,Direct,Static,BGP' && /BGP[\s\S]*One session with one neighbor/.test(await protoCard.locator('.bgp-types').innerText()), 'and explains each protocol type the router runs, once', typeNames.join());
@@ -152,7 +155,8 @@ check(await protoCard.locator('.bgp-legend').evaluate(e => e.getBoundingClientRe
 check(await protoCard.locator('table.table-hover > thead th[title]').count() === 8, 'every column heading has a tooltip');
 await importChip.click();
 await page.waitForTimeout(300);
-check(!(await cfgCard.evaluate(e => e.classList.contains('fl-folded'))) && (await page.locator('.cfg-hit').allInnerTexts()).some(t => /filter bgp_azure_import/.test(t)), 'a click on a filter chip opens the configuration at that filter');
+check((await onShow()).join() === 'bgp-panel-config' && (await page.locator('.cfg-hit').allInnerTexts()).some(t => /filter bgp_azure_import/.test(t)), 'a click on a filter chip opens the configuration at that filter');
+await page.locator('#bgp-tab-protocols').click();
 
 console.log('\n== the flow diagram ==');
 const flowSvg = protoCard.locator('#bgp-flow');
@@ -192,7 +196,8 @@ check(await flowSvg.locator('.flow-count.link').count() === 5, 'every count is a
 check(/BIRD's default/.test(await flowSvg.locator('.flow-tag[data-edge="direct1:ipv4:in"] title').textContent()), 'a tag\'s tooltip explains it');
 await flowSvg.locator('.flow-tag.link', { hasText: 'bgp_azure_import' }).click();
 await page.waitForTimeout(300);
-check(!(await cfgCard.evaluate(e => e.classList.contains('fl-folded'))) && (await page.locator('.cfg-hit').allInnerTexts()).some(t => /filter bgp_azure_import/.test(t)), 'a click on a filter tag opens the configuration at that filter');
+check((await onShow()).join() === 'bgp-panel-config' && (await page.locator('.cfg-hit').allInnerTexts()).some(t => /filter bgp_azure_import/.test(t)), 'a click on a filter tag opens the configuration at that filter');
+await page.locator('#bgp-tab-overview').click();
 await flowSvg.locator('.flow-lane', { hasText: '×4' }).click();
 check(await flowSvg.locator('.flow-lane').count() === 8 && await flowSvg.locator('.flow-edge').count() === 14, 'a click on the group shows its four sessions with their own edges');
 await page.waitForTimeout(6000);
@@ -299,7 +304,7 @@ const afterDown = await colors();
 check(Object.entries(baseline).every(([n, c]) => afterDown[n] === c), 'peer colors unchanged while a peer is down', JSON.stringify(afterDown));
 
 await stage('dual-stack with IPv6 routes', scenario('dual'));
-check(await page.locator('.bgp-card').first().locator('.blk h3', { hasText: 'Routing' }).count() === 2, 'first peer card shows two routing blocks (ipv4 + ipv6)');
+check(await page.locator('.bgp-card').first().locator('.subheader', { hasText: 'Routing' }).count() === 2, 'first peer card shows two routing blocks (ipv4 + ipv6)');
 const routeTexts = await page.locator('.routes-table tbody tr td:first-child').allInnerTexts();
 const firstV6 = routeTexts.findIndex(t => t.includes(':'));
 const lastV4 = routeTexts.map(t => !t.includes(':')).lastIndexOf(true);
@@ -310,11 +315,11 @@ check((await findings()).some(t => /2001:db8:300::\/48/.test(t)), 'health card l
 check(/static2/.test(await page.locator('.card', { hasText: 'BIRD protocols' }).innerText()), 'new IPv6 static protocol appears');
 check(/master6/.test(await page.locator('.card', { hasText: 'BIRD protocols' }).innerText()), 'protocol table shows the master6 table');
 check(await page.locator('#bgp-flow .flow-table').count() === 2 && await page.locator('#bgp-flow .flow-table', { hasText: 'master6' }).count() === 1, 'the diagram shows master6 as a second routing table');
-const chips = await page.locator('.bgp-node.router .alg-chip').allInnerTexts();
+const chips = await page.locator('.bgp-node.router .badge').allInnerTexts();
 check(chips.includes('2001:db8:f00d::/48') && chips.includes('192.168.0.0/16'), 'router node announces both IPv4 and IPv6 prefixes', chips.join());
 
 await stage('announcements change', scenario('announce'));
-const chips2 = await page.locator('.bgp-node.router .alg-chip').allInnerTexts();
+const chips2 = await page.locator('.bgp-node.router .badge').allInnerTexts();
 check(chips2.includes('10.0.0.12/32') && chips2.includes('192.168.50.0/24') && chips2.includes('192.168.0.0/16'), 'router node follows announcements from direct and ospf protocols too', chips2.join());
 const matrixRows = await page.locator('.card', { hasText: 'Announced routes' }).locator('tbody tr').first().innerText();
 check(await page.locator('.card', { hasText: 'Announced routes' }).locator('thead th').count() >= 6, 'matrix has a column per peer');

@@ -1,10 +1,10 @@
-// The display parts of a wireless radio, shared by the Wi-Fi radios page (radios/index.js, radios/card.js) and the block of a
-// network (radios/networks.js): the rate tracker behind the channel utilization, the findings about a radio, the
-// card header, the key figures (with the configured value of what is also a setting), the utilization block and the channel strip. Data comes from the flab.radio plugin;
-// counters (airtime, bytes) are turned into rates here, so what is shown follows channel changes, DFS events and interfaces coming and going.
+// The display parts of a wireless radio, shared by the Wi-Fi radios page (radios/index.js, radios/section.js) and the networks of a radio
+// (radios/networks.js): the rate tracker behind the channel utilization, the findings about a radio, the key figures (with the configured value
+// only where it differs), the utilization block and the channel strip. Data comes from the flab.radio plugin;
+// counters (airtime, bytes) are turned into rates here, so what is shown follows channel changes, DFS events and interfaces coming and going. Tabler components
+// only: card header, datagrid, badges, progress bars and the sparkline.
 import { h } from '../../core/dom.js';
-import { icon } from '../../core/icons.js';
-import { badge, meter, sparkline, muted } from '../../core/ui.js';
+import { badge, datagrid, datagridItem, trend, muted } from '../../core/ui.js';
 import { createTracker, latest } from '../../core/rates.js';
 import { runningBlock } from '../wifi/channels.js';
 
@@ -14,7 +14,7 @@ export const tracker = createTracker();
 // Band code from the radio plugin -> label.
 const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
 // Band label of a radio, derived from the live frequency (MHz) when the band code is unknown.
-const bandOf = r => BAND[r.band] ?? (r.live?.freq ? `${(r.live.freq / 1000).toFixed(1)} GHz` : '–');
+export const bandOf = r => BAND[r.band] ?? (r.live?.freq ? `${(r.live.freq / 1000).toFixed(1)} GHz` : '–');
 
 // The frequency is part of the key: airtime counters restart when the radio changes channel.
 const airKey = r => `air:${r.name}:${r.survey?.freq}`;
@@ -44,7 +44,7 @@ export const airtime = r => {
 };
 
 // The state of a radio as [text, badge kind].
-const stateOf = r => (!r.enabled ? ['disabled', ''] : r.retry_failed ? ['failed', 'danger'] : r.pending ? ['starting', 'warning'] : r.up ? ['up', 'success'] : ['down', 'danger']);
+export const stateOf = r => (!r.enabled ? ['disabled', ''] : r.retry_failed ? ['failed', 'danger'] : r.pending ? ['starting', 'warning'] : r.up ? ['up', 'success'] : ['down', 'danger']);
 
 // Things that look wrong on a radio, as { level, text }: state problems, a channel differing from the configured one (radar avoidance), noise above
 // -80 dBm, channel busy >= 70 %, non-enabled BSSs (DFS), open networks and a country that differs from the active regulatory domain `reg`.
@@ -71,83 +71,94 @@ export function findings(r, reg) {
 
 // The wireless chip of a radio as a name, from what iwinfo reports ("embedded [MediaTek MT7986]" is the chip of the SoC) or, failing that, the device-tree
 // compatible string of the radio; null when nothing is known.
-function chipName(r) {
+export function chipName(r) {
   const hw = r.hardware ?? {};
   const named = /^embedded \[(.*)\]$/.exec(hw.hardware ?? '')?.[1] ?? hw.hardware;
   return named ?? (hw.compatible ? hw.compatible.replace(',', ' ') : null);
 }
 
-// The hardware of a radio for its header: the chip and, beside it, the kernel driver, the bus and the PCI or USB id; the tooltip adds the hardware modes and the
-// device-tree compatible string. Null when nothing is known.
-function hardwareLine(r) {
+// The hardware of a radio in a line: the chip and the kernel driver, the bus and the PCI or USB id; empty when nothing is known.
+export function hardwareText(r) {
   const hw = r.hardware ?? {};
   const name = chipName(r);
-  if (!name && !hw.driver) return null;
+  if (!name && !hw.driver) return '';
   const where = [hw.driver ? `driver ${hw.driver}` : null, hw.bus, hw.pci_id ?? hw.usb_id].filter(Boolean).join(' · ');
-  const title = [hw.hwmodes ? `Hardware modes: ${hw.hwmodes}` : null, hw.compatible ? `Device tree: ${hw.compatible}` : null].filter(Boolean).join('\n');
-  return h('span', { className: 'rd-hw', title }, icon('cpu', 14), name ? h('strong', {}, name) : null, where ? h('span', { className: 'muted' }, ` · ${where}`) : null);
+  return [name, where].filter(Boolean).join(' · ');
 }
 
-// Card header: state dot, name, band, phy, state badge, supported standards and the hardware (chip, driver, bus).
-export function header(r) {
-  const state = stateOf(r);
-  return h('div', { className: 'rd-head' },
-    h('span', { className: `dot ${r.up ? 'up' : 'down'}` }),
-    icon('wifi', 20),
-    h('strong', { className: 'name' }, r.name),
-    badge(bandOf(r), 'info'),
-    r.phy ? badge(r.phy) : null,
-    badge(state[0], state[1]),
-    ...(r.standards ?? []).map(s => badge(s.replace('802.', ''), '', s)),
-    hardwareLine(r));
-}
+// Tabler's gradient color of a radio's card, one per band (a disabled radio has none): the band is what tells the radios apart at a glance.
+const BAND_COLOR = { '2g': 'orange', '5g': 'azure', '6g': 'purple', '60g': 'indigo' };
+export const bandColor = r => (r.enabled ? BAND_COLOR[r.band] ?? 'azure' : null);
 
-// Row of live figures: channel, width, TX power (dBm, also shown in mW), noise floor, antenna chains. The clients are counted per network, in the block of each.
-// The three figures that are also configured (channel, width, power) carry the configured value in their sub line, so the card shows what runs next to what
-// is asked for in one place; the other configured options are only in the settings block.
-export function hero(r) {
+// The live figures of a radio, as [{ label, value, subs }]: channel, width, TX power, noise floor, antenna chains. What is configured is not repeated when the radio
+// runs as asked: a figure says "set to ..." only where the running value differs (a radar fallback, a power the regulations cap) and "auto" where the radio chooses.
+function figureList(r) {
   const live = r.live ?? {}, c = r.config ?? {};
   const allowed = r.channels?.find(ch => ch.freq === live.freq);
-  // One figure tile: label, value and an optional sub line.
-  const stat = (label, value, sub) => h('div', { className: 'rd-stat' }, h('div', { className: 'label' }, label), h('div', { className: 'value' }, value), sub ? h('div', { className: 'sub' }, sub) : null);
-  const txConfigured = c.txpower != null ? `configured ${c.txpower} dBm` : 'configured: maximum';
-  return h('div', { className: 'rd-hero' },
-    stat('Channel', live.channel ?? '–', [live.freq ? `${live.freq} MHz` : 'not running', `configured ${c.channel === 'auto' ? 'auto (ACS)' : c.channel ?? '–'}`].join(' · ')),
-    stat('Width', live.width ? `${live.width} MHz` : '–', [live.center ? `center ${live.center} MHz` : null, `configured ${c.htmode ?? '–'}`].filter(Boolean).join(' · ')),
-    stat('TX power', live.txpower != null ? `${live.txpower} dBm` : '–', [live.txpower != null ? `${Math.round(10 ** (live.txpower / 10))} mW` : null, txConfigured, allowed?.max_power != null ? `limit ${allowed.max_power} dBm` : null].filter(Boolean).join(' · ')),
-    stat('Noise floor', r.survey?.noise != null ? `${r.survey.noise} dBm` : '–', 'on this channel'),
-    stat('Antennas', r.antennas ? `${r.antennas.tx} × ${r.antennas.rx}` : '–', 'TX × RX chains'));
+  const warn = text => h('span', { className: 'text-warning' }, text);
+  const askedCh = c.channel === 'auto' ? 'auto' : /^[0-9]+$/.test(c.channel ?? '') ? +c.channel : null;
+  const chDiffers = askedCh != null && askedCh !== 'auto' && live.channel != null && askedCh !== live.channel;
+  const modeOf = m => (m ? m.replace(/^\D+/, '') : null);
+  const widthDiffers = live.width && modeOf(c.htmode) && modeOf(c.htmode) !== String(live.width);
+  const asked = c.txpower != null ? +c.txpower : null;
+  const powerDiffers = asked != null && live.txpower != null && asked !== live.txpower;
+  return [
+    { label: 'Channel', value: live.channel ?? '–', subs: [live.freq ? `${live.freq} MHz` : 'not running', askedCh === 'auto' ? 'auto (ACS)' : null, chDiffers ? warn(`set to ${askedCh}`) : null] },
+    { label: 'Width', value: live.width ? `${live.width} MHz` : '–', subs: [c.htmode, widthDiffers ? warn(`set to ${modeOf(c.htmode)}`) : null] },
+    { label: 'TX power', value: live.txpower != null ? `${live.txpower} dBm` : '–', subs: [live.txpower != null ? `${Math.round(10 ** (live.txpower / 10))} mW` : null,
+      powerDiffers ? warn(`set to ${asked} dBm`) : null, allowed?.max_power != null ? `limit ${allowed.max_power} dBm` : null] },
+    { label: 'Noise floor', value: r.survey?.noise != null ? `${r.survey.noise} dBm` : '–', subs: [] },
+    { label: 'Antennas', value: r.antennas ? `${r.antennas.tx} × ${r.antennas.rx}` : '–', subs: ['TX × RX'] },
+  ];
 }
 
-// Channel utilization: busy share now (meter turns amber from 40 % and red from 70 %), this radio's own receive and transmit share, and the busy history
+// The figures as a Tabler datagrid, for the card of a radio.
+export function hero(r) {
+  return datagrid(figureList(r).map(f => {
+    const subs = f.subs.filter(Boolean);
+    return datagridItem(f.label, h('div', { className: 'h2 mb-0' }, f.value), { note: subs.length ? subs.flatMap((s, i) => (i ? [' · ', s] : [s])) : null });
+  }), { width: '8rem', padding: '1rem', cls: 'rd-hero' });
+}
+
+// A Tabler progress bar: `value` of `max`, coloured by `kind` (success | warning | danger).
+export const bar = (value, max, kind, label) => {
+  const pct = Math.min(100, Math.max(0, max ? value / max * 100 : 0));
+  return h('div', { className: 'progress progress-sm', role: 'progressbar', ariaLabel: label, ariaValueMin: '0', ariaValueMax: '100', ariaValueNow: String(Math.round(pct)) },
+    h('div', { className: `progress-bar bg-${kind}`, style: `width:${pct}%` }));
+};
+
+// Channel utilization: busy share now (the bar turns amber from 40 % and red from 70 %), this radio's own receive and transmit share, and the busy history
 // as a sparkline.
 export function airtimeBlock(r) {
   const a = airtime(r);
-  if (a.busyNow == null) return h('div', { className: 'rd-air' }, h('div', { className: 'label' }, 'Channel utilization'), muted('measuring…'));
-  return h('div', { className: 'rd-air' },
-    h('div', { className: 'label' }, 'Channel utilization'),
-    h('div', { className: 'rd-air-top' },
-      h('b', { className: 'big' }, `${a.busyNow.toFixed(1)} %`),
-      h('span', { className: 'muted small' }, `busy · this radio ↓ ${(a.rxNow ?? 0).toFixed(1)} % ↑ ${(a.txNow ?? 0).toFixed(1)} %`)),
-    meter(a.busyNow, 100, a.busyNow >= 70 ? 'weak' : a.busyNow >= 40 ? 'fair' : 'good'),
-    sparkline([{ values: a.busy.map(v => v ?? 0), cls: 'rx' }], { width: 260, height: 40, max: 100 }));
+  const title = h('div', { className: 'subheader' }, 'Channel utilization');
+  if (a.busyNow == null) return h('div', { className: 'rd-air vstack gap-2' }, title, muted('measuring…'));
+  return h('div', { className: 'rd-air vstack gap-2' },
+    title,
+    h('div', { className: 'd-flex flex-wrap align-items-baseline gap-2' },
+      h('b', { className: 'h2 mb-0' }, `${a.busyNow.toFixed(1)} %`),
+      h('span', { className: 'text-secondary small' }, `busy · this radio ↓ ${(a.rxNow ?? 0).toFixed(1)} % ↑ ${(a.txNow ?? 0).toFixed(1)} %`)),
+    bar(a.busyNow, 100, a.busyNow >= 70 ? 'danger' : a.busyNow >= 40 ? 'warning' : 'success', 'Channel busy share'),
+    trend(a.busy.map(v => v ?? 0), { min: 0, max: 100, label: 'Channel busy share over time', height: '3rem' }));
 }
 
 // The active regulatory domain as a caption under the channels (the country of the radio is a setting).
-export const regulatoryNote = reg => (reg?.country ? h('div', { className: 'muted small rd-reg' }, `Regulatory domain ${reg.country}${reg.dfs ? ` · ${reg.dfs}` : ''}`) : null);
+export const regulatoryNote = reg => (reg?.country ? h('div', { className: 'text-secondary small mt-2' }, `Regulatory domain ${reg.country}${reg.dfs ? ` · ${reg.dfs}` : ''}`) : null);
 
 // Allowed channels with the running one and the 20 MHz channels of its block highlighted; radar (DFS) channels marked.
 export function channelStrip(r) {
   const live = r.live;
   if (!r.channels?.length) return null;
   const running = runningBlock(r);
-  return h('div', { className: 'rd-chan' },
-    h('div', { className: 'label' }, `Channels allowed in this regulatory domain (${r.channels.filter(c => !c.disabled).length})`),
-    h('div', { className: 'chans' }, r.channels.map(ch => {
+  return h('div', { className: 'rd-chan vstack gap-2' },
+    h('div', { className: 'subheader' }, `Channels allowed in this regulatory domain (${r.channels.filter(c => !c.disabled).length})`),
+    h('div', { className: 'chans d-flex flex-wrap gap-1' }, r.channels.map(ch => {
       const covered = running.channels.includes(ch.channel) || running.inside.includes(ch.channel);
-      const cls = ['chn', ch.disabled ? 'off' : '', ch.dfs ? 'dfs' : '', covered ? 'span' : '', ch.freq === live?.freq ? 'cur' : ''].filter(Boolean).join(' ');
+      const current = ch.freq === live?.freq;
+      const look = current ? 'bg-primary text-primary-fg' : covered ? 'bg-info-lt' : 'badge-outline text-secondary';
+      const cls = ['chn badge fs-5 px-2 ms-0', look, ch.dfs ? 'dfs border border-warning' : '', ch.disabled ? 'off text-decoration-line-through opacity-50' : '', covered ? 'span' : '', current ? 'cur' : ''].filter(Boolean).join(' ');
       const tip = [`${ch.freq} MHz`, ch.disabled ? 'disabled by regulations' : `max ${ch.max_power} dBm`, ch.dfs ? 'DFS: radar detection required' : '', ch.no_ir ? 'no initiating radiation' : ''].filter(Boolean).join(' · ');
       return h('span', { className: cls, title: tip }, ch.channel);
     })),
-    h('div', { className: 'muted small' }, 'Highlighted: running channel and the span of its width · amber outline: radar (DFS) channel · struck: not allowed'));
+    h('div', { className: 'text-secondary small' }, 'Highlighted: running channel and the span of its width · amber outline: radar (DFS) channel · struck: not allowed'));
 }

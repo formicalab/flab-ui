@@ -1,42 +1,34 @@
-// The network boot card of the DHCPv6 side of the DHCP page: an editable table with one row per `boot6` section of
-// /etc/config/dhcp. odhcpd gives a DHCPv6 client that asks for a boot file (IPv6 PXE) the address of one, by the
-// client's architecture code. Editing happens in the draft (see model.js); nothing is written until the review
-// banner's Save.
+// The network boot panel of the DHCPv6 side of the DHCP page: one row per `boot6` section of /etc/config/dhcp. odhcpd gives a DHCPv6 client that asks for a
+// boot file (IPv6 PXE) the address of one, by the client's architecture code. A row is edited in the side panel (drawers.js); editing happens in the draft
+// (see model.js) and nothing is written until the review in the bell is saved. Tabler's card table.
 import { h } from '../../core/dom.js';
-import { icon } from '../../core/icons.js';
-import { badge, button, card, muted } from '../../core/ui.js';
-import { legend } from '../../core/forms.js';
-import { BOOT6_FIELDS } from './schema.js';
-import { newBoot } from './model.js';
-import { inputCells, rowAction, rowClass } from './rows.js';
+import { badge, button, cardHead, mono, muted } from '../../core/ui.js';
+import { rowAction, rowClass, settingsButton } from './rows.js';
 
-// The key of the row whose address input is focused after the next redraw (set when a row was just added).
-let focusKey = null;
+// The text of an architecture code.
+const archWords = arch => (arch.trim() === '' ? 'every client without an entry of its own' : `architecture ${+arch}${+arch === 7 ? ' (EFI x64)' : +arch === 11 ? ' (EFI Arm 64)' : ''}`);
 
-// One row of the table: an input per option, and Remove (or Undo for a row that is marked for removal).
+// One row of the table: the address and architecture, its state, the cogwheel for its options and Remove (or Undo for a row that is marked for removal).
 function bootRow(ctx, row) {
   const state = row.removed ? badge('to be removed', 'danger') : row.section == null ? badge('new', 'info', 'not saved yet') : muted('saved');
-  return h('tr', { id: `dhcp-boot-${row.key}`, className: rowClass(row) },
-    ...inputCells(ctx, BOOT6_FIELDS, 'boot6', row), h('td', {}, state), h('td', {}, rowAction(ctx, row, ctx.draft.boot6, 'Remove this entry')));
+  return h('tr', { id: `dhcp-boot-${row.key}`, className: rowClass(row, ctx.active === `boot:${row.key}`) },
+    h('td', { className: row.removed ? 'text-decoration-line-through' : '' }, row.values.url.trim() ? mono(row.values.url.trim()) : muted('no address yet')),
+    h('td', {}, archWords(row.values.arch)),
+    h('td', {}, state),
+    h('td', { className: 'text-end' }, h('span', { className: 'btn-list flex-nowrap justify-content-end' },
+      row.removed ? null : settingsButton(() => ctx.openBoot(row.key), 'Boot entry settings', { disabled: !ctx.canEdit }),
+      rowAction(ctx, row, ctx.draft.boot6, 'Remove this entry'))));
 }
 
-// The whole card.
+// The whole panel: a card with the entries and the button that adds one.
 export function bootCard(ctx) {
   const rows = ctx.draft.boot6.map(row => bootRow(ctx, row));
-  const add = button('Add entry', 'plus-lg', () => { focusKey = newBoot(ctx.draft).key; ctx.redraw(); }, 'btn-outline-secondary', { disabled: !ctx.canEdit });
-  if (focusKey) {
-    const key = focusKey;
-    focusKey = null;
-    requestAnimationFrame(() => ctx.inputs[`boot6:${key}:url`]?.focus());
-  }
   const count = ctx.draft.boot6.filter(r => !r.removed).length;
-  return card(
-    [icon('hdd-network'), h('span', {}, 'Network boot (PXE)'), h('span', { className: 'sub' }, `${count} boot file${count === 1 ? '' : 's'} for DHCPv6 clients`)],
-    h('div', {},
-      legend([
-        'The boot file address odhcpd hands to DHCPv6 clients that ask for one (IPv6 PXE), for example tftp://[fd11::1]/pxe.efi. The architecture code is the one the client reports: 7 is EFI x64, 11 is EFI Arm 64. An entry without a code is used for every client that has no entry of its own.']),
-      h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm align-middle dhcp-boot' },
-        h('thead', {}, h('tr', {}, ...BOOT6_FIELDS.map(f => h('th', { title: f.hint }, f.label)), h('th', {}, 'State'), h('th', {}))),
-        h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: BOOT6_FIELDS.length + 2, className: 'muted' }, 'No network boot entries.'))))),
-      h('div', { className: 'card-body' }, add)));
+  const add = button('Add entry', 'plus-lg', () => ctx.openBoot(null), 'btn-outline-primary', { disabled: !ctx.canEdit });
+  return h('div', { className: 'card' },
+    cardHead({ iconName: 'hdd-network', title: 'Network boot (PXE)', subtitle: `${count} boot file${count === 1 ? '' : 's'} for DHCPv6 clients`, end: add }),
+    h('div', { className: 'card-body border-bottom text-secondary small' }, 'The boot file address odhcpd hands to DHCPv6 clients that ask for one (IPv6 PXE), for example tftp://[fd11::1]/pxe.efi. The architecture code is the one the client reports: 7 is EFI x64, 11 is EFI Arm 64. An entry without a code is used for every client that has no entry of its own.'),
+    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table' },
+      h('thead', {}, h('tr', {}, ['Boot file address', 'For', 'State', ''].map(t => h('th', {}, t)))),
+      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 4, className: 'text-secondary' }, 'No network boot entries.'))))));
 }

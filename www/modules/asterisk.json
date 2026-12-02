@@ -1,1 +1,1 @@
-{"entries":[{"id":"asterisk","label":"Telephony: Asterisk","icon":"telephone","order":95,"module":"./asterisk/index.js"}]}
+{"entries":[{"id":"asterisk","label":"Asterisk","icon":"telephone","order":95,"module":"./asterisk/index.js"}]}

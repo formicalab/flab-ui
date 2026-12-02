@@ -42,6 +42,10 @@ const read = name => { const text = fs.readFileSync(path.join(out, `${name}.json
   check(cfg.globals?.section === 'globals' && cfg.globals.values.ula_prefix === 'fd00:1::/48' && cfg.globals.values.dhcp_default_duid === '0004aa' && cfg.globals.values.packet_steering === '1' && cfg.globals.values.netifd_loglevel === '4' && cfg.globals.values.tcp_l3mdev === '1' && cfg.globals.values.custom_opt === 'x' && Object.keys(cfg.globals.secrets).length === 0, 'the globals section is returned with its options (none a secret)', JSON.stringify(cfg.globals));
   check(!('interface' in cfg.other) && !('device' in cfg.other), 'interfaces and devices are not among the others');
   check(cfg.bridge_vlans.length === 2 && cfg.bridge_vlans[0].device === 'br-lan' && cfg.bridge_vlans.map(v => v.vlan).sort().join() === '10,20', 'the bridge VLAN sections name their device and VLAN', JSON.stringify(cfg.bridge_vlans));
+  const sec = cfg.sections;
+  check(Object.keys(sec).join() === 'route,route6,bridge-vlan,switch,switch_vlan,switch_port' && sec.route6.length === 0 && sec.switch.length === 0 && sec.switch_vlan.length === 0 && sec.switch_port.length === 0, 'the section types that the route and VLAN editors read are listed, each as an array', JSON.stringify(sec));
+  check(sec.route.map(s => s.section).join() === 'r1,cfg0e0f15' && sec.route[0].anonymous === false && sec.route[1].anonymous === true && sec.route[0].values.target === '10.0.0.0/8' && sec.route[0].values.gateway === '1.2.3.4', 'the route sections come in file order with their options', JSON.stringify(sec.route));
+  check(sec['bridge-vlan'].length === 2 && sec['bridge-vlan'][0].values.device === 'br-lan' && sec['bridge-vlan'][0].values.ports.join() === 'lan1:u*' && sec['bridge-vlan'][1].values.vlan === '20', 'the bridge-vlan sections have all their options, the ports as a list', JSON.stringify(sec['bridge-vlan']));
   check(!text.includes('public_key') && !text.includes('allowed_ips'), 'WireGuard peer sections are not part of the reply');
 }
 //#endregion
@@ -51,7 +55,7 @@ for (const name of ['empty', 'missing']) {
   const { cfg } = read(name);
   console.log(`\n== ${name}: nothing to edit ==`);
   check(Array.isArray(cfg.interfaces) && cfg.interfaces.length === 0 && Array.isArray(cfg.devices) && cfg.devices.length === 0 && cfg.globals === null, 'both lists are empty arrays and there is no globals section', JSON.stringify(cfg));
-  check(Object.keys(cfg.other).length === 0 && cfg.bridge_vlans.length === 0, 'no other sections and no bridge VLANs');
+  check(Object.keys(cfg.other).length === 0 && cfg.bridge_vlans.length === 0 && Object.values(cfg.sections).every(l => Array.isArray(l) && l.length === 0), 'no other sections and no bridge VLANs');
 }
 //#endregion
 

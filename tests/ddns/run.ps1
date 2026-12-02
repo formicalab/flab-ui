@@ -48,7 +48,7 @@ $plugin = Join-Path $root 'rpcd\ucode\flab.ddns.uc'
 $libs = Join-Path $root 'rpcd\lib\flab'
 $work = Join-Path ([IO.Path]::GetTempPath()) 'flab-ddns-test'
 $remote = '/tmp/flab-ddns-test'
-$scenarios = 'main', 'fail', 'timeout', 'noresult', 'empty'
+$scenarios = 'main', 'fail', 'timeout', 'noresult', 'empty', 'baddirs', 'dotdirs', 'lookalike', 'tmpdirs'
 
 #region Helpers
 function Invoke-Remote {

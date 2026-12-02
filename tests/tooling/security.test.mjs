@@ -27,6 +27,22 @@ for (const file of readdirSync(aclDir).filter(file => file.endsWith('.json'))) {
   }
 }
 
+// A fragment that grants `uci get` must not also grant reading a config that holds secrets: `get` returns the whole config (Wi-Fi keys,
+// PPPoE passwords, WireGuard keys). Those configs are read through their plugins (flab.network config, flab.radio config), which leave
+// the secrets out. Checked per fragment; rpcd merges the groups of a session, so a login that holds every fragment still has `get`
+// from the fragments of the other configs plus the read scope that `uci changes` needs (see "Secrets" in docs/backend.md).
+const secretConfigs = ['network', 'wireless'];
+const getAllowed = new Map(); // `file:config` -> why it may be read with uci get
+for (const file of readdirSync(aclDir).filter(file => file.endsWith('.json'))) {
+  const acl = JSON.parse(readFileSync(path.join(aclDir, file), 'utf8'));
+  for (const group of Object.values(acl)) {
+    if (!group.read?.ubus?.uci?.includes('get')) continue;
+    for (const config of group.read.uci ?? [])
+      if (secretConfigs.includes(config))
+        assert.ok(getAllowed.has(`${file}:${config}`), `${file}: uci get together with a read scope on ${config}, which holds secrets`);
+  }
+}
+
 const diag = readFileSync(path.join(pluginsDir, 'flab.diag.uc'), 'utf8');
 assert.doesNotMatch(diag, /join\(' ', built\.argv\)/, 'simple diagnostic commands use the shared quoting helper');
 console.log('PASS production plugins are deferred and sensitive write methods are serialized');

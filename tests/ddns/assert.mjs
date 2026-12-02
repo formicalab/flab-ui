@@ -100,6 +100,22 @@ check(RUN.every(([s, a]) => { const x = noresult[`run:${s}:${a}`]; return x.ok =
 refusals('timeout', timeout);
 refusals('noresult', noresult);
 
+console.log('\n== the run and log directories come from the config ==');
+// The scenarios that name a directory the plugin must not use: it falls back to the defaults for the status, and refuses the log and a forced update.
+for (const sc of ['baddirs', 'dotdirs', 'lookalike']) {
+  const r = load(sc);
+  const s = r.status;
+  check(s.rundir === '/var/run/ddns' && s.logdir === '/var/log/ddns' && s.services[0].runtime.registered_ip === '203.0.113.7' && !j(r).includes('LEAKED'),
+    `${sc}: a directory outside /var/log, /var/run and /tmp (or one that only looks like them) is not read: the status uses the defaults`, j({ rundir: s.rundir, logdir: s.logdir }));
+  check(SERVICES.every(n => r[`log:${n}`].ok === false && /ddns_logdir option/.test(r[`log:${n}`].error) && !('text' in r[`log:${n}`])), `${sc}: the log is refused with a clear error`, j(r['log:home']));
+  const force = r['run:home:force'], checked = r['run:home:check'];
+  check(force.ok === false && force.code === null && /ddns_rundir option/.test(force.error) && checked.ok === true, `${sc}: a forced update is refused (nothing is removed), a plain check does not need the directory`, j(force));
+  refusals(sc, r);
+}
+const tmp = load('tmpdirs');
+check(tmp.status.rundir === '/tmp/ddns' && tmp.status.logdir === '/var/log' && tmp.status.services[0].runtime.registered_ip === '203.0.113.7' && tmp.status.services[0].runtime.log === true, 'a directory in an allowed tree is used (/tmp/ddns for the run files, /var/log for the logs)', j({ rundir: tmp.status.rundir, logdir: tmp.status.logdir }));
+check(tmp['log:home'].ok && /Transfer failed/.test(tmp['log:home'].text) && tmp['run:home:force'].ok === true, 'the log is read from it and a forced update runs');
+
 console.log('\n== a router without ddns-scripts ==');
 const empty = load('empty');
 const es = empty.status;

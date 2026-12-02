@@ -1,10 +1,12 @@
-// "Learned routes" table: every BGP path in the table, grouped by prefix, with best/ECMP/backup status.
+// "Learned routes" table: every BGP path in the table, grouped by prefix, with best/ECMP/backup status. Tabler's card table: a best path has
+// a bar in its peer's color at the start of its row, further paths of a prefix are tinted.
 
 import { h } from '../../../core/dom.js';
 import { icon } from '../../../core/icons.js';
-import { badge, button, card, muted } from '../../../core/ui.js';
+import { badge, card, muted } from '../../../core/ui.js';
 import { fmtNum } from '../../../core/format.js';
-import { peerDot, peerClass, asPath, communityText, prefixKey, firstAddress } from './util.js';
+import { moreFooter, sortHead, subtitle, tag } from '../parts.js';
+import { peerLabel, peerClass, peerColor, asPath, communityText, prefixKey, firstAddress } from './util.js';
 import { openRouteDetail } from './routedetail.js';
 
 // Paths drawn before "Show all": a router that learns a large table would otherwise draw tens of thousands of rows.
@@ -21,7 +23,7 @@ function status(r) {
 // Routes table columns: `w` is the relative column width, `sort` returns the sort key of a path, and
 // `optional` hides the column when no path has data for it (MED, communities).
 const COLS = [
-  { key: 'prefix', label: 'Prefix', w: 10, sort: r => prefixKey(r.prefix) },
+  { key: 'prefix', label: 'Prefix', w: 14, sort: r => prefixKey(r.prefix) },
   { key: 'status', label: 'Status', w: 12, sort: r => (r.best ? 0 : r.in_kernel ? 1 : 2) },
   { key: 'peer', label: 'Peer', w: 11, sort: r => r.peer },
   // Next hops sort numerically by reusing the prefix key on the first address (as a /0).
@@ -41,13 +43,13 @@ const COLS = [
 function cell(col, r, data, first) {
   switch (col.key) {
     case 'prefix': return h('button', {
-      type: 'button', className: `link-prefix mono ${first ? 'fw-semibold' : 'muted'}`, title: 'How BIRD chose the route for this prefix',
+      type: 'button', className: `link-prefix btn btn-link border-0 p-0 text-start font-monospace ${first ? 'fw-semibold' : 'text-secondary'}`, title: 'How BIRD chose the route for this prefix',
       onclick: () => openRouteDetail(r.prefix, data),
     }, r.prefix);
     case 'status': return status(r);
-    case 'peer': return h('span', { className: 'peer-label', title: r.peer }, peerDot(data, r.peer), r.peer);
-    case 'next_hop': return h('span', { className: 'mono' }, r.next_hop ?? '–');
-    case 'dev': return h('span', { className: 'mono' }, r.dev ?? '–');
+    case 'peer': return peerLabel(data, r.peer);
+    case 'next_hop': return h('span', { className: 'font-monospace' }, r.next_hop ?? '–');
+    case 'dev': return h('span', { className: 'font-monospace' }, r.dev ?? '–');
     case 'as_path': return asPath(r.as_path);
     case 'origin': return r.origin ?? '–';
     case 'local_pref': return r.local_pref ?? '–';
@@ -55,7 +57,7 @@ function cell(col, r, data, first) {
     case 'communities': {
       // Standard communities plain, large ones prefixed "L", extended ones "E".
       const all = [...r.communities.map(communityText), ...r.large_communities.map(c => 'L ' + communityText(c)), ...r.ext_communities.map(c => 'E ' + communityText(c))];
-      return all.length ? h('span', { className: 'chips' }, all.map(c => h('span', { className: 'chip', title: 'BGP community' }, c))) : muted('–');
+      return all.length ? h('span', { className: 'badge-list' }, all.map(c => tag(c, 'BGP community'))) : muted('–');
     }
     default: return r.since ?? '–';
   }
@@ -110,31 +112,27 @@ export function routesCard(data, state, rerender) {
   const prefixes = new Set(filtered.map(r => r.prefix)).size;
 
   // Clickable column headers; the active sort column shows an arrow for its direction.
-  const head = cols.map(col => {
-    const active = state.sort.key === col.key;
-    return h('th', { className: 'sortable', title: 'Sort', onclick: () => { state.sort = { key: col.key, dir: active ? -state.sort.dir : 1 }; rerender(); } },
-      col.label, active ? (state.sort.dir > 0 ? ' ▲' : ' ▼') : '');
-  });
+  const head = cols.map(col => sortHead(col.label, col.key, state.sort, sort => { state.sort = sort; rerender(); }));
 
   // A row starts a new group when its prefix differs from the previous row's; sorting by prefix (or ties
   // in another column) keeps a prefix's paths together.
   let previous = null;
-  // One row per path, styled as the start of a prefix group or as a further path of the same prefix.
+  // One row per path, styled as the start of a prefix group or as a further path of the same prefix. The first cell carries the bar in the
+  // peer's color: thick for the best path, thin for the others.
   const rows = shown.map(r => {
     const first = r.prefix !== previous;
     previous = r.prefix;
-    return h('tr', { className: `${first ? 'group-start' : 'group-more'} ${r.best ? 'is-best' : ''} ${peerClass(data, r.peer)}` },
-      cols.map(c => h('td', { className: c.key === 'communities' ? 'wrap' : '' }, cell(c, r, data, first))));
+    const edge = `box-shadow: inset ${r.best ? 4 : 2}px 0 0 var(--tblr-${peerColor(data, r.peer)})`;
+    return h('tr', { className: `${first ? 'group-start' : 'group-more bg-surface-secondary'} ${r.best ? 'is-best' : ''} ${peerClass(data, r.peer)}` },
+      cols.map((c, i) => h('td', { className: c.key === 'communities' ? '' : 'text-truncate', ...(i === 0 ? { style: edge } : {}) }, cell(c, r, data, first))));
   });
 
-  return card([icon('signpost-split'), 'Learned routes',
-    h('span', { className: 'sub' }, `${filtered.length} of ${data.paths.length} paths · ${prefixes} prefixes`)],
-  h('div', {},
-    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-hover fixed-grid routes-table', style: 'min-width:1200px' },
+  return card([icon('signpost-split', 20), 'Learned routes', subtitle(`${filtered.length} of ${data.paths.length} paths · ${prefixes} prefixes`)],
+    [h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover routes-table', style: 'table-layout: fixed; min-width: 1200px' },
       h('colgroup', {}, cols.map(c => h('col', { style: `width:${(c.w / totalWeight * 100).toFixed(2)}%` }))),
       h('thead', {}, h('tr', {}, head)),
-      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: cols.length, className: 'muted' }, 'No routes match the filter'))))),
-    filtered.length > shown.length ? h('div', { className: 'rt-more' },
-      h('span', { className: 'muted' }, `Showing the first ${fmtNum(shown.length)} of ${fmtNum(filtered.length)} paths.`),
-      button(`Show all ${fmtNum(filtered.length)}`, null, () => { state.bgpAll = true; rerender(); })) : null));
+      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, 'No routes match the filter'))))),
+    filtered.length > shown.length
+      ? moreFooter(`Showing the first ${fmtNum(shown.length)} of ${fmtNum(filtered.length)} paths.`, `Show all ${fmtNum(filtered.length)}`, () => { state.bgpAll = true; rerender(); })
+      : null]);
 }

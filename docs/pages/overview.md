@@ -1,33 +1,49 @@
 # Overview (default)
-A dashboard that opens with a hero card (model, CPU and target, OpenWrt build number, kernel, plus uptime, load, memory, free storage and
-CPU temperature KPIs), then one Network card (Internet connectivity and IPv6 delegation), a CPU load card, a Temperatures
-card and a Storage card listing every mount point. Nothing is shown twice: CPU usage and per-sensor temperatures live
-in their own cards.
+The page the UI opens with, refreshed every 5 s. It has two parts: **stat cards** with the figures worth a glance, and under them Tabler's **settings layout** (`core/sections.js`) with the parts of the router: the sections are listed at the left in two groups, the one picked is shown at the right (above the panel on a narrow screen, where the list becomes one wrapping row). Nothing is shown twice on the page: a figure that is a stat card is not repeated in the card that explains it.
 
-The Network card reads `network.interface dump`. It reports IPv4 and IPv6 independently from active default routes:
-the primary WAN name, protocol, address, gateway and DNS servers. "Online" means an active global WAN address and
-default route; it is a routing-state verdict, not an external probe. Its IPv6 delegation half shows a global delegated
+**Stat cards** (six, in a row on a wide screen, two across on a narrow one; each is a link card):
+- **Internet**: Connected, Offline, Upstream router (a repeater or access point behind another router) or Unknown (the router refused the data), with the interface that carries the traffic or why there is none. It is green, red, blue or gray.
+- **CPU load**: the busy share of all cores and the number of cores (it says *measuring…* until two samples exist), colored green, amber from 60 % and red from 85 %. Shown when `flab.system cpu` answers.
+- **Memory**: the share in use (without buffers and cache, like `free`) and the amount, amber from 75 % and red from 90 %.
+- **Free storage**: the free space of the writable root file system (`/` or `/overlay`; a read-only root has none, so no card), its size and the share used.
+- **Temperature**: the hottest sensor with its name and level (Normal, Warm, Hot or Throttling). Shown when `flab.sensors` answers and a sensor reports a reading.
+- **Uptime**: how long the router has run and since when.
+
+A click on a card opens the section that explains it (Internet, CPU and memory, Storage, Temperatures, System); the move takes a history entry, so Back returns to the section that was open.
+
+**Sections** (the one on show is kept across the refresh):
+- **System** (group Router): the model, host name and release in the card header, then the build (the revision; the tooltip has the description and the build time), kernel, processor, target, board name, build date, when the router started and its load average (1, 5 and 15 minutes).
+- **Internet** (group Router): the *Internet connectivity* card and the *IPv6 delegation* card.
+- **CPU and memory** (group Resources): the *CPU load* card and the *Memory* card.
+- **Temperatures** (group Resources, when `flab.sensors` answers): the *Temperatures* card.
+- **Storage** (group Resources): one card per physical disk and a *Mount points* card.
+
+The Internet connectivity card reads `network.interface dump`. It reports IPv4 and IPv6 independently from active default routes:
+the primary WAN name, protocol, address, gateway and DNS servers. "Connected" means an active global WAN address and
+default route; it is a routing-state verdict, not an external probe. The IPv6 delegation card shows a global delegated
 prefix and every prefix assignment reported for LAN interfaces. Inactive, loopback and unique-local prefixes are
-not presented as provider connectivity.
+not presented as provider connectivity; behind an upstream router there is nothing to delegate and the card is left out.
 
-`flab.system storage` reads the mounted-filesystem table without depending on a feature package. Overview also describes each physical disk (vendor, model, capacity, manufacture date,
+`flab.system storage` reads the mounted-filesystem table without depending on a feature package. The Storage section also describes each physical disk (vendor, model, capacity, manufacture date,
 firmware, the device's own wear estimate and end-of-life state, bytes written and read since boot, erase unit and the
-partition table) and shows each
+partition map, each partition with the mount points it holds) and shows each
 mount point with its backing hardware (kind, model, partition, e.g. eMMC), filesystem type, device, read-only state,
-used/free/total bytes and utilization, for the root overlay, flash, temporary and other meaningful mounts.
+used/free/total bytes and utilization, for the root overlay, flash, temporary and other meaningful mounts; the kinds of storage and file systems listed are explained under the table.
 
 **CPU load** comes from `flab.system cpu`, which returns the kernel's cumulative counters from
 `/proc/stat` (plus load average and task counts). Utilization is a rate, so the browser derives it from
-the difference between two successive samples (`overview/cpu.js`): total busy percentage, a stacked bar per
-state (user, system, interrupts = irq + softirq, I/O wait, steal), one bar per core and a 60-sample history
-chart. "Busy" excludes idle and I/O wait, like top and htop. On a router the interrupts share is worth
+the difference between two successive samples (`overview/cpu.js`): total busy percentage (the CPU stat card), the busy history of the last minutes as a chart (the card), a stacked bar per
+state (user, system, interrupts = irq + softirq, I/O wait, steal) and one bar per core. "Busy" excludes idle and I/O wait, like top and htop. On a router the interrupts share is worth
 watching: packet forwarding and Wi-Fi show up as softirq. The first visit takes a second sample a moment after
 the first, so numbers appear immediately; the history restarts if the router uptime shows a gap longer than
-20 s (page paused or not open), since a delta over minutes would be a misleading average. A fixed-clock CPU
-(no cpufreq policy) shows no frequency.
+20 s (page paused or not open), since a delta over minutes would be a misleading average.
+
+**Memory** is one stacked bar of what the memory holds (used, buffers, cached; the rest is free) with each part's amount and share, then the memory programs can still take and the swap in use.
 
 Temperatures come from `flab.sensors`: thermal zones plus hwmon sensors (deduplicated, since the CPU appears
 as both). Health: Normal below 75 C, Warm from 75 C, Hot from 90 C or at a sensor's own throttle/critical
-limit. Also shows CPU trip points, throttling state and cooling devices (passive only when no fan is reported).
+limit. The card shows a ring per sensor, filled towards the sensor's limit, and under them the throttling state, the CPU trip points and the cooling devices (passive only when no fan is reported).
 Sensor names are friendly for the drivers seen so far (MediaTek and Qualcomm radios, the SoC thermal zone, MDIO PHYs); others
 show their own label or name.
+
+Files: `overview/index.js` (loading, stat cards, sections), `system.js`, `network.js`, `cpu.js`, `memory.js`, `temperatures.js`, `storage.js`, `parts.js` (shared chip and progress bar; the datagrid is in `core/ui.js`) and `model.js` (the interpretation of the interface dump). The page imports only `core/` and its own files. The browser test is in `tests/network/live.mjs` (region Overview); the model is tested by `tests/network/overview.test.mjs`.

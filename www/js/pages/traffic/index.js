@@ -12,7 +12,7 @@
 //
 // The view state lives here so it survives the redraw on every poll: the open tab and each tab's filters and sorts.
 import { optional, ubus } from '../../core/ubus.js';
-import { pauseControl, refreshControl, searchControl, selectControl, tabsControl } from '../../core/controls.js';
+import { pauseControl, searchControl, selectControl, tabsControl } from '../../core/controls.js';
 import { loadWired } from '../network/shared.js';
 import { liveView } from './live.js';
 import { connectionsView } from './connections.js';
@@ -25,10 +25,10 @@ const state = {
   // Live tab: whether every interface row is drawn.
   liveAll: false,
   // Connections tab: filter text, protocol, scope (all, internet, internal), sort, rows to fetch (a string, as selects
-  // hold strings) and whether every fetched row is drawn.
-  q: '', proto: 'all', scope: 'all', sort: 'bytes', limit: '300', all: false,
-  // Usage tab: accounting period, host filter, host sort and whether every host row is drawn.
-  period: 'current', hq: '', hsort: { key: 'total', dir: -1 }, hall: false,
+  // hold strings) and whether every fetched row is drawn; `csec` is the section on show (the table or a top list).
+  q: '', proto: 'all', scope: 'all', sort: 'bytes', limit: '300', all: false, csec: null,
+  // Usage tab: accounting period, host filter, host sort, whether every host row is drawn and the section on show.
+  period: 'current', hq: '', hsort: { key: 'total', dir: -1 }, hall: false, usec: null,
   // Set by the command-bar controls: filter the connection table to one host (the top lists call it).
   pick: () => {},
 };
@@ -82,8 +82,10 @@ async function load() {
 // Page object registered in pages/index.js (contract documented there).
 export default {
   interval: 3000,
-  css: ['css/forms.css', 'css/traffic.css'],
   isPaused: () => state.paused || (state.tab === 'settings' && settingsEditor.paused('.nlbw-form')),
+
+  // The shell's Refresh button: the next load skips the cached answers.
+  onRefresh() { forced = true; },
 
   load,
 
@@ -126,7 +128,7 @@ export default {
     // The review banner of the Settings tab; saving or discarding there must not be answered from the cache.
     const banner = settingsEditor.attach(() => { cache.delete('settings'); reload(); });
     return {
-      nodes: [tabs.node, ...nodes.connections, ...nodes.usage, pauseControl(state), refreshControl(() => { forced = true; reload(); }), banner],
+      nodes: [tabs.node, ...nodes.connections, ...nodes.usage, pauseControl(state), banner],
       // Offers the tabs the router supports and fills the selectors from the last answer.
       update(data) {
         const status = data.status;

@@ -3,7 +3,7 @@
 // (https://openwrt.org/docs/guide-user/firewall/firewall_configuration) and from fw4's own option parser.
 //
 // On top of the usual field keys, a field here may have
-//   group     the group of the dialog it is in (the *_GROUPS tables)
+//   group     the group of the side panel it is in (the *_GROUPS tables)
 //   control   a control of its own: 'networks' (the router's interfaces as check boxes), 'zones' (zone names as check boxes),
 //             'choices' (check boxes for `items` plus free values), 'weekdays' (the days of a rule's schedule)
 //   zone      'src' | 'dest' | 'srcOnly' | 'destOnly': a drop-down of the zones (the page fills in the options); a rule may also use "*"
@@ -52,11 +52,11 @@ const RULE_TARGETS = ['ACCEPT', 'REJECT', 'DROP', 'MARK', 'NOTRACK'];
 
 //#region Zones
 
-// The groups of the zone dialog, in order: id, title, an explanation and whether the group starts open.
+// The groups of the zone panel, in order: id, title and an explanation.
 export const ZONE_GROUPS = [
-  { id: 'general', title: 'Zone', open: true, legend: 'The name and the default verdict for each direction. A zone groups interfaces; rules, forwardings and port forwards refer to it by name.' },
-  { id: 'members', title: 'What belongs to the zone', open: true, legend: 'The interfaces, devices and subnets that make up the zone. An interface can be in one zone only.' },
-  { id: 'nat', title: 'Address translation and MSS', open: true, legend: 'Masquerading hides the zone\'s addresses behind the router\'s when traffic leaves through it (normally the zone that faces the Internet).' },
+  { id: 'general', title: 'Zone', legend: 'The name and the default verdict for each direction. A zone groups interfaces; rules, forwardings and port forwards refer to it by name.' },
+  { id: 'members', title: 'What belongs to the zone', legend: 'The interfaces, devices and subnets that make up the zone. An interface can be in one zone only.' },
+  { id: 'nat', title: 'Address translation and MSS', legend: 'Masquerading hides the zone\'s addresses behind the router\'s when traffic leaves through it (normally the zone that faces the Internet).' },
   { id: 'logging', title: 'Logging and helpers', legend: 'Log dropped and rejected packets of the zone, and the connection tracking helpers for its protocols.' },
 ];
 
@@ -107,10 +107,10 @@ export const ZONE_FIELDS = [
 
 //#region Traffic rules
 
-// The groups of the rule dialog.
+// The groups of the rule panel.
 export const RULE_GROUPS = [
-  { id: 'what', title: 'What the rule does', open: true, legend: 'The name, the verdict and the direction. Source and destination decide the kind of traffic the rule is about: both set is traffic forwarded through the router; only a source is traffic to the router itself; only a destination is traffic from the router; neither is traffic from the router.' },
-  { id: 'match', title: 'Which traffic', open: true, legend: 'Only traffic that matches every field set here is affected. An empty field matches anything.' },
+  { id: 'what', title: 'What the rule does', legend: 'The name, the verdict and the direction. Source and destination decide the kind of traffic the rule is about: both set is traffic forwarded through the router; only a source is traffic to the router itself; only a destination is traffic from the router; neither is traffic from the router.' },
+  { id: 'match', title: 'Which traffic', legend: 'Only traffic that matches every field set here is affected. An empty field matches anything.' },
   { id: 'limits', title: 'Rate limit and mark', legend: 'Limit how many packets the rule matches, or set the mark of the packets it matches.' },
   { id: 'time', title: 'Schedule', legend: 'Apply the rule only at certain times. All times are the router\'s local time unless "Use UTC" is on. The router needs a correct clock for a schedule to be meaningful.' },
 ];
@@ -162,11 +162,11 @@ export const RULE_FIELDS = [
 
 //#region Port forwards
 
-// The groups of the port forward dialog.
+// The groups of the port forward panel.
 export const REDIRECT_GROUPS = [
-  { id: 'what', title: 'What it does', open: true, legend: 'A port forward (DNAT) sends traffic that arrives on the router at an address and port to a host inside, or to another port of the router itself. A source NAT rewrites the source address of traffic that leaves.' },
-  { id: 'from', title: 'Traffic it matches', open: true, legend: 'Only traffic that matches every field set here is forwarded. Without a destination port every port of the protocol matches, which exposes the target on all of them.' },
-  { id: 'to', title: 'Where it goes', open: true, legend: 'The host and port the traffic is sent to.' },
+  { id: 'what', title: 'What it does', legend: 'A port forward (DNAT) sends traffic that arrives on the router at an address and port to a host inside, or to another port of the router itself. A source NAT rewrites the source address of traffic that leaves.' },
+  { id: 'from', title: 'Traffic it matches', legend: 'Only traffic that matches every field set here is forwarded. Without a destination port every port of the protocol matches, which exposes the target on all of them.' },
+  { id: 'to', title: 'Where it goes', legend: 'The host and port the traffic is sent to.' },
   { id: 'reflection', title: 'NAT reflection', legend: 'Lets hosts inside reach the forwarded service through the router\'s public address, as the Internet does.' },
   { id: 'time', title: 'Rate limit and schedule', legend: 'Limit how many connections match, or apply the forward only at certain times.' },
 ];

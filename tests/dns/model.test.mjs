@@ -1,4 +1,4 @@
-// Unit test for the DNS page's model (www/js/pages/dns/model.js): addresses, the six tiles, the findings, the listener
+// Unit test for the DNS page's model (www/js/pages/dns/model.js): addresses, the six summary cards, the findings, the listener
 // chips, grouping and filtering of the forwarders, the activity rows and the configuration rows. Pure functions: no router
 // and no browser. Usage: node model.test.mjs
 import { readFileSync } from 'node:fs';
@@ -17,7 +17,7 @@ const plain = s => s.replace(/(\d)[.,\u00a0\u202f](?=\d{3}\b)/g, '$1');
 const clone = o => JSON.parse(JSON.stringify(o));
 // The keys of a list of findings.
 const keys = list => list.map(f => f.key);
-// The summary tile of `data` with the given label.
+// The summary card of `data` with the given label.
 const tileOf = (data, label) => m.summary(data).find(t => t.label === label);
 
 // A reply the way the plugin builds it, for each situation.
@@ -53,10 +53,10 @@ check(m.pct(1, 4) === 25 && m.pct(null, 4) === null && m.pct(1, 0) === null && m
 check(m.effective(ub, 'validator') === '1' && m.effective(dm, 'cachesize') === '1000' && m.effective(dm, 'rebind_protection') === '1' && m.effective(ub, 'nothing') === undefined, 'an option is the one that is set, else the default');
 //#endregion
 
-//#region Tiles
-console.log('\n== tiles ==');
+//#region Summary cards
+console.log('\n== summary cards ==');
 let t = m.summary(ub);
-check(t.length === 6 && t.map(x => x.label).join() === 'Resolver,Queries,Answered from cache,Resolution time,Upstream servers,DNSSEC', 'six tiles in order (Unbound)', t.map(x => x.label).join());
+check(t.length === 6 && t.map(x => x.label).join() === 'Resolver,Queries,Answered from cache,Resolution time,Upstream servers,DNSSEC', 'six summary cards in order (Unbound)', t.map(x => x.label).join());
 check(t[0].value === 'Unbound' && t[0].sub === '1.26.2 · up 1h 0m', 'resolver: name, version and uptime', j(t[0]));
 check(plain(t[1].value) === '1200' && t[1].sub === 'since start · 20 per minute', 'queries and the average per minute', j(t[1]));
 check(t[2].value === '75%' && plain(t[2].sub) === '900 hits · 300 misses', 'Unbound: cache hits against hits and misses', j(t[2]));
@@ -230,7 +230,7 @@ console.log('\n== configuration fields ==');
 {
 let f = m.configFields(ub);
 const areas = m.configAreas(ub);
-check(areas.map(a => a.id).join() === 'general,security,local,perf' && areas.every(a => a.title && a.legend && a.count > 0 && a.sections.length) && areas[0].open === false && areas.every(a => !a.open), 'Unbound\'s options are in four collapsible areas, General first and Security and privacy second, all folded', areas.map(a => `${a.title} ${a.count}`).join(' | '));
+check(areas.map(a => a.id).join() === 'general,security,local,perf' && areas.every(a => a.title && a.legend && a.count > 0 && a.sections.length) , 'Unbound\'s options are in four areas, General first and Security and privacy second', areas.map(a => `${a.title} ${a.count}`).join(' | '));
 check(j(areas[0].sections.map(s => s.title)) === '["Service and monitoring","Listening and interfaces"]' && areas[0].sections[0].fields.some(x => x.key === 'unbound_control') && areas[0].sections[1].fields.some(x => x.key === 'iface_lan') && j(areas[1].sections.map(s => s.title)) === '["Access and abuse","Rebind protection","Privacy","DNSSEC"]' && areas[1].sections[3].fields.some(x => x.key === 'validator'), 'General holds the service and monitoring first, then listening and interfaces; Security and privacy holds access, rebind protection, privacy and DNSSEC');
 check(j(f.map(x => x.key).sort()) === j(m.configFields({ ...ub, config: {} }).map(x => x.key).sort()) && new Set(f.map(x => x.key)).size === f.length && f.length === 38, 'every option is in exactly one area', String(f.length));
 const dareas = m.configAreas(dm);

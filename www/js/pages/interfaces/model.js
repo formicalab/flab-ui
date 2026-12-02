@@ -659,6 +659,15 @@ function baseDevice(data, name, seen = new Set()) {
   return baseDevice(data, dev.slice(1), seen);
 }
 
+// What to tell the user before they edit the interface or bridge `name` (`kind` is 'interface' or 'bridge') when it is the one the admin is most likely connected through:
+// a sentence for the top of its panel, or null. Taken from the router's current state like risksOf().
+export function managementNote(data, kind, name) {
+  const mgmt = managementInterfaces(data);
+  if (kind === 'interface') return mgmt.has(name) ? `${name} is the network this page is most likely reached through. Changing its protocol, device or address, or removing it, can cut your connection; saving asks you to confirm first.` : null;
+  const devices = new Set([...mgmt].map(n => baseDevice(data, n)).filter(Boolean));
+  return kind === 'bridge' && devices.has(name) ? `${name} carries the management network. Taking a port off it, switching VLAN filtering or changing its MAC address or MTU can cut your connection; saving asks you to confirm first.` : null;
+}
+
 // The changes that could cut the admin's connection or leave the router half configured, as sentences for the review banner and the
 // confirmation before saving: a list of strings, empty when the draft holds nothing risky. `host` is the name or address the browser
 // reaches the router at; when it is one of the addresses being changed the sentence says so.
@@ -696,7 +705,7 @@ export function risksOf(data, draft, host = '') {
     const before = valueOf(PORTS_FIELD, d.raw.ports), after = draft.devices[d.id].ports.map(p => p.trim()).filter(Boolean);
     const gone = before.filter(p => !after.includes(p));
     if (gone.length) out.push(`Removing ${gone.join(', ')} from ${d.name}${carries ? ', which carries the management network' : ''}: anything reached through ${gone.length > 1 ? 'those ports' : 'that port'} loses its connection${carries ? ', and a computer plugged into it cannot reach the router' : ''}.`);
-    if (lines.includes('vlan_filtering')) out.push(`Switching VLAN filtering ${draft.devices[d.id].vlan_filtering ? 'on' : 'off'} on ${d.name} changes how every port of the bridge forwards${carries ? ' and can cut your connection' : ''}; make sure the bridge VLAN table (Ethernet ports tab) lets the management network through.`);
+    if (lines.includes('vlan_filtering')) out.push(`Switching VLAN filtering ${draft.devices[d.id].vlan_filtering ? 'on' : 'off'} on ${d.name} changes how every port of the bridge forwards${carries ? ' and can cut your connection' : ''}; make sure the bridge VLAN table (the VLANs tab) lets the management network through.`);
     else if (carries && lines.some(k => ['macaddr', 'mtu'].includes(k))) out.push(`Changing the MAC address or MTU of ${d.name}, which carries the management network, briefly drops its link.`);
   }
   return out;

@@ -79,7 +79,7 @@ export function peerList(item, draft) {
 }
 
 // The name of a peer for messages: its description, else its shortened public key.
-const peerLabel = (values, key) => values.description.trim() || shortKey(values.public_key.trim() || key) || 'unnamed peer';
+export const peerLabel = (values, key) => values.description.trim() || shortKey(values.public_key.trim() || key) || 'unnamed peer';
 
 // The names a new interface may not take: every named section of the network config, the interfaces the kernel has, the names of the
 // other interfaces added in the form.

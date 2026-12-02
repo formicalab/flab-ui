@@ -1,10 +1,11 @@
 {
   "flab": {
-    "description": "flab-ui Routing page: kernel routes, policy rules and the next-hop lookup (read only); the Static routes tab reads the route and route6 sections of the network config (uci get by section type) and stages edits to them with automatic rollback; the BGP part uses flab-bgp.json",
+    "description": "flab-ui Routing page: kernel routes, policy rules and the next-hop lookup (read only); the Static routes tab reads the route and route6 sections of the network config through flab.network config, which leaves out its secrets (uci get is not granted: the network config holds PPPoE and modem passwords, SIM PINs and WireGuard keys), and stages edits to them with automatic rollback; the BGP part uses flab-bgp.json",
     "read": {
       "ubus": {
+        "flab.network": ["config"],
         "flab.routing": ["status", "lookup"],
-        "uci": ["get", "changes"]
+        "uci": ["changes"]
       },
       "uci": ["network"]
     },

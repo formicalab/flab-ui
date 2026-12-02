@@ -7,23 +7,21 @@ anything, so the init scripts do the work, as they do for `/etc/init.d/<name> re
 
 - **State**: `running` (procd reports every instance running), `idle` (procd knows the service, nothing runs) or
   `no instance` (procd does not list it: stopped, a one-shot service such as `firewall` or `network`, or not managed
-  by procd). The legend above the table says so. A procd service without an init script is listed without buttons.
+  by procd). The legend under the table says so. A procd service without an init script is listed without buttons. The page opens with three stat cards (running, not running, init scripts), and the services are in a card of their own whose header has tabs: *All*, *Running*, *Not running* and *At boot*, each with its count (the filter box in the page header narrows whichever is open).
 - **Listening**: the TCP and UDP ports the service's processes have open, one chip per protocol and port (TCP first,
   then by port), matched by PID: `flab.services list` also returns `listening` (from `netstat -lntup`, run as root so every
   socket has its owner), and a socket belongs to the row whose procd PIDs include its owner. The chip's tooltip names the
-  addresses; a port open on loopback only (`127.0.0.1`, `::1`) is dashed and dimmed, so the ones reachable from the network
+  addresses; a port open on loopback only (`127.0.0.1`, `::1`) is dimmed, so the ones reachable from the network
   stand out. UDP sockets in the kernel's ephemeral range (`ip_local_port_range`, 32768 and up: the port picked for an
   outgoing query) and sockets that no process owns (WireGuard's, which the kernel holds) are left out. A service that
   procd does not track by PID, or that has no open port, shows a dash.
-- **Buttons**: Start (disabled while the service runs; a disabled button keeps the normal look at reduced opacity through
-  the themed Bootstrap `btn-*` variables in `base.css`), Stop and Restart on every
-  init script, then **Disable** for a service that starts at boot or **Enable** for one that does not (the script's own
-  `disable` and `enable`, which remove or add the `S<NN><name>` link in `/etc/rc.d`; the running service is not touched,
-  and the Start at boot column changes once the list refreshes). The boot-sequence
+- **Buttons**: Start (disabled while the service runs), Stop and Restart, as icon buttons with a tooltip, on every
+  init script. **Start at boot** is a switch: on for a service that starts at boot, and flipping it runs the script's own
+  `disable` or `enable` (which remove or add the `S<NN><name>` link in `/etc/rc.d`; the running service is not touched). The switch shows what the router has: it moves only when the call succeeded and the list was read again, and the risky ones ask first, like the buttons. The boot-sequence
   scripts (`boot`, `done`, `umount`) have none. While a call runs every button is disabled and the row says
-  "Restarting…"; afterwards the outcome is shown above the tiles (green when the script exited 0, red with the
+  "Restarting…"; afterwards the outcome is shown above the cards (green when the script exited 0, red with the
   script's own output when it failed, until dismissed) and the list is refreshed. A login that may not call
-  `flab.services control` (`can()`) sees no buttons and a note (the shared `note()` of `core/forms.js`); without the plugin the page is the read-only procd list.
+  `flab.services control` (`can()`) sees no buttons and an info alert; without the plugin the page is the read-only procd list.
 - **Confirmation** (`model.js`, `riskOf`): stopping or restarting `rpcd`, `uhttpd`, `network`, `dropbear`,
   `firewall`, `wpad`, `dnsmasq`, `odhcpd` or `log`, and disabling any of them at boot, first shows what will happen, in
   plain words, with Confirm and Cancel; nothing is sent before Confirm. The notes that can lock the user out are red

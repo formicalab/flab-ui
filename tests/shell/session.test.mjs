@@ -8,7 +8,7 @@ import test from 'node:test';
 const store = new Map();
 globalThis.sessionStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) };
 const {
-  login, logout, clearSession, hasSession, can, ubus, sessionStatus, sessionNotice, SESSION_TIMEOUT_S, SESSION_WARNING_S,
+  login, logout, clearSession, hasSession, can, ubus, sessionStatus, sessionNotice, SESSION_MAX_AGE_S, SESSION_TIMEOUT_S, SESSION_WARNING_S,
 } = await import('../../www/js/core/ubus.js');
 
 const NULL_SID = '0'.repeat(32);
@@ -123,10 +123,14 @@ test('session timing: any accepted call restarts the idle countdown, a denied on
   assert.equal(sessionStatus(Date.now() + 10_000_000).ageLeftS, 0);
 });
 
-test('without a maximum age only the idle time counts, and no session has no status', async () => {
+test('a session has a maximum age unless the caller opts out, and no session has no status', async (t) => {
+  // A frozen clock: with the real one, a second boundary between signIn() and sessionStatus() makes the age one second short.
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
   assert.equal(sessionStatus(), null);
   await signIn();
-  assert.equal(sessionStatus().ageLeftS, null);
+  assert.equal(sessionStatus().ageLeftS, SESSION_MAX_AGE_S, 'signing in sets the default maximum age');
+  await signIn({ maxAgeS: null });
+  assert.equal(sessionStatus().ageLeftS, null, 'null means only the idle time counts');
 });
 
 test('a stored session without timing data is treated as active just now', async (t) => {

@@ -2,7 +2,7 @@
 // 1. Against the real router, read only: the page shows the router's own interfaces and peers, no key is on the page, and every uci write
 //    that might be sent in this phase is blocked and fails the test, as does any `uci get` of the network config.
 // 2. Against a mock of the flab.wireguard plugin built from a stateful mock of rpcd's `uci` object: the editing flow of interfaces, peers
-//    and keys (validation, the write-only keys and the generator, adding and removing, the add-a-client dialog, the warnings about the
+//    and keys in the side panel (validation, the write-only keys and the generator, adding and removing, the add-a-client panel, the warnings about the
 //    tunnel you are working through, saving, a change the router does not keep, an interface that does not come up, leftovers, a login
 //    that may not write, a missing plugin, an expired session) WITHOUT touching the router's configuration.
 // Usage: node live.mjs   (env: FLAB_SID and FLAB_ACLS from tests/TestSession.ps1, FLAB_URL, FLAB_SHOTS)
@@ -161,6 +161,8 @@ const open = async acls => {
   const p = await ctx.newPage();
   p.on('pageerror', e => errors.push(String(e)));
   p.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  // The page shows one interface at a time; the checks below work on all of them, so every panel is shown at once (a stylesheet made in the page, which its CSP allows).
+  p.on('domcontentloaded', () => p.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('.wg-panel[hidden] { display: block !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }).catch(() => {}));
   await p.addInitScript(([id, a]) => {
     sessionStorage.setItem('sid', id);
     sessionStorage.setItem('acls', JSON.stringify(a));
@@ -171,43 +173,64 @@ const open = async acls => {
 };
 let page = await open();
 
-// Helpers: tiles, interface cards and their parts, the banner, and screenshots.
+// Helpers: stat cards, the section (panel) of an interface, the side panel with its form, the bell and screenshots.
 const tile = async i => (await page.locator('.tile .value').nth(i).innerText()).trim();
-// The card of the interface called `name`.
-const card = name => page.locator('.wg-card').filter({ has: page.locator(`.wg-head .name:text-is("${name}")`) });
-// The form field (or checkbox) labeled `label` within `scope`.
-const field = (scope, label) => scope.locator('.set-field, .set-check').filter({ has: page.locator('label', { hasText: new RegExp(`^\\s*${label}\\s*(?:\\n[\\s\\S]*)?$`) }) }).first();
-// The input of that field.
-const input = (scope, label) => field(scope, label).locator('input, select').first();
+// The panel of the interface called `name` (its card and the card of its peers).
+const panel = name => page.locator(`#wg-panel-if-${name}`);
 // The table row of the peer called `name` in `scope`.
-const peerRow = (scope, name) => scope.locator('.wg-table tbody tr:not(.wg-peer-edit)').filter({ has: page.locator(`strong:text-is("${name}")`) });
-// The open editor of a peer in `scope` (the one that follows the row of `name`).
-const peerEditor = (scope, name) => peerRow(scope, name).locator('xpath=following-sibling::tr[1][contains(@class,"wg-peer-edit")]');
-// All the notes under the form, joined into one string.
-const notes = () => page.locator('.set-notes .set-note').allInnerTexts().then(t => t.join(' | '));
-// How many error notes the form shows.
-const errorCount = () => page.locator('.set-notes .set-note.bad').count();
-// The save bar and its buttons.
-const bar = () => page.locator('.set-bar');
-const saveBtn = () => page.locator('button:has-text("Save and apply")');
-// The text of the review of pending changes.
-const changes = () => page.locator('.set-changes').evaluate(e => e.textContent);
+const peerRow = (scope, name) => scope.locator('.wg-peers tbody tr').filter({ has: page.locator(`strong:text-is("${name}")`) });
+// The side panel, the form field (or checkbox) labeled `label` in it, and its input.
+const drawer = () => page.locator('aside.fl-drawer');
+const rx = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const field = label => drawer().locator('.set-field').filter({ has: page.locator('label', { hasText: new RegExp(`^\\s*${rx(label)}\\s*(?:\\n[\\s\\S]*)?$`) }) }).or(drawer().locator('.set-check', { hasText: new RegExp(`^\\s*${rx(label)}`) })).first();
+const input = label => field(label).locator('input, select').first();
+// The buttons that accept the form of the side panel, and the errors and warnings in it.
+const accept = () => drawer().locator('.fl-drawer-foot button.btn-primary');
+const notes = () => drawer().locator('.set-note').allInnerTexts().then(t => t.join(' | '));
+// Accepts the form and waits for the panel to go.
+const done = async () => { await accept().click(); await drawer().waitFor({ state: 'detached' }); };
+// Closes the panel without accepting.
+const cancel = async () => { await drawer().locator('.fl-drawer-foot button:has-text("Cancel")').click(); await drawer().waitFor({ state: 'detached' }); };
+// Opens the side panel of an interface (its Settings button) and of a peer (the cogwheel of its row).
+const openIface = async name => { await panel(name).locator('.card-header button:has-text("Settings")').click(); await drawer().waitFor(); };
+const openPeer = async (scope, name) => { await peerRow(scope, name).locator('button[aria-label^="Settings of peer"]').click(); await drawer().waitFor(); };
+// The bell of the top row: the pending edits, with Discard and Save, are in its menu; the errors and warnings of the draft stay in the page's bar.
+const bar = () => page.locator('.set-bar').last();
+const bell = () => page.locator('a[aria-label^="Show pending changes"]');
+const openBell = async () => { if (await bell().getAttribute('aria-expanded') !== 'true') await bell().click(); };
+const summaryText = () => page.locator('.set-bar-summary').last().innerText().then(t => t.trim());
+const changes = () => page.locator('.set-changes').last().evaluate(e => e.textContent);
+const saveBtn = () => page.locator('.set-pending button:has-text("Save and apply")').last();
+// The notes of the draft in the page's bar, joined into one string, and how many of them are errors.
+const bannerNotes = () => page.locator('.set-bar .set-note').evaluateAll(els => els.map(e => e.textContent).join(' | '));
+const errorCount = () => bar().locator('.set-note.bad').count();
 // Saves a full-page screenshot named after `label`, when a screenshot folder is set.
 const shot = async label => { if (shots) await page.screenshot({ path: path.join(shots, `wireguard-${label.replace(/\W+/g, '-')}.png`), fullPage: true }); };
 // Waits for the save bar to report the result of a save and returns its text.
-const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').first(); await n.waitFor({ timeout: 30000 }); return (await n.innerText()).trim(); };
+const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').last(); await n.waitFor({ timeout: 30000 }); return (await n.innerText()).trim(); };
+// Saves from the bell.
+const save = async () => { await openBell(); await saveBtn().click(); };
 // Clicks Refresh and gives the page a moment to redraw.
 const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(700); };
-// Opens the settings panel of an interface card.
-const openSettings = async name => { const d = card(name).locator('details.wg-panel'); if (!(await d.evaluate(e => e.open))) await d.locator('summary').click(); };
+// Throws the open edits away (the bell's Discard edits).
+const discard = async () => { await openBell(); await page.locator('.set-pending button:has-text("Discard edits")').last().click(); await page.waitForTimeout(600); };
 // The page's WireGuard key module, evaluated in the browser, to work out the public key of a private key.
 const publicKeyOf = priv => page.evaluate(async ([url, k]) => (await import(url)).publicKeyOf(k), [new URL('js/pages/wireguard/keys.js', baseUrl).href, priv]);
+// Adds an interface through its side panel: waits for the key made in the browser, sets the name and the first address, accepts.
+const addInterface = async (name, address) => {
+  await page.click('button:has-text("Add WireGuard interface")');
+  await drawer().waitFor();
+  await drawer().locator('.wg-derived .wg-key').waitFor();
+  await drawer().locator('input[placeholder="wg0"]').fill(name);
+  await field('Addresses').locator('input').first().fill(address);
+  await done();
+};
 
 //#region The real router (read only)
 console.log('== navigation ==');
-const nav = (await page.locator('.nav-pane a.nav-link-fl').allInnerTexts()).map(t => t.trim());
-check(nav.includes('WireGuard'), 'WireGuard is in the navigation', nav.join(' | '));
-check((await page.locator('.cmdbar h1').innerText()).trim() === 'WireGuard · VPN', 'the page title');
+const nav = (await page.locator('.fl-menu .dropdown-item').allInnerTexts()).map(t => t.trim());
+check(nav.includes('VPN: WireGuard'), 'WireGuard is in the navigation', nav.join(' | '));
+check((await page.locator('.page-title').innerText()).trim() === 'VPN: WireGuard', 'the page title');
 
 console.log('\n== the real router (read only, nothing is written) ==');
 const real = await page.evaluate(async () => {
@@ -215,18 +238,21 @@ const real = await page.evaluate(async () => {
   const r = (await (await fetch('/ubus', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'call', params: [sid, 'flab.wireguard', 'status', {}] }) })).json()).result[1];
   return { names: r.interfaces.map(i => i.name), configured: r.interfaces.filter(i => i.configured).map(i => i.name), peers: r.interfaces.reduce((n, i) => n + i.peers.length, 0) };
 });
-check(real.names.length >= 1 && await page.locator('.wg-card').count() === real.names.length, 'every interface of the router has a card', JSON.stringify(real));
-check(await page.locator('.wg-table tbody tr').count() >= real.peers && await page.locator('.wg-toolbar button:has-text("Add site-to-site peer")').count() === real.configured.length, 'the peers are listed and every configured interface has its buttons', JSON.stringify(real));
-await page.locator('details.wg-panel summary').first().click();
-const pw = page.locator('.wg-form input[type=password]');
+check(real.names.length >= 1 && await page.locator('.wg-card').count() === real.names.length && await page.locator('.wg-tab').count() === real.names.length, 'every interface of the router has a section and a card', JSON.stringify(real));
+check(await page.locator('.wg-peers tbody tr').count() >= real.peers && await page.locator('.wg-peers button:has-text("Add site-to-site peer")').count() === real.configured.length, 'the peers are listed and every configured interface has its buttons', JSON.stringify(real));
+await page.locator('.wg-card .card-header button:has-text("Settings")').first().click();
+await drawer().waitFor();
+const pw = drawer().locator('input[type=password]');
 check(await pw.count() >= 1 && await pw.evaluateAll(els => els.every(e => e.value === '')), 'a stored private key is never shown: the box is empty', String(await pw.count()));
 check(await pw.evaluateAll(els => els.some(e => /stored; leave empty/.test(e.placeholder))), 'and says that one is stored');
+await page.keyboard.press('Escape');
+await drawer().waitFor({ state: 'detached' });
 check(!/private_key|preshared_key/.test(await page.locator('main').innerText()), 'no secret option on the page');
-check(await saveBtn().isDisabled() && await bar().isHidden(), 'nothing is pending');
-await page.locator('.wg-toolbar button:has-text("Add site-to-site peer")').first().click();
-check(await page.locator('tr.wg-peer-edit').count() === 1 && /1 unsaved change/.test(await page.locator('.set-bar-summary').innerText()), 'Add site-to-site peer adds a draft peer (nothing is written)');
-await page.click('button:has-text("Discard edits")');
-await page.waitForTimeout(600);
+check(await saveBtn().isDisabled(), 'nothing is pending');
+await page.locator('.wg-peers button:has-text("Add site-to-site peer")').first().click();
+await drawer().waitFor();
+check(/Add a peer to/.test(await drawer().locator('.fl-drawer-title').innerText()) && await input('Create routes for the allowed IPs').isChecked() && await saveBtn().isDisabled(), 'Add site-to-site peer opens a side panel with routes on; nothing is pending (nothing is written)');
+await cancel();
 await shot('real');
 //#endregion
 
@@ -235,149 +261,164 @@ mock.on = true;
 await page.reload();
 await page.waitForSelector('.wg-form');
 console.log('\n== reading (mock router) ==');
-check(await tile(0) === '1 / 1' && await tile(1) === '1 / 2', 'tiles: the interface is up and one of two enabled peers is connected', `${await tile(0)} | ${await tile(1)}`);
-check(await card('wg0').count() === 1 && await peerRow(card('wg0'), 'Phone').count() === 1 && await card('wg0').locator('.wg-table tbody tr').count() === 3, 'a card with three peers');
-check(/connected/.test(await peerRow(card('wg0'), 'Phone').innerText()) && /site-to-site/.test(await peerRow(card('wg0'), 'Site').innerText()) && /routes installed/.test(await peerRow(card('wg0'), 'Site').innerText()), 'the live state and the role of each peer are shown next to the configuration');
-check(await card('wg0').locator('button:has-text("Edit")').count() === 3 && await card('wg0').locator('button:has-text("Add client")').isEnabled(), 'each peer can be edited, and a client can be added');
-check(!(await card('wg0').locator('details.wg-panel').evaluate(e => e.open)), 'the settings panel starts closed');
+check(await tile(0) === '1 / 1' && await tile(1) === '1 / 2', 'stat cards: the interface is up and one of two enabled peers is connected', `${await tile(0)} | ${await tile(1)}`);
+check(await page.locator('.tile').count() === 4, 'four stat cards', String(await page.locator('.tile').count()));
+check((await page.locator('.wg-tab').allInnerTexts()).join(' ').replace(/\s+/g, ' ').trim() === 'wg0 up · 3 peers', 'the interfaces are listed at the left', (await page.locator('.wg-tab').allInnerTexts()).join('|'));
+check(await panel('wg0').count() === 1 && await peerRow(panel('wg0'), 'Phone').count() === 1 && await panel('wg0').locator('.wg-peers tbody tr').count() === 3, 'a section with the interface card and three peers');
+check(/connected/.test(await peerRow(panel('wg0'), 'Phone').innerText()) && /site-to-site/.test(await peerRow(panel('wg0'), 'Site').innerText()) && /routes installed/.test(await peerRow(panel('wg0'), 'Site').innerText()), 'the live state and the role of each peer are shown next to the configuration');
+check(await panel('wg0').locator('.wg-peers button[aria-label^="Settings of peer"]').count() === 3 && await panel('wg0').locator('button:has-text("Add client")').isEnabled() && await panel('wg0').locator('.card-header button:has-text("Settings")').count() === 1, 'each peer has a cogwheel, the interface a Settings button, and a client can be added');
+check(await panel('wg0').locator('details, .accordion, [aria-expanded], input, select').count() === 0, 'the settings are not in the page: no folds and no form in the list');
 check(!(await page.locator('main').innerText()).includes('CANARY') && !(await page.content()).includes('CANARY'), 'no secret of the mock router is anywhere in the page');
+check(/192\.168\.8\.0\/24/.test(await peerRow(panel('wg0'), 'Site').innerText()) && /UDP 51820/.test(await panel('wg0').locator('.datagrid').first().innerText()) && new RegExp(rx(SERVER)).test(await panel('wg0').locator('.datagrid').first().innerText()), 'the interface card shows its addresses, port and public key');
 await shot('mock');
-await openSettings('wg0');
-check(/odd_option/.test(await card('wg0').locator('.wg-extra').innerText()) && !/private_key|preshared/.test(await card('wg0').locator('.wg-extra').innerText()), 'an option without a control is listed read only (the key is not among them)');
-check(await input(card('wg0'), 'Listen port').inputValue() === '51820' && await card('wg0').locator('.wg-keyfield input[type=password]').getAttribute('placeholder') === 'stored; leave empty to keep it', 'the form shows the router\'s values, and that a key is stored');
+await openIface('wg0');
+check(/Settings of wg0/.test(await drawer().locator('.fl-drawer-title').innerText()) && await drawer().locator('.set-field, .set-check').count() >= 7, 'the Settings button opens the options of the interface in a side panel');
+check(/odd_option/i.test(await drawer().locator('.wg-extra').innerText()) && !/private_key|preshared/i.test(await drawer().locator('.wg-extra').innerText()), 'an option without a control is listed read only (the key is not among them)');
+check(await input('Listen port').inputValue() === '51820' && await drawer().locator('.wg-keyfield input[type=password]').getAttribute('placeholder') === 'stored; leave empty to keep it', 'the form shows the router\'s values, and that a key is stored');
+await cancel();
 //#endregion
 
 //#region Editing an interface
 console.log('\n== editing an interface ==');
-await input(card('wg0'), 'Listen port').fill('70000');
-check(/Listen port must be at most 65535/.test(await notes()) && await saveBtn().isDisabled() && await input(card('wg0'), 'Listen port').evaluate(e => e.classList.contains('is-invalid')), 'a bad port is marked and blocks Save', await notes());
-await input(card('wg0'), 'Listen port').fill('51821');
-check(await bar().isVisible() && /1 unsaved change/.test(await page.locator('.set-bar-summary').innerText()) && await saveBtn().isEnabled(), 'a valid edit shows the banner and enables Save');
-check(/restarts the tunnel/.test(await notes()) && /your own connection/.test(await notes()), 'the banner warns that this restarts the tunnel your own session is using', await notes());
-await field(card('wg0'), 'Addresses').locator('input').first().fill('10.8.0.300/24');
-check(/is not an address with a prefix length/.test(await notes()) && await saveBtn().isDisabled(), 'a bad address is refused');
-await field(card('wg0'), 'Addresses').locator('input').first().fill('10.8.0.1/24');
-await field(card('wg0'), 'Addresses').locator('button:has-text("Add address")').click();
-await field(card('wg0'), 'Addresses').locator('input').last().fill('10.8.5.1');
-check(/no prefix length/.test(await notes()) && await saveBtn().isEnabled(), 'an address without a prefix is only a warning');
-await field(card('wg0'), 'Addresses').locator('input').last().fill('10.8.5.1/24');
-await input(card('wg0'), 'MTU').fill('1500');
+await openIface('wg0');
+await input('Listen port').fill('70000');
+check(/Listen port must be at most 65535/.test(await notes()) && await accept().isDisabled() && await input('Listen port').evaluate(e => e.classList.contains('is-invalid')), 'a bad port is marked and blocks the form', await notes());
+await input('Listen port').fill('51821');
+check(await accept().isEnabled(), 'a valid edit can be accepted');
+await field('Addresses').locator('input').first().fill('10.8.0.300/24');
+check(/is not an address with a prefix length/.test(await notes()) && await accept().isDisabled(), 'a bad address is refused');
+await field('Addresses').locator('input').first().fill('10.8.0.1/24');
+await field('Addresses').locator('button:has-text("Add address")').click();
+await field('Addresses').locator('input').last().fill('10.8.5.1');
+check(/no prefix length/.test(await notes()) && await accept().isEnabled(), 'an address without a prefix is only a warning');
+await field('Addresses').locator('input').last().fill('10.8.5.1/24');
+await input('MTU').fill('1500');
 check(/MTU above 1420/.test(await notes()), 'an MTU that may fragment is a warning');
-await input(card('wg0'), 'MTU').fill('');
+await input('MTU').fill('');
 
 console.log('\n== the private key: generated in the browser, write-only ==');
-await card('wg0').locator('button:has-text("Replace with a new key")').click();
-const privBox = card('wg0').locator('.wg-keyfield input').first();
+await drawer().locator('button:has-text("Replace with a new key")').click();
+const privBox = drawer().locator('.wg-keyfield input').first();
 const typed = await privBox.inputValue();
 check(/^[A-Za-z0-9+/]{43}=$/.test(typed) && await privBox.getAttribute('type') === 'password', 'Generate puts a key in the masked box', typed);
-await card('wg0').locator('.wg-derived .wg-key').waitFor();
-const pubShown = (await card('wg0').locator('.wg-derived .wg-key').innerText()).trim();
+await drawer().locator('.wg-derived .wg-key').waitFor();
+const pubShown = (await drawer().locator('.wg-derived .wg-key').innerText()).trim();
 check(/^[A-Za-z0-9+/]{43}=$/.test(pubShown) && pubShown === await publicKeyOf(typed) && pubShown !== typed, 'its public key is shown (worked out in the browser)', pubShown);
 check(/a new private key means a new public key/.test(await notes()), 'replacing the key warns that every peer needs the new public key');
-await page.click('.set-bar button:has-text("Details")');
+await done();
+await openBell();
 const review = await changes();
 check(/Private key: set \(hidden\) → new value \(hidden\)/.test(review) && !review.includes(typed) && /Listen port: 51820 → 51821/.test(review) && /Addresses/.test(review), 'the review lists the changes and shows the key only as "new value (hidden)"', review);
-await page.click('.set-bar button:has-text("Hide details")');
+check(/restarts the tunnel/.test(await bannerNotes()) && /your own connection/.test(await bannerNotes()), 'the draft warns that this restarts the tunnel your own session is using', await bannerNotes());
+check(/3 unsaved changes|\d+ unsaved changes/.test(await summaryText()) && await saveBtn().isEnabled(), 'the bell counts the changes and Save is enabled');
 await shot('interface-edited');
 
 console.log('\n== saving ==');
 mock.calls = [];
-await saveBtn().click();
-const done = await outcome();
-check(/^Saved/.test(done), 'a successful save says so', done);
+await save();
+const saved1 = await outcome();
+check(/^Saved/.test(saved1), 'a successful save says so', saved1);
 check(/^uci\.changes( uci\.(set|add|delete))+ uci\.apply uci\.confirm/.test(mock.calls.join(' ')), 'checked for leftovers, staged, applied, confirmed', mock.calls.join(' '));
 check(mock.cfg.wg0.private_key === typed && mock.cfg.wg0.listen_port === '51821' && JSON.stringify(mock.cfg.wg0.addresses) === JSON.stringify(['10.8.0.1/24', 'fd00:8::1/64', '10.8.5.1/24']) && mock.cfg.wg0.odd_option === 'x' && mock.cfg.cfg0a1b2c.preshared_key === SECRET_PSK, 'the key was stored as typed, the options changed, the rest was kept', JSON.stringify({ ...mock.cfg.wg0, private_key: '(set)' }));
-check(await input(card('wg0'), 'Listen port').inputValue() === '51821' && await card('wg0').locator('.wg-keyfield input').first().inputValue() === '' && await bar().locator('.set-outcome.ok').count() === 1, 'afterwards the key box is empty again, and the outcome stays');
+await openIface('wg0');
+check(await input('Listen port').inputValue() === '51821' && await drawer().locator('.wg-keyfield input').first().inputValue() === '', 'afterwards the form shows the new port and the key box is empty again');
+await cancel();
+check(await page.locator('.set-bar .set-outcome.ok').count() === 1, 'the outcome stays');
 check(mock.reads.length === 0, 'the page never reads the network config with uci get (so it can never receive a key)', mock.reads.join());
 //#endregion
 
 //#region Peers
 console.log('\n== peers ==');
-await peerRow(card('wg0'), 'Site').locator('button:has-text("Edit")').click();
-check(await peerEditor(card('wg0'), 'Site').count() === 1, 'Edit opens the editor under the row');
-const ed = peerEditor(card('wg0'), 'Site');
-await input(ed, 'Keepalive \\(seconds\\)').fill('25');
-await input(ed, 'Endpoint host').fill('127.0.0.1');
+await openPeer(panel('wg0'), 'Site');
+check(/Settings of peer Site/.test(await drawer().locator('.fl-drawer-title').innerText()) && /table-active/.test(await peerRow(panel('wg0'), 'Site').getAttribute('class')), 'the cogwheel opens the peer in a side panel and marks its row');
+await input('Keepalive (seconds)').fill('25');
+await input('Endpoint host').fill('127.0.0.1');
 check(/endpoint 127\.0\.0\.1 is this router itself/.test(await notes()), 'an endpoint that does not look reachable is a warning', await notes());
-await input(ed, 'Endpoint host').fill('site.example.com');
-await input(ed, 'Public key').fill('nope');
-check(/public key must be 44 characters/.test(await notes()) && await saveBtn().isDisabled() && await input(ed, 'Public key').evaluate(e => e.classList.contains('is-invalid')), 'a bad public key is marked and blocks Save');
-await input(ed, 'Public key').fill(PHONE);
+await input('Endpoint host').fill('site.example.com');
+await input('Public key').fill('nope');
+check(/public key must be 44 characters/.test(await notes()) && await accept().isDisabled() && await input('Public key').evaluate(e => e.classList.contains('is-invalid')), 'a bad public key is marked and blocks the form');
+await input('Public key').fill(PHONE);
 check(/same public key/.test(await notes()), 'a key another peer has is refused');
-await input(ed, 'Public key').fill(SITE);
-await ed.locator('.wg-keyfield button:has-text("Generate a key")').click();
-const pskTyped = await ed.locator('.wg-keyfield input').first().inputValue();
+await input('Public key').fill(SITE);
+await drawer().locator('.wg-keyfield button:has-text("Generate a key")').click();
+const pskTyped = await drawer().locator('.wg-keyfield input').first().inputValue();
 check(/^[A-Za-z0-9+/]{43}=$/.test(pskTyped), 'a pre-shared key can be generated for a peer', pskTyped);
-await field(ed, 'Allowed IPs').locator('button:has-text("Add allowed IP")').click();
-await field(ed, 'Allowed IPs').locator('input').last().fill('10.8.0.2/32');
+await field('Allowed IPs').locator('button:has-text("Add allowed IP")').click();
+await field('Allowed IPs').locator('input').last().fill('10.8.0.2/32');
 check(/the peers Phone and Site overlap/.test(await notes()) && /belong to one peer only/.test(await notes()), 'an address two peers claim is a warning that says which wins', await notes());
-await field(ed, 'Allowed IPs').locator('input').last().fill('0.0.0.0/0');
+await field('Allowed IPs').locator('input').last().fill('0.0.0.0/0');
 check(/default route of the router/.test(await notes()), '0.0.0.0/0 with routes on is called the default route');
-await field(ed, 'Allowed IPs').locator('input').last().fill('');
-await saveBtn().click();
+await field('Allowed IPs').locator('input').last().fill('');
+await done();
+check(!/table-active/.test(await peerRow(panel('wg0'), 'Site').getAttribute('class') ?? ''), 'the row is unmarked when the panel closes');
+await save();
 check(/^Saved/.test(await outcome()), 'saving the peer works');
 check(mock.cfg.cfg0b2c3d.persistent_keepalive === '25' && mock.cfg.cfg0b2c3d.preshared_key === pskTyped && mock.cfg.cfg0b2c3d.endpoint_host === 'site.example.com', 'the peer\'s section was changed in place', JSON.stringify(mock.cfg.cfg0b2c3d));
+await peerRow(panel('wg0'), 'Old').click();
+await drawer().waitFor();
+check(/Settings of peer Old/.test(await drawer().locator('.fl-drawer-title').innerText()), 'a click on a row opens the peer\'s panel too');
+await cancel();
 
 console.log('\n== adding and removing a peer ==');
-await card('wg0').locator('.wg-toolbar button:has-text("Add site-to-site peer")').click();
-const fresh = card('wg0').locator('tr.wg-peer-edit').last();
-check(await fresh.count() === 1 && /new/.test(await card('wg0').locator('.wg-table tbody tr:not(.wg-peer-edit)').nth(3).innerText()), 'Add site-to-site peer opens an editor for the new peer');
-await input(fresh, 'Name').fill('Laptop');
-await input(fresh, 'Public key').fill(TABLET);
-await field(fresh, 'Allowed IPs').locator('button:has-text("Add allowed IP")').click();
-await field(fresh, 'Allowed IPs').locator('input').first().fill('10.8.0.20/32');
-check(await errorCount() === 0 && /Laptop/.test(await page.locator('.set-bar-summary').innerText()), 'a valid new peer is listed in the banner', await notes());
-await saveBtn().click();
+await panel('wg0').locator('.wg-peers button:has-text("Add site-to-site peer")').click();
+await drawer().waitFor();
+check(/Add a peer to wg0/.test(await drawer().locator('.fl-drawer-title').innerText()) && await input('Create routes for the allowed IPs').isChecked(), 'Add site-to-site peer opens a panel for the new peer, routes on');
+await input('Name').fill('Laptop');
+await input('Public key').fill(TABLET);
+await field('Allowed IPs').locator('button:has-text("Add allowed IP")').click();
+await field('Allowed IPs').locator('input').first().fill('10.8.0.20/32');
+check(await accept().isEnabled(), 'a valid new peer can be added', await notes());
+await done();
+check(await peerRow(panel('wg0'), 'Laptop').count() === 1 && /new/.test(await peerRow(panel('wg0'), 'Laptop').innerText()) && /New peer on wg0 \(Laptop\)/.test(await openBell().then(changes)), 'the peer is listed as new and is in the review, not saved');
+await save();
 check(/^Saved/.test(await outcome()), 'saving the new peer works');
 const added = Object.entries(mock.cfg).find(([, s]) => s['.type'] === 'wireguard_wg0' && s.description === 'Laptop');
 check(added && added[1]['.anonymous'] && added[1].public_key === TABLET && JSON.stringify(added[1].allowed_ips) === JSON.stringify(['10.8.0.20/32']) && !('preshared_key' in added[1]) && added[1].route_allowed_ips === '1', 'the new peer is an anonymous wireguard_wg0 section with only the options that were set (a site-to-site peer starts with routes on)', JSON.stringify(added));
-check(await peerRow(card('wg0'), 'Laptop').count() === 1, 'the peer is listed after the save');
+check(await peerRow(panel('wg0'), 'Laptop').count() === 1, 'the peer is listed after the save');
 // Removing a peer that is not the one your session comes through.
-await peerRow(card('wg0'), 'Old').locator('button:has-text("Remove")').click();
-check(/to be removed/.test(await peerRow(card('wg0'), 'Old').innerText()) && /Remove peer Old from wg0/.test(await page.locator('.set-bar-summary').innerText()), 'Remove marks a peer (it is not gone until saved)');
-await peerRow(card('wg0'), 'Old').locator('button:has-text("Undo")').click();
-check(!/to be removed/.test(await peerRow(card('wg0'), 'Old').innerText()) && await bar().isHidden(), 'Undo brings it back and leaves nothing pending');
-await peerRow(card('wg0'), 'Old').locator('button:has-text("Remove")').click();
-await saveBtn().click();
+await peerRow(panel('wg0'), 'Old').locator('button[aria-label="Remove peer Old"]').click();
+check(/to be removed/.test(await peerRow(panel('wg0'), 'Old').innerText()) && /Remove peer Old from wg0/.test(await openBell().then(changes)), 'Remove marks a peer (it is not gone until saved)');
+await peerRow(panel('wg0'), 'Old').locator('button:has-text("Undo")').click();
+check(!/to be removed/.test(await peerRow(panel('wg0'), 'Old').innerText()) && /No unsaved changes/.test(await summaryText()), 'Undo brings it back and leaves nothing pending');
+await peerRow(panel('wg0'), 'Old').locator('button[aria-label="Remove peer Old"]').click();
+await save();
 check(/^Saved/.test(await outcome()) && !Object.values(mock.cfg).some(s => s.description === 'Old'), 'saving removes the peer\'s section');
 
 console.log('\n== the peer you are connected through ==');
-await peerRow(card('wg0'), 'Phone').locator('button:has-text("Remove")').click();
+await peerRow(panel('wg0'), 'Phone').locator('button[aria-label="Remove peer Phone"]').click();
 const dlg = page.locator('dialog.fl-dialog');
 await dlg.waitFor();
 check(/Remove peer Phone/.test(await dlg.innerText()) && /your own connection[\s\S]*10\.8\.0\.2[\s\S]*this peer on wg0/.test(await dlg.innerText()), 'removing it asks first and says why', await dlg.innerText());
 await dlg.locator('button:has-text("Cancel")').click();
 await page.waitForTimeout(300);
-check(!/to be removed/.test(await peerRow(card('wg0'), 'Phone').innerText()) && await saveBtn().isHidden(), 'Cancel changes nothing');
-await peerRow(card('wg0'), 'Phone').locator('button:has-text("Remove")').click();
+check(!/to be removed/.test(await peerRow(panel('wg0'), 'Phone').innerText()) && await saveBtn().isHidden(), 'Cancel changes nothing');
+await peerRow(panel('wg0'), 'Phone').locator('button[aria-label="Remove peer Phone"]').click();
 await page.locator('dialog.fl-dialog button:has-text("Remove peer")').click();
-await peerRow(card('wg0'), 'Phone').locator('button:has-text("Undo")').waitFor({ timeout: 10000 }).catch(() => {});
-check(/to be removed/.test(await peerRow(card('wg0'), 'Phone').innerText()) && /Removing peer Phone from wg0 cuts your own connection/.test(await notes()), 'confirming marks it, and the banner repeats the warning', await notes());
-await page.click('button:has-text("Discard edits")');
-await page.waitForTimeout(600);
-await card('wg0').locator('button:has-text("Remove interface")').click();
+await peerRow(panel('wg0'), 'Phone').locator('button:has-text("Undo")').waitFor({ timeout: 10000 }).catch(() => {});
+check(/to be removed/.test(await peerRow(panel('wg0'), 'Phone').innerText()) && /Removing peer Phone from wg0 cuts your own connection/.test(await bannerNotes()), 'confirming marks it, and the banner repeats the warning', await bannerNotes());
+await discard();
+await panel('wg0').locator('.card-header button:has-text("Remove")').click();
 await page.locator('dialog.fl-dialog').waitFor();
 check(/Remove wg0\?/.test(await page.locator('dialog.fl-dialog').innerText()) && /ends that connection/.test(await page.locator('dialog.fl-dialog').innerText()), 'removing the interface your session uses asks too');
 await page.locator('dialog.fl-dialog button:has-text("Cancel")').click();
 await page.waitForTimeout(300);
 mock.sessions = [];
 await refresh();
-await peerRow(card('wg0'), 'Phone').locator('button:has-text("Remove")').click();
+await peerRow(panel('wg0'), 'Phone').locator('button[aria-label="Remove peer Phone"]').click();
 await page.waitForTimeout(300);
-check(await page.locator('dialog.fl-dialog').count() === 0 && /Peer Phone is connected right now/.test(await notes()) && !/your own connection/.test(await notes()), 'with no session through the tunnel there is no dialog, only the generic warning', await notes());
-await page.click('button:has-text("Discard edits")');
-await page.waitForTimeout(600);
+check(await page.locator('dialog.fl-dialog').count() === 0 && /Peer Phone is connected right now/.test(await bannerNotes()) && !/your own connection/.test(await bannerNotes()), 'with no session through the tunnel there is no dialog, only the generic warning', await bannerNotes());
+await discard();
 mock.sessions = [{ remote: '10.8.0.2', port: 443 }];
 await refresh();
 //#endregion
 
 //#region Adding a client
 console.log('\n== adding a client ==');
-await card('wg0').locator('button:has-text("Add client")').click();
-const dev = page.locator('dialog.fl-dialog');
+await panel('wg0').locator('button:has-text("Add client")').click();
+const dev = drawer();
 await dev.waitFor();
-check(/Add a client to wg0/.test(await dev.innerText()) && /10\.8\.0\.3\/32 and fd00:8::3\/128/.test(await dev.innerText()), 'the dialog offers the next free address of each family', await dev.innerText());
-await shot('client-dialog-form');
+check(/Add a client to wg0/.test(await dev.innerText()) && /10\.8\.0\.3\/32 and fd00:8::3\/128/.test(await dev.innerText()), 'the side panel offers the next free address of each family', await dev.innerText());
+await shot('client-form');
 await dev.locator('button:has-text("Create the client")').click();
 check(/Give the client a name/.test(await dev.innerText()), 'a name is required');
 await dev.locator('input[placeholder="My phone"]').fill('My tablet');
@@ -388,9 +429,9 @@ check(await dev.locator('input[placeholder^="192.168.1.0"]').isHidden(), 'and th
 await dev.locator('button:has-text("Create the client")').click();
 await dev.locator('pre.wg-conf').waitFor();
 const conf = await dev.locator('pre.wg-conf').innerText();
-await shot('client-dialog-config');
+await shot('client-config');
 await dev.locator('.fl-qr svg').waitFor();
-check(await dev.locator('.fl-qr svg path').count() === 1 && (await dev.locator('.fl-qr svg').getAttribute('viewBox')).split(' ')[2] >= 29 && await dev.locator('.modal-dialog.modal-xl').count() === 1, 'the configuration is also shown as a QR code, in the wide dialog');
+check(await dev.locator('.fl-qr svg path').count() === 1 && (await dev.locator('.fl-qr svg').getAttribute('viewBox')).split(' ')[2] >= 29 && await page.locator('dialog.fl-dialog').count() === 0, 'the configuration is also shown as a QR code, in the side panel (not a dialog)');
 const privLine = /PrivateKey = (\S+)/.exec(conf)?.[1];
 const pskLine = /PresharedKey = (\S+)/.exec(conf)?.[1];
 check(/^\[Interface\]/.test(conf) && /Address = 10\.8\.0\.3\/32, fd00:8::3\/128/.test(conf) && new RegExp(`PublicKey = ${SERVER.replace(/[+/=]/g, c => `\\${c}`)}`).test(conf) && /AllowedIPs = 0\.0\.0\.0\/0, ::\/0/.test(conf) && /PersistentKeepalive = 25/.test(conf) && /Endpoint = .+:51821/.test(conf), 'the configuration for the device is shown: its address, the router\'s public key, the endpoint and port, what it routes', conf);
@@ -402,114 +443,116 @@ const clip = await page.evaluate(() => navigator.clipboard.readText()).catch(() 
 check(clip === conf || /Copied|Copy failed/.test(await dev.locator('button:has-text("Cop")').innerText()), 'Copy copies the text', String(clip));
 const [download] = await Promise.all([page.waitForEvent('download'), dev.locator('button:has-text("Download")').click()]);
 check(download.suggestedFilename() === 'wg0-My-tablet.conf', 'Download offers the configuration as a file', download.suggestedFilename());
-await dev.locator('button:has-text("Close")').click();
-await page.waitForTimeout(300);
-check(await page.locator('dialog.fl-dialog').count() === 0 && await peerRow(card('wg0'), 'My tablet').count() === 1 && /New peer on wg0 \(My tablet\)/.test(await page.locator('.set-bar-summary').innerText() + await page.locator('.set-bar').innerText()), 'the dialog closes; the peer is in the form, not saved');
+await dev.locator('.fl-drawer-foot button:has-text("Close")').click();
+await drawer().waitFor({ state: 'detached' });
+check(await peerRow(panel('wg0'), 'My tablet').count() === 1 && /New peer on wg0 \(My tablet\)/.test(await openBell().then(changes)), 'the panel closes; the peer is in the form, not saved');
 await shot('client-added');
 mock.calls = [];
-await saveBtn().click();
+await save();
 check(/^Saved/.test(await outcome()), 'saving adds the client');
 const dev1 = Object.values(mock.cfg).find(s => s.description === 'My tablet');
 check(dev1 && dev1.public_key === await publicKeyOf(privLine) && dev1.preshared_key === pskLine && JSON.stringify(dev1.allowed_ips) === JSON.stringify(['10.8.0.3/32', 'fd00:8::3/128']), 'the router got the public key of the shown private key, the pre-shared key and the addresses', JSON.stringify(dev1));
-await card('wg0').locator('button:has-text("Add client")').click();
-check(/10\.8\.0\.4\/32/.test(await page.locator('dialog.fl-dialog').innerText()), 'the next client gets the next address');
-await page.locator('dialog.fl-dialog button:has-text("Cancel")').click();
-await page.waitForTimeout(300);
+await panel('wg0').locator('button:has-text("Add client")').click();
+await drawer().waitFor();
+check(/10\.8\.0\.4\/32/.test(await drawer().innerText()), 'the next client gets the next address');
+await cancel();
 check(await saveBtn().isHidden(), 'Cancel adds nothing');
 //#endregion
 
 //#region Adding an interface
 console.log('\n== adding an interface ==');
 await page.click('button:has-text("Add WireGuard interface")');
-const nw = page.locator('.wg-card.wg-new');
-await nw.waitFor();
-await page.waitForTimeout(500);
-check(/new/.test(await nw.locator('.wg-head').innerText()) && await nw.locator('details.wg-panel').evaluate(e => e.open), 'a new card opens with its settings');
-check(await nw.locator('input[placeholder="wg0"]').inputValue() === 'wg1' && await input(nw, 'Listen port').inputValue() === '51820', 'it starts with the next free name and the first port no interface uses');
-check(/^[A-Za-z0-9+/]{43}=$/.test(await nw.locator('.wg-keyfield input').first().inputValue()), 'and a private key made in the browser');
-check(await nw.locator('button:has-text("Add client")').isDisabled(), 'a client cannot be added before the interface is saved');
-check(/is in no firewall zone yet/.test(await notes()), 'the banner says the interface will be in no firewall zone');
-await nw.locator('input[placeholder="wg0"]').fill('lan');
-check(/already an interface or section called "lan"/.test(await notes()) && await saveBtn().isDisabled(), 'a name that is taken by any section is refused');
-await nw.locator('input[placeholder="wg0"]').fill('wg-1');
+await drawer().waitFor();
+check(/Add a WireGuard interface/.test(await drawer().locator('.fl-drawer-title').innerText()), 'Add WireGuard interface opens a side panel');
+await drawer().locator('.wg-derived .wg-key').waitFor();
+check(await drawer().locator('input[placeholder="wg0"]').inputValue() === 'wg1' && await input('Listen port').inputValue() === '51820', 'it starts with the next free name and the first port no interface uses');
+check(/^[A-Za-z0-9+/]{43}=$/.test(await drawer().locator('.wg-keyfield input').first().inputValue()), 'and a private key made in the browser');
+check(/is in no firewall zone yet/.test(await notes()), 'the panel says the interface will be in no firewall zone');
+await drawer().locator('input[placeholder="wg0"]').fill('lan');
+check(/already an interface or section called "lan"/.test(await notes()) && await accept().isDisabled(), 'a name that is taken by any section is refused');
+await drawer().locator('input[placeholder="wg0"]').fill('wg-1');
 check(/may only contain letters, digits and underscores/.test(await notes()), 'a name with a dash is refused');
-await nw.locator('input[placeholder="wg0"]').fill('home_vpn');
-await input(nw, 'Listen port').fill('51821');
+await drawer().locator('input[placeholder="wg0"]').fill('home_vpn');
+await input('Listen port').fill('51821');
 check(/also the listen port of wg0/.test(await notes()), 'a port another interface uses is refused');
-await input(nw, 'Listen port').fill('51830');
-await field(nw, 'Addresses').locator('input').first().fill('10.9.0.1/24');
-await nw.locator('button:has-text("Add site-to-site peer")').click();
-const nped = nw.locator('tr.wg-peer-edit');
-await input(nped, 'Name').fill('First');
-await input(nped, 'Public key').fill(K(21));
-await field(nped, 'Allowed IPs').locator('button:has-text("Add allowed IP")').click();
-await field(nped, 'Allowed IPs').locator('input').first().fill('10.9.0.2/32');
-check(await errorCount() === 0, 'a valid new interface with a peer has no errors', await notes());
+await input('Listen port').fill('51830');
+await field('Addresses').locator('input').first().fill('10.9.0.1/24');
+await done();
+const nw = page.locator('.wg-card.wg-new');
+check(await nw.count() === 1 && /new/.test(await nw.locator('.card-header').innerText()) && /is in no firewall zone yet/.test(await bannerNotes()), 'the new interface has its section, marked new; the draft says it is in no firewall zone');
+check(await panel('new1').locator('button:has-text("Add client")').isDisabled(), 'a client cannot be added before the interface is saved');
+await page.locator('.wg-tab', { hasText: 'home_vpn' }).click();
+const newPanel = panel('new1');
+await newPanel.locator('.wg-peers button:has-text("Add site-to-site peer")').click();
+await drawer().waitFor();
+await input('Name').fill('First');
+await input('Public key').fill(K(21));
+await field('Allowed IPs').locator('button:has-text("Add allowed IP")').click();
+await field('Allowed IPs').locator('input').first().fill('10.9.0.2/32');
+await done();
+check(await errorCount() === 0, 'a valid new interface with a peer has no errors', await bannerNotes());
 await shot('interface-new');
-await saveBtn().click();
+await save();
 check(/^Saved/.test(await outcome()), 'saving adds the interface');
 const hv = mock.cfg.home_vpn;
 check(hv && hv['.type'] === 'interface' && hv.proto === 'wireguard' && /^[A-Za-z0-9+/]{43}=$/.test(hv.private_key) && hv.listen_port === '51830' && JSON.stringify(hv.addresses) === JSON.stringify(['10.9.0.1/24']), 'the interface was added by name with proto wireguard, its key and options', JSON.stringify({ ...hv, private_key: '(set)' }));
 const hp = Object.values(mock.cfg).find(s => s['.type'] === 'wireguard_home_vpn');
 check(hp && hp.public_key === K(21) && hp.description === 'First', 'and its peer as a wireguard_home_vpn section');
-check(await card('home_vpn').count() === 1 && /no firewall zone/.test(await card('home_vpn').innerText()) && await card('home_vpn').locator('a[href="#firewall"]').count() === 1, 'the saved interface is listed with a note and a link to the Firewall page, since it is in no zone');
-check(await card('home_vpn').locator('button:has-text("Add client")').isEnabled() && /up/.test(await card('home_vpn').locator('.wg-head').innerText()), 'it is running, so clients can be added');
+check(await panel('home_vpn').count() === 1 && /no firewall zone/.test(await panel('home_vpn').innerText()) && await panel('home_vpn').locator('a[href="#firewall"]').count() === 1, 'the saved interface is listed with a note and a link to the Firewall page, since it is in no zone');
+check(await panel('home_vpn').locator('button:has-text("Add client")').isEnabled() && /up/.test(await panel('home_vpn').locator('.card-header').first().innerText()), 'it is running, so clients can be added');
+check(/home_vpn/.test(await page.locator('.wg-tab.active').innerText()), 'the section on show follows the new interface through the save');
 
 console.log('\n== an interface that does not come up ==');
 mock.failUp = ['broken'];
-await page.click('button:has-text("Add WireGuard interface")');
-const bw = page.locator('.wg-card.wg-new');
-await bw.waitFor();
-await page.waitForTimeout(400);
-await bw.locator('input[placeholder="wg0"]').fill('broken');
-await field(bw, 'Addresses').locator('input').first().fill('10.10.0.1/24');
+await addInterface('broken', '10.10.0.1/24');
 mock.calls = [];
-await saveBtn().click();
+await save();
 const failedUp = await outcome();
 check(/rolled back/.test(failedUp) && /broken did not come up/.test(failedUp) && /wireguard-tools/.test(failedUp), 'the save is rolled back and says which interface did not come up', failedUp);
 check(mock.calls.includes('uci.rollback') && !mock.calls.includes('uci.confirm') && !mock.cfg.broken && mock.staged.length === 0, 'rollback is called, confirm is not, the config is unchanged, nothing stays staged', mock.calls.join(' '));
-check(await page.locator('.wg-card.wg-new').count() === 1 && await bar().isVisible(), 'the new interface stays in the form to be fixed');
+check(await page.locator('.wg-card.wg-new').count() === 1 && /unsaved change/.test(await summaryText()), 'the new interface stays in the form to be fixed');
 mock.failUp = [];
-await page.click('button:has-text("Discard edits")');
-await page.waitForTimeout(600);
+await discard();
 
 console.log('\n== removing an interface ==');
-await card('home_vpn').locator('button:has-text("Remove interface")').click();
-check(await page.locator('dialog.fl-dialog').count() === 0 && /to be removed/.test(await card('home_vpn').locator('.wg-head').innerText()) && /Remove interface home_vpn/.test(await page.locator('.set-bar').innerText() + await changes().catch(() => '')), 'an interface that carries no session is marked for removal at once');
-await card('home_vpn').locator('button:has-text("Undo")').click();
-check(!/to be removed/.test(await card('home_vpn').locator('.wg-head').innerText()) && await bar().isHidden(), 'Undo brings it back');
-await card('home_vpn').locator('button:has-text("Remove interface")').click();
-await saveBtn().click();
+await panel('home_vpn').locator('.card-header button:has-text("Remove")').click();
+check(await page.locator('dialog.fl-dialog').count() === 0 && /to be removed/.test(await panel('home_vpn').locator('.card-header').first().innerText()) && /Remove interface home_vpn/.test(await openBell().then(changes)), 'an interface that carries no session is marked for removal at once');
+await panel('home_vpn').locator('button:has-text("Undo")').click();
+check(!/to be removed/.test(await panel('home_vpn').locator('.card-header').first().innerText()) && /No unsaved changes/.test(await summaryText()), 'Undo brings it back');
+await panel('home_vpn').locator('.card-header button:has-text("Remove")').click();
+await save();
 check(/^Saved/.test(await outcome()) && !mock.cfg.home_vpn && !Object.values(mock.cfg).some(s => s['.type'] === 'wireguard_home_vpn'), 'saving deletes the interface and its peers');
-check(await card('home_vpn').count() === 0, 'the card is gone');
+check(await panel('home_vpn').count() === 0, 'its section is gone');
 //#endregion
 
 //#region Failures and other states
 console.log('\n== a change the router does not keep ==');
 mock.dropWrites = true;
-await openSettings('wg0');
-await input(card('wg0'), 'Listen port').fill('51822');
+await openIface('wg0');
+await input('Listen port').fill('51822');
+await done();
 mock.calls = [];
-await saveBtn().click();
+await save();
 const lost = await outcome();
 check(/rolled back/.test(lost) && /Listen port/.test(lost), 'a change that does not read back is rolled back and named', lost);
 check(mock.calls.includes('uci.rollback') && !mock.calls.includes('uci.confirm') && mock.staged.length === 0 && mock.cfg.wg0.listen_port === '51821', 'rollback is called, confirm is not, nothing stays staged, and the router is unchanged', mock.calls.join(' '));
 mock.dropWrites = false;
-await page.click('button:has-text("Discard edits")');
-await page.waitForTimeout(600);
-check(await bar().isHidden() && await input(card('wg0'), 'Listen port').inputValue() === '51821', 'Discard edits returns to what the router has');
+await discard();
+await openIface('wg0');
+check(/No unsaved changes/.test(await summaryText()) && await input('Listen port').inputValue() === '51821', 'Discard edits returns to what the router has');
+await cancel();
 
 console.log('\n== a confirmation that comes too late ==');
 mock.confirmFails = true;
-await openSettings('wg0');
-await input(card('wg0'), 'Listen port').fill('51823');
-await saveBtn().click();
+await openIface('wg0');
+await input('Listen port').fill('51823');
+await done();
+await save();
 const refused = await outcome();
 check(/^Confirmation failed; the outcome is uncertain\./.test(refused) && /Rollback could not be confirmed/.test(refused) && !/was rolled back/.test(refused)
   && mock.cfg.wg0.listen_port === '51821', 'the mock restored the config, but the page reports uncertainty without a rollback acknowledgement', refused);
 mock.confirmFails = false;
-await page.click('button:has-text("Discard edits")');
-await page.waitForTimeout(600);
+await discard();
 
 console.log('\n== leftovers from an earlier attempt ==');
 mock.staged = [['set', 'wg0', 'mtu', '1400']];
@@ -522,7 +565,7 @@ check(mock.staged.length === 0 && !/already staged/.test(await page.locator('mai
 console.log('\n== other states ==');
 mock.kernelOnly = true;
 await refresh();
-check(await card('wg9').count() === 1 && /not in \/etc\/config\/network/.test(await card('wg9').innerText()) && await card('wg9').locator('button:has-text("Remove interface")').count() === 0, 'an interface only the kernel has is shown read only, with a note');
+check(await panel('wg9').count() === 1 && /not in \/etc\/config\/network/.test(await panel('wg9').innerText()) && await panel('wg9').locator('button:has-text("Remove"), button:has-text("Settings"), button:has-text("Add client")').count() === 0, 'an interface only the kernel has is shown read only, with a note');
 mock.kernelOnly = false;
 mock.protoInstalled = false;
 await refresh();
@@ -530,13 +573,13 @@ check(/wireguard-tools package\) is not installed/.test(await page.locator('main
 mock.protoInstalled = true;
 mock.zones = {};
 await refresh();
-check(/in no firewall zone/.test(await card('wg0').locator('.wg-notes').innerText()) && await card('wg0').locator('.wg-notes a[href="#firewall"]').count() === 1, 'an interface in no firewall zone links to the Firewall page');
+check(/in no firewall zone/.test(await panel('wg0').locator('.card-body').first().innerText()) && await panel('wg0').locator('.card-body a[href="#firewall"]').count() === 1, 'an interface in no firewall zone links to the Firewall page');
 mock.zones = { wg0: 'lan' };
-const saved = mock.cfg;
-mock.cfg = Object.fromEntries(Object.entries(saved).filter(([, s]) => !(s['.type'] === 'interface' && s.proto === 'wireguard') && !String(s['.type']).startsWith('wireguard_')));
+const savedCfg = mock.cfg;
+mock.cfg = Object.fromEntries(Object.entries(savedCfg).filter(([, s]) => !(s['.type'] === 'interface' && s.proto === 'wireguard') && !String(s['.type']).startsWith('wireguard_')));
 await refresh();
 check(/No WireGuard interface is configured/.test(await page.locator('main').innerText()) && await page.locator('button:has-text("Add WireGuard interface")').isEnabled(), 'with no interface the page says so and offers to add one');
-mock.cfg = saved;
+mock.cfg = savedCfg;
 mock.noPlugin = true;
 await refresh();
 check(/flab\.wireguard\) is not available/.test(await page.locator('main').innerText()), 'a router without the plugin says so');
@@ -545,9 +588,10 @@ await refresh();
 
 console.log('\n== a login that may not write ==');
 const ro = await open({ ubus: { system: ['board', 'info'], service: ['list'], 'flab.wireguard': ['status'], uci: ['get', 'changes'] } });
-check(/not allowed to change the configuration/.test(await ro.locator('main').innerText()) && await ro.locator('button:has-text("Add WireGuard interface")').isDisabled() && await ro.locator('button:has-text("Add site-to-site peer")').first().isDisabled() && await ro.locator('button:has-text("Edit")').first().isDisabled(), 'the controls are disabled and the page says why');
-await ro.locator('details.wg-panel summary').first().click();
-check(await ro.locator('.wg-panel input').first().isDisabled() && /Phone/.test(await ro.locator('.wg-table').first().innerText()), 'the form is read only, and the status is still shown');
+check(/not allowed to change the configuration/.test(await ro.locator('main').innerText()) && await ro.locator('button:has-text("Add WireGuard interface")').isDisabled() && await ro.locator('button:has-text("Add site-to-site peer")').first().isDisabled() && await ro.locator('button:has-text("Add client")').first().isDisabled(), 'the controls that add are disabled and the page says why');
+await ro.locator('.wg-peers button[aria-label^="Settings of peer"]').first().click();
+await ro.locator('aside.fl-drawer').waitFor();
+check(await ro.locator('aside.fl-drawer input').first().isDisabled() && await ro.locator('aside.fl-drawer .fl-drawer-foot button.btn-primary').isDisabled() && /Phone/.test(await ro.locator('.wg-peers').first().innerText()), 'the settings can be read in the side panel but not changed, and the status is still shown');
 await ro.close();
 
 console.log('\n== theme ==');
@@ -557,11 +601,12 @@ await shot('dark');
 await page.emulateMedia({ colorScheme: 'light' });
 
 console.log('\n== the session expires ==');
-await openSettings('wg0');
-await input(card('wg0'), 'Listen port').fill('51899');
+await openIface('wg0');
+await input('Listen port').fill('51899');
+await done();
 mock.expired = true;
 // A poll may notice the expiry before the click lands; either way the sign-in screen must appear.
-await saveBtn().click({ timeout: 5000 }).catch(() => {});
+await save().catch(() => {});
 await page.waitForSelector('.login-form', { timeout: 20000 });
 check(/Session expired/.test(await page.locator('.login-error').innerText()), 'an expired session returns to the sign-in screen');
 //#endregion

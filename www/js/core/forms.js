@@ -1,22 +1,25 @@
 // DOM building blocks shared by the pages that edit a config: the control for one field of a schema table, a legend,
-// a note line and the sticky review banner. Styles are in css/forms.css, which those pages load with their own.
+// a note line and the review of the pending changes. Styles are in css/app.css.
 // The values and rules are in core/fields.js; nothing here knows what is being edited.
 import { h } from './dom.js';
 import { icon } from './icons.js';
-import { button, mono, muted } from './ui.js';
+import { alert, button, mono, muted } from './ui.js';
 
-// The explanation at the top of a card.
-export const legend = paragraphs => h('div', { className: 'muted small set-legend' }, paragraphs.map(p => h('p', {}, p)));
+// The explanation at the top of a card: Tabler's secondary text under the header, divided from what follows.
+export const legend = paragraphs => h('div', { className: 'card-body border-bottom text-secondary small' }, paragraphs.map((p, i) => h('p', { className: i === paragraphs.length - 1 ? 'mb-0' : 'mb-2' }, p)));
 
 // The icon of each note kind (the shared icon vocabulary of docs/frontend.md).
 const NOTE_ICONS = { bad: 'x-circle', warn: 'exclamation-triangle', ok: 'check-circle', info: 'info-circle' };
 
-// A note line: kind is bad | warn | ok | info.
+// A note line as a Tabler alert: kind is bad | warn | ok | info. `set-note` and the kind stay as the browser tests' hooks.
 export const note = (kind, text, ...extra) => {
   const variant = { bad: 'danger', warn: 'warning', ok: 'success', info: 'info' }[kind] ?? 'info';
-  return h('div', { className: `alert alert-${variant} set-note ${kind}`, role: kind === 'bad' || kind === 'warn' ? 'alert' : 'status' },
-    icon(NOTE_ICONS[kind] ?? 'info-circle'), text, ...extra);
+  return alert(variant, NOTE_ICONS[kind] ?? 'info-circle', null, text, extra.filter(Boolean).length ? extra : null,
+    { className: `mb-0 set-note ${kind}`, role: kind === 'bad' || kind === 'warn' ? 'alert' : 'status' });
 };
+
+// The notes for a list of warnings: one note, or ONE alert with a line per warning when there are several (a stack of wide alerts with gaps between them reads badly).
+export const warningNotes = warnings => warnings.length > 1 ? [note('warn', h('div', { className: 'vstack gap-1' }, warnings.map(t => h('div', {}, t))))] : warnings.map(t => note('warn', t));
 
 // The id of the list input to focus after the next redraw (set when a row was just added).
 let focusId = null;
@@ -41,7 +44,7 @@ function listRow(f, io, list, index) {
 export function fieldRow(f, io) {
   // Stores an edited value in the draft and reports the edit.
   const change = value => { io.set(value); io.touched(); };
-  const hint = f.hint ? h('div', { className: 'muted small set-hint' }, f.hint) : null;
+  const hint = f.hint ? h('div', { className: 'text-secondary small mt-1 set-hint' }, f.hint) : null;
   const placeholder = f.default != null ? `default: ${f.default}` : f.placeholder ?? '';
 
   if (f.type === 'bool') {
@@ -55,7 +58,7 @@ export function fieldRow(f, io) {
     const list = io.get();
     const rows = list.map((_, i) => listRow(f, io, list, i));
     const add = button(f.addLabel ?? 'Add', 'plus-lg', () => { list.push(''); focusId = io.id; io.redraw(); }, 'btn-outline-secondary', { disabled: io.disabled });
-    input = h('div', {}, h('div', { className: 'set-list' }, rows.length ? rows.map(r => r.node) : muted('None.')), add);
+    input = h('div', {}, h('div', { className: 'set-list vstack gap-2 mb-2' }, rows.length ? rows.map(r => r.node) : muted('None.')), add);
     if (focusId === io.id) {
       focusId = null;
       requestAnimationFrame(() => rows.at(-1)?.input.focus());
@@ -97,60 +100,64 @@ export function fieldRow(f, io) {
   return h('div', { className: `set-field${f.type === 'text' ? ' wide' : ''}` }, h('label', { className: 'form-label' }, f.label), input, hint);
 }
 
-// The review banner: it lives in the sticky command bar, so Save is always on screen however far the form is
-// scrolled, and it is hidden while there is nothing to report. It is yellow while edits are pending (red when one
-// is invalid), shows how many edits are pending and which, the errors and warnings, the outcome of the last
-// save, and the buttons; a toggle opens the full list of what changes from what to what.
-// Returns { node, render(view) }: put `node` among the page's command-bar controls and call render() after every
-// edit, without redrawing the form (which would lose the focus). `view` is
-//   { changes: [{ label, from, to }], errors: [{ text }], warnings: [text], message: { kind, text } | null,
-//     busy, canEdit, dirty, dismiss() }
+// The review of an editor's changes, in two parts. The pending edits (what changes from what to what, with Discard edits and Save and apply) are in `pending`, which
+// the shell puts in the bell of its top row; the bell shows how many there are. What has to stay beside the form is in `node` (the sticky `set-bar` slot of the page
+// header): the errors and warnings of the form and the outcome of the last save, hidden while there is nothing to report.
+// Returns { node, pending, render(view) }: put `node` among the page's command-bar controls and call render() after every edit, without redrawing the form (which
+// would lose the focus). `node.pendingBox` is `pending`, and `node.pendingState` is { count, invalid } after each render, which `node` announces with a
+// `flab:pending` event. `view` is
+//   { changes: [{ key, label, from, to }], errors: [{ key, text }], warnings: [text], message: { kind, text } | null,
+//     busy, canEdit, dirty, dismiss(), jump(key) (optional: a change or an error with a key then has a button that takes the user to what it is about) }
 // `seconds` is the length of the rollback countdown the review text promises (default 30, core/uci.js APPLY_TIMEOUT_S).
 export function reviewBanner({ onSave, onDiscard, seconds = 30 }) {
-  let open = false;
-  const summaryNode = h('span', { className: 'set-bar-summary' });
-  const detailsToggle = button('', null, () => { open = !open; banner.render(last); });
-  const discard = button('Discard edits', 'arrow-counterclockwise', onDiscard);
+  const summaryNode = h('div', { className: 'set-bar-summary fw-semibold' });
+  const discard = button('Discard edits', 'arrow-counterclockwise', onDiscard, 'btn-outline-secondary');
   const saveButton = button('Save and apply', 'check2', onSave, 'btn-primary');
-  const dismiss = button('', 'x-lg', () => last.dismiss(), 'btn-outline-secondary', { title: 'Dismiss', ariaLabel: 'Dismiss' });
-  const outcome = h('div', { className: 'set-bar-outcome' });
-  const notes = h('div', { className: 'set-notes' });
-  const list = h('ul', { className: 'set-changes' });
-  const details = h('div', { className: 'set-bar-details' },
-    h('p', { className: 'muted small' }, `Save applies the change and checks that the router kept it. If the check fails, or the page is closed before it finishes, the router puts the previous settings back by itself within ${seconds} seconds.`),
-    list);
-  const root = h('div', { className: 'set-bar', hidden: true },
-    h('div', { className: 'set-bar-head' }, icon('check-circle'), summaryNode, h('span', { className: 'set-bar-spacer' }), detailsToggle, discard, saveButton, dismiss),
-    outcome, notes, details);
+  const dismiss = button('', 'x-lg', () => last.dismiss(), 'btn-ghost-secondary', { title: 'Dismiss', ariaLabel: 'Dismiss' });
+  const outcome = h('div', {});
+  const notes = h('div', { className: 'vstack gap-2' });
+  const list = h('ul', { className: 'set-changes small mb-0 ps-3' });
+  const blocked = h('div', { className: 'text-danger small mt-2' }, 'Fix the errors in the form first: Save is off until they are gone.');
+  // Built once, so its buttons keep their identity across renders; render() only fills it.
+  const pending = h('div', { className: 'set-pending', hidden: true },
+    summaryNode,
+    h('p', { className: 'set-bar-details text-secondary small my-2' }, `Save applies the change and checks that the router kept it. If the check fails, or the page is closed before it finishes, the router puts the previous settings back by itself within ${seconds} seconds.`),
+    list, blocked,
+    h('div', { className: 'btn-list mt-3' }, discard, saveButton));
+  // Tabler alerts in a stack; the page header puts the stack in a sticky slot, so errors and the outcome stay in sight however far the page is scrolled.
+  const root = h('div', { className: 'set-bar vstack gap-2', hidden: true }, outcome, notes);
+  root.pendingBox = pending;
+  root.pendingState = { count: 0, invalid: false };
 
   let last = null;
   const banner = {
     node: root,
+    pending,
     render(view) {
       last = view;
       const { changes, errors, warnings, message } = view;
-      root.hidden = !(changes.length || message || errors.length);
-      // Yellow while edits are pending, red when one of them is invalid, so unsaved work cannot be missed.
+      root.hidden = !(message || errors.length || warnings.length);
       root.classList.toggle('pending', changes.length > 0);
       root.classList.toggle('invalid', errors.length > 0);
 
-      summaryNode.replaceChildren(...[
-        changes.length ? h('b', {}, `${changes.length} unsaved change${changes.length > 1 ? 's' : ''}`) : muted('No unsaved changes'),
-        changes.length ? muted(`: ${changes.map(c => c.label).join(', ')}`) : null].filter(Boolean));
-      detailsToggle.replaceChildren(icon(open ? 'chevron-up' : 'chevron-down'), open ? 'Hide details' : 'Details');
-      detailsToggle.hidden = !changes.length;
-      details.hidden = !open || !changes.length;
-      list.replaceChildren(...changes.map(c => h('li', {}, h('b', {}, c.label), ': ', mono(c.from), ' → ', mono(c.to))));
-      notes.replaceChildren(...errors.map(e => note('bad', e.text)), ...warnings.map(t => note('warn', t)));
+      summaryNode.replaceChildren(changes.length ? h('b', {}, `${changes.length} unsaved change${changes.length > 1 ? 's' : ''}`) : muted('No unsaved changes'));
+      const jump = (key, text) => (view.jump && key ? button(text, 'arrow-right', () => view.jump(key), 'btn-ghost-secondary btn-sm', { title: 'Show where this is' }) : null);
+      list.replaceChildren(...changes.map(c => h('li', {}, h('b', {}, c.label), ': ', mono(c.from), ' → ', mono(c.to), ' ', jump(c.key, 'Show'))));
+      notes.replaceChildren(...errors.map(e => note('bad', e.text, jump(e.key, 'Show'))), ...warningNotes(warnings));
+      pending.hidden = !changes.length;
+      blocked.hidden = !errors.length;
 
-      const outcomeNote = message ? note(message.kind, message.text) : null;
+      const outcomeNote = message ? note(message.kind, message.text, dismiss) : null;
       outcomeNote?.classList.add('set-outcome');
       outcome.replaceChildren(...(outcomeNote ? [outcomeNote] : []));
       dismiss.hidden = !message || view.busy;
-      // With nothing pending (after a save, or a discard) only the outcome is left: there is nothing to save or discard.
-      saveButton.hidden = discard.hidden = !changes.length;
       saveButton.disabled = !view.canEdit || !changes.length || errors.length > 0;
       discard.disabled = view.busy || !view.dirty;
+      const state = { count: changes.length, invalid: errors.length > 0 };
+      if (state.count !== root.pendingState.count || state.invalid !== root.pendingState.invalid) {
+        root.pendingState = state;
+        root.dispatchEvent(new CustomEvent('flab:pending'));
+      }
     },
   };
   return banner;

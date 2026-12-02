@@ -1,10 +1,28 @@
 // The Toolbox's inline SVG charts: the latency line chart of a ping and the throughput chart of an iperf3 test. They are
 // built from the parsed data (diagmodel.js, iperfmodel.js) and redrawn whenever new output arrives, so they show a partial
-// run sensibly. The styling is in css/toolbox.css (the `rt-ch-*` classes), so the charts follow the light and dark theme.
+// run sensibly. They are coloured with Tabler's text-* classes through `currentColor` (the LOOK table below), so they follow the
+// light and dark theme; the `rt-ch-*` classes are only hooks.
 import { fmtMs } from './diagmodel.js';
 import { fmtBitrate } from './iperfmodel.js';
 
 const NS = 'http://www.w3.org/2000/svg';
+
+// The class and presentation attributes of each part of a chart.
+const SURFACE = 'var(--tblr-bg-surface)';
+const LOOK = {
+  grid: { class: 'text-secondary', stroke: 'currentColor', 'stroke-opacity': 0.3 },
+  label: { class: 'font-monospace text-secondary', fill: 'currentColor', 'font-size': 10 },
+  band: { class: 'text-primary', fill: 'currentColor', opacity: 0.1 },
+  avg: { class: 'rt-ch-avg text-secondary', stroke: 'currentColor', 'stroke-dasharray': '4 3' },
+  line: { class: 'rt-ch-line text-primary', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linejoin': 'round' },
+  area: { class: 'text-primary', fill: 'currentColor', opacity: 0.16 },
+  point: { class: 'rt-pt text-primary', fill: 'currentColor', stroke: SURFACE, 'stroke-width': 1.5 },
+  lost: { class: 'rt-pt-lost text-danger' },
+  cross: { fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round' },
+  lostline: { class: 'text-danger', stroke: 'currentColor', 'stroke-dasharray': '2 3', opacity: 0.5 },
+  hit: { fill: 'transparent' },
+  dot: { fill: 'currentColor', stroke: SURFACE, 'stroke-width': 1.5 },
+};
 
 // An SVG element with attributes (set as attributes, not properties) and children (text becomes a text node).
 function svg(tag, attrs = {}, ...kids) {
@@ -27,10 +45,10 @@ function frame(width, height, pad, max, label) {
   const plot = { x0: pad.l, x1: width - pad.r, y0: height - pad.b, y1: pad.t };
   // The vertical position of a value in the plot.
   const y = v => plot.y0 - (v / max) * (plot.y0 - plot.y1);
-  const root = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'rt-chart', role: 'img', preserveAspectRatio: 'xMidYMid meet' });
+  const root = svg('svg', { viewBox: `0 0 ${width} ${height}`, class: 'rt-chart d-block w-100', style: 'max-width: 680px', overflow: 'visible', role: 'img', preserveAspectRatio: 'xMidYMid meet' });
   for (const f of [0, 0.5, 1]) {
     const gy = y(max * f);
-    root.append(svg('line', { class: 'rt-ch-grid', x1: plot.x0, x2: plot.x1, y1: gy, y2: gy }), svg('text', { class: 'rt-ch-label', x: plot.x0 - 6, y: gy + 3.5, 'text-anchor': 'end' }, label(max * f)));
+    root.append(svg('line', { ...LOOK.grid, x1: plot.x0, x2: plot.x1, y1: gy, y2: gy }), svg('text', { ...LOOK.label, x: plot.x0 - 6, y: gy + 3.5, 'text-anchor': 'end' }, label(max * f)));
   }
   return { root, plot, y };
 }
@@ -50,12 +68,12 @@ export function pingChart(p, ended) {
   const x = i => (total === 1 ? (plot.x0 + plot.x1) / 2 : plot.x0 + (i / (total - 1)) * (plot.x1 - plot.x0));
   const { min, avg, max: slowest } = p.stats;
   root.append(
-    svg('rect', { class: 'rt-ch-band', x: plot.x0, width: plot.x1 - plot.x0, y: y(slowest), height: Math.max(1, y(min) - y(slowest)) }),
-    svg('line', { class: 'rt-ch-avg', x1: plot.x0, x2: plot.x1, y1: y(avg), y2: y(avg) }, svg('title', {}, `average ${fmtMs(avg)}`)));
+    svg('rect', { ...LOOK.band, x: plot.x0, width: plot.x1 - plot.x0, y: y(slowest), height: Math.max(1, y(min) - y(slowest)) }),
+    svg('line', { ...LOOK.avg, x1: plot.x0, x2: plot.x1, y1: y(avg), y2: y(avg) }, svg('title', {}, `average ${fmtMs(avg)}`)));
   // A path through each run of consecutive replies; a lost ping breaks the line.
   let run = [];
   // Draws the run of replies collected so far as one line and starts a new run.
-  const flush = () => { if (run.length > 1) root.append(svg('polyline', { class: 'rt-ch-line', points: run.join(' ') })); run = []; };
+  const flush = () => { if (run.length > 1) root.append(svg('polyline', { ...LOOK.line, points: run.join(' ') })); run = []; };
   for (let i = 0; i < total; i++) {
     const r = bySeq.get(i);
     if (r) run.push(`${x(i).toFixed(1)},${y(r.rtt).toFixed(1)}`); else flush();
@@ -63,15 +81,15 @@ export function pingChart(p, ended) {
   flush();
   for (let i = 0; i < total; i++) {
     const r = bySeq.get(i);
-    if (r) root.append(svg('circle', { class: 'rt-pt', cx: x(i).toFixed(1), cy: y(r.rtt).toFixed(1), r: 3.2 }, svg('title', {}, `#${i + 1}: ${fmtMs(r.rtt)}`)));
+    if (r) root.append(svg('circle', { ...LOOK.point, cx: x(i).toFixed(1), cy: y(r.rtt).toFixed(1), r: 3.2 }, svg('title', {}, `#${i + 1}: ${fmtMs(r.rtt)}`)));
     else {
       const cx = x(i), cy = plot.y0 - 8;
-      root.append(svg('g', { class: 'rt-pt-lost' }, svg('title', {}, `#${i + 1}: no reply`),
-        svg('line', { class: 'rt-ch-lostline', x1: cx, x2: cx, y1: plot.y1, y2: plot.y0 }),
-        svg('path', { d: `M${cx - 4},${cy - 4} l8,8 M${cx - 4},${cy + 4} l8,-8` })));
+      root.append(svg('g', LOOK.lost, svg('title', {}, `#${i + 1}: no reply`),
+        svg('line', { ...LOOK.lostline, x1: cx, x2: cx, y1: plot.y1, y2: plot.y0 }),
+        svg('path', { ...LOOK.cross, d: `M${cx - 4},${cy - 4} l8,8 M${cx - 4},${cy + 4} l8,-8` })));
     }
   }
-  root.append(svg('text', { class: 'rt-ch-label', x: plot.x0, y: H - 6 }, 'ping 1'), svg('text', { class: 'rt-ch-label', x: plot.x1, y: H - 6, 'text-anchor': 'end' }, `ping ${total}`));
+  root.append(svg('text', { ...LOOK.label, x: plot.x0, y: H - 6 }, 'ping 1'), svg('text', { ...LOOK.label, x: plot.x1, y: H - 6, 'text-anchor': 'end' }, `ping ${total}`));
   return root;
 }
 
@@ -86,17 +104,20 @@ export function throughputChart(intervals, { duration = null, target = null, liv
   const { root, plot, y } = frame(width, height, { l: 78, r: 14, t: 12, b: 24 }, top, v => (v === 0 ? '0' : fmtBitrate(v)));
   // The horizontal position of a time (seconds from the start of the test).
   const x = t => plot.x0 + (t / span) * (plot.x1 - plot.x0);
-  if (target) root.append(svg('line', { class: 'rt-ch-avg', x1: plot.x0, x2: plot.x1, y1: y(target), y2: y(target) }, svg('title', {}, `target ${fmtBitrate(target)}`)));
+  if (target) root.append(svg('line', { ...LOOK.avg, x1: plot.x0, x2: plot.x1, y1: y(target), y2: y(target) }, svg('title', {}, `target ${fmtBitrate(target)}`)));
   if (intervals.length) {
     const pts = intervals.map(i => [x(i.t1), y(i.bps)]);
     const line = pts.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`);
     root.append(
-      svg('polygon', { class: 'rt-ch-area', points: [`${x(intervals[0].t0).toFixed(1)},${plot.y0}`, ...line, `${pts.at(-1)[0].toFixed(1)},${plot.y0}`].join(' ') }),
-      svg('polyline', { class: 'rt-ch-line', points: line.join(' ') }));
-    for (const [i, [px, py]] of pts.entries()) root.append(svg('circle', { class: 'rt-ch-hit', cx: px.toFixed(1), cy: py.toFixed(1), r: 7 }, svg('title', {}, `${intervals[i].t0.toFixed(0)}–${intervals[i].t1.toFixed(0)} s: ${fmtBitrate(intervals[i].bps)}`)));
+      svg('polygon', { ...LOOK.area, points: [`${x(intervals[0].t0).toFixed(1)},${plot.y0}`, ...line, `${pts.at(-1)[0].toFixed(1)},${plot.y0}`].join(' ') }),
+      svg('polyline', { ...LOOK.line, points: line.join(' ') }));
+    for (const [i, [px, py]] of pts.entries()) root.append(svg('circle', { ...LOOK.hit, cx: px.toFixed(1), cy: py.toFixed(1), r: 7 }, svg('title', {}, `${intervals[i].t0.toFixed(0)}–${intervals[i].t1.toFixed(0)} s: ${fmtBitrate(intervals[i].bps)}`)));
     const [lx, ly] = pts.at(-1);
-    root.append(svg('circle', { class: `rt-ch-dot${live ? ' live' : ''}`, cx: lx.toFixed(1), cy: ly.toFixed(1), r: 4 }));
+    // A running test's dot has a halo that grows and fades.
+    if (live) root.append(svg('circle', { class: 'text-primary', fill: 'currentColor', cx: lx.toFixed(1), cy: ly.toFixed(1), r: 4 },
+      svg('animate', { attributeName: 'r', values: '4;11', dur: '1.4s', repeatCount: 'indefinite' }), svg('animate', { attributeName: 'opacity', values: '.5;0', dur: '1.4s', repeatCount: 'indefinite' })));
+    root.append(svg('circle', { ...LOOK.dot, class: `rt-ch-dot text-primary${live ? ' live' : ''}`, cx: lx.toFixed(1), cy: ly.toFixed(1), r: 4 }));
   }
-  root.append(svg('text', { class: 'rt-ch-label', x: plot.x0, y: height - 6 }, '0 s'), svg('text', { class: 'rt-ch-label', x: plot.x1, y: height - 6, 'text-anchor': 'end' }, `${Math.round(span)} s`));
+  root.append(svg('text', { ...LOOK.label, x: plot.x0, y: height - 6 }, '0 s'), svg('text', { ...LOOK.label, x: plot.x1, y: height - 6, 'text-anchor': 'end' }, `${Math.round(span)} s`));
   return root;
 }

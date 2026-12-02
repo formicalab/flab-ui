@@ -35,13 +35,6 @@ export function createUci(call) {
       return option ? r.value : r.values;
     },
 
-    // Only the sections of one type ({ section: { '.type': ..., option: value } }), for a config that holds secrets elsewhere (the
-    // network config keeps keys and passwords in its interface sections, so a page that needs bridge-vlan sections asks for
-    // that type alone). Staged changes are included, as with get().
-    async getByType(config, type) {
-      return (await call('uci', 'get', { config, type })).values ?? {};
-    },
-
     // Stages option values for an existing section: values = { option: value | [list] }. To remove an option use
     // delete(); rpcd rejects null values.
     set: (config, section, values) => call('uci', 'set', { config, section, values }),
@@ -99,6 +92,7 @@ export const uci = createUci(ubus);
 
 // How long to wait after `apply` before verifying, so services that reload because of the change have restarted.
 const SETTLE_MS = 1500;
+// One change at a time for the whole page: rpcd stages per session, so a second editor saving meanwhile would apply the first one's edits too.
 let applying = false;
 
 // Runs a whole change with its safety net and is what pages should call instead of the steps above:
@@ -112,12 +106,15 @@ let applying = false;
 // rpcd stages per session and, after any rollback, puts the rolled-back edits back into
 // the staging area so they can be retried; cleanup attempts to discard them before another save.
 // `configs` scopes cleanup only: unrelated configurations must never be discarded by this page.
+// `ed` is the uci API (the `uci` above); `sleep` and `now` are injectable so that the unit tests need no real waiting.
 export async function applyChange(ed, configs, stage, verify, {
   timeoutS = APPLY_TIMEOUT_S, settleMs = SETTLE_MS, sleep = ms => new Promise(r => setTimeout(r, ms)), now = () => performance.now(),
 } = {}) {
   if (applying) throw new Error('Another configuration change is already in progress; wait for it to finish.');
   applying = true;
+  // An AuthError among the causes stays an AuthError, so that the shell still sends the user to the sign-in screen.
   const failure = (message, errors) => new (errors.some(e => e instanceof AuthError) ? AuthError : Error)(message, { cause: errors[0] });
+  // Discards the staged edits of the configs of this change (rpcd puts them back into the staging area after a rollback); returns the failures.
   const discard = async () => {
     const errors = [];
     for (const config of new Set(configs)) {
@@ -126,6 +123,7 @@ export async function applyChange(ed, configs, stage, verify, {
     }
     return errors;
   };
+  // Cleans up, then throws `outcome` plus the cause (and what could not be discarded).
   const fail = async (e, outcome) => {
     const cleanup = await discard();
     const detail = cleanup.length
@@ -133,6 +131,7 @@ export async function applyChange(ed, configs, stage, verify, {
       : '';
     throw failure(`${outcome}${e.message}${detail}`, [e, ...cleanup.map(c => c.error)]);
   };
+  // Asks rpcd to roll back at once, then fails. When even that cannot be confirmed the outcome is uncertain, and the message says so.
   const recover = async (e, phase) => {
     try { await ed.rollback(); }
     catch (rollbackError) {
@@ -157,7 +156,8 @@ export async function applyChange(ed, configs, stage, verify, {
     if (n) throw new Error(`${n} change(s) are already staged in this session (${staged.map(([name]) => `"${name}"`).join(', ')}); saving would apply them too. Discard or resolve them first.`);
     try { await stage(ed); }
     catch (e) { await fail(e, ''); }
-    // Start conservatively before the apply request, and reserve one whole request deadline for confirm.
+    // Start conservatively before the apply request, and reserve one whole request deadline for confirm: past this moment the countdown may
+    // expire before a confirm could get through, so the change is rolled back instead of confirmed late.
     const confirmBy = now() + timeoutS * 1000 - REQUEST_TIMEOUT_MS;
     try { await ed.apply(timeoutS); }
     catch (e) { await recover(e, 'Apply'); }

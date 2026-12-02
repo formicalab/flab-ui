@@ -18,7 +18,7 @@ export const errorsOf = d => (d.stats?.rx_errors ?? 0) + (d.stats?.tx_errors ?? 
 export const dropsOf = d => (d.stats?.rx_dropped ?? 0) + (d.stats?.tx_dropped ?? 0);
 
 // Every device whose counters are tracked: ports, bridges, bridge members and VLAN devices.
-export const devices = net => [...net.ports, ...net.bridges, ...net.bridges.flatMap(b => b.members), ...net.vlans];
+const devices = net => [...net.ports, ...net.bridges, ...net.bridges.flatMap(b => b.members), ...net.vlans];
 
 // Feeds one poll into the tracker and drops series of devices that disappeared.
 export function record(net) {

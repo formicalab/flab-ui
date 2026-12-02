@@ -1,6 +1,7 @@
-// The Reload buttons at the right of the tab strip: Asterisk re-reads its configuration (flab.asterisk reload) after a confirmation. They are
+// The Reload buttons in the page header, after the tab strip: Asterisk re-reads its configuration (flab.asterisk reload) after a confirmation. They are
 // the only thing on this page that changes the PBX, and they run three fixed commands; calls in progress are not dropped.
 import { h } from '../../core/dom.js';
+import { icon } from '../../core/icons.js';
 import { can, ubus } from '../../core/ubus.js';
 import { button, mono, muted, spinner } from '../../core/ui.js';
 import { openDialog } from '../../core/modal.js';
@@ -17,7 +18,7 @@ function confirmReload(what, reload) {
   const r = RELOADS[what];
   const dialog = openDialog({
     title: `Reload ${r.label === 'All' ? 'the whole configuration' : r.label}`,
-    body: h('div', {}, h('p', {}, r.text), h('p', { className: 'mb-0 small muted' }, 'It runs ', mono(`asterisk -rx "${r.command}"`), '.')),
+    body: h('div', {}, h('p', {}, r.text), h('p', { className: 'mb-0 small text-secondary' }, 'It runs ', mono(`asterisk -rx "${r.command}"`), '.')),
     footer: [],
   });
   const close = button('Close', null, () => dialog.close(), 'btn-outline-secondary');
@@ -31,7 +32,7 @@ function confirmReload(what, reload) {
       reply = { ok: false, error: e.message };
     }
     dialog.setBody(reply.ok
-      ? h('div', {}, h('p', { className: 'text-success mb-1' }, 'Done: Asterisk reloaded.'), reply.output ? h('pre', { className: 'small mb-0' }, reply.output) : muted('It had nothing to say.'))
+      ? h('div', {}, h('p', { className: 'text-success mb-1' }, 'Done: Asterisk reloaded.'), reply.output ? h('pre', { className: 'small mb-0' }, reply.output) : muted('Asterisk returned no output.'))
       : h('div', { className: 'text-danger' }, reply.error ?? 'The reload failed.'));
     reload();
   }, 'btn-primary');
@@ -41,8 +42,8 @@ function confirmReload(what, reload) {
 // The control for the command bar, or null when the login may not call `reload`. update(data) greys the buttons when Asterisk is not running.
 export function reloadControl(reload) {
   if (!can('flab.asterisk', 'reload')) return null;
-  const buttons = Object.entries(RELOADS).map(([what, r]) => button(r.label, null, () => confirmReload(what, reload), 'btn-outline-secondary btn-sm', { title: `${r.command}: ${r.text}` }));
-  const node = h('div', { className: 'cmd-reload' }, h('span', { className: 'muted small' }, 'Reload'), h('div', { className: 'btn-group btn-group-sm', role: 'group', ariaLabel: 'Reload Asterisk' }, buttons));
+  const buttons = Object.entries(RELOADS).map(([what, r]) => h('button', { type: 'button', className: 'btn btn-outline-secondary', title: `${r.command}: ${r.text}`, onclick: () => confirmReload(what, reload) }, r.label));
+  const node = h('div', { className: 'cmd-reload cmd-left d-flex align-items-center gap-2 ms-2' }, h('span', { className: 'text-secondary d-inline-flex align-items-center gap-1' }, icon('arrow-clockwise', 16), 'Reload:'), h('div', { className: 'btn-group', role: 'group', ariaLabel: 'Reload Asterisk' }, buttons));
   return {
     node,
     update: data => { for (const b of buttons) b.disabled = data?.s?.state !== 'running'; },

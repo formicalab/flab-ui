@@ -16,12 +16,15 @@
 //   timeoutS    optional seconds of the rollback countdown for this page's changes (default: core/uci.js APPLY_TIMEOUT_S)
 //   settleMs    optional milliseconds to wait after the apply before verifying (default: core/uci.js SETTLE_MS)
 //   confirmSave optional async (base, draft) => boolean    asks before the change is applied; false cancels the save
+//   jump        optional (key) => void    takes the user to what a change or an error of the review is about (the `key` of its entry); the review then has a Show button for it
 import { AuthError, can } from './ubus.js';
 import { button } from './ui.js';
 import { note, reviewBanner } from './forms.js';
 import { stageOps } from './ops.js';
 import { applyChange, uci } from './uci.js';
 
+// True while any editor is saving or discarding. Shared by all editors of the page, because the session has one staging area: two saves at once
+// would apply each other's edits.
 let editorBusy = false;
 
 // Creates the editor for one page; see the description of `spec` above.
@@ -48,7 +51,8 @@ export function createEditor(spec) {
     if (editorBusy) return;
     editorBusy = state.busy = true;
     try { return await action(); }
-    finally { editorBusy = state.busy = false; redraw(); }
+    // The review is drawn again here: a page whose form is closed (the Ethernet ports page without its panel open) draws it only while it edits.
+    finally { editorBusy = state.busy = false; redraw(); if (bar) renderBar(can('uci', 'set')); }
   }
 
   // Updates the review banner from the draft.
@@ -60,6 +64,7 @@ export function createEditor(spec) {
       errors: found.errors, warnings: found.warnings, message: state.message,
       busy: state.busy, canEdit: canEdit && !editorBusy, dirty: dirty(),
       dismiss: () => { state.message = null; renderBar(canEdit); },
+      jump: spec.jump,
     });
   };
 

@@ -1,5 +1,5 @@
-// The drawn views of a TLS certificate check: the chain as a diagram (each certificate a box, joined by "signed by"
-// arrows, with a dashed box where the server did not send an issuer) and an expiry timeline (every certificate's validity
+// The drawn views of a TLS certificate check: the chain as a diagram (each certificate a card, joined by "signed by"
+// arrows, with a plain card where the server did not send an issuer) and an expiry timeline (every certificate's validity
 // on one date axis with a marker for today). Both are built from parseTls's result (diagmodel.js) and say nothing the
 // certificate cards below them do not, but show it at a glance.
 import { h } from '../../core/dom.js';
@@ -30,25 +30,33 @@ function validity(c, now) {
   return `${Math.floor((c.notAfter - now) / DAY)} days left`;
 }
 
+// The colour of the status strip of a certificate's box, by the state of its dates (the same states the expiry timeline's bars use).
+const STRIP = { ok: 'bg-success', soon: 'bg-warning', warn: 'bg-danger', bad: 'bg-danger' };
+const BAR = { ok: 'bg-success text-success-fg', soon: 'bg-warning text-warning-fg', warn: 'bg-warning text-warning-fg', bad: 'bg-danger text-danger-fg' };
+
 // One certificate as a box of the diagram.
 function node(c, now) {
-  return h('div', { className: `rt-cd-node ${c.n === 0 ? 'leaf' : ''} ${dateState(c, now)}` },
-    h('div', { className: 'rt-cd-title' }, badge(c.role, c.n === 0 ? 'info' : ''), h('strong', {}, cn(c.subject))),
-    h('div', { className: 'rt-cd-sub' }, c.selfSigned ? 'signs itself' : `issued by ${cn(c.issuer)}`, ' · ', validity(c, now)),
-    h('div', { className: 'rt-cd-sub muted' }, [c.key, c.sigalg ? `signed with ${c.sigalg}` : null].filter(Boolean).join(' · ')));
+  const state = dateState(c, now);
+  return h('div', { className: `rt-cd-node card card-sm ${c.n === 0 ? 'leaf' : ''} ${state}` },
+    h('div', { className: `card-status-start ${STRIP[state]}` }),
+    h('div', { className: 'card-body py-2 vstack gap-1' },
+      h('div', { className: 'd-flex align-items-center flex-wrap gap-2 text-break' }, badge(c.role, c.n === 0 ? 'info' : ''), h('strong', {}, cn(c.subject))),
+      h('div', { className: 'small text-break' }, c.selfSigned ? 'signs itself' : `issued by ${cn(c.issuer)}`, ' · ', validity(c, now)),
+      h('div', { className: 'small text-secondary text-break' }, [c.key, c.sigalg ? `signed with ${c.sigalg}` : null].filter(Boolean).join(' · '))));
 }
 
 // The arrow between two boxes: the certificate above is signed by the one below.
-const arrow = () => h('div', { className: 'rt-cd-arrow' }, icon('arrow-down'), h('span', {}, 'signed by'));
+const arrow = () => h('div', { className: 'd-flex align-items-center justify-content-center gap-1 py-1 text-secondary small' }, icon('arrow-down'), h('span', {}, 'signed by'));
 
-// A dashed box for an issuer the server did not send. `trusted` says the router's CA store knows it (the usual case for a
+// A plain box for an issuer the server did not send. `trusted` says the router's CA store knows it (the usual case for a
 // root, which servers leave out), otherwise it is a missing link.
-const missing = (issuer, trusted) => h('div', { className: `rt-cd-node missing ${trusted ? 'trusted' : 'warn'}` },
-  h('div', { className: 'rt-cd-title' }, badge(trusted ? 'Root, not sent' : 'Not sent', trusted ? '' : 'warning'), h('strong', {}, cn(issuer))),
-  h('div', { className: 'rt-cd-sub muted' }, trusted ? 'The router knows this authority, so the server does not need to send it.' : 'The server did not send this certificate, so a client may not be able to build the chain.'));
+const missing = (issuer, trusted) => h('div', { className: `rt-cd-node missing card card-sm bg-transparent ${trusted ? 'trusted' : 'warn border-warning'}` },
+  h('div', { className: 'card-body py-2 vstack gap-1' },
+    h('div', { className: 'd-flex align-items-center flex-wrap gap-2 text-break' }, badge(trusted ? 'Root, not sent' : 'Not sent', trusted ? '' : 'warning'), h('strong', {}, cn(issuer))),
+    h('div', { className: 'small text-secondary text-break' }, trusted ? 'The router knows this authority, so the server does not need to send it.' : 'The server did not send this certificate, so a client may not be able to build the chain.')));
 
 // The chain as a diagram, top to bottom: the server's certificate, then each issuer. A gap in the chain (a certificate that
-// the next one did not issue) and an end that does not reach a root are drawn as dashed boxes. `t` is parseTls's result.
+// the next one did not issue) and an end that does not reach a root are drawn as boxes with no status strip. `t` is parseTls's result.
 export function chainDiagram(t, now = Date.now()) {
   if (!t.chain.length) return null;
   const parts = [];
@@ -59,7 +67,7 @@ export function chainDiagram(t, now = Date.now()) {
   });
   const last = t.chain.at(-1);
   if (!last.selfSigned && !t.gaps.includes(t.chain.length - 1)) parts.push(arrow(), missing(last.issuer, t.verify?.code === 0));
-  return h('div', { className: 'rt-cdiagram' }, parts);
+  return h('div', { className: 'rt-cdiagram d-flex flex-column' }, parts);
 }
 
 // The expiry timeline: a row for each certificate with a bar from the day it became valid to the day it ends, on one date
@@ -72,15 +80,17 @@ export function expiryTimeline(t, now = Date.now()) {
   const lo = lo0 - pad, hi = hi0 + pad;
   // The position of a time on the timeline, in percent.
   const pos = ms => ((ms - lo) / (hi - lo)) * 100;
-  const rows = certs.map(c => h('div', { className: 'rt-tl-row' },
-    h('div', { className: 'rt-tl-label', title: c.subject }, h('strong', {}, cn(c.subject)), h('span', { className: 'muted' }, c.role)),
-    h('div', { className: 'rt-tl-track' },
-      h('div', { className: `rt-tl-bar ${dateState(c, now)}`, style: `left:${pos(c.notBefore).toFixed(2)}%;width:${(pos(c.notAfter) - pos(c.notBefore)).toFixed(2)}%`, title: `${day(c.notBefore)} to ${day(c.notAfter)}` },
-        h('span', { className: 'rt-tl-end' }, validity(c, now))),
-      h('div', { className: 'rt-tl-now', style: `left:${pos(now).toFixed(2)}%` }))));
+  // A row of the timeline: the label column and the track column.
+  const line = (label, track, cls = '') => h('div', { className: `${cls} row g-2 align-items-center` }, h('div', { className: 'col-sm-3 small d-flex flex-column text-truncate' }, label), h('div', { className: 'col-sm-9' }, track));
+  const rows = certs.map(c => line([h('strong', { className: 'text-truncate', title: c.subject }, cn(c.subject)), h('span', { className: 'text-secondary' }, c.role)],
+    h('div', { className: 'progress position-relative', style: 'height: 1.7rem' },
+      h('div', { className: `rt-tl-bar progress-bar ${BAR[dateState(c, now)]} ${dateState(c, now)}`, style: `margin-left:${pos(c.notBefore).toFixed(2)}%;width:${(pos(c.notAfter) - pos(c.notBefore)).toFixed(2)}%;min-width:4px`, title: `${day(c.notBefore)} to ${day(c.notAfter)}` },
+        h('span', { className: 'px-2 fs-6' }, validity(c, now))),
+      h('div', { className: 'rt-tl-now position-absolute top-0 bottom-0 bg-primary', style: `left:${pos(now).toFixed(2)}%;width:2px` })), 'rt-tl-row'));
   // The word "today" is left out where it would sit on top of an end date (which is then today itself).
   const todayAt = pos(now);
-  return h('div', { className: 'rt-timeline' },
-    h('div', { className: 'rt-tl-axis' }, h('span', {}, day(lo0)), todayAt > 12 && todayAt < 88 ? h('span', { className: 'rt-tl-today', style: `left:${todayAt.toFixed(2)}%` }, 'today') : null, h('span', {}, day(hi0))),
+  return h('div', { className: 'rt-timeline vstack gap-2' },
+    line(null, h('div', { className: 'position-relative d-flex justify-content-between font-monospace small text-secondary' }, h('span', {}, day(lo0)),
+      todayAt > 12 && todayAt < 88 ? h('span', { className: 'position-absolute translate-middle-x text-primary fw-semibold', style: `left:${todayAt.toFixed(2)}%` }, 'today') : null, h('span', {}, day(hi0)))),
     rows);
 }

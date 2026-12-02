@@ -1,5 +1,5 @@
-// Pure model of the Calls tab: the call history of cdr_csv (reply of `flab.asterisk calls`), grouped into calls, classified as incoming,
-// outgoing or internal, filtered and summed up. No DOM, no ubus.
+// Pure model of the calls sections of the Overview: the call history of cdr_csv (reply of `flab.asterisk calls`), grouped into calls, classified as
+// incoming, outgoing or internal, filtered and summed up, and the calls in progress (reply of `flab.asterisk active`). No DOM, no ubus.
 
 // Disposition of a CDR -> [word, badge kind, group]. The group is what the summary counts: answered, missed (nobody picked up or it was busy)
 // or failed (the network or the dialplan could not place it).
@@ -179,7 +179,7 @@ export function qualityOf(rtp) {
   return { kind, loss, jitter, rtt };
 }
 
-// Jitter history (ms) per channel, filled on every poll of the Calls tab; channels that are gone are dropped.
+// Jitter history (ms) per channel, filled on every poll while the Overview shows the calls; channels that are gone are dropped.
 export function recordActive(history, active, max = 30) {
   const live = new Set();
   for (const c of active?.available ? active.channels : []) {

@@ -139,9 +139,9 @@ const stateOf = name => rowOf(name).locator('td').nth(1).innerText().then(t => t
 
 //#region Navigation and the real router (read only)
 console.log('== navigation ==');
-const nav = (await page.locator('.nav-pane a.nav-link-fl').allInnerTexts()).map(t => t.trim());
-check(nav.indexOf('Toolbox') === nav.indexOf('Services') + 1 && nav.indexOf('Logs') === nav.indexOf('Toolbox') + 1 && nav.indexOf('Services') > nav.indexOf('Devices and Interfaces'), 'Services sits just before Toolbox and Logs, after the network pages', nav.join(' | '));
-check((await page.locator('.cmdbar h1').innerText()).trim() === 'Services', 'the page title');
+const nav = (await page.locator('.fl-menu .dropdown-item').allInnerTexts()).map(t => t.trim());
+check(nav.indexOf('Toolbox') === nav.indexOf('Services') + 1 && nav.indexOf('Logs') === nav.indexOf('Toolbox') + 1 && nav.indexOf('Services') > nav.indexOf('Devices and Interfaces'), 'Services sits just before Toolbox and Logs in the System menu, after the network pages', nav.join(' | '));
+check((await page.locator('.page-title').innerText()).trim() === 'Services', 'the page title');
 
 console.log('\n== the real router (read only, no service is touched) ==');
 const real = await page.evaluate(async () => {
@@ -156,10 +156,10 @@ const union = [...new Set([...real.scripts, ...real.procd])].sort();
 const shown = await names();
 check(real.scripts.length > 3 && shown.length === union.length && shown.join() === union.join(), `every init script and procd service of the router is listed once (${union.length})`, `${shown.length} vs ${union.length}`);
 const controllable = real.scripts.filter(n => !real.protectedNames.includes(n));
-check(await page.locator('.svc-actions').count() === controllable.length && await page.locator('.svc-actions button').count() === controllable.length * 4, 'the router login gets Start, Stop, Restart and Enable or Disable on every controllable service');
+check(await page.locator('.svc-actions').count() === controllable.length && await page.locator('.svc-actions button').count() === controllable.length * 3 && await page.locator('.svc-table .form-switch input').count() === controllable.length, 'the router login gets Start, Stop and Restart buttons and the start-at-boot switch on every controllable service');
 check(await rowOf('rpcd').count() === 1 && await btn('rpcd', 'restart').isEnabled(), 'rpcd is listed and can be restarted');
-check(await page.locator('.svc-table th').allInnerTexts().then(t => t.map(s => s.trim()).join() === 'Service,State,Start at boot,PID,Listening,Actions'), 'the table columns');
-check(/running: procd reports/.test(await page.locator('.svc-legend').innerText()), 'the meaning of the states is explained above the table');
+check(await page.locator('.svc-table th').allInnerTexts().then(t => t.map(s => s.trim().toLowerCase()).join() === 'service,state,start at boot,pid,listening,actions'), 'the table columns');
+check(/procd reports every instance running/.test(await page.locator('.svc-legend').innerText()), 'the meaning of the states is explained under the table');
 await shot('real');
 //#endregion
 
@@ -191,7 +191,7 @@ await shot('mock-base');
 console.log('\n== a risky restart asks first ==');
 await btn('dnsmasq', 'restart').click();
 check(await confirmBox().isVisible() && /Restart dnsmasq\?/.test(await confirmBox().innerText()) && /interrupts DNS/.test(await confirmBox().innerText()) && mock.calls.length === 0, 'the confirmation names the service and the consequence, and nothing has been sent yet', await confirmBox().innerText().catch(() => ''));
-check(await confirmBox().evaluate(e => e.classList.contains('warning')), 'a short interruption is a warning');
+check(await confirmBox().evaluate(e => e.classList.contains('alert-warning')), 'a short interruption is a warning');
 await shot('confirm-warning');
 await page.locator('#svc-confirm-no').click();
 check(await confirmBox().count() === 0 && mock.calls.length === 0, 'Cancel closes it without a call');
@@ -204,7 +204,7 @@ const buttons = page.locator('.svc-actions button');
 const enabledWhileBusy = await buttons.evaluateAll(b => b.filter(x => !x.disabled).length);
 check(enabledWhileBusy === 0 && /Restarting/.test(await stateOf('dnsmasq')) && await confirmBox().count() === 0, 'every button is disabled while the call runs, and the row says it is restarting', `${enabledWhileBusy} enabled`);
 check(await until(async () => await outcomeBox().count() === 1), 'the outcome appears when the call returns');
-check(await outcomeBox().evaluate(e => e.classList.contains('ok')) && /dnsmasq restarted\./.test(await outcomeBox().innerText()) && /dnsmasq restarted$/.test(await outcomeBox().locator('pre').innerText().catch(() => '')), 'success is shown in green with the script\'s output', await outcomeBox().innerText());
+check(await outcomeBox().evaluate(e => e.classList.contains('alert-success')) && /dnsmasq restarted\./.test(await outcomeBox().innerText()) && /dnsmasq restarted$/.test(await outcomeBox().locator('pre').innerText().catch(() => '')), 'success is shown in green with the script\'s output', await outcomeBox().innerText());
 check(await until(async () => /1800|50\d\d/.test(await rowOf('dnsmasq').innerText()) && !/1800/.test(await rowOf('dnsmasq').innerText())), 'the list is refreshed: dnsmasq has a new PID');
 check(await buttons.evaluateAll(b => b.filter(x => x.disabled).length) === 7, 'the buttons are back (only Start on the 7 running services stays disabled)', String(await buttons.evaluateAll(b => b.filter(x => x.disabled).length)));
 mock.delay = 0;
@@ -222,8 +222,8 @@ await btn('cron', 'start').click();
 check(await until(async () => /running/.test(await stateOf('cron')) && await btn('cron', 'start').isDisabled()) && /cron started\./.test(await outcomeBox().innerText()), 'Start brings it back');
 
 console.log('\n== enable and disable at boot ==');
-check(await btn('cron', 'disable').isVisible() && await btn('cron', 'enable').count() === 0 && await btn('acme', 'enable').isVisible() && await btn('acme', 'disable').count() === 0 && await rowOf('cron').locator('.svc-actions button').count() === 4, 'a service that starts at boot offers Disable, one that does not offers Enable (four buttons in all)');
-check(await btn('cron', 'disable').getAttribute('title') === 'Do not start cron at boot' && await btn('acme', 'enable').getAttribute('title') === 'Start acme at boot', 'the tooltips say what the button does');
+check(await btn('cron', 'disable').isVisible() && await btn('cron', 'enable').count() === 0 && await btn('acme', 'enable').isVisible() && await btn('acme', 'disable').count() === 0 && await rowOf('cron').locator('.svc-actions button').count() === 3, 'a service that starts at boot has a switch that disables it, one that does not has a switch that enables it');
+check(await btn('cron', 'disable').getAttribute('aria-label') === 'Start cron at boot' && await btn('cron', 'disable').isChecked() && !(await btn('acme', 'enable').isChecked()), 'the switches say what they are for and show what the router has');
 const bootCallsBefore = mock.calls.length;
 await btn('cron', 'disable').click();
 check(await until(async () => /cron disabled at boot\./.test(await outcomeBox().innerText().catch(() => ''))) && await confirmBox().count() === 0 && mock.calls.length === bootCallsBefore + 1 && JSON.stringify(mock.calls.at(-1)) === JSON.stringify({ name: 'cron', action: 'disable' }), 'an ordinary service is disabled at once, with no question', JSON.stringify(mock.calls.at(-1)));
@@ -231,17 +231,17 @@ check(await until(async () => /disabled/.test(await rowOf('cron').locator('td').
 await btn('cron', 'enable').click();
 check(await until(async () => /enabled/.test(await rowOf('cron').locator('td').nth(2).innerText()) && await btn('cron', 'disable').count() === 1) && /cron enabled at boot\./.test(await outcomeBox().innerText()), 'Enable puts it back (the boot cell shows enabled again)');
 await btn('dropbear', 'disable').click();
-check(await confirmBox().count() === 1 && /does not start at boot, ssh stops working/.test(await confirmBox().innerText()) && await confirmBox().evaluate(e => e.classList.contains('warning')) && mock.calls.at(-1).name === 'cron', 'disabling dropbear asks first, in plain words (nothing is sent yet)');
+check(await confirmBox().count() === 1 && /does not start at boot, ssh stops working/.test(await confirmBox().innerText()) && await confirmBox().evaluate(e => e.classList.contains('alert-warning')) && mock.calls.at(-1).name === 'cron', 'disabling dropbear asks first, in plain words (nothing is sent yet)');
 await page.locator('#svc-confirm-no').click();
 for (const [n, level] of [['rpcd', 'danger'], ['uhttpd', 'danger'], ['network', 'danger'], ['firewall', 'danger'], ['wpad', 'warning'], ['dnsmasq', 'warning'], ['odhcpd', 'warning']]) {
   await btn(n, 'disable').click();
-  check(await confirmBox().count() === 1 && await confirmBox().evaluate((e, l) => e.classList.contains(l), level) && /Disable /.test(await page.locator('#svc-confirm-yes').innerText()), `disabling ${n} asks first (${level})`);
+  check(await confirmBox().count() === 1 && await confirmBox().evaluate((e, l) => e.classList.contains(`alert-${l}`), level) && /Disable /.test(await page.locator('#svc-confirm-yes').innerText()), `disabling ${n} asks first (${level})`);
   await page.locator('#svc-confirm-no').click();
 }
 check(await btn('acme', 'enable').isEnabled() && mock.calls.filter(c => c.action === 'disable' && c.name !== 'cron').length === 0, 'Cancel sent nothing, and enabling never asks');
 await btn('rpcd', 'disable').click();
 await page.locator('#svc-confirm-yes').click();
-check(await until(async () => /rpcd disabled at boot\./.test(await outcomeBox().innerText().catch(() => ''))) && await outcomeBox().evaluate(e => e.classList.contains('ok')) && await page.locator('.login-form').count() === 0, 'disabling rpcd at boot is not detached and does not end the session');
+check(await until(async () => /rpcd disabled at boot\./.test(await outcomeBox().innerText().catch(() => ''))) && await outcomeBox().evaluate(e => e.classList.contains('alert-success')) && await page.locator('.login-form').count() === 0, 'disabling rpcd at boot is not detached and does not end the session');
 await btn('rpcd', 'enable').click();
 check(await until(async () => await btn('rpcd', 'disable').count() === 1), 'rpcd can be enabled again');
 await page.locator('#svc-outcome-dismiss').click();
@@ -249,12 +249,12 @@ await page.locator('#svc-outcome-dismiss').click();
 console.log('\n== failures ==');
 await btn('failsvc', 'start').click();
 check(await until(async () => /failsvc failed/.test(await outcomeBox().innerText().catch(() => ''))), 'a script that fails is reported');
-check(await outcomeBox().evaluate(e => e.classList.contains('bad')) && /exit code 1/.test(await outcomeBox().innerText()) && /cannot open \/etc\/failsvc\.conf/.test(await outcomeBox().locator('pre').innerText()), 'the error and the script\'s own output are shown', await outcomeBox().innerText());
+check(await outcomeBox().evaluate(e => e.classList.contains('alert-danger')) && /exit code 1/.test(await outcomeBox().innerText()) && /cannot open \/etc\/failsvc\.conf/.test(await outcomeBox().locator('pre').innerText()), 'the error and the script\'s own output are shown', await outcomeBox().innerText());
 check(await btn('failsvc', 'start').isEnabled() && await btn('cron', 'stop').isEnabled(), 'the buttons are usable again after a failure');
 await shot('outcome-bad');
 mock.controlError = 'Boom from the router';
 await btn('acme', 'start').click();
-check(await until(async () => /Boom from the router/.test(await outcomeBox().innerText().catch(() => ''))) && await outcomeBox().evaluate(e => e.classList.contains('bad')), 'an error from the router is shown as the outcome');
+check(await until(async () => /Boom from the router/.test(await outcomeBox().innerText().catch(() => ''))) && await outcomeBox().evaluate(e => e.classList.contains('alert-danger')), 'an error from the router is shown as the outcome');
 mock.controlError = null;
 //#endregion
 
@@ -262,7 +262,7 @@ mock.controlError = null;
 console.log('\n== critical services ==');
 const callsBefore = mock.calls.length;
 await btn('network', 'stop').click();
-check(await confirmBox().evaluate(e => e.classList.contains('danger')) && /unreachable/.test(await confirmBox().innerText()) && /Stop network\?/.test(await confirmBox().innerText()), 'stopping the network asks, and says the router becomes unreachable', await confirmBox().innerText());
+check(await confirmBox().evaluate(e => e.classList.contains('alert-danger')) && /unreachable/.test(await confirmBox().innerText()) && /Stop network\?/.test(await confirmBox().innerText()), 'stopping the network asks, and says the router becomes unreachable', await confirmBox().innerText());
 await page.locator('#svc-confirm-no').click();
 await btn('firewall', 'stop').click();
 check(/removes all filtering/.test(await confirmBox().innerText()), 'stopping the firewall says it removes filtering');
@@ -277,7 +277,7 @@ check(await btn('network', 'start').isEnabled(), 'starting a service never asks'
 await btn('uhttpd', 'restart').click();
 check(/web server that serves this page/.test(await confirmBox().innerText()) && /few seconds/.test(await confirmBox().innerText()), 'restarting uhttpd says the page is unavailable for a moment');
 await page.locator('#svc-confirm-yes').click();
-check(await until(async () => await outcomeBox().count() === 1) && await outcomeBox().evaluate(e => e.classList.contains('info')) && /runs in the background/.test(await outcomeBox().innerText()) && !/sign in again/.test(await outcomeBox().innerText()), 'a background restart is reported as requested, not as done', await outcomeBox().innerText());
+check(await until(async () => await outcomeBox().count() === 1) && await outcomeBox().evaluate(e => e.classList.contains('alert-info')) && /runs in the background/.test(await outcomeBox().innerText()) && !/sign in again/.test(await outcomeBox().innerText()), 'a background restart is reported as requested, not as done', await outcomeBox().innerText());
 check(mock.calls.at(-1).name === 'uhttpd' && mock.calls.at(-1).action === 'restart' && await page.locator('.svc-table').isVisible(), 'the call was sent once and the page stays');
 await shot('outcome-background');
 await page.locator('#svc-outcome-dismiss').click();

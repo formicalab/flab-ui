@@ -1,20 +1,21 @@
-// Calls in progress card of the Calls tab (reply of `flab.asterisk active`, with the PJSIP reply for the far ends): tiles over all calls, then for each call a
+// Calls in progress section of the Overview (reply of `flab.asterisk active`, with the PJSIP reply for the far ends): tiles over all calls, then for each call a
 // diagram of its media path (far end, codec and quality of each side, the bridge) over the table of its channels. A channel row opens a side panel with
 // everything known about it. The data is turned into facts by callsmodel.js; this file only draws.
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { openDrawer } from '../../core/drawer.js';
-import { badge, card, kv, mono, muted, section, sparkline, tile, tiles } from '../../core/ui.js';
+import { badge, mono, muted, statCard, statCards, trend } from '../../core/ui.js';
 import { fmtSpan } from '../../core/format.js';
 import {
   BRIDGE_TEXT, DIRECTION_TEXT, callerFirst, codecOf, directionOfActive, endpointOf, groupActive, hangupKind, lossPct, lossText, onHold, peerAddresses, qualityOf,
   stamp, summarizeActive, transcodingOf, trunkNames,
 } from './callsmodel.js';
+import { acard, block, chips, dataTable, directionTag, dot, facts, wire } from './parts.js';
 import { qos } from './state.js';
 
-export const DIRECTION_ICON = { in: 'arrow-down', out: 'arrow-up', internal: 'arrow-left-right' };
+// The facts of the side panel, in columns that fit its width.
+const dfacts = rows => facts(rows, '9rem');
 
-const dot = (kind, title = '') => h('span', { className: `ast-dot ${kind || 'neutral'}`, title });
 const ms = seconds => `${(seconds * 1000).toFixed(seconds < 0.01 ? 2 : 1)} ms`;
 const pct = v => v === 0 ? '0%' : v < 0.05 ? '<0.1%' : `${v.toFixed(v < 10 ? 1 : 0)}%`;
 const HOLD_TEXT = 'Asterisk reports the endpoint On Hold: music on hold is played on this channel. Asterisk generates that music in its own format and converts it to the codec of the channel.';
@@ -37,41 +38,45 @@ function rtpCell(ch) {
   const { rx, tx, rtt } = ch.rtp;
   const line = [`loss in ${pct(lossPct(rx))} · out ${pct(lossPct(tx))}`, `jitter in ${ms(rx.jitter)} · out ${ms(tx.jitter)}`, rtt ? `RTT ${ms(rtt)}` : null].filter(Boolean).join(' · ');
   return h('div', { title: `Received: ${lossText(rx)}. Sent: ${lossText(tx)}.` }, h('div', {}, dot(q.kind), line),
-    h('div', { title: 'Jitter over the last polls', className: 'ast-trend' }, sparkline([{ values: qos.get(ch.uniqueid || ch.channel) ?? [], cls: 'rx' }], { width: 110, height: 20 })));
+    h('div', { title: 'Jitter over the last polls', className: 'mt-1', style: 'width: 7rem' }, trend(qos.get(ch.uniqueid || ch.channel) ?? [], { min: 0, label: 'Jitter over the last polls', height: '1.25rem' })));
 }
 
 // How the call of a channel is held, as the text of a badge: the audio stream turned off or one way, or the endpoint reporting On Hold.
 const heldOf = (ch, pjsip) => ch.formats?.streams?.find(s => s.type === 'audio' && s.state && s.state !== 'sendrecv')?.state ?? (onHold(ch, pjsip) ? 'on hold' : null);
 
+// A box of the diagram: an icon and some lines of text; `dashed` draws the border dashed (the bridge).
+const diagramNode = (iconName, lines, { dashed = false, title = '' } = {}) => h('div', {
+  className: `ast-cf-node d-flex align-items-center gap-2 border rounded px-3 py-2 bg-surface-secondary${dashed ? ' ast-cf-bridge' : ''}`, style: `min-width: 9rem${dashed ? '; border-style: dashed' : ''}`, title,
+}, h('span', { className: 'text-primary flex-shrink-0' }, icon(iconName)), h('div', {}, lines));
+
 // One end of the diagram: the endpoint with what is known about it (who it is, where it is).
 function endNode(leg, pjsip, trunks, lines) {
   const addr = peerAddresses(leg, pjsip);
-  return h('div', { className: 'ast-cf-node' }, icon(trunks?.has(leg.endpoint) ? 'cloud' : 'telephone'),
-    h('div', {}, h('div', { className: 'fw-semibold' }, leg.endpoint ?? leg.channel), lines.filter(Boolean).map(l => h('div', { className: 'small' }, l)),
-      addr.length ? h('div', { className: 'muted small mono' }, addr.join(' · ')) : null));
+  return diagramNode(trunks?.has(leg.endpoint) ? 'cloud' : 'telephone', [h('div', { className: 'fw-semibold' }, leg.endpoint ?? leg.channel), lines.filter(Boolean).map(l => h('div', { className: 'small' }, l)),
+    addr.length ? h('div', { className: 'text-secondary small font-monospace' }, addr.join(' · ')) : null]);
 }
 
 // The media between an end and the bridge: the codec in use, a mark where Asterisk converts, and the quality.
-function wire(leg, pjsip, live) {
+function mediaWire(leg, pjsip, live) {
   const codec = codecOf(leg), trans = transcodingOf(leg), q = qualityOf(leg.rtp), held = heldOf(leg, pjsip);
-  return h('div', { className: 'ast-cf-wire' },
-    h('div', { className: 'ast-cf-label' }, codec.text ? mono(codec.text) : muted('no codec'), trans.active ? [' ', transcodingBadge(leg, trans, Boolean(held))] : null),
-    h('div', { className: `ast-wire ${held ? 'held' : live ? 'live' : ''}` }),
-    h('div', { className: 'ast-cf-label muted small' }, q ? [dot(q.kind), `${q.jitter.toFixed(1)} ms jitter · ${pct(q.loss)} loss`] : 'no RTP statistics'));
+  return h('div', { className: 'ast-cf-wire flex-fill vstack gap-1 text-center', style: 'min-width: 8rem' },
+    h('div', { className: 'small' }, codec.text ? mono(codec.text) : muted('no codec'), trans.active ? [' ', transcodingBadge(leg, trans, Boolean(held))] : null),
+    wire(held ? 'held' : live ? 'live' : ''),
+    h('div', { className: 'text-secondary small' }, q ? [dot(q.kind), `${q.jitter.toFixed(1)} ms jitter · ${pct(q.loss)} loss`] : 'no RTP statistics'));
 }
 
 // The middle of the diagram: the bridge, or for a channel in no bridge the application of Asterisk it talks to.
 function middleNode(call, leg) {
   const bridge = call.bridge;
   if (call.legs.length > 1 || bridge) {
-    return h('div', { className: 'ast-cf-node ast-cf-bridge', title: bridge ? BRIDGE_TEXT[bridge.technology] ?? '' : '' }, icon('diagram-2'),
-      h('div', {}, h('div', { className: 'fw-semibold' }, 'Bridge'), bridge ? h('div', { className: 'small mono' }, bridge.technology) : null,
-        bridge ? h('div', { className: 'muted small' }, `${bridge.channels} channel${bridge.channels === 1 ? '' : 's'} · up ${fmtSpan(bridge.duration)}`) : null));
+    return diagramNode('diagram-2', [h('div', { className: 'fw-semibold' }, 'Bridge'), bridge ? h('div', { className: 'small font-monospace' }, bridge.technology) : null,
+      bridge ? h('div', { className: 'text-secondary small' }, `${bridge.channels} channel${bridge.channels === 1 ? '' : 's'} · up ${fmtSpan(bridge.duration)}`) : null],
+    { dashed: true, title: bridge ? BRIDGE_TEXT[bridge.technology] ?? '' : '' });
   }
   const talking = leg.state === 'Up';
-  return h('div', { className: 'ast-cf-node ast-cf-bridge', title: 'The channel is in no bridge: it is not connected to another party.' }, icon('router'),
-    h('div', {}, h('div', { className: 'fw-semibold' }, 'Asterisk'), leg.app ? h('div', { className: 'small mono' }, leg.app) : null,
-      h('div', { className: 'muted small' }, talking ? `${leg.exten ?? ''}@${leg.context ?? ''}` : 'not connected yet')));
+  return diagramNode('router', [h('div', { className: 'fw-semibold' }, 'Asterisk'), leg.app ? h('div', { className: 'small font-monospace' }, leg.app) : null,
+    h('div', { className: 'text-secondary small' }, talking ? `${leg.exten ?? ''}@${leg.context ?? ''}` : 'not connected yet')],
+  { dashed: true, title: 'The channel is in no bridge: it is not connected to another party.' });
 }
 
 // The line over a call's diagram and the diagram: direction, who calls whom, hold and a hangup that is near, then the path of the media.
@@ -84,14 +89,14 @@ function callBlock(call, pjsip, trunks, now) {
   const remaining = Math.min(...call.legs.map(l => l.formats?.hangup_at != null && now != null ? l.formats.hangup_at - now : Infinity));
   const near = Number.isFinite(remaining) ? hangupKind(remaining) : null;
   const live = !held && call.legs.every(l => l.state === 'Up');
-  const head = h('div', { className: 'ast-cf-head' },
-    dir ? h('span', { className: `ast-dir ${dir}` }, icon(DIRECTION_ICON[dir]), ' ', DIRECTION_TEXT[dir]) : null,
+  const head = h('div', { className: 'd-flex flex-wrap align-items-center gap-2 mb-2' },
+    dir ? directionTag(dir) : null,
     held ? badge('on hold', 'warning', HOLD_TEXT) : null,
     near ? badge(`hangs up in ${fmtSpan(Math.max(0, remaining))}`, near === 'danger' ? 'danger' : 'warning', 'The dialplan limits this call (TIMEOUT(absolute)): Asterisk hangs up by itself.') : null);
   const nodes = b
-    ? [endNode(a, pjsip, trunks, [left && `from ${left}`]), wire(a, pjsip, live), middleNode(call, a), wire(b, pjsip, live), endNode(b, pjsip, trunks, [dialed && `dialed ${dialed}`])]
-    : [endNode(a, pjsip, trunks, [left && `from ${left}`, dialed && `dialed ${dialed}`]), wire(a, pjsip, live), middleNode(call, a)];
-  return h('tr', { className: 'ast-cf-row' }, h('td', { colSpan: 8 }, head, h('div', { className: 'ast-cf' }, nodes)));
+    ? [endNode(a, pjsip, trunks, [left && `from ${left}`]), mediaWire(a, pjsip, live), middleNode(call, a), mediaWire(b, pjsip, live), endNode(b, pjsip, trunks, [dialed && `dialed ${dialed}`])]
+    : [endNode(a, pjsip, trunks, [left && `from ${left}`, dialed && `dialed ${dialed}`]), mediaWire(a, pjsip, live), middleNode(call, a)];
+  return h('tr', {}, h('td', { colSpan: 8 }, head, h('div', { className: 'ast-cf d-flex flex-wrap align-items-center gap-2' }, nodes)));
 }
 
 // One channel of a call; the row opens the side panel.
@@ -103,54 +108,58 @@ function legRow(ch, call, pjsip, trunks, now) {
   const negotiated = native.length && !(native.length === 1 && native[0] === codec.text) ? native.join(', ') : null;
   const remaining = f?.hangup_at != null && now != null ? f.hangup_at - now : null;
   const open = () => openChannelDrawer(ch, call, pjsip, trunks, now);
-  return h('tr', { className: 'ast-row', tabIndex: 0, title: 'Show everything about this channel', onclick: open, onkeydown: onActivate(open) },
-    h('td', {}, h('div', { className: 'mono' }, ch.channel), who ? h('div', { className: 'muted small' }, who) : null, f?.dnid ? h('div', { className: 'muted small' }, `called ${f.dnid}`) : null),
+  return h('tr', { className: 'ast-row cursor-pointer', tabIndex: 0, title: 'Show everything about this channel', onclick: open, onkeydown: onActivate(open) },
+    h('td', {}, h('div', { className: 'font-monospace' }, ch.channel), who ? h('div', { className: 'text-secondary small' }, who) : null, f?.dnid ? h('div', { className: 'text-secondary small' }, `called ${f.dnid}`) : null),
     h('td', {}, badge(ch.state, ch.state === 'Up' ? 'success' : 'info'), held ? [' ', badge(held, 'warning', HOLD_TEXT)] : null),
-    h('td', {}, ch.app ? h('span', { className: 'mono' }, ch.app) : muted('–'), ch.exten ? h('div', { className: 'muted small' }, `${ch.exten}@${ch.context}`) : null),
+    h('td', {}, ch.app ? h('span', { className: 'font-monospace' }, ch.app) : muted('–'), ch.exten ? h('div', { className: 'text-secondary small' }, `${ch.exten}@${ch.context}`) : null),
     h('td', { className: 'small' }, ch.allowed?.length ? ch.allowed.join(', ') : muted('–')),
-    h('td', {}, codec.text ? h('span', { className: 'mono' }, codec.text) : muted('–'), ' ', trans.active ? transcodingBadge(ch, trans, Boolean(held)) : null,
-      negotiated ? h('div', { className: 'muted small', title: 'The codecs both sides agreed on when the call was set up; the one in use is one of them, unless Asterisk converts.' }, `negotiated: ${negotiated}`) : null),
+    h('td', {}, codec.text ? h('span', { className: 'font-monospace' }, codec.text) : muted('–'), ' ', trans.active ? transcodingBadge(ch, trans, Boolean(held)) : null,
+      negotiated ? h('div', { className: 'text-secondary small', title: 'The codecs both sides agreed on when the call was set up; the one in use is one of them, unless Asterisk converts.' }, `negotiated: ${negotiated}`) : null),
     h('td', { className: 'small' }, rtpCell(ch)),
     h('td', { className: 'text-nowrap' }, ch.duration != null && now != null ? stamp(now - ch.duration) : '–'),
     h('td', { className: 'text-nowrap' }, ch.duration != null ? fmtSpan(ch.duration) : '–',
-      remaining != null ? h('div', { className: `small ${KIND_CLASS[hangupKind(remaining)] ?? 'muted'}`, title: 'The dialplan limits the call (TIMEOUT(absolute)): Asterisk hangs up by itself at that time.' },
+      remaining != null ? h('div', { className: `small ${KIND_CLASS[hangupKind(remaining)] ?? 'text-secondary'}`, title: 'The dialplan limits the call (TIMEOUT(absolute)): Asterisk hangs up by itself at that time.' },
         `hangs up ${stamp(f.hangup_at, now)} (in ${fmtSpan(Math.max(0, remaining))})`) : null));
 }
 
-// The tiles over all calls in progress.
+// The stat cards over all calls in progress.
 function summaryTiles(calls, trunks, pjsip) {
   const s = summarizeActive(calls, trunks, pjsip);
   const dirs = [s.in && `${s.in} incoming`, s.out && `${s.out} outgoing`, s.internal && `${s.internal} internal`].filter(Boolean).join(' · ');
   const lossKind = s.loss >= 5 ? 'danger' : s.loss >= 1 ? 'warning' : 'success';
   const jitterKind = s.jitter >= 80 ? 'danger' : s.jitter >= 30 ? 'warning' : 'success';
   const measured = s.worst !== 'success' || s.loss > 0 || s.jitter > 0 || calls.some(c => c.legs.some(l => l.rtp));
-  return tiles(
-    tile('Calls now', String(s.calls), dirs || `${s.channels} channel${s.channels === 1 ? '' : 's'}`),
-    tile('Transcoding', s.transcoding ? `${s.transcoding} channel${s.transcoding === 1 ? '' : 's'}` : 'none', s.between ? `${s.between} in a bridge` : s.transcoding ? 'menu or music on hold' : 'no conversion', s.between ? 'text-warning' : ''),
-    tile('Worst loss', measured ? pct(s.loss) : '–', 'over all channels', measured ? KIND_CLASS[lossKind] : ''),
-    tile('Worst jitter', measured ? `${s.jitter.toFixed(1)} ms` : '–', 'over all channels', measured ? KIND_CLASS[jitterKind] : ''),
-    tile('On hold', String(s.held), s.held ? 'music on hold is playing' : 'none', s.held ? 'text-warning' : ''));
+  const tone = kind => ({ success: 'success', warning: 'warning', danger: 'danger' })[kind] ?? 'primary';
+  return statCards(
+    statCard('Calls now', String(s.calls), dirs || `${s.channels} channel${s.channels === 1 ? '' : 's'}`, { iconName: 'telephone' }),
+    statCard('Transcoding', s.transcoding ? `${s.transcoding} channel${s.transcoding === 1 ? '' : 's'}` : 'none', s.between ? `${s.between} in a bridge` : s.transcoding ? 'menu or music on hold' : 'no conversion', { iconName: 'arrow-left-right', tone: s.between ? 'warning' : 'primary', valueClass: s.between ? 'text-warning' : '' }),
+    statCard('Worst loss', measured ? pct(s.loss) : '–', 'over all channels', { iconName: 'activity', tone: measured ? tone(lossKind) : 'secondary', valueClass: measured ? KIND_CLASS[lossKind] : '' }),
+    statCard('Worst jitter', measured ? `${s.jitter.toFixed(1)} ms` : '–', 'over all channels', { iconName: 'clock', tone: measured ? tone(jitterKind) : 'secondary', valueClass: measured ? KIND_CLASS[jitterKind] : '' }),
+    statCard('On hold', String(s.held), s.held ? 'music on hold is playing' : 'none', { iconName: 'pause-fill', tone: s.held ? 'warning' : 'secondary', valueClass: s.held ? 'text-warning' : '' }));
 }
 
-// The calls in progress (reply of `flab.asterisk active`), with the codecs of every channel. Null when it could not be read.
-export function activeCard(a, pjsip) {
-  if (!a) return null;
-  const header = [icon('telephone'), 'Calls in progress'];
-  if (!a.available) return card(header, h('div', { className: 'card-body muted' }, 'Asterisk is not running or does not answer, so its channels cannot be read.'));
+// The calls in progress (reply of `flab.asterisk active`), with the codecs of every channel: the stat cards over them, then the card with a diagram and the
+// channels of each call; a card that says so instead when they could not be read or there are none.
+export function activeNodes(a, pjsip) {
+  if (!a) return [acard('telephone', 'Calls in progress', h('div', { className: 'card-body text-secondary' }, 'The calls in progress could not be read.'))];
+  if (!a.available) return [acard('telephone', 'Calls in progress', h('div', { className: 'card-body text-secondary' }, 'Asterisk is not running or does not answer, so its channels cannot be read.'))];
   const calls = groupActive(a.channels, a.bridges);
-  if (!calls.length) return card(header, h('div', { className: 'card-body muted' }, 'No call is in progress.'));
+  if (!calls.length) return [acard('telephone', 'Calls in progress', h('div', { className: 'card-body text-secondary' }, 'No call is in progress.'))];
   const trunks = trunkNames(pjsip);
-  const note = h('div', { className: 'muted small my-2' },
+  const note = h('div', { className: 'card-body border-bottom text-secondary' },
     `${calls.length} call${calls.length === 1 ? '' : 's'}, ${a.channels.length} channel${a.channels.length === 1 ? '' : 's'}. `,
     'Codecs, in the order they are decided: Our endpoint allows = what this router is configured to accept for the endpoint (its allow list, in our order of preference); Codec in use = the codec that is actually flowing, picked among those that both sides support (shown as negotiated under it when that adds something). The far side’s own list is not kept by Asterisk. Click a channel for everything known about it',
     a.truncated ? '; the codecs of the channels beyond the first ones are not read' : '', '.');
-  return card(header, h('div', { className: 'card-body' }, summaryTiles(calls, trunks, pjsip), note,
-    h('div', { className: 'table-responsive' }, h('table', { className: 'table ast-table ast-calls' },
-      h('thead', {}, h('tr', {}, [['Channel'], ['State'], ['Doing'],
+  return [
+    summaryTiles(calls, trunks, pjsip),
+    acard('telephone', 'Calls in progress', [note,
+      dataTable([['Channel'], ['State'], ['Doing'],
         ['Our endpoint allows', 'Step 1. The codecs the PJSIP endpoint of this channel is configured to accept (its allow option), in our order of preference. The far side can only pick from these; its own list is not shown because Asterisk does not keep it after negotiating.'],
         ['Codec in use', 'Step 2. What Asterisk reads from and writes to the channel at this moment, chosen among the codecs both sides support (agreed when the call was set up). The agreed codecs are listed under it when they say more than the codec in use. When the audio Asterisk has is in another format, it converts it (transcoding).'],
-        ['RTP'], ['Started'], ['Duration']].map(([t, tip]) => h('th', { title: tip ?? '' }, t)))),
-      calls.map(call => h('tbody', {}, callBlock(call, pjsip, trunks, a.now), callerFirst(call).map(ch => legRow(ch, call, pjsip, trunks, a.now))))))));
+        ['RTP'], ['Started'], ['Duration']],
+      calls.map(call => h('tbody', {}, callBlock(call, pjsip, trunks, a.now), callerFirst(call).map(ch => legRow(ch, call, pjsip, trunks, a.now)))), 'ast-calls table-hover')],
+    { subtitle: `${calls.length} call${calls.length === 1 ? '' : 's'}` }),
+  ];
 }
 
 // The side panel of one channel: its identity, the parties, the far end, the codecs, the RTP numbers, the bridge and the timing.
@@ -161,23 +170,22 @@ function openChannelDrawer(ch, call, pjsip, trunks, now) {
   const text = v => v ? mono(String(v)) : muted('–');
   const side = (label, s) => s ? [label, `${s.packets} packets · ${s.lost} lost (${pct(lossPct(s))}) · jitter ${ms(s.jitter)}`] : null;
   const remaining = f.hangup_at != null && now != null ? f.hangup_at - now : null;
-  const body = h('div', { className: 'ast-drawer' },
-    h('div', { className: 'mb-3 d-flex flex-wrap gap-2 align-items-center' }, badge(ch.state, ch.state === 'Up' ? 'success' : 'info'),
-      dir ? h('span', { className: `ast-dir ${dir}` }, icon(DIRECTION_ICON[dir]), ' ', DIRECTION_TEXT[dir]) : null, held ? badge(held, 'warning', HOLD_TEXT) : null,
-      trans.active ? transcodingBadge(ch, trans, Boolean(held)) : null, q ? badge(`quality ${q.kind === 'success' ? 'good' : q.kind === 'warning' ? 'fair' : 'poor'}`, q.kind) : null),
-    section('Channel', kv([['Channel', text(ch.channel)], ['Unique id', text(ch.uniqueid)], ['Linked id', text(f.linked)], ['Call identifier', text(f.identifier)],
+  const body = h('div', {},
+    chips([badge(ch.state, ch.state === 'Up' ? 'success' : 'info'), dir ? directionTag(dir) : null, held ? badge(held, 'warning', HOLD_TEXT) : null,
+      trans.active ? transcodingBadge(ch, trans, Boolean(held)) : null, q ? badge(`quality ${q.kind === 'success' ? 'good' : q.kind === 'warning' ? 'fair' : 'poor'}`, q.kind) : null].filter(Boolean), 'mb-4 align-items-center'),
+    block('Channel', dfacts([['Channel', text(ch.channel)], ['Unique id', text(ch.uniqueid)], ['Linked id', text(f.linked)], ['Call identifier', text(f.identifier)],
       ['Doing', ch.app ? text(ch.app) : muted('–')], ['Dialplan position', ch.context ? text(`${ch.context},${ch.exten || 's'},${ch.priority}`) : muted('–')]])),
-    section('Parties', kv([['Caller', text([f.name, ch.callerid].filter(Boolean).join(' · '))], ['Number dialed', text(f.dnid)]])),
-    section('Far end', kv([['Endpoint', text(ch.endpoint)], ['Kind', ep ? text(ep.role === 'trunk' ? 'trunk' : ep.role === 'phone' ? 'phone' : ep.role) : muted('–')],
+    block('Parties', dfacts([['Caller', text([f.name, ch.callerid].filter(Boolean).join(' · '))], ['Number dialed', text(f.dnid)]])),
+    block('Far end', dfacts([['Endpoint', text(ch.endpoint)], ['Kind', ep ? text(ep.role === 'trunk' ? 'trunk' : ep.role === 'phone' ? 'phone' : ep.role) : muted('–')],
       ['State', ep ? text(ep.state) : muted('–')], ['Address', addr.length ? text(addr.join(' · ')) : muted('not known')]])),
-    section('Codecs', kv([['Our endpoint allows', list(ch.allowed)], ['Negotiated', list(f.native)], ['Read (from the far end)', text(f.read)], ['Write (to the far end)', text(f.write)],
+    block('Codecs', dfacts([['Our endpoint allows', list(ch.allowed)], ['Negotiated', list(f.native)], ['Read (from the far end)', text(f.read)], ['Write (to the far end)', text(f.write)],
       ['Converted on read', f.read_transcode ? text(f.read_transcode === true ? 'yes' : f.read_transcode) : text('no')], ['Converted on write', f.write_transcode ? text(f.write_transcode === true ? 'yes' : f.write_transcode) : text('no')],
       ['In use', text(codec.text)]].concat((f.streams ?? []).map(s => [`Stream ${s.name}`, text(`${s.type} · ${s.state}${s.formats?.length ? ` · ${s.formats.join(', ')}` : ''}`)])))),
-    ch.rtp ? section('RTP', kv([['Codec', text(ch.rtp.codec)], ['Up for', text(ch.rtp.uptime)], side('Received', ch.rtp.rx), side('Sent', ch.rtp.tx),
+    ch.rtp ? block('RTP', dfacts([['Codec', text(ch.rtp.codec)], ['Up for', text(ch.rtp.uptime)], side('Received', ch.rtp.rx), side('Sent', ch.rtp.tx),
       ['Round trip', ch.rtp.rtt ? text(ms(ch.rtp.rtt)) : muted('not reported by the far end (no RTCP)')]])) : null,
-    section('Bridge', bridge ? kv([['Bridge', text(bridge.id)], ['Technology', text(bridge.technology)], ['Type', text(bridge.type)], ['Channels', text(bridge.channels)], ['Up for', text(fmtSpan(bridge.duration))],
-      ['Media', h('span', { className: 'small' }, BRIDGE_TEXT[bridge.technology] ?? '–')]]) : h('div', { className: 'muted small' }, 'The channel is in no bridge: it is not connected to another party.')),
-    section('Timing', kv([['Started', text(now != null && ch.duration != null ? stamp(now - ch.duration) : null)], ['Duration', text(ch.duration != null ? fmtSpan(ch.duration) : null)],
+    block('Bridge', bridge ? dfacts([['Bridge', text(bridge.id)], ['Technology', text(bridge.technology)], ['Type', text(bridge.type)], ['Channels', text(bridge.channels)], ['Up for', text(fmtSpan(bridge.duration))],
+      ['Media', h('span', { className: 'small' }, BRIDGE_TEXT[bridge.technology] ?? '–')]]) : h('div', { className: 'text-secondary small' }, 'The channel is in no bridge: it is not connected to another party.')),
+    block('Timing', dfacts([['Started', text(now != null && ch.duration != null ? stamp(now - ch.duration) : null)], ['Duration', text(ch.duration != null ? fmtSpan(ch.duration) : null)],
       f.hangup_at != null ? ['Hangs up by itself', text(`${stamp(f.hangup_at, now)}${remaining != null ? ` (in ${fmtSpan(Math.max(0, remaining))})` : ''}`)] : null])));
   openDrawer({ title: ch.channel, subtitle: `${DIRECTION_TEXT[dir] ?? 'Call'} · ${ch.app ?? ''}`.replace(/ · $/, ''), icon: icon('telephone'), body });
 }

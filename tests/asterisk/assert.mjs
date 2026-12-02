@@ -173,8 +173,8 @@ console.log('== changed / recenterr / many ==');
 
 console.log('== secrets ==');
 {
-  const planted = ['4321', 'hunter2', '9999', 'abc123xyz', 'swordfish', 'topsecret-1', 'deadbeefmd5'];
-  const replies = ['status', 'pjsip', 'dialplan', 'config', 'config.pjsip', 'config.extensions', 'endpoint'].map(n => load('secrets', n));
+  const planted = ['4321', 'hunter2', '9999', 'abc123xyz', 'swordfish', 'topsecret-1', 'deadbeefmd5', 'oldsecret-2', 'oldsecret-3', 'ucisecret-4', '5678', '8765'];
+  const replies = ['status', 'pjsip', 'dialplan', 'config', 'config.pjsip', 'config.extensions', 'config.voicemail', 'endpoint'].map(n => load('secrets', n));
   for (const s of planted) check(!strings(replies).some(t => t.includes(s)), `the planted secret ${s} never reaches a reply`);
   const d = load('secrets', 'dialplan');
   const ctx = d.contexts.find(c => c.name === 'secrets').extensions[0].steps;
@@ -187,6 +187,10 @@ console.log('== secrets ==');
   check(/username=visible-user/.test(pj.text) && /secret=<redacted>/.test(pj.text) && /md5_cred=<redacted>/.test(pj.text), 'configuration: secrets hidden, the user name kept');
   const ex = load('secrets', 'config.extensions');
   check(/Authenticate\(<redacted>/.test(ex.text) && /SIP_PASSWORD=<redacted>/.test(ex.text) && /"<redacted>"\?bad|!= "<redacted>"/.test(ex.text), 'extensions.conf: dialplan lines are redacted too');
+  check(/^;password=<redacted>$/m.test(pj.text) && /^;; secret = <redacted>$/m.test(pj.text), 'configuration: a secret in a commented-out line is hidden too', pj.text.slice(-200));
+  check(/^option password '<redacted>'$/m.test(pj.text), 'configuration: a UCI option password is hidden');
+  const vm = load('secrets', 'config.voicemail');
+  check(/^100 => <redacted>,Alice,alice@example\.com$/m.test(vm.text) && /^;200 => <redacted>,Bob$/m.test(vm.text) && /^maxmsg = 100$/m.test(vm.text), 'voicemail.conf: the PIN of a mailbox is hidden, a setting is not', vm.text);
   check(load('secrets', 'endpoint').params.find(p => p.name === 'password').value === '<redacted>', 'a password parameter of an endpoint is hidden');
 }
 

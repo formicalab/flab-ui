@@ -15,8 +15,8 @@ Tests the WireGuard page's editing without changing the router.
 3. With -Browser, opens the deployed UI in Edge with a temporary rpcd session (tests/TestSession.ps1). The page is first shown against the
    router's own configuration with every write blocked (and failing the test if one is attempted, or if the page reads the network
    config with uci get), then driven against a mock of the flab.wireguard plugin built from a stateful mock of rpcd's uci object: the
-   whole editing flow (validation, write-only keys, the key generator, adding and removing interfaces and peers, the add-a-client
-   dialog, the warnings about your own tunnel, saving, a change the router does not keep, an interface that does not come up, a login that
+   whole editing flow (validation, write-only keys, the key generator, adding and removing interfaces and peers in the side panel, the add-a-client
+   panel, the warnings about your own tunnel, saving, a change the router does not keep, an interface that does not come up, a login that
    may not write) WITHOUT touching the router's configuration.
 
 Needs ssh/scp access to the router and Node.js. -Browser also needs the deployed UI (tools/package.ps1) and installs playwright-core into the

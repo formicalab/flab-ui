@@ -7,22 +7,29 @@
 // stage, apply with the rollback countdown, read the settings back, confirm. The page redraws on every poll, so
 // polling is suspended while there is something to lose: unsaved edits, a focused control, a save, a backup transfer, or Pause.
 import { h } from '../../core/dom.js';
-import { icon } from '../../core/icons.js';
-import { disclosure } from '../../core/fold.js';
+import { createSections } from '../../core/sections.js';
 import { can, optional, ubus } from '../../core/ubus.js';
-import { badge, button, closeButton, kv, mono, muted, spinner, tile, tiles } from '../../core/ui.js';
-import { pauseControl, refreshControl } from '../../core/controls.js';
-import { fieldRow, legend } from '../../core/forms.js';
+import { badge, button, cardHead, closeButton, datagrid, mono, muted, spinner, statCard, statCards } from '../../core/ui.js';
+import { pauseControl } from '../../core/controls.js';
+import { fieldRow } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
 import { uci } from '../../core/uci.js';
 import { FIELDS, GROUPS } from './schema.js';
-import { backupCard, busy as backupBusy } from './backup.js';
+import { backupPanel, busy as backupBusy } from './backup.js';
 import { CONFIG, changesOf, checkApplied, currentValue, draftFrom, fmtDate, fmtOffset, fmtTime, isDirty, plan, problems, readSettings, ruleOf, zoneGroups } from './model.js';
 
 // The draft, the review banner, saving and discarding, shared with the other editing pages (core/editpage.js).
 // `afterSave`: a new hostname is shown in the navigation header, which the shell only reads when it routes.
 const editor = createEditor({
   config: CONFIG,
+  // The Show button of an error or a change in the review: puts the section that holds the control on show and moves the focus there.
+  jump: key => {
+    const el = [shown?.inputs[key]].flat()[0];
+    const id = el?.closest('.set-panel')?.id.replace('set-panel-', '');
+    if (id) shown.layout.show(id);
+    el?.scrollIntoView({ block: 'center' });
+    el?.focus({ preventScroll: true });
+  },
   readBack: cfg => readSettings(cfg),
   model: { draftFrom, changesOf, isDirty, problems, plan },
   verify: (base, draft, after) => checkApplied(base, after, draft),
@@ -33,8 +40,12 @@ const editor = createEditor({
   },
 });
 const { state } = editor;
-// The cards (by group id) the user has opened; the page redraws on every poll and keeps them open.
-const openCards = new Set();
+// The section on show (a group id, or 'backup'); the page redraws on every poll and keeps it.
+let section = 'general';
+// The page on screen (its controls and tabs), for the review's Show buttons.
+let shown = null;
+// What each section is, under its name in the list on the left.
+const BLURB = { general: 'Hostname, description, console', time: 'Time zone and NTP servers', log: 'Log size and remote syslog', kernel: 'Kernel log, cron and ZRAM', backup: 'Download or restore everything' };
 // The Pause button's flag (the editor's state is separate).
 const live = { paused: false };
 const ntpAction = { busy: false, message: null };
@@ -60,14 +71,17 @@ async function load() {
 
 //#region Pieces of the page
 
-// The four summary tiles: the router's clock, its name, its time zone and the NTP client.
+// The four summary cards: the router's name, its clock, its time zone and the NTP client.
 function summary(data) {
-  const { clock } = data;
+  const { clock, ntpd } = data;
   const v = data.system.values;
-  return tiles(
-    tile('Hostname', v.hostname || 'OpenWrt', v.description || 'no description'),
-    tile('Router time', clock ? fmtTime(clock.localtime) : '–', clock ? `${fmtDate(clock.localtime)} · ${fmtOffset(clock.offset)}` : 'the router did not report its clock'),
-    tile('Time zone', v.zonename || 'Custom rule', v.timezone || 'no rule set'));
+  const ntpOn = currentValue(FIELDS.find(f => f.key === 'enabled'), data);
+  return statCards(
+    statCard('Hostname', v.hostname || 'OpenWrt', v.description || 'no description', { iconName: 'router' }),
+    statCard('Router time', clock ? fmtTime(clock.localtime) : '–', clock ? `${fmtDate(clock.localtime)} · ${fmtOffset(clock.offset)}` : 'the router did not report its clock', { iconName: 'clock' }),
+    statCard('Time zone', v.zonename || 'Custom rule', v.timezone || 'no rule set', { iconName: 'globe2' }),
+    statCard('NTP client', !ntpOn ? 'Off' : ntpd ? (ntpd.running ? 'Running' : 'Not running') : 'Unknown', ntpd?.servers.length ? ntpd.servers.join(', ') : 'no server in use',
+      { iconName: 'activity', tone: !ntpOn ? 'secondary' : ntpd?.running ? 'success' : 'warning' }));
 }
 
 // The control for one schema field, connected to the draft.
@@ -109,12 +123,12 @@ function zoneRows(ctx) {
   ctx.inputs.zone = rule;
   const ruleRow = h('div', { className: 'set-field', hidden: Boolean(zone.name) },
     h('label', { className: 'form-label' }, 'POSIX rule'), rule,
-    h('div', { className: 'muted small set-hint' }, 'Standard name and offset, then optionally the daylight-saving name and when it starts and ends. The offset is hours west of UTC: CET-1 is one hour east.'));
+    h('div', { className: 'text-secondary small mt-1' }, 'Standard name and offset, then optionally the daylight-saving name and when it starts and ends. The offset is hours west of UTC: CET-1 is one hour east.'));
 
   ctx.ruleAfter = mono('');
   return [
     h('div', { className: 'set-field' }, h('label', { className: 'form-label' }, 'Zone'), select), ruleRow,
-    kv([
+    datagrid([
       ['On the router now', mono(ctx.data.system.values.zonename || 'no zone name')],
       ['Rule in effect', mono(ctx.data.system.values.timezone || 'none')],
       ['Rule after saving', ctx.ruleAfter],
@@ -146,51 +160,37 @@ function ntpStatus(ctx) {
   const { ntpd } = data;
   const enabled = currentValue(FIELDS.find(f => f.key === 'enabled'), data);
   const allowed = can('flab.system', 'ntp_sync');
-  return h('div', {},
-    kv([
+  return h('div', { className: 'vstack gap-3' },
+    datagrid([
       ['NTP client', ntpd ? badge(ntpd.running ? 'running' : 'not running', ntpd.running ? 'success' : 'warning') : muted('not available')],
       ['Servers ntpd uses', ntpd?.servers.length ? mono(ntpd.servers.join(', ')) : muted('none')],
     ]),
-    h('div', { className: 'ntp-actions' },
+    h('div', { className: 'btn-list align-items-center' },
       button(ntpAction.busy ? 'Syncing…' : 'Sync now', 'arrow-clockwise',
         () => syncNtp(ctx), 'btn-outline-secondary', { disabled: ntpAction.busy || !enabled || !allowed,
           title: !enabled ? 'Enable the NTP client first.' : !allowed ? 'This login cannot control the NTP service.' : 'Restart sysntpd to start a new synchronization attempt.' }),
       ntpAction.busy ? spinner('Synchronizing the router clock') : null),
-    ntpAction.message ? h('div', { className: `alert alert-${ntpAction.message.kind} alert-dismissible mt-3 mb-0`, role: 'alert' },
+    ntpAction.message ? h('div', { className: `alert alert-${ntpAction.message.kind} alert-dismissible mb-0`, role: 'alert' },
       ntpAction.message.text,
       closeButton(() => { ntpAction.message = null; ctx.rerender(); }, 'Dismiss')) : null);
 }
 
-// One card of the form, from its schema group: its legend on top, then either side-by-side columns (the time card:
-// the zone, the NTP client, the NTP server) or its fields in a flowing grid.
-function groupCard(ctx, g) {
+// One section's panel, from its schema group: a card with its legend on top, then either side-by-side columns (the time section:
+// the zone, the NTP client, the NTP server) or its fields in a row of columns. Every panel is in the page so that its controls can be checked and marked;
+// the ones that are not on show are hidden.
+function groupPanel(ctx, g) {
   // Controls of this group's fields, restricted to one column when `col` is given.
   const fieldsOf = col => FIELDS.filter(f => f.group === g.id && (col == null || f.col === col)).map(f => control(ctx, f));
   const body = g.columns
-    ? h('div', { className: 'card-body set-cols' }, g.columns.map(c => h('section', { className: 'set-col' },
-      h('h3', { className: 'set-col-title' }, c.title),
+    ? h('div', { className: 'row g-4' }, g.columns.map(c => h('section', { className: 'col-md-6 col-xxl-4 vstack gap-3 align-self-start' },
+      h('h3', { className: 'subheader mb-0' }, c.title),
       ...(c.id === 'zone' ? zoneRows(ctx) : fieldsOf(c.id)),
       c.id === 'client' ? ntpStatus(ctx) : null)))
-    : h('div', { className: 'card-body set-fields' }, fieldsOf());
-  const ntpOn = g.id === 'time' ? currentValue(FIELDS.find(f => f.key === 'enabled'), ctx.data) : null;
-  const ntp = ctx.data.ntpd;
-  const extra = g.id === 'time'
-    ? h('span', { className: 'sub' },
-      'NTP client ',
-      badge(!ntpOn ? 'off' : ntp ? (ntp.running ? 'running' : 'not running') : 'state unknown',
-        !ntpOn ? '' : ntp?.running ? 'success' : 'warning'))
-    : null;
-  return disclosure({
-    cls: 'card settings-disclosure',
-    summaryCls: 'card-header',
-    summary: [icon(g.icon), h('span', {}, g.title), extra],
-    body: h('div', {}, legend(g.legend), body),
-    open: openCards.has(g.id),
-    onToggle: open => {
-      if (open) openCards.add(g.id);
-      else openCards.delete(g.id);
-    },
-  });
+    : h('div', { className: 'row g-3' }, fieldsOf().map(node => h('div', { className: node.classList.contains('wide') ? 'col-12' : 'col-md-6 col-xl-4' }, node)));
+  return ctx.layout.panel(g.id, cardHead({ iconName: g.icon, title: g.title, subtitle: BLURB[g.id] }),
+    h('div', { className: 'vstack gap-3' },
+      h('div', { className: 'text-secondary small' }, g.legend.map((p, i) => h('p', { className: i === g.legend.length - 1 ? 'mb-0' : 'mb-2' }, p))),
+      body));
 }
 
 //#endregion
@@ -199,29 +199,33 @@ export default {
   // Shown at the bottom of the navigation pane, next to Sign out.
   nav: 'bottom',
   interval: 10000,
-  css: ['css/forms.css', 'css/settings.css'],
   isPaused: () => live.paused || backupBusy() || editor.paused('.settings-form'),
 
   load,
 
   controls({ reload }) {
     reloadPage = reload;
-    return { nodes: [pauseControl(live), refreshControl(reload), editor.attach(reload)] };
+    return { nodes: [pauseControl(live), editor.attach(reload)] };
   },
 
   view(data, rerender) {
     const canEdit = editor.begin(data, rerender);
-    const ctx = { data, canEdit, inputs: {}, ruleAfter: null, sync: () => {}, rerender, reload: reloadPage };
-    const cards = GROUPS.map(g => groupCard(ctx, g));
-    const form = h('div', { className: 'settings-form' }, h('div', { className: 'settings-grid' }, cards));
+    const items = [...GROUPS.map(g => ({ id: g.id, title: g.title, iconName: g.icon, blurb: BLURB[g.id] })), { id: 'backup', title: 'Backup & restore', iconName: 'download', blurb: BLURB.backup }];
+    const layout = createSections({ prefix: 'set', label: 'Settings sections', items, current: section, onPick: id => { section = id; } });
+    const ctx = { data, canEdit, inputs: {}, ruleAfter: null, sync: () => {}, rerender, reload: reloadPage, layout };
+    for (const g of GROUPS) groupPanel(ctx, g);
+    layout.panel('backup', cardHead({ iconName: 'download', title: 'Configuration backup & restore', subtitle: BLURB.backup }), backupPanel(rerender));
+    const form = h('div', { className: 'settings-form' }, layout.build());
 
-    // Called after every edit: marks the controls that hold an error, shows the zone rule that will be written,
+    // Called after every edit: marks the controls that hold an error (and the sections that hold one), shows the zone rule that will be written,
     // and refreshes the banner.
     ctx.sync = () => {
       if (ctx.ruleAfter) ctx.ruleAfter.textContent = (state.draft.zone.name ? ruleOf(state.draft.zone.name) : state.draft.zone.rule.trim()) || data.system.values.timezone || '';
       editor.markErrors(ctx.inputs, canEdit);
+      layout.markErrors();
     };
     ctx.sync();
-    return [summary(data), ...editor.notes(data), form, backupCard(rerender)].filter(Boolean);
+    shown = ctx;
+    return [summary(data), ...editor.notes(data), form].filter(Boolean);
   },
 };

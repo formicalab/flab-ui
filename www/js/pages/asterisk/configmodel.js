@@ -1,4 +1,4 @@
-// Pure reading of an Asterisk configuration file for the Config tab: line kinds for coloring and the sections for the index. The text is what
+// Pure reading of an Asterisk configuration file for the Configuration files tab: line kinds for coloring and the sections for the index. The text is what
 // `flab.asterisk config` returns (secrets already redacted, line numbers unchanged).
 
 // Lines of `text` as [{ no, text, kind, name?, type? }]. Kinds: blank, comment, section ([name]), exten (exten/same lines of the dialplan),

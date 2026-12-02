@@ -259,6 +259,7 @@ export const policyOf = (draft, z, key) => z.values[key] || draft.defaults[key] 
 
 // The router's addresses of every interface, to recognize the interface the administrator reaches the router through.
 export function adminNetworks(data, host) {
+  // `host` is the one in the page URL: an IPv6 literal comes in square brackets there, the plugin's addresses have none.
   const bare = String(host ?? '').replace(/^\[|\]$/g, '').toLowerCase();
   if (!bare) return [];
   return data.networks.filter(n => (n.addrs ?? []).some(a => a.toLowerCase() === bare)).map(n => n.name);

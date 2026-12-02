@@ -105,10 +105,18 @@ const SCENARIOS = {
   timeout: { code: '124\n', output: '', config: true },
   noresult: { code: '', output: '', config: true },
   empty: { code: '0\n', output: '', config: false },
+  // Run and log directories the plugin must not use (the files that are there are never read, and `rm -f` is never run): outside the allowed
+  // trees, a path that climbs out of one with .., and names that only start like an allowed tree. And one that is allowed but not the default.
+  baddirs: { code: '0\n', output: 'Restarting ddns\n', config: true, dirs: ['/etc/ddns', '/root'] },
+  dotdirs: { code: '0\n', output: 'Restarting ddns\n', config: true, dirs: ['/tmp/../etc', '/var/log/../../root'] },
+  lookalike: { code: '0\n', output: 'Restarting ddns\n', config: true, dirs: ['/tmpfoo/ddns', '/var/logs/ddns'] },
+  tmpdirs: { code: '0\n', output: 'Restarting ddns\n', config: true, dirs: ['/tmp/ddns', '/var/log'], moved: true },
 };
 
 // Writes one scenario.
-function scenario(name, { code, output, config }) {
+// `dirs` are the ddns_rundir and ddns_logdir of the global section; the files of the router sit in them when `moved`, and in the defaults
+// otherwise (with a file in each named directory too, which a plugin that used them would read).
+function scenario(name, { code, output, config, dirs, moved }) {
   const dir = path.join(root, name);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
@@ -117,11 +125,14 @@ function scenario(name, { code, output, config }) {
   // Writes `value` as the fixture file `file`.
   const putJson = (file, value) => fs.writeFileSync(path.join(dir, file), JSON.stringify(value));
   if (!config) { putJson('uci_ddns.json', { values: {} }); fs.writeFileSync(path.join(dir, 'files.json'), JSON.stringify({ '/proc/uptime': `${UPTIME}.12 1000.00\n` })); return; }
-  putJson('uci_ddns.json', { values: DDNS });
+  putJson('uci_ddns.json', { values: dirs ? { ...DDNS, global: { ...DDNS.global, ddns_rundir: dirs[0], ddns_logdir: dirs[1] } } : DDNS });
   putJson('uci_network.json', { values: NETWORK });
   putJson('service_list.json', PROCD);
   putJson('network_interface_dump.json', DUMP);
-  putJson('files.json', files());
+  const own = files();
+  if (dirs && moved) for (const k of Object.keys(own)) if (/^\/var\/(run|log)\/ddns\//.test(k)) { own[k.startsWith('/var/run') ? k.replace('/var/run/ddns', dirs[0]) : k.replace('/var/log/ddns', dirs[1])] = own[k]; delete own[k]; }
+  if (dirs && !moved) Object.assign(own, { [`${dirs[0]}/home.ip`]: 'LEAKED\n', [`${dirs[1]}/home.log`]: 'LEAKED\n' });
+  putJson('files.json', own);
   put(CMD.providers, PROVIDER_LINES.map(([p, o]) => `${p}\t${JSON.stringify(o)}`).join('\n') + '\nno tab on this line\n/usr/share/ddns/default/bad.json\t{not json\n');
   put(CMD.scripts, 'dynamic_dns_functions.sh\ndynamic_dns_updater.sh\nupdate_cloud_example_v4.sh\n');
   put(CMD.devices, 'br-lan\neth0\neth1\nlo\nbad name\n-x\nwan\n');

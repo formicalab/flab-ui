@@ -70,7 +70,8 @@ export function dateError(v) {
   return null;
 }
 
-// The error of a packet mark "value" or "value/mask" in hexadecimal (0x10) or decimal, or null.
+// The error of a packet mark "value" or "value/mask" in hexadecimal (0x10) or decimal, or null. The pattern is loose on purpose;
+// Number() then rejects what is not a number, which is why hexadecimal digits without the 0x prefix get their own message.
 export function markError(v) {
   const m = /^(0?x?[0-9a-fA-F]+)(?:\/(0?x?[0-9a-fA-F]+))?$/.exec(v.trim());
   if (!m) return 'is not a mark such as 0x10 or 0x10/0xff';

@@ -40,7 +40,7 @@ export function filterEntries(entries, { q = '', level = 'all', program = 'all' 
   });
 }
 
-// Counts for the summary tiles: errors (level 0-3), warnings, and the newest timestamp seen.
+// Counts for the summary stat cards: errors (level 0-3), warnings, and the newest timestamp seen.
 export function summarize(entries) {
   let errors = 0, warnings = 0, newest = null;
   for (const e of entries) {

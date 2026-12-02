@@ -1,6 +1,9 @@
 #!/usr/bin/ucode
 //
-// rpcd ucode plugin exposing Wi-Fi client state as JSON: ubus call flab.wifi clients
+// rpcd ucode plugin exposing Wi-Fi client state as JSON:
+//   ubus call flab.wifi clients
+//   ubus call flab.wifi disconnect '{"ifname":"phy0-ap0","mac":"..."}'   deauthenticate a client, optional `ban` in seconds (on request only)
+//   ubus call flab.wifi steer '{"ifname":"phy0-ap0","target":"phy1-ap0","mac":"..."}'   ask a client to move to another interface, optional `force` seconds (on request only)
 //
 // Only sanitized client data is returned; Wi-Fi keys from `network.wireless status`
 // are never copied into the result.
@@ -18,7 +21,7 @@ import { deferred } from 'flab.worker';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { readfile } from 'fs';
-import { run, safe_ifname, normalize_mac, security_label } from 'flab.util';
+import { run, safe_ifname, normalize_mac, security_label, dhcpv6_by_mac } from 'flab.util';
 
 // IEEE 802.11 AKM suite selectors (OUI-type as hostapd prints them) -> short authentication names.
 const AKM_NAMES = {
@@ -235,9 +238,9 @@ function ipv4_by_mac(devices, leases) {
 	return cache;
 }
 
-// IPv6 addresses per MAC from `ip -6 neigh show` as { mac: [address, ...] }, skipping failed/incomplete
+// IPv6 addresses per MAC from `ip -6 neigh show` and the DHCPv6 leases (`assigned`, dhcpv6_by_mac) as { mac: [address, ...] }, skipping failed/incomplete
 // entries and non-wireless devices, with global addresses ordered before ULA and link-local ones.
-function ipv6_by_mac(devices) {
+function ipv6_by_mac(devices, assigned) {
 	let cache = {};
 	for (let line in split(run('ip -6 neigh show 2>/dev/null'), '\n')) {
 		let p = split(line, /\s+/);
@@ -253,6 +256,13 @@ function ipv6_by_mac(devices) {
 		cache[mac] ??= [];
 		if (index(cache[mac], p[0]) < 0)
 			push(cache[mac], p[0]);
+	}
+	// What DHCPv6 assigned completes it: an address the router has not talked to lately is not in the neighbor table.
+	for (let mac, a in assigned) {
+		cache[mac] ??= [];
+		for (let addr in a.addresses)
+			if (index(cache[mac], addr) < 0)
+				push(cache[mac], addr);
 	}
 	// Rank globally routable addresses first; ties keep neighbor-table order like the CLI utility.
 	for (let mac, list in cache) {
@@ -319,6 +329,7 @@ function build_client(mac, base_security, hc, hs, block, net) {
 		mac,
 		ipv4: net.ipv4[mac],
 		ipv6: net.ipv6[mac] ?? [],
+		ipv6_prefixes: net.assigned[mac]?.prefixes ?? [],
 		hostname: net.names[mac] ?? (net.ipv4[mac] ? net.hosts[net.ipv4[mac]] : null),
 		signal: signal_dbm(hc, hs, block),
 		standard: wifi_standard(hc, block),
@@ -370,10 +381,17 @@ function collect() {
 	let wl = ubus.call('network.wireless', 'status') ?? {};
 	let devices = wireless_devices(uci);
 	let leases = lease_map(ubus);
+	let names = name_by_mac(uci, leases);
+	// DHCPv6 leases are by DUID: a hostname ties the ones that have no MAC in their DUID to a device.
+	let by_name = {};
+	for (let mac, name in names)
+		by_name[lc(split(name, '.')[0])] = mac;
+	let assigned = dhcpv6_by_mac(ubus, by_name);
 	let net = {
 		ipv4: ipv4_by_mac(devices, leases),
-		ipv6: ipv6_by_mac(devices),
-		names: name_by_mac(uci, leases),
+		ipv6: ipv6_by_mac(devices, assigned),
+		assigned,
+		names,
 		hosts: ip_hosts(),
 	};
 
@@ -440,12 +458,120 @@ function collect() {
 	return { total, radios };
 }
 
-// rpcd registration: ubus object flab.wifi with the single method `clients` (no arguments).
+//#region Disconnecting a client
+
+// The reply of `disconnect`: sends the client `mac` on the access point `ifname` a deauthentication through hostapd's ubus object (`del_client`, reason 3, "leaving").
+// The client can reconnect at once unless `ban` is a number of seconds (1 to 3600), in which case hostapd also refuses it for that long (a runtime ban, lost when hostapd
+// restarts). The interface must be a running access point of the wireless status and the client must be associated with it; anything else is refused before hostapd is
+// asked. Only called on request.
+//   { ok, ifname, mac, ban } or { ok: false, ifname, mac, error }
+function disconnect(request) {
+	let ifname = request?.args?.ifname;
+	let name = type(ifname) == 'string' && safe_ifname(ifname) ? ifname : null;
+	let mac = type(request?.args?.mac) == 'string' ? normalize_mac(request.args.mac) : null;
+	let ban = request?.args?.ban;
+	let fail = (error) => ({ ok: false, ifname: name, mac, error });
+	if (name == null)
+		return fail('The interface name is not valid.');
+	if (mac == null)
+		return fail('The MAC address is not valid.');
+	if (ban != null && (type(ban) != 'int' || ban < 1 || ban > 3600))
+		return fail('The block time must be between 1 and 3600 seconds.');
+	let conn = connect();
+	let wl = conn.call('network.wireless', 'status') ?? {};
+	let is_ap = false;
+	for (let radio, st in wl)
+		for (let i in st.interfaces ?? [])
+			if (i.ifname == name && (i.config?.mode ?? 'ap') == 'ap')
+				is_ap = true;
+	if (!is_ap)
+		return fail('That is not a running access point.');
+	let clients = conn.call('hostapd.' + name, 'get_clients')?.clients ?? {};
+	// hostapd keeps the entry of a device that left for a while (assoc and authorized false): only a device that is associated now counts.
+	if (!clients[mac]?.assoc || !clients[mac]?.authorized)
+		return fail('That device is not connected to this access point.');
+	let args = { addr: mac, reason: 3, deauth: true };
+	if (ban != null)
+		args.ban_time = ban * 1000;
+	conn.call('hostapd.' + name, 'del_client', args);
+	let error = conn.error();
+	if (error != null)
+		return fail(`hostapd refused: ${error}.`);
+	return { ok: true, ifname: name, mac, ban: ban ?? null };
+}
+//#endregion
+
+//#region Steering a client to another radio
+
+// The reply of `steer`: asks the client `mac`, associated with the access point `ifname`, to move to the access point `target` (an 802.11v BSS transition request through
+// hostapd's ubus object, with the neighbor report of the target as the candidate). Both must be running access points of the wireless status, on different radios, with the same
+// SSID (so a move is a roam, not a change of network). It is a request: the device decides. With `force` (a number of seconds, 1 to 60) the request also says the device is about to
+// be disassociated, and hostapd sends it away after that time if it has not moved. Only called on request.
+//   { ok, ifname, target, mac, force } or { ok: false, ifname, target, mac, error }
+function steer(request) {
+	let args = request?.args ?? {};
+	let name = type(args.ifname) == 'string' && safe_ifname(args.ifname) ? args.ifname : null;
+	let target = type(args.target) == 'string' && safe_ifname(args.target) ? args.target : null;
+	let mac = type(args.mac) == 'string' ? normalize_mac(args.mac) : null;
+	let force = args.force;
+	let fail = (error) => ({ ok: false, ifname: name, target, mac, error });
+	if (name == null || target == null || name == target)
+		return fail('The interface names are not valid.');
+	if (mac == null)
+		return fail('The MAC address is not valid.');
+	if (force != null && force != 0 && (type(force) != 'int' || force < 1 || force > 60))
+		return fail('The time before the device is sent away must be between 1 and 60 seconds.');
+	let conn = connect();
+	let wl = conn.call('network.wireless', 'status') ?? {};
+	let found = {};
+	for (let radio, st in wl)
+		for (let i in st.interfaces ?? [])
+			if ((i.config?.mode ?? 'ap') == 'ap' && (i.ifname == name || i.ifname == target))
+				found[i.ifname] = { radio, ssid: i.config?.ssid };
+	if (!found[name] || !found[target])
+		return fail('Both must be running access points.');
+	if (found[name].radio == found[target].radio || found[name].ssid != found[target].ssid)
+		return fail('The target must be the same network on another radio.');
+	let clients = conn.call('hostapd.' + name, 'get_clients')?.clients ?? {};
+	// hostapd keeps the entry of a device that left for a while (assoc and authorized false): only a device that is associated now counts.
+	if (!clients[mac]?.assoc || !clients[mac]?.authorized)
+		return fail('That device is not connected to this access point.');
+	let own = conn.call('hostapd.' + target, 'rrm_nr_get_own')?.value;
+	if (type(own) != 'array' || type(own[2]) != 'string')
+		return fail('The target access point does not report its neighbor information (802.11k is off on it).');
+	let req = { addr: mac, neighbors: [own[2]] };
+	if (force) {
+		// The time is in beacon intervals (about 1.024 ms per time unit).
+		let bi = conn.call('hostapd.' + name, 'get_status')?.beacon_interval ?? 100;
+		req.disassociation_imminent = true;
+		req.disassociation_timer = int(force * 1000 / (bi * 1.024)) + 1;
+	}
+	conn.call('hostapd.' + name, 'bss_transition_request', req);
+	let error = conn.error();
+	if (error != null)
+		return fail(`hostapd refused: ${error}. The device may have just left, or the access point lacks 802.11v (bss_transition).`);
+	return { ok: true, ifname: name, target, mac, force: force || null };
+}
+//#endregion
+
+// rpcd registration: ubus object flab.wifi with the method `clients` (no arguments), `disconnect` (ifname, mac, ban) and `steer` (ifname, target, mac, force), which only run on request.
 return deferred({
 	'flab.wifi': {
 		clients: {
 			call: function(request) {
 				return collect();
+			},
+		},
+		disconnect: {
+			args: { ifname: '', mac: '', ban: 0 },
+			call: function(request) {
+				return disconnect(request);
+			},
+		},
+		steer: {
+			args: { ifname: '', target: '', mac: '', force: 0 },
+			call: function(request) {
+				return steer(request);
 			},
 		},
 	},

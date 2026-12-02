@@ -1,19 +1,21 @@
-// Physical ports: one table with a row per port (jack icon, hardware, link, traffic with a graph, errors, bridge). Ports are whatever the
-// backend discovered; nothing is hard-coded, and nothing is assumed about how they are wired.
+// Physical ports: one table with a row per port (jack icon, link, traffic with a graph, errors, bridge, hardware, and the buttons). A port's Settings button
+// opens the side panel (core/drawer.js, Tabler's offcanvas) with its device settings form. Ports are whatever the backend discovered; nothing is hard-coded,
+// and nothing is assumed about how they are wired. Exports portsPanel (the card and the panel, redrawn on every poll) and settingsFormOpen. Tabler's components
+// only (card, table, avatar, badges, buttons, Tabler sparklines); the `port-*`, `neg` and `cpu-link` classes are hooks for the tests.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { badge, button, card, muted, sparkline } from '../../core/ui.js';
-import { disclosure } from '../../core/fold.js';
+import { badge, button, cardHead, muted, trend } from '../../core/ui.js';
 import { fmtBytes, fmtLine, fmtNum } from '../../core/format.js';
-import { fmtSpeed, traffic, newFlaps, newErrors, errorsOf, dropsOf, hwLines, jackOrder, switchLine, STP_ROLE, stpKind } from './util.js';
+import { fmtSpeed, traffic, newFlaps, newErrors, errorsOf, dropsOf, hwLines, hwSummary, jackOrder, switchLine, STP_ROLE, stpKind } from './util.js';
 import { diagnosticsPanel } from './diagnostics.js';
 import { cableButton, cablePanel, hooks } from './cable.js';
-import { vlanCards } from './vlans.js';
 import { portSettings } from '../interfaces/panels.js';
+import { openDrawer } from '../../core/drawer.js';
+import { focusedInput, restoreFocus } from '../../core/focus.js';
 
-// Ports whose error breakdown is open, and ports whose settings form is open; kept here so they survive the redraw on every poll.
+// Ports whose error breakdown is open, and the port whose settings are open in the side panel: kept here so they survive the redraw on every poll.
 const expanded = new Set();
-const settingsOpen = new Set();
+const panel = { name: null, handle: null };
 
 // Whether the port settings can be offered (the router gives the network config to this login: the table has Settings buttons) and the editing context of the
 // page (interfaces/editor.js editContext), which exists only while a form is open or edits are pending. Set by portsPanel before the table is built.
@@ -23,12 +25,12 @@ let settingsCtx = null;
 let settingsHas = () => false;
 
 // Whether a settings form is open: the page then needs the editing context.
-export const settingsFormOpen = () => settingsOpen.size > 0;
+export const settingsFormOpen = () => panel.name != null;
 
 // What the link negotiated, shown in the Link column under the speed: only what is not the normal case (a forced speed, a downshift), the EEE state and the
 // speed limits of both ends with the pause frames. Whether auto-negotiation is configured is the port's Settings; a port that negotiates normally says
 // nothing. Only meaningful while the link is up; a swconfig port reports neither autonegotiation nor the speeds of the ends, so only what it does report is shown.
-export function negotiation(p) {
+function negotiation(p) {
   if (!p.carrier) return null;
   const flow = p.flow ?? [];
   const limits = p.max_speed != null || p.partner_max != null || flow.length
@@ -40,15 +42,7 @@ export function negotiation(p) {
     p.eee ? badge(p.eee.enabled ? (p.eee.active ? 'EEE active' : 'EEE idle') : 'EEE off', p.eee.active ? 'info' : '',
       'Energy-Efficient Ethernet lets the link sleep between frames. "Idle" means it is on but the link is not sleeping now; turn it off if it causes dropped frames or latency.') : null,
   ].filter(Boolean);
-  return badges.length || limits ? h('div', { className: 'neg' }, badges.length ? h('div', { className: 'd-flex flex-wrap gap-1' }, badges) : null, limits ? h('div', { className: 'muted small' }, limits) : null) : null;
-}
-
-// PHY / switch / SoC / driver / medium lines from the device tree and sysfs (see hwLines).
-function hardwareCell(p) {
-  const lines = hwLines(p);
-  return lines.length
-    ? h('div', { className: 'hw-lines' }, lines.map(([k, v]) => h('div', {}, h('span', { className: 'muted' }, `${k} `), v)))
-    : muted('unknown');
+  return badges.length || limits ? h('div', { className: 'neg text-wrap', style: 'min-width: 8rem; max-width: 12rem' }, badges.length ? h('div', { className: 'd-flex flex-wrap gap-1' }, badges) : null, limits ? h('div', { className: 'text-secondary small' }, limits) : null) : null;
 }
 
 // Errors and drops with a button that opens the breakdown row below (only when the backend has one).
@@ -60,27 +54,25 @@ function errorsCell(p) {
     h('div', { className: 'd-flex flex-wrap gap-1' },
       errs ? badge(`${fmtNum(errs)} errors`, newErrors(p) ? 'danger' : 'warning') : null,
       drops ? badge(`${fmtNum(drops)} drops`, '') : null),
-    p.diagnostics ? h('div', {}, button(open ? 'Hide details' : 'Details', open ? 'chevron-up' : 'chevron-down', () => {
+    p.diagnostics ? h('div', { className: 'mt-1' }, button(open ? 'Hide details' : 'Details', open ? 'chevron-up' : 'chevron-down', () => {
       if (expanded.has(p.name)) expanded.delete(p.name); else expanded.add(p.name);
       rerender();
     }, 'btn-outline-secondary diag-btn')) : null);
 }
 
 // The Link column: link state and speed, what the link negotiated (see negotiation), how often the link changed state (and how many times since the page
-// was opened), an alarm badge when the optical module raises one, and the cable-test button.
+// was opened) and an alarm badge when the optical module raises one.
 function linkCell(p) {
   const alarms = p.sfp?.alarms ?? [];
-  const cable = cableButton(p);
   const neg = negotiation(p);
   return h('div', {},
     p.carrier
-      ? h('div', {}, badge('link up', 'success'), h('div', { className: 'mt-1' }, `${fmtSpeed(p.speed)} ${p.duplex ?? ''}`))
+      ? h('div', { className: 'd-flex align-items-center gap-2', title: 'Link up' }, h('span', { className: 'status-dot status-green' }), h('strong', {}, `${fmtSpeed(p.speed)} ${p.duplex ?? ''}`))
       : badge(p.up ? 'no link' : 'disabled', ''),
     neg,
-    p.carrier_changes != null ? h('div', { className: 'muted small' }, `${fmtNum(p.carrier_changes)} link change${p.carrier_changes === 1 ? '' : 's'}`) : null,
+    p.carrier_changes != null ? h('div', { className: 'text-secondary small' }, `${fmtNum(p.carrier_changes)} link change${p.carrier_changes === 1 ? '' : 's'}`) : null,
     newFlaps(p) ? badge(`+${newFlaps(p)} now`, 'warning') : null,
-    alarms.length ? badge('optical alarm', 'danger', alarms.join(', ')) : null,
-    cable ? h('div', {}, cable) : null);
+    alarms.length ? badge('optical alarm', 'danger', alarms.join(', ')) : null);
 }
 
 // The jack icon's color state: 'down' without carrier, 'warn' when downshifted, flapping/erroring since the page was opened or the
@@ -90,93 +82,167 @@ function portState(p) {
   return p.downshifted || newFlaps(p) || newErrors(p) || p.sfp?.alarms?.length ? 'warn' : 'up';
 }
 
+// Tabler's colors of the jack icon's avatar for each state.
+const JACK = { up: 'bg-success-lt', warn: 'bg-warning-lt', down: 'bg-secondary-lt' };
+
 // The role under a port's name: LAN or WAN from the board, or what a switch's CPU link is (the SoC MAC that only feeds a switch).
 function roleOf(p) {
   if (p.board?.role) return p.board.role.toUpperCase();
   return p.role === 'conduit' ? 'CPU link' : null;
 }
 
-// The Port column: the jack icon (green up, amber warning, gray no link), the name, its LAN/WAN role, its MAC and, for a front-panel
-// port, whose device settings (MTU, MAC address, speed, flow control, ...) are a collapsible section under its row. The tooltip of the icon lists the
-// hardware.
+// The Port column: the jack icon (green up, amber warning, gray no link), the name, its LAN/WAN role, and its MAC.
 function portCell(p) {
-  const title = [`${p.name} · ${p.mac ?? ''}`, p.carrier ? `Link ${fmtSpeed(p.speed)} ${p.duplex ?? ''}` : 'No link', ...hwLines(p).map(([k, v]) => `${k}: ${v}`)].join('\n');
+  const title = [`${p.name} · ${p.mac ?? ''}`, p.carrier ? `Link ${fmtSpeed(p.speed)} ${p.duplex ?? ''}` : 'No link'].join('\n');
   const role = roleOf(p);
+  const state = portState(p);
   return h('td', {},
-    h('div', { className: 'port-id' },
-      h('span', { className: `port-ic ${portState(p)}`, title }, icon('ethernet', 22)),
+    h('div', { className: 'port-id d-flex align-items-center gap-2 text-nowrap' },
+      h('span', { className: `port-ic ${state} avatar avatar-sm rounded ${JACK[state]}`, title }, icon('ethernet', 20)),
       h('div', {},
-        h('div', {}, h('strong', {}, p.name), role ? h('span', { className: 'port-role' }, role) : null,
-          p.sfp?.present ? badge('SFP', p.sfp.alarms?.length ? 'danger' : 'info', [p.sfp.vendor, p.sfp.part].filter(Boolean).join(' ')) : null),
-        h('div', { className: 'muted small mono' }, p.mac ?? ''))));
+        h('div', {}, h('strong', {}, p.name), role ? h('span', { className: 'port-role ms-2 small fw-semibold text-secondary' }, role) : null,
+          p.sfp?.present ? [' ', badge('SFP', p.sfp.alarms?.length ? 'danger' : 'info', [p.sfp.vendor, p.sfp.part].filter(Boolean).join(' '))] : null),
+        h('div', { className: 'text-secondary small font-monospace' }, p.mac ?? ''))));
 }
 
-// The Throughput column: the live rate in each direction, the totals and a graph of the recent rates. A port without counters of its
+// One direction of a port's live rate: the arrow and the rate, and a Tabler sparkline of the recent rates once there are enough samples. Each
+// direction has its own scale.
+const rateLine = (arrow, now, values, cls, graph) => h('div', { className: 'd-flex align-items-center gap-2' },
+  h('span', { className: 'text-nowrap' }, icon(arrow, 12), fmtLine(now)),
+  graph ? h('span', { className: 'd-inline-block', style: 'width: 4.5rem' }, trend(values, { cls, height: '1.25rem' })) : null);
+
+// The Throughput column: the live rate in each direction with a graph of the recent rates, and the totals. A port without counters of its
 // own (a swconfig port) says so instead of drawing an empty graph.
 function throughputBody(p) {
   const t = traffic(p.name);
   const counted = p.stats?.rx_bytes != null;
+  const graph = t.rx.length >= 3 || t.tx.length >= 3;
   return [
-    p.carrier && counted ? h('div', {}, h('div', {}, icon('arrow-down', 12), fmtLine(t.rxNow)), h('div', {}, icon('arrow-up', 12), fmtLine(t.txNow))) : h('div', { className: 'muted' }, p.carrier ? 'no counters' : '–'),
-    p.carrier && counted ? sparkline([{ values: t.rx, cls: 'rx' }, { values: t.tx, cls: 'tx' }], { width: 130, height: 26 }) : null,
-    counted ? h('div', { className: 'muted small' }, `total ↓ ${fmtBytes(p.stats.rx_bytes)} ↑ ${fmtBytes(p.stats.tx_bytes)}`) : null,
+    p.carrier && counted
+      ? h('div', {}, rateLine('arrow-down', t.rxNow, t.rx, 'text-primary', graph), rateLine('arrow-up', t.txNow, t.tx, 'text-success', graph), graph ? null : h('div', { className: 'text-secondary small' }, 'measuring…'))
+      : h('div', { className: 'text-secondary' }, p.carrier ? 'no counters' : '–'),
+    counted ? h('div', { className: 'text-secondary small' }, `total ↓ ${fmtBytes(p.stats.rx_bytes)} ↑ ${fmtBytes(p.stats.tx_bytes)}`) : null,
   ];
 }
 
 // The Throughput column as a table cell.
-const throughputCell = p => h('td', { className: 'num' }, ...throughputBody(p));
+const throughputCell = p => h('td', { className: 'port-rate text-nowrap' }, ...throughputBody(p));
 
 // The Bridge and VLANs column: the bridge a port belongs to with its spanning-tree state and role and the MAC addresses learned on it (or "not bridged"), then
-// the VLAN devices on the port with their state. The VLAN tables of the bridges are the cards below.
+// the VLAN devices on the port with their state. The VLAN tables are on the VLANs tab of Devices and Interfaces.
 function bridgeCell(p) {
   const vlans = p.vlans ?? [];
   return h('div', {},
     p.bridge
-      ? h('div', {}, badge(p.bridge, 'info'), p.brport ? badge(p.brport.state_name, stpKind(p.brport.state_name)) : null,
-        p.brport?.role ? h('div', { className: 'muted small' }, `${STP_ROLE[p.brport.role]} · cost ${p.brport.path_cost}`) : null,
-        p.macs != null ? h('div', { className: 'muted small' }, `${fmtNum(p.macs)} MAC${p.macs === 1 ? '' : 's'} learned`) : null)
+      ? h('div', {}, h('div', { className: 'badge-list' }, badge(p.bridge, 'info'), p.brport ? badge(p.brport.state_name, stpKind(p.brport.state_name)) : null),
+        p.brport?.role ? h('div', { className: 'text-secondary small' }, `${STP_ROLE[p.brport.role]} · cost ${p.brport.path_cost}`) : null,
+        p.macs != null ? h('div', { className: 'text-secondary small' }, `${fmtNum(p.macs)} MAC${p.macs === 1 ? '' : 's'} learned`) : null)
       : muted('not bridged'),
-    vlans.length ? h('div', { className: 'mt-1' }, vlans.map(v => badge(`${v.name} (${v.vid})`, v.up ? 'success' : 'danger'))) : null);
+    vlans.length ? h('div', { className: 'badge-list mt-1' }, vlans.map(v => badge(`${v.name} (${v.vid})`, v.up ? 'success' : 'danger'))) : null);
 }
 
-// The collapsible Settings section of a port, under its row: the same fold as the Settings of a radio (forms.css). The summary says whether the config holds a
-// device section for the port, and the form (interfaces/panels.js portSettings) is built only while it is open, because it needs the editing context, which the
-// page makes only then. Opening or closing it redraws the page.
-function settingsBlock(p) {
-  const open = settingsOpen.has(p.name);
+// The facts about a port's hardware as { lines, words }: the lines are the PHY (carrying the switch port when the PHY is the switch's own), the switch or SoC MAC when that
+// is another chip, the optical module and what it reads; the words are the driver, its bus and the medium.
+function hwFacts(p) {
+  const hw = p.hardware;
+  const optics = hwLines(p).find(([k]) => k === 'Optics')?.[1];
+  return { lines: [...hwSummary(p), optics].filter(Boolean), words: [hw?.driver, hw?.bus, hw?.media === 'MII' ? 'internal link' : hw?.media].filter(Boolean) };
+}
+
+// What three or more ports have in common (the SoC MAC, driver, bus and medium of the board's own ports) is said once above the table, not on every row.
+let commonHw = [];
+
+// Sets commonHw: the lines and words that at least three ports have, in the order they first appear.
+function findCommon(ports) {
+  const count = new Map();
+  for (const p of ports) { const f = hwFacts(p); for (const t of new Set([...f.lines, ...f.words])) count.set(t, (count.get(t) ?? 0) + 1); }
+  commonHw = [...count].filter(([, n]) => n >= 3).map(([t]) => t);
+}
+
+// The Hardware column: what is particular to the port (see hwFacts; what ports share is above the table). The full detail (the PHY's ID and bus address) is the tooltip.
+function hardwareCell(p) {
+  const f = hwFacts(p);
+  const lines = [...f.lines.filter(t => !commonHw.includes(t)), f.words.filter(t => !commonHw.includes(t)).join(' · ')].filter(Boolean);
+  return h('td', { title: hwLines(p).map(([k, v]) => `${k}: ${v}`).join('\n') },
+    lines.length ? h('div', { className: 'port-hw small', style: 'min-width: 11rem; max-width: 16rem' }, lines.map((t, i) => h('div', { className: i ? 'text-secondary' : '' }, t))) : muted('–'));
+}
+
+// Opens the side panel for a port, or closes it when it is already the open one. The settings form is built only while the panel is open, because it needs
+// the editing context, which the page makes only then; opening or closing it redraws the page.
+function toggleDetails(p) {
+  if (panel.name === p.name) { const handle = panel.handle; panel.name = null; panel.handle = null; handle?.close(); } else panel.name = p.name;
+  rerender();
+}
+
+// Whether a port has device settings to edit: the config can be edited and the port is not the internal link to a switch.
+const editable = p => settingsAvailable && p.role !== 'conduit';
+
+// The buttons of a port's row: the cable test and, for a port with settings to edit, the one that opens the side panel ("Settings", with a dot when the config holds a
+// device section for the port). Its icon says a panel opens at the side, and the open port's button is filled.
+function actionsCell(p) {
+  if (!editable(p)) return h('td', { className: 'text-end position-sticky end-0 bg-surface' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, cableButton(p)));
+  const open = panel.name === p.name;
   const set = settingsHas(p.name);
-  const block = disclosure({ cls: 'wf-block port-set-block', open,
-    // The toggle event also fires for a section drawn open: only a change the user made counts.
-    onToggle: now => {
-      if (now === settingsOpen.has(p.name)) return;
-      if (now) settingsOpen.add(p.name); else settingsOpen.delete(p.name);
-      rerender();
-    },
-    summary: [icon('gear'), h('strong', {}, 'Port settings'), set ? badge('device section', 'info', 'The network config holds device settings for this port') : muted('defaults')],
-    body: open && settingsCtx ? h('div', { className: 'wf-block-body port-set' }, portSettings(settingsCtx, p.name)) : null });
-  block.dataset.port = p.name;
-  return block;
+  const title = set ? `Settings of ${p.name}: the config holds a device section for this port` : `Settings of ${p.name}: the defaults`;
+  const toggle = button('', 'gear', () => toggleDetails(p), `btn-icon port-set-btn ${open ? 'btn-primary' : set ? 'btn-ghost-primary' : 'btn-ghost-secondary'}`, { title, ariaLabel: title });
+  toggle.setAttribute('aria-expanded', String(open));
+  return h('td', { className: 'text-end position-sticky end-0 bg-surface' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, cableButton(p), toggle));
+}
+
+// What the side panel shows for a port: its device settings form.
+function panelBody(p) {
+  const body = h('div', {}, settingsCtx ? portSettings(settingsCtx, p.name) : muted('Loading the settings…'));
+  body.setAttribute('data-port', p.name);
+  return body;
+}
+
+// Shows the open port in the side panel: opens it, or rebuilds the content of the open one keeping the focus. A port that vanished closes it.
+function syncPanel(net) {
+  const p = panel.name ? net.ports.find(x => x.name === panel.name && editable(x)) : null;
+  if (!p) {
+    const handle = panel.handle;
+    panel.handle = null;
+    panel.name = null;
+    handle?.close();
+    return;
+  }
+  const before = panel.handle?.isOpen() ? focusedInput(panel.handle, settingsCtx?.inputs ?? {}) : null;
+  const title = `${p.name}${roleOf(p) ? ` · ${roleOf(p)}` : ''}`;
+  if (panel.handle?.isOpen()) {
+    panel.handle.setTitle(title);
+    panel.handle.setBody(panelBody(p));
+  } else {
+    const handle = openDrawer({
+      title, icon: icon('ethernet', 20), body: panelBody(p),
+      // Closing by any way (the button, Escape, a route change) forgets the port and unmarks the row.
+      onClose: () => { if (panel.handle === handle) { panel.handle = null; panel.name = null; rerender(); } },
+    });
+    panel.handle = handle;
+  }
+  if (before && settingsCtx) restoreFocus(before, settingsCtx.inputs);
 }
 
 // The table row(s) of one port: the port itself, plus the breakdown row while its Details are open and the cable-test result.
 function row(p) {
-  const main = h('tr', {},
+  const main = h('tr', { id: `port-row-${p.name}`, className: panel.name === p.name ? 'table-active' : '',
+    // A click on the row opens the settings like the cogwheel does; the buttons and links inside it keep their own meaning.
+    ...(editable(p) ? { style: 'cursor: pointer', onclick: e => { if (!e.target.closest('button, a, input, select, textarea')) toggleDetails(p); } } : {}) },
     portCell(p),
-    h('td', {}, hardwareCell(p)),
     h('td', {}, linkCell(p)),
     throughputCell(p),
-    h('td', { className: 'num' }, errorsCell(p)),
-    h('td', {}, bridgeCell(p)));
+    h('td', { className: 'text-nowrap' }, errorsCell(p)),
+    h('td', {}, bridgeCell(p)),
+    hardwareCell(p),
+    actionsCell(p));
   const rows = [main];
-  if (p.diagnostics && expanded.has(p.name)) rows.push(h('tr', { className: 'diag-row' }, h('td', { colSpan: COLS }, diagnosticsPanel(p))));
+  if (p.diagnostics && expanded.has(p.name)) rows.push(h('tr', { className: 'diag-row' }, h('td', { colSpan: COLS, className: 'p-0 bg-surface-secondary' }, diagnosticsPanel(p))));
   const cable = cablePanel(p);
-  if (cable) rows.push(h('tr', { className: 'diag-row' }, h('td', { colSpan: COLS }, cable)));
-  if (settingsAvailable && p.role !== 'conduit') rows.push(h('tr', { className: 'port-set-row' }, h('td', { colSpan: COLS }, settingsBlock(p))));
+  if (cable) rows.push(h('tr', { className: 'diag-row' }, h('td', { colSpan: COLS, className: 'p-0 bg-surface-secondary' }, cable)));
   return rows;
 }
 
-// Column headings of the details table; the breakdown row spans all of them.
-const HEAD = ['Port', 'Hardware', 'Link', 'Throughput', 'Errors / drops', 'Bridge and VLANs'];
+// Column headings of the ports table; the breakdown row spans all of them.
+const HEAD = ['Port', 'Link', 'Throughput', 'Errors / drops', 'Bridge and VLANs', 'Hardware', ''];
 const COLS = HEAD.length;
 
 // Redraw callback handed in by the page; the Details buttons call it. Module-level because errorsCell
@@ -196,26 +262,29 @@ function details(net) {
   const { ordered } = jackOrder(net);
   const rest = net.ports.filter(p => !ordered.includes(p));
   const lines = (net.switches ?? []).filter(sw => sw.ports.length).map(sw => switchLine(net, sw));
-  return card([icon('ethernet'), h('span', {}, 'Ports'), rest.length ? h('span', { className: 'sub' },
-    `the last row${rest.length === 1 ? ' is' : 's are'} the internal CPU link${rest.length === 1 ? '' : 's'} to the switch, not a port`) : null],
+  findCommon(net.ports);
+  return h('div', { className: 'card' },
+    cardHead({ iconName: 'ethernet', title: 'Ports', subtitle: rest.length ? `The last row${rest.length === 1 ? ' is' : 's are'} the internal CPU link${rest.length === 1 ? '' : 's'} to the switch, not a port.` : null }),
     h('div', {},
-      ...lines.map(l => h('div', { className: `cpu-link small ${l.busy ? 'text-danger' : 'muted'}` }, l.text)),
-      h('div', { className: 'table-responsive' }, h('table', { className: 'table port-table' },
-        h('thead', {}, h('tr', {}, HEAD.map(c => h('th', {}, c)))),
+      lines.length || commonHw.length ? h('div', { className: 'px-3 py-2 border-bottom' }, lines.map(l => h('div', { className: `cpu-link small ${l.busy ? 'text-danger' : 'text-secondary'}` }, l.text)),
+        commonHw.length ? h('div', { className: 'small text-secondary' }, `Shared by several ports: ${commonHw.join(' · ')}`) : null) : null,
+      h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table port-table' },
+        h('thead', {}, h('tr', {}, HEAD.map((c, i) => h('th', i === HEAD.length - 1 ? { className: 'position-sticky end-0 bg-surface' } : {}, c)))),
         h('tbody', {}, ordered.length || rest.length
           ? [...ordered, ...rest].flatMap(row)
-          : h('tr', {}, h('td', { colSpan: COLS, className: 'muted' }, 'No Ethernet ports were reported.')))))));
+          : h('tr', {}, h('td', { colSpan: COLS, className: 'text-secondary' }, 'No Ethernet ports were reported.')))))));
 }
 
-// `redraw` repaints the page from cached data (used by the Details and cable-test buttons). Below the port table come the VLAN cards
-// of the bridges and swconfig switches that have a VLAN table; `vlan` is the VLAN editor's context (vlanpage.js), null when the
-// login may not change the config.
-export function portsPanel(net, redraw, vlan, settings) {
+// `redraw` repaints the page from cached data (used by the Details and cable-test buttons); `settings` is { available, ctx, has } for the port settings panel.
+export function portsPanel(net, redraw, settings) {
   bindRedraw(redraw);
   settingsAvailable = Boolean(settings?.available);
   settingsCtx = settings?.ctx ?? null;
   settingsHas = settings?.has ?? (() => false);
   // A port that vanished must not leave a stale open panel behind.
-  for (const name of [...expanded, ...settingsOpen]) if (!net.ports.some(p => p.name === name)) { expanded.delete(name); settingsOpen.delete(name); }
-  return [details(net), ...vlanCards(net, vlan)];
+  for (const name of expanded) if (!net.ports.some(p => p.name === name)) expanded.delete(name);
+  const page = [details(net)];
+  // After the table: the form registers its controls in the editing context while it is built.
+  syncPanel(net);
+  return page;
 }

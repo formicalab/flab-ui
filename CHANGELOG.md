@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.2.0 - 2026-12-02
+
+### User interface
+
+- **Rebuilt on Tabler:** every page is built from Tabler's own components and utility classes (Tabler 1.7.5, vendored in `www/vendor`). The Fluent/Bootstrap
+  layer and the per-page stylesheets are gone: `css/app.css` is the only stylesheet of the app, with the few rules Tabler has no class for.
+- **One layout for every page:** stat cards on top, then Tabler's settings layout (the sections listed at the left, the one picked at the right), views as a
+  drop-down beside the page title, no folds, and text of at least 13 px. Editing happens in a side panel opened by the cogwheel of an item; the pending
+  edits, with Discard edits and Save and apply, are in the bell of the top row, which counts them. One Refresh button, in the top row, serves every page.
+- **Back button:** the browser's Back closes a side panel, or undoes a move inside the page (a context, a file or a section reached from a link).
+- **Sign-in page:** a centered Tabler card with the logo.
+- **Devices and Interfaces:** five stat cards in one row, a tools row, the VLAN tables as sections, a Connected devices view with a details panel, and the
+  New network wizard as a side panel. Wi-Fi radios have a section for the wireless networks and one per radio (key figures, channel utilization, allowed
+  channels, networks, hardware).
+- **Overview:** stat cards for the Internet, CPU, memory, storage, temperature and uptime, and sections for the system, the Internet connection with its
+  delegated prefixes, CPU and memory, temperatures and storage (health, activity, partitions, mount points).
+- **Asterisk:** the PJSIP view is part of the Overview (transports, registrations, signalling, endpoints, AORs, contacts, calls); the Dialplan holds a
+  routing map, a number tester and every extension in tables with a filter that understands numbers; the Configuration view has a jump menu.
+
+### Security
+
+- **Settings backup restore:** an uploaded archive is listed before it is restored. Symlinks, hard links, devices and other special entries, absolute or
+  `..` paths and directories outside the usual system ones are refused, and the files that would replace credentials or programs that run as root
+  (`etc/shadow`, `etc/dropbear`, `rc.local`, `init.d`, ...) are named in the review and in the confirmation.
+- **Network secrets:** the Routing, VLAN and DHCP access groups no longer let a session read the whole network configuration (PPPoE and 3G passwords, SIM
+  PINs, WireGuard keys). Those pages read the sections they need through `flab.network config`, which leaves the secrets out. A session that holds
+  every access group still can; see docs/backend.md.
+- **Dynamic DNS:** the log and run directories read from the configuration must be under `/var/log`, `/var/run` or `/tmp`. The access group is documented as
+  able to run commands as root through the update script options.
+- **Asterisk configuration view:** secrets are hidden also in commented-out lines, UCI `option` lines and the mailbox PINs of voicemail.conf.
+- **Smaller:** the nlbwmon path check no longer reveals where a link leads; secret entries in the Wi-Fi `hostapd_options` and `supplicant_options` lists
+  are hidden, and the editor refuses to save a list that still holds a hidden entry.
+
+### Code
+
+- One datagrid, one set of note and drawer helpers and one `extraOptions` in `core/ui.js` and `core/forms.js` replace about fifteen page-local copies;
+  unused helpers, markers, icons and files were removed; the Asterisk "Jump to a section" menu works again.
+- New tests: every import must exist, no import or export may be unused, the access groups may not combine `uci get` with a secret-bearing config, and the
+  restore archive checks run against crafted archives on the router.
+- Package: the module packages install the one stylesheet instead of the per-page ones.
+
 ## 0.1.26 - 2026-11-26
 
 ### System settings

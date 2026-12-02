@@ -66,8 +66,8 @@ function makeEditor(overrides = {}) {
   const bar = editor.attach(reload);
   return {
     editor, reloads: () => reloads,
-    save: findButton(bar, 'Save and apply').onclick,
-    discard: findButton(bar, 'Discard edits').onclick,
+    save: findButton(bar.pendingBox, 'Save and apply').onclick,
+    discard: findButton(bar.pendingBox, 'Discard edits').onclick,
   };
 }
 

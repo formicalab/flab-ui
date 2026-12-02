@@ -13,6 +13,16 @@ const deferred = () => {
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const text = node => typeof node === 'string' ? node : (node?.children ?? []).map(text).join(' ');
 const find = (node, match) => match(node) ? node : (node?.children ?? []).map(child => find(child, match)).find(Boolean);
+// The links to pages in the menu bar, in the order of the menu (the brand link and the drop-down toggles are not among them).
+const pageLinks = app => {
+  const found = [];
+  const walk = node => {
+    if (node?.href && /^#[a-z]/.test(node.href)) found.push(node);
+    for (const child of node?.children ?? []) walk(child);
+  };
+  walk(find(app, node => node.tag === 'nav'));
+  return found;
+};
 
 test('the shipped shell enforces a same-origin content security policy', async () => {
   const html = await readFile(new URL('../../www/index.html', import.meta.url), 'utf8');
@@ -53,8 +63,13 @@ async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], m
   const events = {}, calls = [], styles = [], timers = new Map(), renders = [], controls = {}, paused = { on: false };
   const element = (tag, props = {}, ...children) => ({
     tag, ...props, children: children.flat().filter(c => c != null),
+    isConnected: true,
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     replaceChildren(...next) { this.children = next; },
+    append(...next) { this.children.push(...next); },
     setAttribute(name, value) { this[name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value; },
+    removeAttribute(name) { delete this[name.replace(/-([a-z])/g, (_, c) => c.toUpperCase())]; },
+    get firstElementChild() { return this.children[0] ?? element('div'); },
   });
   const app = element('div');
   let timer = 0, onLogin;
@@ -85,7 +100,7 @@ async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], m
         openTool: (tool, host) => calls.push(`tool:${tool}:${host}`),
         openTab: tab => calls.push(`tab:${tab}`),
         default: {
-        id, label: id, interval: id === 'interfaces' ? () => 2000 : 1000, css: `css/${id}.css`, isPaused: () => paused.on,
+        id, label: id, interval: id === 'interfaces' ? () => 2000 : 1000, isPaused: () => paused.on,
         load: () => { calls.push(`load:${id}`); return loads[id]?.() ?? Promise.resolve({ value: id }); },
         controls: ctl => { controls[id] = ctl; return { nodes: [] }; },
         view: data => { renders.push(data.value); return [element('p', {}, data.value)]; },
@@ -108,6 +123,9 @@ async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], m
     }),
     './login.js': await synthetic({ showLogin: callback => { onLogin = callback; app.replaceChildren('LOGIN'); } }),
     './freshness.js': await synthetic({ ensureCurrent: async () => false }),
+    './format.js': await synthetic({ fmtDur: () => '' }),
+    './uci.js': await synthetic({ uci: { pending: async () => 0 } }),
+    './theme.js': await synthetic({ setTheme: () => {} }),
     './ui.js': await synthetic({
       card: (_, child) => child,
       button: (label, _icon, onclick) => element('button', { onclick }, label),
@@ -134,16 +152,16 @@ test('login imports no page modules; successful sign-in resolves only the select
   assert.deepEqual(s.calls, []);
   await s.signIn();
   assert.deepEqual(s.calls, ['import:overview', 'load:overview']);
-  const links = s.app.children[0].children[0].children.filter(n => n?.href);
-  assert.equal(links.map(n => n.href).join(','), '#overview,#network,#radios,#firewall,#ipsec,#wireguard,#interfaces,#dhcp,#dns,#routing,#traffic,#services,#toolbox,#logs,#settings');
-  assert.deepEqual(links.slice(3, 6).map(n => n.children.at(-1)), ['Firewall', 'VPN: IPsec', 'VPN: WireGuard']);
+  const links = pageLinks(s.app);
+  assert.equal(links.map(n => n.href).join(','), '#overview,#network,#radios,#interfaces,#dhcp,#dns,#routing,#traffic,#firewall,#ipsec,#wireguard,#services,#toolbox,#logs,#settings');
+  assert.deepEqual(links.slice(8, 11).map(n => n.children.at(-1)), ['Firewall', 'VPN: IPsec', 'VPN: WireGuard']);
   assert.equal(links.at(-1).children.at(-1), 'System settings');
   assert.equal(links[0].ariaCurrent, 'page');
 });
 
 test('the base package renders without feature modules', async () => {
   const s = await shell({ modules: [] });
-  const links = s.app.children[0].children[0].children.filter(n => n?.href);
+  const links = pageLinks(s.app);
   assert.equal(links.map(n => n.href).join(','), '#overview,#settings');
   assert.equal(s.calls.at(-1), 'load:overview');
   await s.navigate('#firewall');
@@ -157,10 +175,10 @@ test('a transient module discovery failure is retried on the next route', async 
     if (attempts === 1) throw new Error('rpcd is restarting');
     return allModules;
   } });
-  assert.equal(s.app.children[0].children[0].children.filter(n => n?.href).map(n => n.href).join(','), '#overview,#settings');
+  assert.equal(pageLinks(s.app).map(n => n.href).join(','), '#overview,#settings');
   await s.navigate('#missing');
   assert.equal(attempts, 2);
-  assert.equal(s.app.children[0].children[0].children.filter(n => n?.href).some(n => n.href === '#network'), true);
+  assert.equal(pageLinks(s.app).some(n => n.href === '#network'), true);
 });
 
 test('aliases invalidate the old route; unknown routes retain the default page', async () => {
@@ -177,7 +195,7 @@ test('aliases invalidate the old route; unknown routes retain the default page',
   await s.navigate('#ddns');
   assert.equal(s.calls.at(-2), 'tab:dynamic');
   assert.equal(s.calls.at(-1), 'load:dns');
-  assert.equal(s.app.children[0].children[0].children.filter(n => n?.href).find(n => n.href === '#dns').className.includes('active'), true);
+  assert.equal(pageLinks(s.app).find(n => n.href === '#dns').ariaCurrent, 'page');
   await s.navigate('#missing');
   assert.equal(s.calls.at(-1), 'load:overview');
   await s.navigate('#constructor');
@@ -185,7 +203,7 @@ test('aliases invalidate the old route; unknown routes retain the default page',
   assert.equal(s.calls.at(-1), 'load:overview');
 });
 
-test('a late import cannot install controls, CSS or polling after navigation or login', async () => {
+test('a late import cannot install controls or polling after navigation or login', async () => {
   const pending = deferred();
   const s = await shell({ imports: { overview: pending } });
   await s.navigate('#radios');
@@ -193,7 +211,6 @@ test('a late import cannot install controls, CSS or polling after navigation or 
   await tick();
   assert.equal(text(s.app).includes('radios'), true);
   assert.equal(s.calls.includes('load:overview'), false);
-  assert.equal(s.styles.some(n => n.href === 'css/overview.css'), false);
   const later = deferred();
   const t = await shell({ imports: { overview: later } });
   await t.signedOut();
@@ -286,7 +303,7 @@ test('openTool still retains its target/autorun state across a lazy Toolbox impo
     await m.evaluate();
     return m;
   };
-  await module.link(specifier => make(specifier.endsWith('controls.js') ? { refreshControl: () => null } : {
+  await module.link(specifier => make(specifier.endsWith('controls.js') ? {} : {
     newDiag: () => (newDiag = { form: {}, job: 'old', formError: 'old error' }),
     loadDiag: () => ({}), diagView: () => [],
   }));

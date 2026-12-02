@@ -1,11 +1,10 @@
 // Configuration backup and restore for the System settings page.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { disclosure } from '../../core/fold.js';
 import { saveFile } from '../../core/download.js';
 import { openDialog } from '../../core/modal.js';
 import { can, ubus } from '../../core/ubus.js';
-import { button, closeButton, muted, spinner } from '../../core/ui.js';
+import { alert, button, closeButton, muted, spinner } from '../../core/ui.js';
 
 const MAX_BACKUP = 16 * 1024 * 1024;
 const UPLOAD_CHUNK = 32768;
@@ -14,7 +13,6 @@ const state = {
   busy: '',
   message: null,
   upload: null,
-  open: false,
   // The progress line of the card on screen, updated in place while a transfer runs.
   status: null,
 };
@@ -119,7 +117,7 @@ async function chooseFile(file, rerender) {
     progress(rerender, 'Validating backup…');
     const inspected = await ubus('flab.system', 'backup_inspect', { id: begun.id });
     if (!inspected?.ok || !Array.isArray(inspected.files)) throw new Error(inspected?.error || 'The backup is invalid.');
-    state.upload = { id: begun.id, name: file.name, size: file.size, files: inspected.files };
+    state.upload = { id: begun.id, name: file.name, size: file.size, files: inspected.files, sensitive: inspected.sensitive ?? [] };
     setMessage(rerender, 'ok', `Backup checked: ${file.name}. Review the files below before restoring.`);
   } catch (err) {
     setMessage(rerender, 'error', err.message);
@@ -129,6 +127,11 @@ async function chooseFile(file, rerender) {
     rerender();
   }
 }
+
+// The files of the archive that replace credentials or run as root, which the user has to name in the confirmation (the router reports them).
+const SENSITIVE_SHOWN = 12;
+const sensitiveFiles = upload => h('pre', { className: 'small mb-0 overflow-auto border rounded bg-surface-secondary p-2', style: 'max-height: 10rem' },
+  upload.sensitive.slice(0, SENSITIVE_SHOWN).join('\n') + (upload.sensitive.length > SENSITIVE_SHOWN ? `\n… and ${upload.sensitive.length - SENSITIVE_SHOWN} more` : ''));
 
 function confirmRestore(rerender) {
   const upload = state.upload;
@@ -142,6 +145,11 @@ function confirmRestore(rerender) {
     staticBackdrop: true,
     body: [
       h('p', {}, 'This replaces the router configuration with the selected OpenWrt backup and then reboots the router.'),
+      upload.sensitive.length ? [
+        h('p', { className: 'text-danger fw-semibold' }, `This backup replaces ${upload.sensitive.length} system ${upload.sensitive.length === 1 ? 'file' : 'files'} that hold passwords and keys or run as root:`),
+        sensitiveFiles(upload),
+        h('p', { className: 'mt-2' }, 'Restore it only if you made this backup or trust whoever did. Anyone who can change these files can take over the router.'),
+      ] : null,
       h('p', {}, 'Keep a working backup and another way to reach the router. A full configuration restore has no automatic rollback if networking or credentials become unusable.'),
     ],
     footer: [
@@ -166,40 +174,39 @@ function confirmRestore(rerender) {
   });
 }
 
+// The archive that was checked: its name and size, the system files it replaces (when any), and the files it holds (a scrolling list, not folded away), for the user to read before restoring.
 function review(upload) {
-  return h('div', { className: 'mt-3' },
-    h('div', { className: 'fw-semibold' }, `${upload.name} · ${upload.files.length} files · ${upload.size.toLocaleString()} bytes`),
-    disclosure({
-      cls: 'mt-2',
-      summary: 'Review archive contents',
-      body: h('pre', { className: 'small mb-0 mt-2 backup-files' }, upload.files.join('\n')),
-    }));
+  return h('div', { className: 'vstack gap-2' },
+    h('div', { className: 'fw-semibold text-break' }, `${upload.name} · ${upload.files.length} files · ${upload.size.toLocaleString()} bytes`),
+    upload.sensitive.length ? alert('danger', 'shield-exclamation', null, [
+      `This backup replaces ${upload.sensitive.length} system ${upload.sensitive.length === 1 ? 'file' : 'files'} that hold passwords and keys or run as root. Restore it only if you trust where it came from.`,
+      sensitiveFiles(upload),
+    ]) : null,
+    h('pre', { className: 'small mb-0 overflow-auto border rounded bg-surface-secondary p-2', style: 'max-height: 14rem' }, upload.files.join('\n')));
 }
 
-export function backupCard(rerender) {
+// One of the two halves of the section: an avatar, what it does, and its controls.
+const half = (iconName, tone, title, text, body) => h('div', { className: 'col-lg-6' }, h('div', { className: 'card card-sm h-100' }, h('div', { className: 'card-body vstack gap-3' },
+  h('div', { className: 'd-flex align-items-start gap-3' }, h('span', { className: `avatar bg-${tone}-lt text-${tone} flex-shrink-0` }, icon(iconName, 20)),
+    h('div', {}, h('h4', { className: 'mb-1' }, title), h('div', { className: 'text-secondary small' }, text))), body)));
+
+// The Configuration backup & restore section: a warning about what a backup holds, then Back up and Restore side by side, the progress of a transfer and the outcome.
+export function backupPanel(rerender) {
   const allowed = can('flab.system', 'backup_create') && can('flab.system', 'backup_restore');
-  const body = h('div', { className: 'card-body' },
-    h('p', { className: 'muted' }, 'Backups contain /etc configuration, installed-package selections and other files saved by OpenWrt. The unencrypted archive can contain passwords and private keys.'),
-    h('div', { className: 'd-flex flex-wrap gap-2 align-items-center' },
-      button(state.busy ? 'Working…' : 'Create backup', 'download', () => download(rerender), 'btn-primary', {
-        disabled: Boolean(state.busy) || !allowed,
-      }),
-      h('label', { className: `btn btn-sm btn-outline-secondary${state.busy || !allowed ? ' disabled' : ''}` },
-        icon('upload'), ' Choose backup to restore',
-        h('input', {
-          type: 'file',
-          accept: '.tar.gz,.gz,application/gzip',
-          className: 'visually-hidden',
-          disabled: Boolean(state.busy) || !allowed,
-          onchange: e => chooseFile(e.target.files?.[0], rerender),
-        }))),
-    state.busy ? h('div', { className: 'd-flex align-items-center gap-2 mt-3 text-primary', role: 'status', ariaLive: 'polite' },
-      spinner('Transferring configuration backup'),
-      state.status = h('span', {}, state.busy)) : null,
-    !allowed ? muted('This login needs the backup permissions added to its rpcd ACL. Sign out and in again after upgrading flab-ui.') : null,
+  const off = Boolean(state.busy) || !allowed;
+  const restore = h('div', { className: 'vstack gap-3' },
+    h('div', {}, h('label', { className: `btn btn-sm btn-outline-secondary${off ? ' disabled' : ''}` },
+      icon('upload'), ' Choose backup to restore',
+      h('input', {
+        type: 'file',
+        accept: '.tar.gz,.gz,application/gzip',
+        className: 'visually-hidden',
+        disabled: off,
+        onchange: e => chooseFile(e.target.files?.[0], rerender),
+      }))),
     state.upload ? [
       review(state.upload),
-      h('div', { className: 'd-flex gap-2 mt-3' },
+      h('div', { className: 'btn-list' },
         button('Discard upload', 'trash', async () => {
           try {
             await ubus('flab.system', 'backup_cancel', { id: state.upload.id });
@@ -210,18 +217,20 @@ export function backupCard(rerender) {
           }
         }, 'btn-outline-secondary', { disabled: Boolean(state.busy) }),
         button('Restore and reboot…', 'arrow-counterclockwise', () => confirmRestore(rerender), 'btn-danger', { disabled: Boolean(state.busy) })),
-    ] : null,
+    ] : null);
+  return h('div', { className: 'vstack gap-3' },
+    alert('warning', 'shield-exclamation', null, 'Backups contain /etc configuration, installed-package selections and other files saved by OpenWrt. The unencrypted archive can contain passwords and private keys.'),
+    h('div', { className: 'row g-3' },
+      half('download', 'primary', 'Back up', 'Download the router\'s configuration as one archive, to keep or to restore later.',
+        h('div', {}, button(state.busy ? 'Working…' : 'Create backup', 'download', () => download(rerender), 'btn-primary', { disabled: off }))),
+      half('upload', 'warning', 'Restore', 'Choose an OpenWrt backup; it is checked and listed here before anything changes.', restore)),
+    state.busy ? h('div', { className: 'd-flex align-items-center gap-2 text-primary', role: 'status', ariaLive: 'polite' },
+      spinner('Transferring configuration backup'),
+      state.status = h('span', {}, state.busy)) : null,
+    !allowed ? muted('This login needs the backup permissions added to its rpcd ACL. Sign out and in again after upgrading flab-ui.') : null,
     state.message ? h('div', {
-      className: `alert alert-${state.message.kind === 'error' ? 'danger' : 'success'} alert-dismissible mt-3 mb-0`,
+      className: `alert alert-${state.message.kind === 'error' ? 'danger' : 'success'} alert-dismissible mb-0`,
       role: 'alert',
     }, state.message.text,
     closeButton(() => { state.message = null; rerender(); }, 'Dismiss')) : null);
-  return disclosure({
-    cls: 'card settings-disclosure',
-    summaryCls: 'card-header',
-    summary: [icon('gear'), h('span', {}, 'Configuration backup & restore')],
-    body,
-    open: state.open,
-    onToggle: open => { state.open = open; },
-  });
 }

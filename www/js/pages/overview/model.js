@@ -66,7 +66,8 @@ function prefixStatus(ifaces) {
         })).sort((a, b) => a.name.localeCompare(b.name)),
       })));
   const unique = prefixes.filter((p, i) => prefixes.findIndex(x => x.address === p.address && x.mask === p.mask) === i);
-  return unique.sort((a, b) => a.mask - b.mask)[0] ?? null;
+  // Largest delegation first (the smallest mask), then by the interface that got it.
+  return unique.sort((a, b) => a.mask - b.mask || a.source.localeCompare(b.source));
 }
 
 export function readOverviewNetwork(dump) {
@@ -75,7 +76,7 @@ export function readOverviewNetwork(dump) {
   const ifaces = unavailable ? [] : dump.interface;
   const ipv4 = wanOf(ifaces, 4);
   const ipv6 = wanOf(ifaces, 6);
-  const prefix = prefixStatus(ifaces);
+  const prefixes = prefixStatus(ifaces);
   const sources = [...new Set([ipv4, ipv6].filter(Boolean).map(w => w.name))];
   const online = Boolean(ipv4?.address || ipv6?.address);
 
@@ -88,7 +89,9 @@ export function readOverviewNetwork(dump) {
     state: unavailable ? 'Unavailable' : online ? 'Online' : sources.length ? 'WAN up' : 'Offline',
     ipv4,
     ipv6,
-    prefix,
+    // Every prefix a provider delegated (one per DHCPv6-PD interface, often just one); `prefix` is the first.
+    prefixes,
+    prefix: prefixes[0] ?? null,
     sources,
     dns4: ipv4?.dns ?? [],
     inactiveDns4: ipv4?.inactiveDns ?? [],

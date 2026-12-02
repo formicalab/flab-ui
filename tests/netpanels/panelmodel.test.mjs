@@ -1,11 +1,11 @@
 // Unit tests of the side panels' and the wizard's pure model (www/js/pages/interfaces: panelmodel.js, wizardmodel.js). No router, no browser.
 // Usage: node panelmodel.test.mjs
 import assert from 'node:assert/strict';
-import { ESSENTIAL_DEVICE, ESSENTIAL_IFACE, PROTO_CARDS, deviceItems, deviceSettings, droppedBy, interfaceSettings, suggestBridgeName, suggestInterfaceName, suggestSubnet,
+import { ESSENTIAL_DEVICE, ESSENTIAL_IFACE, PROTO_CARDS, bridgeTopics, deviceItems, deviceSettings, droppedBy, interfaceSettings, suggestBridgeName, suggestInterfaceName, suggestSubnet,
   suggestVlanId, usedByDevice, usedByInterface, usedSubnets, vlanName } from '../../www/js/pages/interfaces/panelmodel.js';
 import { applyChoice, chooseVid, chooseVlanBase, defaultChoice, existingDevices, nameFor, notDone, previewChoice, stepErrors, summaryLines } from '../../www/js/pages/interfaces/wizardmodel.js';
 import { EDITABLE_PROTOS, deviceFields, idOf, ifaceFields } from '../../www/js/pages/interfaces/schema.js';
-import { addInterface, changesOf, checkApplied, draftFrom, plan, problems, readNetwork, setProto } from '../../www/js/pages/interfaces/model.js';
+import { addInterface, changesOf, checkApplied, draftFrom, managementNote, plan, problems, readNetwork, setProto } from '../../www/js/pages/interfaces/model.js';
 import { REPLY, applyOps, clone, dataOf } from './fixture.mjs';
 
 let passed = 0;
@@ -52,6 +52,24 @@ test('the advanced options of an interface are grouped like the card, and a hidd
   const hidden = interfaceSettings('static', { ...draft.ifaces.lan, ip6assign: '' });
   assert.ok(!hidden.advanced.map(idOf).includes('ip6hint'));
   assert.ok(interfaceSettings('static', draft.ifaces.lan).advanced.map(idOf).includes('ip6hint'));
+});
+
+test('the panel of the management network warns before the edit, others do not', () => {
+  const { d } = fresh();
+  assert.match(managementNote(d, 'interface', 'lan'), /most likely reached through/);
+  assert.match(managementNote(d, 'bridge', 'br-lan'), /carries the management network/);
+  assert.equal(managementNote(d, 'interface', 'wan'), null);
+  assert.equal(managementNote(d, 'bridge', 'br-other'), null);
+});
+
+test('the topics of a bridge panel hold every option of a bridge exactly once, the ones that matter first', () => {
+  const topics = bridgeTopics();
+  const ids = topics.flatMap(t => [...t.essential, ...t.more]).map(idOf);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual([...ids].sort(), deviceFields('bridge').map(idOf).sort());
+  assert.deepEqual(topics.map(t => t.id), ['ports', 'stp', 'vlan', 'multicast', 'packet']);
+  assert.deepEqual(topics.find(t => t.id === 'stp').essential.map(idOf), ['stp', 'priority']);
+  assert.ok(topics.find(t => t.id === 'packet').more.map(idOf).includes('promisc'));
 });
 
 test('a change of protocol names what it drops', () => {

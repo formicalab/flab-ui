@@ -34,14 +34,16 @@ const DUMP = { interface: [
   { interface: 'internet', up: true, l3_device: 'wan' },
   { interface: 'lan', up: true, l3_device: 'br-lan' },
 ] };
-const mock = { status: clone(rich), answers: clone(answers), lookups: [], diagStarts: [], statusCalls: 0, bgp: { daemon: { running: false, error: 'no control socket' }, peers: [], paths: [] }, writes: [] };
+const mock = { status: clone(rich), answers: clone(answers), lookups: [], diagStarts: [], statusCalls: 0, bgp: { daemon: { running: false, error: 'no control socket' }, peers: [], paths: [] }, writes: [], gets: [] };
 
 // The JSON-RPC answer for a request the mock handles, or null to let it through to the real router.
 function answer(body) {
   const [, obj, method, args] = body.params;
   // A successful ubus reply carrying `data`.
   const ok = data => ({ jsonrpc: '2.0', id: body.id, result: [0, data] });
-  if (obj === 'uci' && method === 'get') return ok({ values: {} });
+  // The Static routes tab reads the route sections through flab.network config (the ACL does not grant `uci get` of the network config); this router has none.
+  if (obj === 'uci' && method === 'get') { mock.gets.push(args.config); return { jsonrpc: '2.0', id: body.id, result: [6] }; }
+  if (obj === 'flab.network' && method === 'config') return ok({ generated: 0, interfaces: [], devices: [], globals: null, other: {}, bridge_vlans: [], sections: { route: [], route6: [], 'bridge-vlan': [], switch: [], switch_vlan: [], switch_port: [] } });
   if (obj === 'uci' && ['set', 'add', 'delete', 'apply', 'commit'].includes(method)) { mock.writes.push(`${obj}.${method}`); return { jsonrpc: '2.0', id: body.id, result: [6] }; }
   if (obj === 'flab.routing' && method === 'status') { mock.statusCalls++; return ok(mock.status); }
   if (obj === 'flab.routing' && method === 'lookup') {
@@ -74,6 +76,9 @@ await page.addInitScript(([id, granted]) => {
   sessionStorage.setItem('acls', JSON.stringify(granted));
 }, [sid, acls]);
 
+// The page shows one section at a time; the checks below work on all of them, so every panel is shown at once (a stylesheet made in the page, which its CSP allows).
+page.on('domcontentloaded', () => page.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('.rt-panel[hidden], .bgp-panel[hidden] { display: block !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }).catch(() => {}));
+
 // Helpers: tiles, the route list, the lookup form and answer, the controls and screenshots.
 // The big value of tile `i`.
 const tile = async i => (await page.locator('.tile .value').nth(i).innerText()).trim();
@@ -96,7 +101,8 @@ const iif = () => page.locator('.rt-field select');
 // The lookup answer panel.
 const result = () => page.locator('.rt-result');
 // The lookup answer as whitespace-normalized text.
-const resultText = async () => (await result().innerText()).replace(/\s+/g, ' ');
+// (the datagrid labels are upper case on screen, so the text is read from the DOM, with a space after each element)
+const resultText = async () => (await result().evaluate(e => { const c = e.cloneNode(true); c.querySelectorAll('*').forEach(n => n.append(' ')); return c.textContent; })).replace(/\s+/g, ' ');
 // Presses Refresh and waits for the page to redraw.
 const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(700); };
 // Saves a full-page screenshot named after `label` when FLAB_SHOTS is set.
@@ -113,16 +119,18 @@ const lookup = async (d, s = '', i = '') => {
   await page.locator('.rt-result .rt-for', { hasText: `for ${d}` }).waitFor({ timeout: 10000 });
 };
 // The command-bar select with the given option text.
-const select = text => page.locator('.cmdbar select').filter({ has: page.locator('option', { hasText: text }) });
+const select = text => page.locator('select').filter({ has: page.locator('option', { hasText: text }) }).first();
+// The segmented tab (Routes, BGP) with this text.
 
 //#region The Routes tab
 await page.goto(`${baseUrl}#routing`);
-await page.waitForSelector('.rt-lookup', { timeout: 20000 });
+await page.waitForSelector('.rt-lookup', { state: 'attached', timeout: 20000 });
 console.log('== the Routes tab ==');
-const nav = (await page.locator('.nav-pane a.nav-link-fl').allInnerTexts()).map(t => t.trim());
-check(nav.includes('Routing') && !nav.includes('BGP') && (await page.locator('.nav-pane a.active').innerText()).trim() === 'Routing', 'the navigation has a Routing entry and no separate BGP one', nav.join(' | '));
-check((await page.locator('.cmdbar h1').innerText()).trim() === 'Routing', 'the page title');
-check((await page.locator('.seg-tab').allInnerTexts()).join() === 'Routes,BGP' && await page.locator('.seg-tab.active').innerText() === 'Routes', 'Routes combines editing and kernel state; BGP has its own tab');
+const nav = (await page.locator('.fl-menu .dropdown-item').allInnerTexts()).map(t => t.trim());
+check(nav.includes('Routing') && !nav.includes('BGP'), 'the navigation has a Routing entry and no separate BGP one', nav.join(' | '));
+check((await page.locator('.page-title').innerText()).trim() === 'Routing', 'the page title');
+check((await page.locator('select.cmd-view option').allInnerTexts()).map(t => t.trim()).join() === 'Routes,BGP' && (await page.locator('select.cmd-view').evaluate(s => s.selectedOptions[0]?.textContent.trim())) === 'Routes', 'Routes combines editing and kernel state; BGP has its own tab');
+check((await page.locator('.rt-tab').allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim().split(' ')[0]).join() === 'Next-hop,Policy,Routing,Static,Routes' && await page.locator('.rt-panel:not([hidden])').count() === 1, 'the sections are listed at the left and one panel is on show');
 check(await rows().count() === 22, 'all tables are listed initially, including static routes');
 await select('All tables').selectOption('main');
 check(await tile(0) === 'internet' && /via 192\.0\.2\.1 · wan/.test(await tileSub(0)) && /1 more/.test(await tileSub(0)), 'the IPv4 default route tile: logical interface, next hop and device, and that a second default route exists', `${await tile(0)} | ${await tileSub(0)}`);
@@ -150,11 +158,11 @@ check(await rows().count() === 22 && /22 of 22 routes · all tables/.test(await 
 await select('IPv4 only').selectOption('6');
 check(await rows().count() === 8, 'IPv6 only: 8 routes', String(await rows().count()));
 await select('IPv4 only').selectOption('all');
-await page.fill('.cmdbar input[placeholder="Filter routes…"] >> visible=true', 'xfrm1');
+await page.fill('input[placeholder="Filter routes…"] >> visible=true', 'xfrm1');
 check(await rows().count() === 1 && /^10\.0\.0\.0\/22/.test((await rowTexts())[0]), 'the text filter finds a route by one of its next-hop devices');
-await page.fill('.cmdbar input[placeholder="Filter routes…"] >> visible=true', 'internet');
+await page.fill('input[placeholder="Filter routes…"] >> visible=true', 'internet');
 check(await rows().count() === 5, 'the filter also finds the logical interface name', String(await rows().count()));
-await page.fill('.cmdbar input[placeholder="Filter routes…"] >> visible=true', '');
+await page.fill('input[placeholder="Filter routes…"] >> visible=true', '');
 await page.locator('.rt-routes th', { hasText: 'Metric' }).click();
 texts = await rowTexts();
 check(/2147483647/.test(texts.at(-1)) && await page.locator('.rt-routes th', { hasText: 'Metric' }).innerText().then(t => t.includes('▲')), 'sorting by metric: the largest comes last', texts.at(-1));
@@ -166,17 +174,12 @@ await select('All tables').selectOption('main');
 console.log('\n== tables and policy rules ==');
 const how = page.locator('.rt-how');
 const howCard = page.locator('.card:has(.rt-how)');
-const howHead = howCard.locator('> .card-header');
-check(await how.count() === 1 && await how.isHidden() && (await howHead.getAttribute('aria-expanded')) === 'false', 'the explanation is folded to its header at first');
-check((await howCard.boundingBox()).y < (await cardOf('Policy rules').boundingBox()).y && (await howCard.boundingBox()).y < (await cardOf('Routing tables').boundingBox()).y, 'it sits above the rules and the tables');
-await howHead.click();
-check(await how.isVisible() && /lowest priority number to the highest/.test(await how.innerText()) && /not a table number/.test(await how.innerText()) && /ends the lookup at once/.test(await how.innerText()) && /throw route means/.test(await how.innerText()) && /Then the metric[\s\S]*never compared across tables/.test(await how.innerText()), 'unfolded, it explains how the kernel picks a route: rules by priority, longest prefix, then metric within a table, fall-through to the next rule, and the exceptions');
+check(await how.count() === 1 && await how.isVisible() && await how.locator('xpath=ancestor::*[@aria-expanded]').count() === 0, 'the explanation is a plain card, with no fold');
+check((await howCard.boundingBox()).y > (await cardOf('Next hop lookup').boundingBox()).y && await howCard.evaluate(e => e.closest('.rt-panel')?.id) === await cardOf('Next hop lookup').evaluate(e => e.closest('.rt-panel')?.id), 'it belongs to the lookup section, under the lookup');
+check(/lowest priority number to the highest/.test(await how.innerText()) && /not a table number/.test(await how.innerText()) && /ends the lookup at once/.test(await how.innerText()) && /throw route means/.test(await how.innerText()) && /Then the metric[\s\S]*never compared across tables/.test(await how.innerText()), 'it explains how the kernel picks a route: rules by priority, longest prefix, then metric within a table, fall-through to the next rule, and the exceptions');
 check(/Where static routes fit[\s\S]*Consulted by/.test(await how.innerText()), 'and has the static-route paragraph that names the Consulted by column');
-await page.click('button:has-text("Refresh")'); await page.waitForTimeout(800);
-check(await how.isVisible(), 'it stays unfolded after the page refreshes');
-await howHead.click();
-await page.click('button:has-text("Refresh")'); await page.waitForTimeout(800);
-check(await how.isHidden(), 'and stays folded after it is folded again and the page refreshes');
+await refresh();
+check(await how.isVisible(), 'it is still there after the page refreshes');
 const tr = await cardOf('Routing tables').locator('tbody tr').allInnerTexts().then(t => t.map(x => x.replace(/\s+/g, ' ').trim()));
 check(tr.length === 5 && tr[0].startsWith('main (254) ordinary routes rule 32766 10 6') && tr[1].startsWith('local (255)') && tr.some(t => /^voip \(100\).*rule 100 1 0/.test(t)) && tr.some(t => /^220.*rule 200.*rule 220 1 0/.test(t)), 'the tables card: number, purpose, rules that consult each table, route counts', tr.join(' || '));
 const rl = await cardOf('Policy rules').locator('tbody tr').allInnerTexts().then(t => t.map(x => x.replace(/\s+/g, ' ').trim()));
@@ -185,7 +188,7 @@ check(rl.length === 11 && rl[0].startsWith('0 IPv4 every packet look up local (2
 const ends = w => rl.filter(t => t.endsWith(w)).length;
 check(ends('kernel default') === 5 && ends('netifd') === 2 && ends('strongSwan') === 1 && ends('unknown') === 3 && rl.some(t => /^100 IPv4 from 192\.168\.1\.0\/24 iif br-lan look up voip \(100\) netifd$/.test(t)) && rl.some(t => /^200 IPv4 not from 10\.0\.0\.0\/8 fwmark 0x1\/0xff look up 220 ignore prefixes \/0 or shorter unknown$/.test(t)), '"Added by": the kernel\'s own, netifd (a configured rule and the IPv6 reject rule), strongSwan, the rest unknown; selectors, "not" and suppress_prefixlength are shown', rl.join(' || '));
 // The title tooltip of the last origin badge in the policy rule with priority `prio`.
-const badgeTitle = async prio => cardOf('Policy rules').locator(`tbody tr:has(td.num:text-is("${prio}"))`).locator('.fl-badge').last().getAttribute('title');
+const badgeTitle = async prio => cardOf('Policy rules').locator(`tbody tr:has(td.num:text-is("${prio}"))`).locator('.badge').last().getAttribute('title');
 check(/Priority 220 and table 220 are strongSwan's defaults/.test(await badgeTitle(220)) && !/leftover/.test(await badgeTitle(220)) && /does not say who added/.test(await badgeTitle(300)) && /"config rule" section/.test(await badgeTitle(100)), 'each origin explains its evidence in a tooltip');
 check(rl.some(t => /^300 IPv4 uidrange 1000-1999 continue at rule 32766/.test(t)) && rl.some(t => /^400 IPv4 to 203\.0\.113\.0\/24 prohibit/.test(t)) && rl.some(t => /^4200000000 IPv6 from 2001:db8:1::1\/60 iif br-lan unreachable/.test(t)), 'goto and drop rules');
 
@@ -259,21 +262,21 @@ check(await result().count() === 0 && await dst().inputValue() === '' && mock.lo
 
 //#region The BGP tab, a router without BIRD, no ip, many routes
 console.log('\n== the BGP tab ==');
-await page.locator('.seg-tab', { hasText: 'BGP' }).click();
-await page.waitForSelector('main .card-body.muted', { timeout: 10000 });
+await page.locator('select.cmd-view').selectOption({ label: 'BGP' });
+await page.waitForSelector('.empty-title', { timeout: 10000 });
 check(/BIRD is not running or its control socket is unreachable: no control socket/.test(await page.locator('main').innerText()), 'the BGP tab shows the BIRD state (here: not running)');
-check(await page.locator('.cmdbar input[placeholder="Filter paths…"]').isVisible() && await page.locator('.cmdbar input[placeholder="Filter routes…"]').isHidden() && await select('All peers').isVisible() && await select('All tables').isHidden() && await page.locator('.cmdbar button:has-text("Best paths only")').isVisible(), 'the command bar swaps to the BGP filters');
+check(await page.locator('input[placeholder="Filter paths…"]').isVisible() && await page.locator('input[placeholder="Filter routes…"]').isHidden() && await select('All peers').isVisible() && await select('All tables').isHidden() && await page.locator('button:has-text("Best paths only")').isVisible(), 'the command bar swaps to the BGP filters');
 const callsBefore = mock.statusCalls;
 await refresh();
 check(mock.statusCalls === callsBefore, 'only the open tab is polled');
-await page.locator('.seg-tab', { hasText: /^Routes$/ }).click();
+await page.locator('select.cmd-view').selectOption({ label: 'Routes' });
 await page.waitForSelector('.rt-lookup');
-check(await page.locator('.cmdbar input[placeholder="Filter routes…"]').isVisible() && await rows().count() === 16, 'back on the Routes tab with its filters and list');
+check(await page.locator('input[placeholder="Filter routes…"]').isVisible() && await rows().count() === 16, 'back on the Routes tab with its filters and list');
 
 console.log('\n== a router without BIRD, without ip, and a long route list ==');
 mock.status.bird = false;
 await refresh();
-check((await page.locator('.seg-tab').allInnerTexts()).join() === 'Routes', 'without birdc the BGP tab is not offered');
+check((await page.locator('select.cmd-view option').allInnerTexts()).map(x => x.trim()).join() === 'Routes', 'without birdc the BGP tab is not offered');
 mock.status.bird = true;
 mock.status.routes.push(...Array.from({ length: 500 }, (_, i) => ({ ...clone(rich.routes[2]), prefix: `172.20.${i >> 8}.${i & 255}/32`, len: 32 })));
 await refresh();
@@ -296,12 +299,13 @@ console.log('\n== from the lookup to the Toolbox ==');
 await lookup('1.1.1.1');
 check(await page.locator('.rt-result .rt-try button').allInnerTexts().then(t => t.map(x => x.trim()).join()) === 'Ping,Traceroute', 'a forwarded answer offers Ping and Traceroute');
 await page.locator('.rt-result .rt-try button', { hasText: 'Traceroute' }).click();
-await page.waitForSelector('.rt-diag', { timeout: 10000 });
-check(page.url().endsWith('#toolbox') && (await page.locator('.nav-pane a.active').innerText()).trim() === 'Toolbox' && await page.locator('.rt-diag input.mono').first().inputValue() === '1.1.1.1' && await page.locator('.rt-seg .seg-tab.active').innerText() === 'Traceroute', 'the button opens the Toolbox with the tool chosen and the destination filled in');
+await page.waitForSelector('.rt-diagform', { timeout: 10000 });
+check(page.url().endsWith('#toolbox') && (await page.locator('.fl-menu .dropdown-item.active').first().innerText()).trim() === 'Toolbox' && await page.locator('.rt-diagform input').first().inputValue() === '1.1.1.1' && /^Traceroute/.test((await page.locator('.rt-seg .seg-tab.active .rt-tool-name').innerText()).trim()), 'the button opens the Toolbox with the tool chosen and the destination filled in');
 check(mock.diagStarts.length === 1 && mock.diagStarts[0].tool === 'traceroute' && mock.diagStarts[0].host === '1.1.1.1', 'and starts it (the mock refuses it, so nothing runs on the router)', JSON.stringify(mock.diagStarts));
 //#endregion
 
 check(mock.writes.length === 0, 'nothing was written to the router', mock.writes.join());
+check(mock.gets.length === 0, 'the page never read a config with uci get', mock.gets.join());
 check(errors.length === 0, 'no console or page errors', errors.slice(0, 3).join(' | '));
 await browser.close();
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall Routing browser checks passed');

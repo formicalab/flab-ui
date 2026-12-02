@@ -6,9 +6,9 @@ import { AuthError, can, ubus } from '../../core/ubus.js';
 import { fmtBytes } from '../../core/format.js';
 import { saveFile } from '../../core/download.js';
 import { badge, button, mono, muted } from '../../core/ui.js';
-import { stat } from './diagviews.js';
+import { stat, statGrid } from './diagviews.js';
 import { captureNotes, parseCapture } from './capturemodel.js';
-import { banner, findingList } from './parts.js';
+import { banner, cardHead, findingList } from './parts.js';
 
 // The packets drawn in the table. The plugin sends the first 1000 packet lines (CAPTURE_SHOWN) and the figures above count
 // all of them; the table stops earlier to keep the redraw every half second cheap.
@@ -19,7 +19,7 @@ const MAX_ROWS = 500;
 const TONE = { TCP: 'info', UDP: 'success', DNS: 'success', mDNS: 'success', ICMP: 'warning', ICMPv6: 'warning', ARP: 'warning' };
 
 // An endpoint of a packet: the address, with its port after a colon in muted type.
-const endpoint = (addr, port) => (addr == null ? muted('–') : [mono(addr), port == null ? null : h('span', { className: 'muted mono' }, `:${port}`)]);
+const endpoint = (addr, port) => (addr == null ? muted('–') : [mono(addr), port == null ? null : h('span', { className: 'text-secondary font-monospace' }, `:${port}`)]);
 
 // A time in seconds since the first packet, as "0.000123".
 const seconds = v => v.toFixed(6);
@@ -70,27 +70,41 @@ export function captureBody(job) {
   const notes = captureNotes(c, job.cap);
   if (c.error && !c.packets.length && !job.running) return banner(`The capture failed: ${c.error}.`);
   const seen = c.packets.length + c.more;
-  const rows = c.packets.slice(0, MAX_ROWS).map(p => h('tr', { className: /^Flags \[R/.test(p.info) ? 'rt-rst' : '' },
-    h('td', { className: 'num mono' }, seconds(p.rel)),
+  const rows = c.packets.slice(0, MAX_ROWS).map(p => h('tr', { className: /^Flags \[R/.test(p.info) ? 'rt-rst table-danger' : '' },
+    h('td', { className: 'text-end text-nowrap font-monospace' }, seconds(p.rel)),
     h('td', {}, badge(p.proto, TONE[p.proto] ?? '')),
     h('td', {}, endpoint(p.src, p.sport)),
     h('td', {}, endpoint(p.dst, p.dport)),
-    h('td', { className: 'num' }, p.len == null ? muted('–') : String(p.len)),
-    h('td', { className: 'rt-pkt-info mono', title: p.info }, p.iface ? [muted(`${p.iface} ${p.dir} `), p.info] : p.info)));
-  return h('div', { className: 'rt-capture' },
-    h('div', { className: 'rt-stats' },
+    h('td', { className: 'text-end text-nowrap' }, p.len == null ? muted('–') : String(p.len)),
+    h('td', { className: 'font-monospace small', title: p.info }, p.iface ? [muted(`${p.iface} ${p.dir} `), p.info] : p.info)));
+  const total = c.protocols.reduce((sum, [, n]) => sum + n, 0) || 1;
+  const protocols = c.protocols.length ? h('div', { className: 'col-lg-6' }, h('div', { className: 'rt-cap-protos card card-sm h-100' },
+    cardHead({ iconName: 'ethernet', title: 'Protocols', subtitle: `in the first ${c.packets.length} packets` }),
+    h('div', { className: 'card-body vstack gap-2' }, c.protocols.map(([name, n]) => h('div', { className: 'row g-2 align-items-center' },
+      h('div', { className: 'col-4 col-xl-3' }, badge(name, TONE[name] ?? '')),
+      h('div', { className: 'col' }, h('div', { className: 'progress progress-sm', title: `${n} of ${total}` }, h('div', { className: 'progress-bar', style: `width:${Math.max(2, n / total * 100).toFixed(1)}%` }))),
+      h('div', { className: 'col-auto font-monospace small' }, String(n))))))) : null;
+  const talkers = c.conversations.length ? h('div', { className: 'col-lg-6' }, h('div', { className: 'rt-cap-talkers card card-sm h-100' },
+    cardHead({ iconName: 'arrow-left-right', title: 'Busiest conversations' }),
+    h('div', { className: 'list-group list-group-flush' }, c.conversations.map(t => h('div', { className: 'list-group-item small' }, mono(t.a), h('span', { className: 'text-secondary' }, ' ↔ '), mono(t.b), h('span', { className: 'text-secondary' }, ` · ${t.packets} packet${t.packets === 1 ? '' : 's'}${t.bytes ? ` · ${fmtBytes(t.bytes)}` : ''}`)))))) : null;
+  const canDownload = !job.running && c.captured > 0 && job.id;
+  const footer = [
+    canDownload ? muted(can('flab.diag', 'download') ? 'Open it in Wireshark. The router keeps it for ten minutes, and only the newest capture.' : 'This session was opened before the download permission existed: sign out and in again to enable it.') : null,
+    c.packets.length > MAX_ROWS ? muted(`Showing the first ${MAX_ROWS} of ${c.packets.length} packets in the table.`) : null].filter(Boolean);
+  return h('div', { className: 'vstack gap-3' },
+    statGrid([
       stat(c.done ? 'Packets captured' : 'Packets so far', String(c.captured ?? seen)),
       c.done && c.received != null ? stat('Matched the filter', String(c.received)) : null,
       c.done ? stat('Dropped by the kernel', String(c.dropped ?? 0), c.dropped > 0 ? 'warn' : 'ok') : null,
       c.tcp ? stat('New connections (SYN)', String(c.syn)) : null,
       c.tcp ? stat('Resets (RST)', String(c.rst), c.rst > 0 && c.rst / c.tcp >= 0.1 ? 'warn' : '') : null,
-      c.packets.length > 1 ? stat('Span', `${c.span.toFixed(c.span < 10 ? 2 : 1)} s`) : null),
+      c.packets.length > 1 ? stat('Span', `${c.span.toFixed(c.span < 10 ? 2 : 1)} s`) : null]),
     findingList(notes),
-    c.protocols.length ? h('div', { className: 'rt-cap-protos' }, h('span', { className: 'muted' }, `Protocols in the first ${c.packets.length}:`), c.protocols.map(([name, n]) => h('span', { className: 'rt-cap-proto' }, badge(name, TONE[name] ?? ''), ` ${n}`))) : null,
-    c.conversations.length ? h('div', { className: 'rt-cap-talkers' }, h('div', { className: 'muted' }, 'Busiest conversations'), c.conversations.map(t => h('div', { className: 'rt-cap-talker' }, mono(t.a), h('span', { className: 'muted' }, ' ↔ '), mono(t.b), h('span', { className: 'muted' }, ` · ${t.packets} packet${t.packets === 1 ? '' : 's'}${t.bytes ? ` · ${fmtBytes(t.bytes)}` : ''}`)))) : null,
-    !job.running && c.captured > 0 && job.id ? h('div', { className: 'rt-actions rt-mtr-actions' }, downloadButton(job), muted(can('flab.diag', 'download') ? 'Open it in Wireshark. The router keeps it for ten minutes, and only the newest capture.' : 'This session was opened before the download permission existed: sign out and in again to enable it.')) : null,
-    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-hover rt-trace rt-captable' },
-      h('thead', {}, h('tr', {}, ['Time (s)', 'Protocol', 'Source', 'Destination', 'Length', 'Info'].map((t, i) => h('th', { className: i === 0 || i === 4 ? 'num' : '' }, t)))),
-      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 6, className: 'muted' }, job.running ? 'Waiting for the first packet…' : 'No packets'))))),
-    c.packets.length > MAX_ROWS ? muted(`Showing the first ${MAX_ROWS} of ${c.packets.length} packets in the table.`) : null);
+    protocols || talkers ? h('div', { className: 'row g-3' }, protocols, talkers) : null,
+    h('div', { className: 'card card-sm overflow-hidden' },
+      cardHead({ iconName: 'list-ul', title: 'Packets', subtitle: job.running ? 'arriving as they are captured' : `${seen} seen`, end: canDownload ? h('div', { className: 'rt-actions rt-mtr-actions' }, downloadButton(job)) : null }),
+      h('div', { className: 'table-responsive overflow-auto', style: 'max-height: 32rem' }, h('table', { className: 'table table-sm table-vcenter table-hover card-table text-nowrap rt-trace rt-captable' },
+        h('thead', { className: 'sticky-top' }, h('tr', {}, ['Time (s)', 'Protocol', 'Source', 'Destination', 'Length', 'Info'].map((t, i) => h('th', { className: `bg-surface ${i === 0 || i === 4 ? 'text-end' : ''}`.trim() }, t)))),
+        h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 6, className: 'text-secondary' }, job.running ? 'Waiting for the first packet…' : 'No packets'))))),
+      footer.length ? h('div', { className: 'card-footer vstack gap-1' }, footer) : null));
 }

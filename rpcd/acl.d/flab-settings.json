@@ -1,6 +1,6 @@
 {
   "flab": {
-    "description": "flab-ui System settings page: edit /etc/config/system and create, download, validate or restore configuration backups",
+    "description": "flab-ui System settings page: edit /etc/config/system and create, download, validate or restore configuration backups. The write group includes restoring a backup, which can replace system files (credentials, startup scripts, programs) and is therefore root-equivalent: give it to administrators only",
     "read": {
       "ubus": {
         "uci": ["get", "changes"]

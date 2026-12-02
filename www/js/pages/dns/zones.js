@@ -163,7 +163,7 @@ function newSectionName(data, draft, type, zones) {
   return name;
 }
 
-// The errors of the form of one zone, as [{ key, index?, text }] for the dialog: domains are required, so are servers (an
+// The errors of the form of one zone, as [{ key, index?, text }] for the zone panel: domains are required, so are servers (an
 // authoritative zone may use a URL instead), every domain and server must be valid, and a name may be taken by one enabled zone
 // only (Unbound refuses two clauses for the same name). `skip` is the section being edited.
 function unboundFormProblems(data, draft, skip, v) {
@@ -302,7 +302,7 @@ export function forwardersDraft(data) {
 // Whether the zones can be edited at all: an engine whose lists are complete.
 export const canEditForwarders = data => Boolean(data.config_section) && (isUnbound(data) || data.configured === 'dnsmasq') && !data.truncated?.forward_uci;
 
-// The form a dialog starts from: for a new zone the defaults, else the values of the zone `key`.
+// The form the zone panel starts from: for a new zone the defaults, else the values of the zone `key`.
 export function formFor(data, draft, key) {
   const d = key == null ? null : draft.forwarders.find(x => x.key === key);
   if (isUnbound(data)) {
@@ -312,12 +312,12 @@ export function formFor(data, draft, key) {
   return d ? parseEntry(d.value) : newEntryForm();
 }
 
-// The errors of a dialog's form, for the zone `key` (null: a new one).
+// The errors of the panel's form, for the zone `key` (null: a new one).
 export function formProblems(data, draft, key, form) {
   return isUnbound(data) ? unboundFormProblems(data, draft, key, form) : dnsmasqFormProblems(form);
 }
 
-// Puts a dialog's form into the draft: replaces the zone `key`, or adds a new one (key null). Returns its key.
+// Puts the panel's form into the draft: replaces the zone `key`, or adds a new one (key null). Returns its key.
 export function saveForwarder(data, draft, key, form) {
   const d = key == null ? null : draft.forwarders.find(x => x.key === key);
   if (isUnbound(data)) {

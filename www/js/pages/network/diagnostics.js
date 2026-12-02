@@ -2,11 +2,12 @@
 // port in the details table when the user presses the Details button. Three sources, all from the backend:
 // the non-zero kernel counters, the driver's own error counters (ethtool -S) and recent kernel log lines
 // that mention the port. Counters are cumulative since boot, so what changed since the page was opened is
-// called out separately.
+// called out separately. Tabler's grid, small table and `subheader`; the `diag*` classes are hooks for the tests.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { fmtNum } from '../../core/format.js';
 import { newErrors, errorsOf, dropsOf } from './util.js';
+import { IN_VIEW } from './parts.js';
 
 // [label, explanation] per kernel net_device_stats counter that can appear in the backend's `counters`.
 // Counters not listed here are shown under their raw name without a hint.
@@ -46,11 +47,11 @@ const explainDriver = name => DRIVER.find(([re]) => re.test(name))?.[1] ?? '';
 // A titled table of [raw name, label, value, hint] rows, or null when there are none.
 function counterTable(title, entries) {
   if (!entries.length) return null;
-  return h('div', { className: 'diag-block' }, h('h4', {}, title),
-    h('table', { className: 'table table-sm diag-table' }, h('tbody', {}, entries.map(([name, label, value, hint]) => h('tr', {},
-      h('td', {}, h('div', { className: 'fw-semibold' }, label), name !== label ? h('div', { className: 'muted small mono' }, name) : null),
-      h('td', { className: 'num' }, fmtNum(value)),
-      h('td', { className: 'muted small' }, hint))))));
+  return h('div', { className: 'col-xl-6' }, h('div', { className: 'subheader mb-2' }, title),
+    h('table', { className: 'table table-sm table-vcenter mb-0' }, h('tbody', {}, entries.map(([name, label, value, hint]) => h('tr', {},
+      h('td', {}, h('div', { className: 'fw-semibold' }, label), name !== label ? h('div', { className: 'text-secondary small font-monospace' }, name) : null),
+      h('td', { className: 'fw-semibold text-nowrap' }, fmtNum(value)),
+      h('td', { className: 'text-secondary small' }, hint))))));
 }
 
 // The breakdown block for port `p` (its backend `diagnostics`): counters largest first, and how many
@@ -62,14 +63,14 @@ export function diagnosticsPanel(p) {
   const fresh = newErrors(p);
   const log = d.log ?? [];
 
-  return h('div', { className: 'diag' },
-    h('div', { className: 'diag-head' }, icon('info-circle'),
+  return h('div', { className: 'diag vstack gap-3 p-3 text-wrap', style: IN_VIEW },
+    h('div', { className: 'd-flex align-items-center gap-2' }, icon('info-circle'),
       h('span', {}, `${p.name}: ${fmtNum(errorsOf(p))} error${errorsOf(p) === 1 ? '' : 's'}, ${fmtNum(dropsOf(p))} drop${dropsOf(p) === 1 ? '' : 's'} since the router booted. `,
-        fresh ? h('b', { className: 'text-danger' }, `${fresh} new since this page was opened.`) : h('span', { className: 'muted' }, 'None new since this page was opened: these are historical counts.'))),
-    h('div', { className: 'diag-grid' },
+        fresh ? h('b', { className: 'text-danger' }, `${fresh} new since this page was opened.`) : h('span', { className: 'text-secondary' }, 'None new since this page was opened: these are historical counts.'))),
+    h('div', { className: 'row g-3' },
       counterTable('Kernel counters', kernel),
       counterTable('Driver counters (ethtool -S)', driver)),
-    kernel.length === 1 && !driver.length ? h('div', { className: 'muted small' }, 'The kernel reports only this total for the port, and the driver exposes no error counters, so the cause cannot be broken down further.') : null,
-    h('div', { className: 'diag-block' }, h('h4', {}, 'Recent system log lines mentioning this port'),
-      log.length ? h('pre', { className: 'diag-log mono' }, log.join('\n')) : h('div', { className: 'muted small' }, `Nothing in the system log mentions ${p.name} (the log only keeps recent messages).`)));
+    kernel.length === 1 && !driver.length ? h('div', { className: 'text-secondary small' }, 'The kernel reports only this total for the port, and the driver exposes no error counters, so the cause cannot be broken down further.') : null,
+    h('div', {}, h('div', { className: 'subheader mb-2' }, 'Recent system log lines mentioning this port'),
+      log.length ? h('pre', { className: 'font-monospace text-body border rounded p-2 mb-0 overflow-auto bg-surface', style: 'max-height: 12rem; white-space: pre-wrap' }, log.join('\n')) : h('div', { className: 'text-secondary small' }, `Nothing in the system log mentions ${p.name} (the log only keeps recent messages).`)));
 }

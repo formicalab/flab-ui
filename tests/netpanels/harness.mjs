@@ -4,7 +4,6 @@
 // for. It exposes `window.H` for the test to drive. No request is made to a router.
 import { openDrawer } from '/www/js/core/drawer.js';
 import { h } from '/www/js/core/dom.js';
-import { reveal } from '/www/js/core/fold.js';
 import { note } from '/www/js/core/forms.js';
 import { mono } from '/www/js/core/ui.js';
 import { interfacePanel, devicePanel, globalsPanel, openWizard } from '/www/js/pages/interfaces/panels.js';
@@ -44,10 +43,10 @@ function renderReview() {
 
 // An editing context like editor.js editContext makes, for the panel being drawn.
 function makeCtx() {
-  const ctx = { base: S.base, live: S.base, draft: S.draft, canEdit: S.canEdit, inputs: {}, refreshers: [], rerender: () => {}, reload: () => {} };
+  const ctx = { base: S.base, live: S.base, draft: S.draft, canEdit: S.canEdit, inputs: {}, refreshers: [] };
   ctx.redraw = () => show();
   ctx.refresh = fn => ctx.refreshers.push(fn);
-  // Marks the controls that hold an error and shows the review, like the editor's markErrors; a control in a folded group is revealed.
+  // Marks the controls that hold an error and shows the review, like the editor's markErrors.
   ctx.sync = () => {
     for (const el of Object.values(ctx.inputs).flat()) el?.classList.remove('is-invalid');
     for (const e of problems(S.base, S.draft).errors) {
@@ -55,7 +54,6 @@ function makeCtx() {
         const el = key && ctx.inputs[key];
         const bad = Array.isArray(el) ? el[e.index] : el;
         bad?.classList.add('is-invalid');
-        if (bad) reveal(bad);
       }
     }
     renderReview();
@@ -84,10 +82,10 @@ window.H = {
   openGlobals: () => { S.shown = { kind: 'globals' }; show(); },
   // What the board does for "+ Device": add a device to the draft and open its panel.
   addDevice: type => { const id = addDevice(S.base, S.draft, type); S.shown = { kind: 'device', ref: { id } }; show(); return id; },
-  // Opens the wizard; when it finishes the board's job is done here too: open the panel of the new interface.
+  // Opens the wizard; the board's job is done here too: its last page offers to open the panel of the new interface.
   openWizard: () => {
     S.done = null;
-    openWizard(makeCtx(), ids => { S.done = ids; S.shown = { kind: 'interface', id: ids.iface }; show(); });
+    openWizard(makeCtx(), ids => { S.done = ids; }, ids => { S.shown = { kind: 'interface', id: ids.iface }; show(); });
   },
   wizardOpen,
   setCanEdit: value => { S.canEdit = value; show(); renderReview(); },

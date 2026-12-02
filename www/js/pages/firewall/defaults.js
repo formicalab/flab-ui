@@ -1,30 +1,37 @@
-// The card of the global defaults (the first `defaults` section of /etc/config/firewall): the default policies, the protections and flow
-// offloading. It is folded until opened (they rarely change), and opened by itself when one of its controls has an error. The controls come
-// from the option table in schema.js through core/forms.js; edits go straight into the page's draft.
+// The panel of the global defaults (the first `defaults` section of /etc/config/firewall): the default policies, the protections, flow offloading and the
+// kernel switches, each group under its own heading. The controls come from the option table in schema.js through core/forms.js; edits go straight into
+// the page's draft.
 import { h } from '../../core/dom.js';
-import { chevron, foldable } from '../../core/fold.js';
-import { icon } from '../../core/icons.js';
-import { badge, card } from '../../core/ui.js';
+import { badge, cardHead } from '../../core/ui.js';
 import { fieldRow } from '../../core/forms.js';
 import { DEFAULT_FIELDS, DEFAULT_GROUPS } from './schema.js';
 import { isShown } from './edit.js';
-import { fieldGroup } from './parts.js';
+import { fieldSection } from './parts.js';
 
-// Whether the card is folded, and which groups are open: kept across redraws.
-let folded = true;
-const opened = new Map();
-
-// The options whose value decides which other controls are shown, so changing one redraws the card.
+// The options whose value decides which other controls are shown, so changing one redraws the page.
 const REDRAWS = new Set(['synflood_protect', 'flow_offloading']);
 
-// The card. `ctx` is { draft, canEdit, inputs, touched(), redraw() }: the draft's `defaults` values are edited in place, `inputs` collects the
+// The header of the panel: the policies and the offloading mode that are in force.
+export function defaultsHead(draft) {
+  const d = draft.defaults;
+  return cardHead({
+    iconName: 'gear', title: 'Global settings',
+    subtitle: 'The defaults section: default policies, protections, flow offloading and kernel switches',
+    end: [
+      badge(`input ${(d.input || 'drop').toLowerCase()}`, 'info', 'Default policy for traffic to the router, for a zone with none of its own'),
+      badge(`forward ${(d.forward || 'drop').toLowerCase()}`, 'info', 'Default policy for traffic between interfaces of a zone, for a zone with none of its own'),
+      d.flow_offloading ? badge(d.flow_offloading_hw ? 'hardware offloading' : 'software offloading', 'success') : null,
+    ],
+  });
+}
+
+// The body. `ctx` is { draft, canEdit, inputs, touched(), redraw() }: the draft's `defaults` values are edited in place, `inputs` collects the
 // controls by option name so the page can mark the ones that hold an error.
-export function defaultsCard(ctx) {
+export function defaultsBody(ctx) {
   const values = ctx.draft.defaults;
   const groups = DEFAULT_GROUPS.map(g => {
     const fields = DEFAULT_FIELDS.filter(f => f.group === g.id && isShown(f, values));
     if (!fields.length) return null;
-    const id = `defaults:${g.id}`;
     const nodes = fields.map(f => fieldRow(f.type === 'enum' && f.default != null ? { ...f, blank: `Default (${f.labels?.[f.default] ?? f.default})` } : f, {
       id: `defaults-${f.key}`,
       get: () => values[f.key],
@@ -34,15 +41,7 @@ export function defaultsCard(ctx) {
       redraw: ctx.redraw,
       register: el => { ctx.inputs[`defaults:${f.key}`] = el; },
     }));
-    return fieldGroup(opened, id, g, nodes);
+    return fieldSection(g, nodes, { columns: true });
   });
-  const d = ctx.draft.defaults;
-  const el = card(
-    [chevron(), icon('gear'), h('span', {}, 'Global settings'),
-      badge(`input ${(d.input || 'drop').toLowerCase()}`, 'info', 'Default policy for traffic to the router, for a zone with none of its own'),
-      badge(`forward ${(d.forward || 'drop').toLowerCase()}`, 'info', 'Default policy for traffic between interfaces of a zone, for a zone with none of its own'),
-      d.flow_offloading ? badge(d.flow_offloading_hw ? 'hardware offloading' : 'software offloading', 'success') : null,
-      h('span', { className: 'sub' }, 'defaults section · default policies, protections, flow offloading')],
-    h('div', { className: 'card-body fw-groups' }, groups));
-  return foldable(el, folded, now => { folded = now; });
+  return h('div', { className: 'fw-defaults vstack gap-4' }, groups);
 }

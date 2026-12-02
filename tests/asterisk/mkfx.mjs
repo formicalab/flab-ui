@@ -172,7 +172,10 @@ scenario('many', dir => {
 // Secrets in every place the plugin reads: the plugin must hide each of them, and only them.
 scenario('secrets', dir => {
   const pj = 'file__etc_asterisk_pjsip_conf.txt', ex = 'file__etc_asterisk_extensions_conf.txt';
-  write(dir, pj, `${read(dir, pj)}\n[extra]\ntype=auth\nauth_type=userpass\nusername=visible-user\nsecret=topsecret-1\nmd5_cred=deadbeefmd5\n`);
+  write(dir, pj, `${read(dir, pj)}\n[extra]\ntype=auth\nauth_type=userpass\nusername=visible-user\nsecret=topsecret-1\nmd5_cred=deadbeefmd5\n;password=oldsecret-2\n;; secret = oldsecret-3\noption password 'ucisecret-4'\n`);
+  // A mailbox line of voicemail.conf puts the PIN first; a setting of the same file is no secret.
+  write(dir, 'file__etc_asterisk_voicemail_conf.txt', '[general]\nmaxmsg = 100\n[default]\n100 => 5678,Alice,alice@example.com\n;200 => 8765,Bob\n');
+  json(dir, 'conf_index.json', index => index.push({ name: 'voicemail.conf', key: 'voicemail.conf', path: '/etc/asterisk/voicemail.conf', size: 120, mtime: 0, active: 4 }));
   write(dir, ex, `${read(dir, ex)}\n[secrets]\nexten => s,1,Authenticate(4321)\n same => n,Set(SIP_PASSWORD=hunter2)\n same => n,GotoIf($["\${ADMIN_PIN}" != "9999"]?bad)\n`);
   edit(dir, 'dialplan show', t => `${t}\n[ Context 'secrets' created by 'pbx_config' ]\n` +
     `  's' =>            1. Authenticate(4321)                         [extensions.conf:900]\n` +

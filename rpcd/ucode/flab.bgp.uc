@@ -1,6 +1,10 @@
 #!/usr/bin/ucode
 //
-// rpcd ucode plugin reporting the BIRD BGP situation as JSON: ubus call flab.bgp status
+// rpcd ucode plugin reporting the BIRD BGP situation as JSON:
+//   ubus call flab.bgp status
+//   ubus call flab.bgp config    BIRD's configuration file with its secrets redacted
+//   ubus call flab.bgp check     asks BIRD to parse the configuration file without applying it
+//   ubus call flab.bgp action '{"name":"peer1","action":"restart"}'   restart, enable, disable, refresh_in or refresh_out of one BGP protocol (on request only)
 //
 // Sources:
 //   - birdc (BIRD control socket): daemon status, protocols with channel statistics, the

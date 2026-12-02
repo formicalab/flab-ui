@@ -1,28 +1,32 @@
 // DNS resolver tab: the state of the router's DNS resolver, Unbound or dnsmasq (or both), and its settings. It shows what
 // the resolver is doing and how it is configured, and lets the user change the resolver's single-valued options (a yes/no
 // option, a choice, a number, a name) and its zones: Unbound's `config zone` blocks (forward, stub and authoritative) or
-// dnsmasq's `server` entries, added, edited and removed in a dialog. Lists of options are still read only.
+// dnsmasq's `server` entries, added, edited and removed in a side panel. Lists of options are still read only.
 //
-// Top to bottom: summary tiles, the findings banner, then the cards, each full width: Configuration, Zones (with the resolvers
-// from the WAN) and Activity. Everything comes from one call, flab.dns
+// Top to bottom: summary cards, the findings banner, then Tabler's settings layout (core/sections.js): the sections are listed on the left and the one picked
+// is the card on the right. The sections are the areas of the configuration, Zones (with the resolvers from the WAN) and Activity. Everything comes from one call, flab.dns
 // status (rpcd/ucode/flab.dns.uc), every 10 s; the model (model.js, zones.js) is pure and unit-tested. Changes go through the
 // editing machinery the System settings and DHCP pages use (core/editpage.js, core/uci.js): stage, apply with the rollback
 // countdown, read the status back to prove the change was kept and the resolver still runs, confirm. What a change is, whether
 // it is valid and which UCI operations write it are in edit.js and zones.js.
 import { ubus } from '../../core/ubus.js';
-import { sleep } from '../../core/dom.js';
-import { refreshControl } from '../../core/controls.js';
+import { h, sleep } from '../../core/dom.js';
 import { createEditor } from '../../core/editpage.js';
-import { reveal } from '../../core/fold.js';
-import { emptyState, healthBanner, tile, tiles } from '../../core/ui.js';
+import { createSections } from '../../core/sections.js';
+import { cardHead, emptyState, healthBanner, statCard, statCards } from '../../core/ui.js';
 import { engineName, findings, subject, summary } from './model.js';
 import { changesOf, checkApplied, draftFrom, engineRunning, isDirty, plan, problems, zonesReady } from './edit.js';
-import { zonesCard } from './zonescard.js';
-import { activityCard, resolverCard } from './cards.js';
+import { zonesBody } from './zonescard.js';
+import { activityBody, configPanels, listeningCard } from './cards.js';
 
-// The view state that must survive the redraw on every poll: the zones' filter text, which folding cards are open (Zones and
-// Activity start folded), which zones show all their domains, and the open dialog, if any.
-const state = { fq: '', folds: {}, expanded: new Set(), dialog: null };
+// The view state that must survive the redraw on every poll: the zones' filter text, the section on show, which zones show all their domains, and the open side panel (`drawer`) and the zone it edits, if any.
+const state = { fq: '', section: 'general', expanded: new Set(), drawer: null, editing: null };
+
+// The page on screen (its controls and sections), for the review's Show buttons.
+let shown = null;
+
+// The icon of each summary card, in the order of summary().
+const SUMMARY_ICONS = ['hdd-stack', 'activity', 'lightning-charge-fill', 'clock', 'globe2', 'shield-check'];
 
 // The config being edited (the resolver's own: unbound or dhcp), known once the status has been read.
 let editing = null;
@@ -45,13 +49,21 @@ const editor = createEditor({
   readAfter,
   model: { draftFrom, changesOf, isDirty, problems, plan },
   verify: (base, draft, after) => checkApplied(base, after, draft),
+  // The Show button of an error or a change in the review: puts the section that holds the control on show (an error of a zone is in Zones).
+  jump: key => {
+    const el = [shown?.inputs[key]].flat()[0];
+    const id = el?.closest('.dns-panel')?.id.replace('dns-panel-', '') ?? 'zones';
+    shown?.layout.show(id);
+    el?.scrollIntoView({ block: 'center' });
+    el?.focus({ preventScroll: true });
+  },
 });
 
 // The resolver tab of the combined DNS page. dns/index.js owns the route, label, icon, refresh period and stylesheets, and
 // calls load(), controls(), view() and isPaused() of this object (the page contract is documented in pages/index.js).
 export default {
-  // A redraw would take the focus away from the filter box or a dialog's form, or throw away unsaved edits.
-  isPaused: () => state.dialog != null || editor.paused('.dns-field, .dns-areas'),
+  // A redraw would take the focus away from   the filter box or the zone's side panel, or throw away unsaved edits.
+    isPaused: () => state.drawer != null || editor.paused('.dns-field, .dns-areas'),
 
   async load() {
     const data = await ubus('flab.dns', 'status');
@@ -59,27 +71,43 @@ export default {
     return editor.withStaged(data);
   },
 
-  controls: ({ reload }) => ({ nodes: [refreshControl(reload), editor.attach(reload)] }),
+  controls: ({ reload }) => ({ nodes: [editor.attach(reload)] }),
 
   // The nodes of the page for one reply; `rerender` redraws from the cached reply (used by the editor).
   view(data, rerender) {
     const e = subject(data);
     const canEdit = editor.begin(data, rerender) && Boolean(data.config_section);
-    const ctx = { canEdit, inputs: {}, sync: () => {} };
-    ctx.sync = () => editor.markErrors(ctx.inputs, canEdit, reveal);
-    const edit = { canEdit, draft: editor.state.draft, inputs: ctx.inputs, touched: editor.touched(ctx), redraw: () => editor.redraw() };
-    // What the Zones card needs: the data the draft was made from and the draft as they are when it asks (a refresh can replace
+    const ctx = { canEdit, inputs: {}, sync: () => {}, layout: null };
+    const edit = { canEdit, draft: editor.state.draft, inputs: ctx.inputs, touched: editor.touched(ctx), redraw: () => editor.redraw(),
+      errors: new Set(problems(data, editor.state.draft).errors.map(x => x.key)) };
+    // What the Zones panel needs: the data the draft was made from and the draft as they are when it asks (a refresh can replace
     // them), and a call that updates the review banner and redraws after a zone was added, changed or removed.
     const zonesEdit = { canEdit, getBase: () => editor.state.base, getDraft: () => editor.state.draft, changed: () => { edit.touched(); editor.redraw(); } };
     const okText = data.engine ? `${engineName(data.engine)} is running and answering queries on port 53.` : 'Nothing to report.';
-    const nodes = [
+    const top = [
       ...editor.notes(data).filter(Boolean),
-      tiles(...summary(data).map(t => tile(t.label, t.value, t.sub, t.cls))),
+      statCards(...summary(data).map((t, i) => statCard(t.label, t.value, t.sub, { iconName: SUMMARY_ICONS[i] ?? 'info-circle', valueClass: t.cls ?? '' }))),
       healthBanner(findings(data), okText),
-      resolverCard(data, edit),
-      ...(e ? [zonesCard(data, state, zonesEdit)] : []),
-      e ? activityCard(data, state) : emptyState('No resolver is installed, so there are no counters to show.'),
     ];
+    // Without a resolver there is nothing to configure and no counters: only where the router listens.
+    if (!e) return [...top, listeningCard(data), emptyState('No resolver is installed, so there are no counters to show.')];
+
+    const areas = configPanels(data, edit);
+    const zones = zonesBody(data, state, zonesEdit);
+    const activity = activityBody(data);
+    const items = [
+      ...areas.map(a => ({ id: a.id, title: a.title, iconName: a.iconName, blurb: a.blurb, group: 'Settings' })),
+      { id: 'zones', title: 'Zones', iconName: 'list-ul', blurb: zones.sub, group: 'Forwarding' },
+      { id: 'activity', title: 'Activity', iconName: 'activity', blurb: activity.sub, group: 'Statistics' },
+    ];
+    const layout = createSections({ prefix: 'dns', label: 'DNS resolver sections', items, current: state.section, onPick: id => { state.section = id; } });
+    ctx.layout = layout;
+    for (const a of areas) layout.panel(a.id, cardHead({ iconName: a.iconName, title: a.title, subtitle: a.subtitle, end: a.end }), a.body);
+    layout.panel('zones', cardHead({ iconName: 'list-ul', title: 'Zones', subtitle: zones.sub }), zones.body);
+    layout.panel('activity', cardHead({ iconName: 'activity', title: 'Activity', subtitle: activity.sub }), activity.body);
+    ctx.sync = () => { editor.markErrors(ctx.inputs, canEdit); layout.markErrors(); };
+    shown = ctx;
+    const nodes = [...top, h('div', { className: 'dns-areas' }, layout.build())];
     ctx.sync();
     return nodes;
   },

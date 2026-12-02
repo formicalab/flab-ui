@@ -336,7 +336,7 @@ export function protocolOptions(aggregates) {
   return [['all', 'All protocols'], ...(aggregates?.protocols ?? []).map(p => [p.name, p.name.toUpperCase()])];
 }
 
-// Counts for the summary tiles: { tcp, udp, icmp (v4 and v6), other, total }.
+// Counts for the summary cards: { tcp, udp, icmp (v4 and v6), other, total }.
 export function protocolSummary(aggregates) {
   const by = Object.fromEntries((aggregates?.protocols ?? []).map(p => [p.name, p.count]));
   const total = (aggregates?.protocols ?? []).reduce((n, p) => n + p.count, 0);

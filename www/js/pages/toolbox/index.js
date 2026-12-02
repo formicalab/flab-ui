@@ -28,7 +28,6 @@ export function openTool(tool, host) {
 export default {
   // The tools the router has hardly ever change; the page only needs to read them again now and then.
   interval: 60000,
-  css: ['css/routing.css', 'css/toolbox.css'],
   // A redraw would take the focus away from the form being typed in.
   isPaused: () => Boolean(document.activeElement?.closest?.('.rt-diag')),
 

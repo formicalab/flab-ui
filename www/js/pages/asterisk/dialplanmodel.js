@@ -5,14 +5,14 @@
 //#region extension patterns
 
 // Whether an extension name is a pattern (it starts with "_").
-export const isPattern = name => typeof name === 'string' && name.startsWith('_');
+const isPattern = name => typeof name === 'string' && name.startsWith('_');
 
 const DIGITS = '0123456789';
 const range = (from, to) => new Set([...DIGITS.slice(+from, +to + 1)]);
 
 // The elements of a pattern after its "_": { kind: 'lit', ch } | { kind: 'set', set, label } | { kind: 'any' } ("." one or more of anything) |
 // { kind: 'early' } ("!" zero or more). Spaces and dashes outside brackets are ignored, as in Asterisk.
-export function patternTokens(pattern) {
+function patternTokens(pattern) {
   const out = [];
   const body = isPattern(pattern) ? pattern.slice(1) : '';
   for (let i = 0; i < body.length; i++) {
@@ -83,7 +83,7 @@ export function describePattern(name) {
 //#region searching the dialplan
 
 // Name -> context.
-export const contextMap = dp => new Map((dp?.contexts ?? []).map(c => [c.name, c]));
+const contextMap = dp => new Map((dp?.contexts ?? []).map(c => [c.name, c]));
 
 // What Asterisk finds for a dialed string in a context: the context's own extensions in the order the dialplan lists them (the exact names, then
 // the patterns by how specific they are; the first that matches wins), then the included contexts in order. Returns
@@ -107,7 +107,7 @@ export function findExtension(dp, contextName, dialed) {
 }
 
 // The step of an extension with a label, or the step with that priority number.
-export function stepAt(ext, labelOrPrio) {
+function stepAt(ext, labelOrPrio) {
   if (!ext) return null;
   return ext.steps.find(s => s.label === labelOrPrio) ?? ext.steps.find(s => String(s.prio) === String(labelOrPrio)) ?? null;
 }
@@ -143,7 +143,7 @@ function splitAll(text, sep) {
 
 // A jump destination "[[context,]exten,]priority" (a Gosub one may end with "(args)"), as seen from the step (context, extension). The
 // priority is a number or a label. Returns { context, exten, prio, dynamic, missing? } and leaves `missing` empty when the destination exists.
-export function resolveDestination(dp, spec, from) {
+function resolveDestination(dp, spec, from) {
   const clean = spec.trim().replace(/\([^)]*\)$/, '');
   if (!clean) return null;
   const parts = splitAll(clean, ',').map(p => p.trim());

@@ -1,11 +1,22 @@
 # Toolbox (route `#toolbox`)
-Diagnostic tools that run on the router and show their output as it arrives: a connectivity check, ping, traceroute / MTR (one tab),
-DNS (lookups of one server, or of several to compare, or a trace from the root servers), a TLS certificate check, a packet capture, an iperf3 server and Wake-on-LAN. The form has a tool
-selector, the host, and the options of the tool:
+Diagnostic tools that run on the router and show their output as it arrives: a connectivity check, ping, traceroute / MTR (one entry of the tool list),
+DNS (lookups of one server, or of several to compare, or a trace from the root servers), a TLS certificate check, a packet capture, an iperf3 server and Wake-on-LAN.
+
+The page follows Tabler's settings layout: a list of the tools on the left, grouped under *Reachability*, *Names and certificates*,
+*Traffic* and *Wake* (it sits above the form on a narrow screen), and the chosen tool on the right. The tool's card opens with
+a short, always visible explanation of what the tool does, then the form and the Run button. The result is a card of its own below the form, with a
+coloured top bar for its state (running, done, failed, stopped), the command that ran, a *Result* / *Raw output* switch and a Copy output button; figures are
+small stat cards and tables sit in framed cards. A DNS lookup shows the status, the answer count, the time and the DNSSEC result as stat cards and the answers as a table.
+The longer results are built from cards the same way: the certificate check draws the chain and the expiry dates in one card and each
+certificate as a card of its own (a header with the name, the role and the days left, a grid of the details, the PEM text under a fold); the packet
+capture has cards for the protocols, the busiest conversations and the packets, with the download in the packets card; the iperf3 server has a status card with the
+countdown, a card with the addresses and commands to connect with, a card for the latest test and a table card for the earlier ones; the DNS trace opens with a card
+holding the question, the outcome and the bar of where the time went, and ends with a card for the router's own resolver; Wake-on-LAN shows the packet's details in a grid.
+The form has the host and the options of the tool:
 for ping the count
 (1 to 60), the packet size (0 to 1400), the address family and the interface to send from (a dropdown of the router's
 interfaces, "automatic" by default; the plugin also accepts an address); for traceroute the maximum hops (1 to 30), the probes per hop (1 to 3), UDP or ICMP
-probes, whether to look up host names and networks, family and source; for MTR (the other method of the same tab, offered when the router has `mtr`) the rounds (3 to 60), ICMP, UDP or TCP, a port, a
+probes, whether to look up host names and networks, family and source; for MTR (the other method of the same entry, offered when the router has `mtr`) the rounds (3 to 60), ICMP, UDP or TCP, a port, a
 packet size, whether to look up host names and networks, family and source; for
 DNS the method (ask servers, or trace from the root when the router has `kdig`), the record type (A, AAAA, MX, TXT, NS, CNAME, SOA, PTR, SRV, CAA) and the servers to ask (the router's resolver by default); for the trace the record type and the address family; for
 the certificate check the port, a server name and a STARTTLS
@@ -48,7 +59,7 @@ again. The form remembers its values while the page is open; Run is disabled for
   addresses of a job; `nc` is needed) and shown as "not announced · NETNAME · country", with the registered range in the
   tooltip; a range RIPE does not manage, or an answer that does not come, leaves "no AS data". The addresses leave the
   router only inside those DNS queries and the whois queries.
-- **MTR:** `mtr --raw` against the host for the chosen rounds (one probe a second per hop). It is the *MTR (rounds)* method of the Traceroute / MTR tab, which opens on it when the router has `mtr` and switches to the single traceroute pass with the Method selector, keeping the host; the selector is not shown when the router has only one of the two. The probe type (ICMP, UDP or TCP for MTR; UDP or ICMP for traceroute) is the separate "Probe type" field. Besides the rounds the
+- **MTR:** `mtr --raw` against the host for the chosen rounds (one probe a second per hop). It is the *MTR (rounds)* method of the Traceroute / MTR entry, which opens on it when the router has `mtr` and switches to the single traceroute pass with the Method selector, keeping the host; the selector is not shown when the router has only one of the two. The probe type (ICMP, UDP or TCP for MTR; UDP or ICMP for traceroute) is the separate "Probe type" field. Besides the rounds the
   form has the method (ICMP, UDP or TCP SYN, which gets through a firewall that only lets web traffic in), a port (TCP and
   UDP; empty is 80 for TCP), a packet size (28 to 1400 bytes with the headers, empty is mtr's 64; not for TCP, whose SYN
   packets carry none), "Host names" (off by default; on, mtr resolves each router and the page shows the name above the
@@ -156,8 +167,8 @@ again. The form remembers its values while the page is open; Run is disabled for
   method, says the router cannot know whether the host woke up, and offers a ping of the host's address. The MAC is validated as six
   hex pairs and the interface must be a safe name of an existing device before either reaches a command. The permission is its own
   (`wake` under `write`).
-- **From the Routing page:** a forwarded answer of the next-hop lookup offers Ping and Traceroute buttons that open the
-  Toolbox with the destination filled in and start the job.
+- **From other pages:** a forwarded answer of the Routing page's next-hop lookup offers Ping and Traceroute buttons, and a client of the DHCP page offers Ping and Wake-on-LAN; they open the
+  Toolbox with the host filled in and start the job.
 - **Jobs:** each run is a job. `flab.diag start` returns at once with a job id and `read` returns the output so far, which
   the page asks for every half second until the job ends; `stop` ends it. Nothing blocks rpcd, so the rest of the UI keeps
   working during a 60 second traceroute. The job and the form live in the page state: leaving the page stops the reading

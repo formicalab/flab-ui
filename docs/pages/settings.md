@@ -1,13 +1,12 @@
 # System settings (route `#settings`)
 Changes the router: it shows and edits `/etc/config/system`: every option the OpenWrt wiki
-documents for the `system` section and for its `timeserver` (NTP) section, in four cards that each take the full
-width of the page: General, Time zone and NTP, System log, and Kernel, cron and memory. A fifth card provides
-configuration backup and restore. It is shown at the bottom of the navigation pane and refreshes every 10 s (the Pause and Refresh buttons are the page's). It
+documents for the `system` section and for its `timeserver` (NTP) section, in four sections: General, Time zone and NTP, System log, and Kernel, cron and memory. A fifth section provides
+configuration backup and restore. The layout is Tabler's settings page: the sections are listed on the left (an avatar and a line of what each holds; on a narrow screen the list sits above) and the one picked is shown on the right, a card with its explanation on top. A red dot in the list marks a section that holds a value to be fixed, and the Show button of an error or a change in the bell opens the section it is about. The page is the last entry of the System menu and refreshes every 10 s (the Pause and Refresh buttons are the page's). It
 reads through rpcd's `uci` object (`uci get system`), `system info` (the clock) and `service list sysntpd` (what the
 NTP client runs with); the ACL fragment `rpcd/acl.d/flab-settings.json` also grants the backup methods of
 `flab.system`.
-- **Tiles**: the router's clock with its UTC offset, the hostname and description, the time zone and its POSIX
-  rule, the NTP client (on or off, and whether `ntpd` runs).
+- **Stat cards**: the hostname and description, the router's clock with its UTC offset, the time zone and its POSIX
+  rule, and the NTP client (on or off, whether `ntpd` runs, and the servers it uses).
 - **The options are data.** `settings/schema.js` lists every field (key, section, card, type, label, hint,
   default, check, bounds); the controls, validation, change list and UCI operations are generated from it by
   `index.js` and `model.js`, so supporting another option is one entry. Options in the file that the table does
@@ -34,15 +33,26 @@ NTP client runs with); the ACL fragment `rpcd/acl.d/flab-settings.json` also gra
   and blocks saving. An emptied option is deleted from the file instead of being stored empty.
 - **Configuration backup and restore**: Download runs `sysupgrade -b` and streams the gzip archive to the browser
   in bounded base64 chunks and checks each chunk and the total against the reported size. The archive can contain passwords and private keys and is not encrypted by flab-ui.
-  Restore accepts a backup up to 16 MiB, uploads it in chunks, verifies gzip integrity and the tar member list,
-  requires `/etc/config/system`, rejects absolute and `..` paths, and shows the complete member list for review.
+  Restore accepts a backup up to 16 MiB, uploads it in chunks, verifies gzip integrity and the tar member list
+  (`tar -tvzf`, so the entry types are known), requires `/etc/config/system`, and shows the complete member list for review.
+  The router refuses an archive with an entry that is not a regular file or a directory (a symbolic or hard link, a device, a fifo:
+  `a -> /` followed by `a/etc/shadow` would write outside the file's place), an absolute or `..` path (BusyBox `tar` strips them
+  and says so, which counts), a name with ` -> ` in it (BusyBox lists a hard link that way), more than 5000 entries, and a file outside
+  `etc/`, `root/`, `usr/`, `lib/`, `bin/`, `sbin/`, `www/`, `opt/`, `srv/` and `home/`, the top-level directories a
+  `sysupgrade -b` backup keeps. Those it cannot judge it accepts, but the `backup_inspect` reply lists in `sensitive` the regular files
+  that hold credentials or run as root: `etc/shadow`, `etc/passwd`, `etc/dropbear/*`, `etc/rc.local`, `etc/inittab`, `etc/profile`,
+  `etc/shinit`, `etc/sudoers`, `etc/sysupgrade.conf`, `etc/crontabs/*`, `etc/init.d/*`, `etc/rc.d/*`, `etc/hotplug.d/*`, `etc/uci-defaults/*`,
+  `etc/profile.d/*`, `etc/modules.d/*`, `etc/modules-boot.d/*`, `etc/udhcpc.user.d/*`, `etc/odhcp6c.user.d/*`, `usr/*`, `lib/*`,
+  `bin/*`, `sbin/*`, `www/cgi-bin/*` and the dotfiles of `root/`. The review shows them in a warning and the confirmation names
+  them. The files of `etc/config/` are not on that list (a firewall include or a ddns script option can name a program), so the
+  page cannot tell a harmless configuration from one that runs a command.
+  **The settings write group includes restoring a backup, which can replace system files, so it is root-equivalent and should only
+  be given to administrators.**
   A separate confirmation explains that restore runs `sysupgrade -r` and reboots, with no automatic rollback. Backup
   work files live only under `/tmp/flab-backup`, and successful download/cancel actions remove them.
-- **Review banner**: a row at the bottom of the sticky command bar, so Save is always on screen however far the
-  form is scrolled. It is hidden while there is nothing to report and appears with the first edit: the number and
-  names of the pending changes, Details (the full list of what changes from what to what, and how a save works),
-  Discard edits and Save and apply (flow in [Configuration changes](../architecture.md#configuration-changes)), then the
-  validation errors and warnings and the outcome of the last save (dismissable; it also disappears with the next
-  edit). A renamed router shows its new hostname in the navigation header right away. Changes already staged in
-  the session (for example from an attempt that was rolled back) are shown with a "Discard them" button. The page
-  does not poll over unsaved edits, a focused control or a save in progress.
+- **Review of the changes**: the pending changes (what changes from what to what, with Discard edits and Save and apply; flow in
+  [Configuration changes](../architecture.md#configuration-changes)) are in the bell of the top row, which shows how many there are. The errors and
+  warnings of the form and the outcome of the last save are in a sticky slot of the page header, so they stay in sight however far the form is
+  scrolled; the slot is hidden while there is nothing to report, and the outcome is dismissable and disappears with the next edit. A renamed router
+  shows its new hostname in the navigation header right away. Changes already staged in the session (for example from an attempt that was rolled
+  back) are shown with a "Discard them" button. The page does not poll over unsaved edits, a focused control or a save in progress.

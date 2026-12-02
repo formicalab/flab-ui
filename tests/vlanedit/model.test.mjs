@@ -1,10 +1,10 @@
-// Unit test of the VLAN editor's model (www/js/pages/network/vlanmodel.js): reading the VLAN sections of the network config, the
+// Unit test of the VLAN editor's model (www/js/pages/interfaces/vlanmodel.js): reading the VLAN sections of the network config, the
 // editable tables, the draft, the review list, validation, the UCI operations and the check after a save. Pure functions: no router
 // and no browser. Usage: node model.test.mjs
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const m = await import(pathToFileURL(path.resolve(import.meta.dirname, '../../www/js/pages/network/vlanmodel.js')).href);
+const m = await import(pathToFileURL(path.resolve(import.meta.dirname, '../../www/js/pages/interfaces/vlanmodel.js')).href);
 
 let failed = 0;
 // Prints PASS or FAIL for one condition (with detail on failure) and counts failures for the exit code.

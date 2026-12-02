@@ -17,7 +17,8 @@ const sec = (type, name, index, values, anonymous = false) => ({ '.anonymous': a
 
 // The wireless config of the main scenario.
 const WIRELESS = {
-  radio0: sec('wifi-device', 'radio0', 0, { type: 'mac80211', path: 'platform/soc/18000000.wifi', band: '2g', channel: '6', htmode: 'HE40', country: 'IT', cell_density: '0' }),
+  radio0: sec('wifi-device', 'radio0', 0, { type: 'mac80211', path: 'platform/soc/18000000.wifi', band: '2g', channel: '6', htmode: 'HE40', country: 'IT', cell_density: '0',
+    hostapd_options: ['vendor_elements=dd0a0017f206010103010000', `sae_password=${SECRETS.raw_sae}`, `wpa_psk=${SECRETS.raw_psk}`, ` Wpa_Passphrase = ${SECRETS.raw_pass}`, 'wpa_psk_file=/etc/hostapd.wpa_psk', 'sae_pwe=2', 'noeq'] }),
   radio1: sec('wifi-device', 'radio1', 1, { type: 'mac80211', path: 'platform/soc/18000000.wifi+1', band: '5g', channel: '104', htmode: 'HE160', country: 'IT', noscan: '1', disabled: '1' }),
   radio2: sec('wifi-device', 'radio2', 2, { type: 'mac80211', path: 'pci0000:00/0000:00:00.0', band: '6g', channel: 'auto' }),
   ap_2g: sec('wifi-iface', 'ap_2g', 3, {
@@ -25,10 +26,10 @@ const WIRELESS = {
     ieee80211r: '1', ft_psk_generate_local: '0', nasid: 'AABBCC', r1_key_holder: 'AABBCC', pmk_r1_push: '1', macfilter: 'deny', maclist: ['d8:d6:68:07:fb:78', 'aa:bb:cc:dd:ee:ff'],
     wpa_psk_file: '/etc/hostapd.wpa_psk', time_zone: 'CET-1CEST,M3.5.0,M10.5.0/3',
   }),
-  ap_5g: sec('wifi-iface', 'ap_5g', 4, { device: 'radio1', mode: 'ap', ssid: 'home', encryption: 'sae-mixed', network: ['lan', 'guest'], sae_password: SECRETS.sae_password, wps_pin: SECRETS.wps_pin, ieee80211w: '1' }),
+  ap_5g: sec('wifi-iface', 'ap_5g', 4, { device: 'radio1', mode: 'ap', ssid: 'home', encryption: 'sae-mixed', network: ['lan', 'guest'], sae_password: SECRETS.sae_password, wps_pin: SECRETS.wps_pin, ieee80211w: '1', hostapd_options: `auth_server_shared_secret=${SECRETS.raw_single}` }),
   cfg0a1b2c: sec('wifi-iface', 'cfg0a1b2c', 5, { device: 'radio1', mode: 'ap', ssid: 'corp', encryption: 'wpa2', network: 'lan', auth_server: 'radius.example.com', auth_port: '1812', auth_secret: SECRETS.auth_secret, acct_secret: SECRETS.acct_secret }, true),
   mesh_2g: sec('wifi-iface', 'mesh_2g', 6, { device: 'radio0', mode: 'mesh', mesh_id: 'meshy', encryption: 'sae', key: SECRETS.hex, network: 'lan' }),
-  sta_5g: sec('wifi-iface', 'sta_5g', 7, { device: 'radio2', mode: 'sta', ssid: 'upstream', encryption: 'wpa2', eap_type: 'peap', identity: SECRETS.identity, password: SECRETS.password, priv_key_pwd: SECRETS.priv_key_pwd, key1: SECRETS.key1, key2: SECRETS.key2, network: 'wwan' }),
+  sta_5g: sec('wifi-iface', 'sta_5g', 7, { device: 'radio2', mode: 'sta', ssid: 'upstream', encryption: 'wpa2', eap_type: 'peap', identity: SECRETS.identity, password: SECRETS.password, priv_key_pwd: SECRETS.priv_key_pwd, key1: SECRETS.key1, key2: SECRETS.key2, network: 'wwan', supplicant_options: [`psk=${SECRETS.raw_supp}`, 'proto=RSN'] }),
   odd: sec('wifi-iface', 'odd', 8, { device: 'radio0', mode: 'ap', ssid: 'x', encryption: 'none', note_secret: SECRETS.note_secret, api_token: SECRETS.api_token, key: '' }),
   vlan1: sec('wifi-vlan', 'vlan1', 9, { iface: 'ap_2g', vid: '10', network: 'lan', name: 'v10' }),
   stn1: sec('wifi-station', 'stn1', 10, { iface: 'ap_2g', psk: SECRETS.station_psk, vid: '10' }),

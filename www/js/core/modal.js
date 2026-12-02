@@ -2,12 +2,13 @@
 // fills the viewport and scrolls, a centered `.modal-dialog`, and a `.modal-content` with `.modal-header` (the title and a
 // `.btn-close`), `.modal-body` and `.modal-footer`. Bootstrap's own CSS does the layout. Its JavaScript plugin is not used (it is not
 // vendored): the element is a native <dialog>, so the browser traps the focus, closes it with Escape, dims the page behind it
-// (::backdrop) and puts it above everything. A click on the dimmed area outside the dialog closes it, as in Bootstrap, unless the
-// dialog holds a form (`staticBackdrop`). The dialog lives in <body>, so a redraw of the page does not touch it. The styles that
-// give it the theme's colors are in css/base.css.
+// (::backdrop) and puts it above everything. A click on the dimmed area outside the dialog closes it, as in Bootstrap, unless `staticBackdrop` is
+// set (a warning that must not be dismissed by accident). The dialog lives in <body>, so a redraw of the page does not touch it. The styles that
+// give it its backdrop are in css/app.css. Use it for a question or a short action that needs the user's answer before anything else (a
+// confirmation, a progress report); a form that the user works in beside the page is a side panel (core/drawer.js).
 //
 // openDialog({ title, subtitle?, body, footer, size?, staticBackdrop?, onClose? }) returns { dialog, close, setBody, setFooter }:
-//   body, footer     nodes (the footer holds the buttons); setBody()/setFooter() replace them, for a form that redraws itself
+//   body, footer     nodes (the footer holds the buttons); setBody()/setFooter() replace them, for a dialog that changes while it is open (a progress report that becomes a result)
 //   size             'lg' or 'xl' for Bootstrap's wider dialogs (default: the 500 px one)
 //   staticBackdrop   true to keep a click outside from closing the dialog
 //   onClose          called once, however the dialog was closed (a button, Escape, the backdrop, close())
@@ -26,7 +27,7 @@ export function openDialog({ title, subtitle, body, footer, size, staticBackdrop
     h('div', { className: `modal-dialog modal-dialog-centered${size ? ` modal-${size}` : ''}` },
       h('div', { className: 'modal-content' },
         h('div', { className: 'modal-header' },
-          h('div', {}, h('h1', { className: 'modal-title fs-5 fl-dialog-title', id: titleId }, title), subtitle ? h('div', { className: 'muted small' }, subtitle) : null),
+          h('div', {}, h('h1', { className: 'modal-title fs-5 fl-dialog-title', id: titleId }, title), subtitle ? h('div', { className: 'text-secondary small' }, subtitle) : null),
           closeButton(() => dialog.close())),
         bodyBox, footBox)));
   // The dialog is named by its title (h() sets properties, and aria-labelledby has no string property).

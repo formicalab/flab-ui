@@ -4,7 +4,7 @@
 Tests the DNS page (the state of the router's resolver, Unbound or dnsmasq) without changing the router.
 
 .DESCRIPTION
-1. Unit tests of the page model (tiles, findings, activity, configuration rows) and of the zones (Unbound's zone blocks of every
+1. Unit tests of the page model (summary cards, findings, activity, configuration rows) and of the zones (Unbound's zone blocks of every
    type and dnsmasq's server entries: drafts, changes, validation, the UCI operations, the checks after a save).
 2. Captures what the flab.dns plugin reads from the router (service list, sockets, UCI, unbound-control or dnsmasq
    metrics, all read-only) as the "real" scenario.
@@ -13,8 +13,8 @@ Tests the DNS page (the state of the router's resolver, Unbound or dnsmasq) with
    scenario (FLAB_FIXTURES), asserting the JSON. A call with shell metacharacters as arguments must give the same reply
    and create no file.
 4. With -Browser, opens the deployed UI in Edge with a temporary rpcd session (tests/TestSession.ps1) and drives the DNS
-   page with mocked flab.dns replies: every tile, finding and card, both engines, no resolver, the folded Zones card with its filter,
-   and adding, editing, removing and saving zones in the dialog. The uci object is a stateful mock; nothing reaches the router's
+   page with mocked flab.dns replies: every summary card, finding and card, both engines, no resolver, the Zones panel with its filter,
+   and adding, editing, removing and saving zones in the side panel. The uci object is a stateful mock; nothing reaches the router's
    configuration.
 
 Needs ssh/scp access to the router and Node.js. -Browser also needs the deployed UI (tools/package.ps1 -Action Deploy) and

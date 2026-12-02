@@ -5,8 +5,7 @@
 // the router uptime shows a gap (the page was paused or not open), because a delta over minutes would be a misleading average.
 
 import { h } from '../../core/dom.js';
-import { icon } from '../../core/icons.js';
-import { badge, card, sparkline } from '../../core/ui.js';
+import { badge, cardHead, trend } from '../../core/ui.js';
 import { fmtNum, fmtSpan } from '../../core/format.js';
 
 // Cpu-line fields of /proc/stat that make up the total, in the order the backend reports them.
@@ -15,6 +14,8 @@ const FIELDS = ['user', 'nice', 'system', 'idle', 'iowait', 'irq', 'softirq', 's
 // The Overview polls every 5 s, so a longer gap means polling was paused or the page was closed.
 const MAX_SAMPLES = 60;
 const GAP_SECONDS = 20;
+// The seconds between two samples (the page's refresh period), to say how far back the history reaches.
+const SAMPLE_SECONDS = 5;
 
 // Module-level so it survives the redraw on every poll: { uptime, cpus: { id: counters } } samples, oldest first.
 let history = [];
@@ -69,73 +70,78 @@ function series(id, pick) {
   }
   return out;
 }
+
+// The total busy share per sample interval, oldest first, for the history in the CPU card.
+const busyHistory = () => series('cpu', s => s.busy);
 //#endregion
 
 //#region presentation
 // Color level for a busy percentage: good below 60 %, fair below 85 %, weak above.
 const level = busy => busy < 60 ? 'good' : busy < 85 ? 'fair' : 'weak';
 // Text color class per level.
-export const levelText = { good: 'text-success', fair: 'text-warning', weak: 'text-danger' };
+const levelText = { good: 'text-success', fair: 'text-warning', weak: 'text-danger' };
 
-// Stacked-bar segments as [key in shares(), label, tooltip]; idle is the unfilled remainder and is not listed.
+// Stacked-bar segments as [key in shares(), label, tooltip, Tabler color]; idle is the unfilled remainder and is not listed.
 const SEGMENTS = [
-  ['user', 'User', 'Programs (including niced ones)'],
-  ['system', 'System', 'Kernel work'],
-  ['irq', 'Interrupts', 'Hardware and software interrupts: packet forwarding and Wi-Fi show up here on a router'],
-  ['iowait', 'I/O wait', 'Waiting for storage or other I/O'],
-  ['steal', 'Steal', 'Time taken by a hypervisor'],
+  ['user', 'User', 'Programs (including niced ones)', 'primary'],
+  ['system', 'System', 'Kernel work', 'success'],
+  ['irq', 'Interrupts', 'Hardware and software interrupts: packet forwarding and Wi-Fi show up here on a router', 'warning'],
+  ['iowait', 'I/O wait', 'Waiting for storage or other I/O', 'danger'],
+  ['steal', 'Steal', 'Time taken by a hypervisor', 'secondary'],
 ];
 
-// Horizontal bar with one segment per SEGMENTS entry, sized by its share of `s` (a shares() result).
-const stack = (s, cls = '') => h('div', { className: `cpu-stack ${cls}` },
-  SEGMENTS.map(([k]) => h('i', { className: k, style: `width:${s[k].toFixed(2)}%` })));
-
-// Left column: overall busy percentage, stacked bar, legend (steal only when non-zero) and load/task chips.
-function totalColumn(total, data) {
-  const lvl = level(total.busy);
-  return h('div', { className: 'cpu-total' },
-    h('div', { className: `cpu-big ${levelText[lvl]}` }, `${total.busy.toFixed(0)}%`, h('small', {}, 'busy')),
-    stack(total, 'big'),
-    h('div', { className: 'cpu-legend' }, [...SEGMENTS, ['idle', 'Idle', 'Not used']].filter(([k]) => k !== 'steal' || total.steal > 0.05).map(([k, label, title]) =>
-      h('div', { className: 'lg', title }, h('i', { className: `sw ${k}` }), h('span', {}, label), h('b', {}, `${total[k].toFixed(1)}%`)))),
-    h('div', { className: 'chips' },
-      data.load ? badge(`Load ${data.load.map(l => l.toFixed(2)).join(' · ')}`, '', 'Load average over 1, 5 and 15 minutes') : null,
-      data.tasks != null ? badge(`${data.runnable} running · ${fmtNum(data.tasks)} tasks`, '', 'Runnable and total tasks right now') : null,
-      data.procs_blocked ? badge(`${data.procs_blocked} blocked`, 'warning', 'Tasks waiting for I/O') : null));
-}
-
-// Middle column: one mini stacked bar per core, with the breakdown in its tooltip.
-function coresColumn(data) {
-  const cores = data.cpus.filter(c => c.id !== 'cpu');
-  return h('div', { className: 'cpu-cores' }, cores.map(c => {
-    const s = current(c.id);
-    return h('div', { className: 'core', title: s ? `user ${s.user.toFixed(1)}% · system ${s.system.toFixed(1)}% · interrupts ${s.irq.toFixed(1)}% · I/O wait ${s.iowait.toFixed(1)}%` : '' },
-      h('span', { className: 'cl' }, c.id.toUpperCase()),
-      s ? stack(s) : h('div', { className: 'cpu-stack' }),
-      h('span', { className: 'cv' }, s ? `${s.busy.toFixed(0)}%` : '–'));
+// Tabler's stacked progress bar (https://docs.tabler.io/ui/components/progress): one segment per SEGMENTS entry, sized by its share of `s`
+// (a shares() result); what is left is idle. `size` is a progress size class.
+const stack = (s, size = '') => h('div', { className: 'progress-stacked' },
+  SEGMENTS.map(([k, label, , color]) => {
+    const bar = h('div', { className: 'progress' + (size ? ` ${size}` : ''), style: `width:${s[k].toFixed(2)}%`, role: 'progressbar', ariaLabel: `${label} ${s[k].toFixed(1)}%` },
+      h('div', { className: `progress-bar bg-${color}` }));
+    bar.setAttribute('aria-valuenow', s[k].toFixed(1));
+    return bar;
   }));
+
+// Where the busy time goes: the stacked bar and its legend (steal only when non-zero), then one stacked bar per core (label, bar, value; the breakdown
+// is in its tooltip), then the task counts.
+function breakdown(total, data) {
+  const cores = data.cpus.filter(c => c.id !== 'cpu');
+  return h('div', { className: 'vstack gap-4' },
+    h('div', { className: 'vstack gap-3' },
+      stack(total, 'progress-lg'),
+      h('div', { className: 'legend-list' }, [...SEGMENTS, ['idle', 'Idle', 'Not used', 'secondary']].filter(([k]) => k !== 'steal' || total.steal > 0.05).map(([k, label, title, color]) =>
+        h('span', { className: `legend${k === 'idle' ? '' : ` legend-${color}`}`, title },
+          h('span', { className: 'legend-dot' }), label, h('span', { className: 'legend-value' }, ` ${total[k].toFixed(1)}% `))))),
+    h('div', { className: 'vstack gap-2' },
+      h('div', { className: 'subheader' }, 'Per core'),
+      cores.map(c => {
+        const s = current(c.id);
+        return h('div', { className: 'row g-2 align-items-center', title: s ? `user ${s.user.toFixed(1)}% · system ${s.system.toFixed(1)}% · interrupts ${s.irq.toFixed(1)}% · I/O wait ${s.iowait.toFixed(1)}%` : '' },
+          h('div', { className: 'col-2 text-secondary small' }, c.id.toUpperCase()),
+          h('div', { className: 'col' }, s ? stack(s, 'progress-sm') : h('div', { className: 'progress progress-sm' })),
+          h('div', { className: 'col-2 text-end fw-bold' }, s ? `${s.busy.toFixed(0)}%` : '–'));
+      })),
+    data.tasks != null || data.procs_blocked ? h('div', { className: 'badge-list' },
+      data.tasks != null ? badge(`${data.runnable} running · ${fmtNum(data.tasks)} tasks`, '', 'Runnable and total tasks right now') : null,
+      data.procs_blocked ? badge(`${data.procs_blocked} blocked`, 'warning', 'Tasks waiting for I/O') : null) : null);
 }
 
-// Right column: sparkline of total busy and interrupt share on a fixed 0-100 scale.
-function historyColumn() {
-  const span = history.length >= 2 ? history.at(-1).uptime - history[0].uptime : 0;
-  return h('div', { className: 'cpu-history' },
-    h('div', { className: 'muted small mb-1' }, span > 0 ? `Last ${fmtSpan(span)}` : 'History'),
-    h('div', { className: 'cpu-spark' }, sparkline([
-      { values: series('cpu', s => s.busy), cls: 'rx' },
-      { values: series('cpu', s => s.irq), cls: 'tx' },
-    ], { width: 360, height: 90, max: 100 })),
-    h('div', { className: 'cpu-keys small muted' },
-      h('span', {}, h('i', { className: 'key busy' }), 'busy'), h('span', {}, h('i', { className: 'key irq' }), 'interrupts')));
-}
-
-// The CPU load card; shows a placeholder until the first utilization can be computed.
+// The CPU load card; shows a placeholder until the first utilization can be computed. The busy share of the whole CPU is the figure of the CPU stat card above the
+// page (see `busyNow`), so the card holds what the figure does not say: the history, where the time goes and each core.
 export function cpuCard(data) {
   const total = current('cpu');
   const cores = data.cores;
+  const history = busyHistory();
   const body = total
-    ? h('div', { className: 'card-body cpu-grid' }, totalColumn(total, data), coresColumn(data), historyColumn())
-    : h('div', { className: 'card-body muted' }, 'Measuring… (utilization needs two samples)');
-  return card([icon('cpu'), 'CPU load', h('span', { className: 'sub' }, `${cores} core${cores === 1 ? '' : 's'}`)], body);
+    ? h('div', { className: 'card-body vstack gap-4' },
+      history.length >= 3 ? h('div', {}, h('div', { className: 'subheader mb-1' }, `Busy share, last ${fmtSpan(history.length * SAMPLE_SECONDS)}`),
+        trend(history, { min: 0, max: 100, height: '3rem', label: 'Busy share of the CPU over time', cls: levelText[level(total.busy)] })) : null,
+      breakdown(total, data))
+    : h('div', { className: 'card-body text-secondary' }, 'Measuring… (utilization needs two samples)');
+  return h('div', { className: 'card' }, cardHead({ iconName: 'cpu', title: 'CPU load', subtitle: `${cores} core${cores === 1 ? '' : 's'}` }), body);
+}
+
+// The busy share of the whole CPU now and its color level, or null until two samples exist: the CPU stat card's figure.
+export function busyNow() {
+  const total = current('cpu');
+  return total ? { busy: total.busy, tone: { good: 'success', fair: 'warning', weak: 'danger' }[level(total.busy)] } : null;
 }
 //#endregion

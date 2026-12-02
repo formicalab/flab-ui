@@ -1,7 +1,8 @@
 <!doctype html>
-<!-- Single-page shell of the router admin UI: base styles load here, page stylesheets on demand (core/app.js),
-     and js/main.js applies the theme and starts the app (sign-in screen or shell) inside #app. -->
-<html lang="en" data-bs-theme="light">
+<!-- Single-page shell of the router admin UI: Tabler's stylesheet and the app's one stylesheet (css/app.css) load here,
+     and js/main.js starts the app (sign-in screen or shell) inside #app. The data-bs-navbar attribute on <html> is one of Tabler's layout
+     settings (https://docs.tabler.io/ui/getting-started/color-modes): the top navbar sticks. -->
+<html lang="en" data-bs-navbar="sticky">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -11,13 +12,19 @@
   <title>OpenWrt</title>
   <!-- Empty icon: avoids a favicon.ico request to the router -->
   <link rel="icon" href="data:,">
-  <!-- Bootstrap 5.3 (vendored), then the Fluent theming layered on top of it -->
-  <link rel="stylesheet" href="vendor/bootstrap.min.css">
-  <link rel="stylesheet" href="css/base.css">
+  <!-- Tabler (vendored; Bootstrap 5.3 based): the whole look. app.css holds the few rules Tabler has no class for. -->
+  <link rel="stylesheet" href="vendor/tabler.min.css">
+  <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
+  <a href="#content" class="visually-hidden-focusable skip-link">Skip to main content</a>
+  <!-- Tabler's theme script: sets the color mode (light, dark or the OS's) and the layout attributes before the first paint, so it is
+       neither deferred nor async. -->
+  <script src="vendor/tabler-theme.min.js"></script>
   <!-- Mount point for the whole UI -->
   <div id="app"></div>
+  <!-- Tabler's JavaScript is Bootstrap's: it drives the menu drop-downs and the collapsing navigation on narrow screens -->
+  <script src="vendor/tabler.min.js" defer></script>
   <script type="module" src="js/main.js"></script>
 </body>
 </html>

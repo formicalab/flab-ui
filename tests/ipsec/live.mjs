@@ -42,59 +42,75 @@ await page.route('**/ubus', async route => {
 
 // Text of the i-th summary tile's value.
 const tile = async i => (await page.locator('.tile .value').nth(i).innerText()).trim();
-// Number of connection cards currently drawn.
-const cards = () => page.locator('.vpn-card').count();
+// Number of connection sections (one per IKE SA) currently drawn.
+const cards = () => page.locator('.ipsec-conn').count();
 // Full text of the page body.
 const text = () => page.locator('main').innerText();
 // Clicks Refresh and waits for the page to re-render.
 const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(700); };
 // Switches the intercepted backend response to `data`, clears any tick, refreshes and optionally saves a screenshot.
 const stage = async (label, data) => { console.log(`\n== ${label} ==`); current = data; tick = null; await refresh(); if (shots) await page.screenshot({ path: path.join(shots, `ipsec-${label.replace(/\W+/g, '-')}.png`) }); };
+// The page shows one section at a time; the checks below work on all of them, so every panel is shown at once (a stylesheet made in the page, which its CSP allows).
+page.on('domcontentloaded', () => page.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('section[class*="-panel"][hidden] { display: block !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }).catch(() => {}));
 
 // Start signed in, the way a real sign-in leaves the tab: the session id and its ACLs in sessionStorage.
 await page.addInitScript(([id, granted]) => {
   sessionStorage.setItem('sid', id);
   sessionStorage.setItem('acls', JSON.stringify(granted));
 }, [sid, acls]);
-await page.goto(baseUrl);
+await page.goto(`${baseUrl}#ipsec`);
 await page.waitForSelector('.tile');
-await page.click('a[href="#ipsec"]');
-await page.waitForSelector('.vpn-card');
+await page.waitForSelector('.ipsec-conn');
 
 console.log('== live router (pass-through) ==');
-check(await cards() === 4, '4 connection cards from the live router', String(await cards()));
-check(await tile(0) === '4 / 4', 'tunnels tile 4 / 4', await tile(0));
-check(await page.evaluate(() => { const A = document.querySelector('details.legend'), B = document.querySelector('.vpn-grid'); return !!A && !!B && !!(A.compareDocumentPosition(B) & Node.DOCUMENT_POSITION_FOLLOWING); }), 'the score explanation sits above the connection cards');
+check(await page.locator('.fl-menu .dropdown-item[href="#ipsec"]').count() === 1, 'the IPsec page is in the navigation');
+check(await cards() === 4, '4 connection sections from the live router', String(await cards()));
+check(await tile(0) === '4 / 4', 'tunnels stat card 4 / 4', await tile(0));
+check(await page.locator('.tile').count() === 5, 'five stat cards', String(await page.locator('.tile').count()));
+check((await page.locator('.ipsec-tab').allInnerTexts()).map(x => x.trim().split('\n')[0]).filter((x, i, a) => i === 0 || i >= a.length - 2).join() === 'All connections,strongSwan daemon,Security score', 'the sections: the overview, a section per connection, the daemon and the score explanation');
+check(await page.locator('main .accordion, main details, main [data-bs-toggle="collapse"]').count() === 0 && await page.locator('#ipsec-panel-score .score-model tbody tr').count() === 7, 'the score explanation is a section of its own, not a fold');
+check(await page.locator('#ipsec-panel-overview .ipsec-row').count() === 4 && (await page.locator('#ipsec-panel-overview .ipsec-row').first().innerText()).includes('ESTABLISHED'), 'the overview lists every connection with its state');
+check(await page.locator('.net-health.ok').count() === 1, 'the banner is all-clear while every tunnel is up');
+
+console.log('\n== a row opens its connection, Back returns ==');
+check(await page.locator('.ipsec-tab.active').first().innerText().then(t => /All connections/.test(t)), 'the overview is on show first');
+await page.locator('#ipsec-panel-overview .ipsec-row').nth(1).click();
+const opened = await page.locator('.ipsec-tab.active').innerText();
+check(!/All connections/.test(opened) && opened.includes((await page.locator('#ipsec-panel-overview .ipsec-row').nth(1).locator('td').first().innerText()).split('\n')[0]), 'a click on a row puts that connection\'s section on show', opened);
+await page.goBack();
+await page.waitForTimeout(400);
+check(/All connections/.test(await page.locator('.ipsec-tab.active').innerText()) && page.url().endsWith('#ipsec'), 'Back returns to the overview and stays on the page', page.url());
 
 await stage('a tunnel goes down', scenario('down'));
-check(await tile(0) === '3 / 4', 'tunnels tile updates to 3 / 4', await tile(0));
-check(await page.locator('.vpn-card.is-down').count() === 1 && await cards() === 4, 'exactly one card switches to the down style');
-check(/Tunnel is not established/.test(await page.locator('.vpn-card.is-down').innerText()), 'its flow diagram says the tunnel is not established');
+check(await tile(0) === '3 / 4', 'tunnels stat card updates to 3 / 4', await tile(0));
+check(await page.locator('.ipsec-conn.is-down').count() === 1 && await cards() === 4, 'exactly one connection switches to the down style');
+check(/Tunnel is not established/.test(await page.locator('.ipsec-conn.is-down').innerText()), 'its flow diagram says the tunnel is not established');
+check(await page.locator('.net-health.bad').count() === 1 && /no IKE SA is established/.test(await page.locator('.net-health').innerText()), 'the banner names the connection that is down');
 
 await stage('a second IKE SA appears', scenario('multi'));
-check(await cards() === 5 && await tile(0) === '5 / 5', 'five cards, tunnels tile 5 / 5', `${await cards()} / ${await tile(0)}`);
-check(await page.locator('.vpn-head :text("IKE SA #900")').count() === 1, 'the extra IKE SA is labeled with its id');
+check(await cards() === 5 && await tile(0) === '5 / 5', 'five sections, tunnels stat card 5 / 5', `${await cards()} / ${await tile(0)}`);
+check(await page.locator('.ipsec-head :text("IKE SA #900")').count() === 1, 'the extra IKE SA is labeled with its id');
 
 await stage('SAs without configuration', scenario('orphan'));
-check(await page.locator('.vpn-head :text("Not in configuration")').count() === 1, 'one card is flagged "Not in configuration"');
+check(await page.locator('.ipsec-head :text("Not in configuration")').count() === 1, 'one connection is flagged "Not in configuration"');
 check(await page.locator(':text("(not in configuration)")').count() >= 2, 'orphan child tunnels are labeled', String(await page.locator(':text("(not in configuration)")').count()));
-check(/not in the loaded configuration/.test(await page.locator('.vpn-card:has(.vpn-head :text("Not in configuration")) .warnings').innerText()), 'the card explains why it cannot be fully rated');
+check(/not in the loaded configuration/.test(await page.locator('.ipsec-conn:has(.ipsec-head :text("Not in configuration")) .warnings').innerText()), 'its score card explains why it cannot be fully rated');
 
 await stage('child rekey overlap', scenario('rekey'));
 check(await page.locator(':text("2 SAs (rekeying)")').count() === 1, 'the rekey overlap is announced on the tunnel');
-check(await page.locator('.vpn-head :text("Not in configuration")').count() === 0, 'orphan flags are gone again once the configuration is whole');
+check(await page.locator('.ipsec-head :text("Not in configuration")').count() === 0, 'orphan flags are gone again once the configuration is whole');
 
 await stage('IPv6 on the xfrm interface', scenario('ipv6'));
 const body6 = await text();
-check(/IPv6 address/.test(body6) && body6.includes('fd00:ab::1/64') && body6.includes('fd00:cd::1 ⇄ fd00:cd::2'), 'global IPv6 addresses are shown');
+check(/IPv6 address/i.test(body6) && body6.includes('fd00:ab::1/64') && body6.includes('fd00:cd::1 ⇄ fd00:cd::2'), 'global IPv6 addresses are shown');
 
 await stage('charon stopped', scenario('daemondown'));
-check(await cards() === 0 && /No IPsec connections are configured/.test(await text()), 'no cards and an empty-state message');
-check(/charon is not running/.test(await text()), 'daemon card reports charon is not running');
-check(await page.locator('.card-body.text-danger:has-text("charon is not running")').count() === 1, 'with connections configured the message is an error');
+check(await cards() === 0 && /No IPsec connections are configured/.test(await text()), 'no connection sections and an empty overview message');
+check(/charon is not running/.test(await text()), 'the daemon section reports charon is not running');
+check(await page.locator('#ipsec-panel-daemon .card-body.text-danger:has-text("charon is not running")').count() === 1 && await page.locator('.net-health.bad').count() === 1, 'with connections configured the message is an error, and the banner says so');
 
 await stage('charon stopped, nothing configured', scenario('unconfigured'));
-check(/no connection is configured/.test(await text()) && await page.locator('.text-danger').count() === 0, 'with nothing configured the message is a plain note, not an error');
+check(/no connection is configured/.test(await text()) && await page.locator('main .text-danger, main .alert-danger').count() === 0, 'with nothing configured the message is a plain note, not an error');
 
 await stage('back to normal', scenario('base'));
 check(await cards() === 4 && await tile(0) === '4 / 4', 'everything is back after the daemon returns', `${await cards()} / ${await tile(0)}`);
@@ -106,7 +122,7 @@ current = traffic;
 tick = d => { for (const c of d.connections) for (const ch of c.children) for (const sa of ch.sas) if (sa.iface) { sa.iface.rx_bytes += 5_000_000; sa.iface.tx_bytes += 1_000_000; } };
 await refresh(); await refresh(); await refresh();
 check((await tile(2)).startsWith('↓') && !/^↓ 0 ?b/i.test(await tile(2)) && !(await tile(2)).includes('–'), 'throughput tile shows a measured rate', await tile(2));
-check(await page.locator('.vpn-card .rate b').first().innerText() !== '–', 'per-tunnel rate is shown');
+check(await page.locator('.ipsec-conn .rate b').first().innerText() !== '–', 'per-tunnel rate is shown');
 
 check(errors.length === 0, 'no console or page errors', errors.join(' | '));
 await browser.close();
