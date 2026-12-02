@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 - 2026-12-02
+
+### User interface
+
+- **Wi-Fi radios:** the radios are listed before the wireless networks, and the first radio is on show when the page opens.
+
 ## 0.2.0 - 2026-12-02
 
 ### User interface
