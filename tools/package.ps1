@@ -215,7 +215,7 @@ function Get-InstalledArtifactHash {
     #>
     param([Parameter(Mandatory)]$Entry, [switch]$FromFeed)
 
-    $textExtensions = @('.css', '.html', '.js', '.json', '.md', '.uc', '')
+    $textExtensions = @('.css', '.html', '.js', '.json', '.md', '.svg', '.uc', '')
     $extension = [IO.Path]::GetExtension($Entry.Source)
     if ($Entry.Target -like '/usr/share/rpcd/acl.d/flab-*.json' -or ($FromFeed -and $extension -in $textExtensions)) {
         $text = [IO.File]::ReadAllText($Entry.Source).Replace("`r`n", "`n").Replace("`r", "`n")
