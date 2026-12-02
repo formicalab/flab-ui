@@ -184,8 +184,8 @@ export default {
     const clients = radios.reduce((n, r) => n + infoOf.get(r.name).clients, 0);
 
     const items = [
-      { id: 'networks', title: 'Wireless networks', iconName: 'wifi', blurb: `${rows.length} network${rows.length === 1 ? '' : 's'} · ${clients} client${clients === 1 ? '' : 's'}`, group: 'Networks' },
       ...radios.map(r => ({ id: `radio-${r.name}`, title: `${r.name} · ${bandOf(r)}`, iconName: 'broadcast', blurb: radioBlurb(r, infoOf.get(r.name)), group: 'Radios' })),
+      { id: 'networks', title: 'Wireless networks', iconName: 'wifi', blurb: `${rows.length} network${rows.length === 1 ? '' : 's'} · ${clients} client${clients === 1 ? '' : 's'}`, group: 'Networks' },
     ];
     layout = createSections({ prefix: 'rd', label: 'Wi-Fi sections', items, current: ui.section, onPick: id => { ui.section = id; } });
     layout.panelOf('networks', networksTable(rows, radios, edit, ctx, actions, panel.kind === 'net' ? panel.id : null));

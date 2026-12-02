@@ -561,7 +561,7 @@ await ro.locator('.rd-set-btn').first().click();
 await ro.locator('aside.fl-drawer').waitFor();
 await ro.waitForTimeout(200);
 const roRadio = await ro.locator('aside.fl-drawer input:not([type=hidden]), aside.fl-drawer select').evaluateAll(e => e.every(x => x.disabled));
-await ro.locator('.net-set-btn').first().click();
+await ro.locator('#rd-panel-networks .net-set-btn').first().click();
 await ro.waitForTimeout(300);
 const roNet = await ro.locator('aside.fl-drawer input:not([type=hidden]), aside.fl-drawer select').evaluateAll(e => e.length > 0 && e.every(x => x.disabled));
 check(roRadio && roNet && await ro.locator('.dropdown-toggle:has-text("Add network")').isDisabled(), 'every control of the panels and the Add network menu are disabled');
