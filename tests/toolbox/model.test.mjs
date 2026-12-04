@@ -176,6 +176,26 @@ check(m.parseTls(TLS_EXAMPLE, { name: 'other.example.net' }, NOW).findings.some(
 check(m.parseTls(TLS_EXAMPLE.replace('Protocol: TLSv1.3', 'Protocol: TLSv1.1'), { name: 'example.com' }, NOW).findings.some(x => x.level === 'warn' && /TLSv1.1/.test(x.text)), 'a protocol older than TLS 1.2 is a warning');
 check(m.parseTls(TLS_EXAMPLE.replace('a:PKEY: EC, (prime256v1); sigalg: ecdsa-with-SHA256', 'a:PKEY: RSA, 1024 (bit); sigalg: sha1WithRSAEncryption'), { name: 'example.com' }, NOW).findings.filter(x => x.level === 'warn').length === 2, 'a weak key and a SHA-1 signature are warnings');
 
+console.log('== post-quantum ==');
+check(['X25519MLKEM768', 'SecP256r1MLKEM768', 'SecP384r1MLKEM1024'].every(g => m.kexKind(g) === 'hybrid') && m.kexKind('MLKEM768') === 'pure' && m.kexKind('X25519Kyber768Draft00') === 'draft' && ['X25519', 'ECDH, prime256v1, 256 bits', 'secp384r1'].every(g => m.kexKind(g) === 'classical'), 'the key exchange groups are told apart: hybrid ML-KEM, ML-KEM alone, the Kyber draft and classical ones');
+tl = m.parseTls(TLS_EXAMPLE, { name: 'example.com' }, NOW);
+check(tl.pq === 'hybrid' && tl.level === 'ok' && tl.sigtype === 'ecdsa_secp256r1_sha256' && tl.findings.some(x => x.pq && x.level === 'ok' && /Post-quantum key exchange: X25519MLKEM768/.test(x.text)) && tl.findings.some(x => x.pq && x.level === 'info' && /classical algorithms \(EC prime256v1, ecdsa_secp256r1_sha256\)/.test(x.text)), 'a hybrid ML-KEM key exchange is a good finding, and the classical signatures are a note', j(tl.findings.filter(x => x.pq)));
+// The same session with a classical key exchange (what a server without ML-KEM negotiates), by the router's OpenSSL version.
+const classical = (client, over = []) => m.parseTls(over.reduce((s, [a, b]) => s.replace(a, b), TLS_EXAMPLE.replace('Negotiated TLS1.3 group: X25519MLKEM768', 'Peer Temp Key: X25519, 253 bits').replace('### BEGIN tls 492266.19 example.com 443\n', `### BEGIN tls 492266.19 example.com 443\n${client}\n`)), { name: 'example.com' }, NOW);
+tl = classical('Client: OpenSSL 3.5.4 30 Sep 2025 (Library: OpenSSL 3.5.4 30 Sep 2025)');
+check(tl.client.pq && tl.pq === 'no' && tl.level === 'ok' && tl.findings.some(x => x.pq && x.level === 'warn' && /offered X25519MLKEM768.*chose X25519\. /.test(x.text)), 'a server that does not take the ML-KEM the router offered is a warning that does not fail the connection', j([tl.pq, tl.client, tl.level]));
+tl = classical('Client: OpenSSL 3.3.2 3 Sep 2024 (Library: OpenSSL 3.3.2 3 Sep 2024)');
+check(!tl.client.pq && tl.pq === 'untested' && tl.findings.some(x => x.pq && x.level === 'info' && /cannot offer post-quantum key exchange \(ML-KEM needs OpenSSL 3\.5\)/.test(x.text)) && !tl.findings.some(x => x.pq && x.level === 'warn'), 'a router whose OpenSSL is older than 3.5 cannot tell, and says so instead of warning', j(tl.findings.filter(x => x.pq)));
+tl = classical('');
+check(tl.client === null && tl.pq === 'unknown' && tl.findings.some(x => x.pq && x.level === 'info'), 'without the router\'s OpenSSL version the answer is unknown');
+tl = m.parseTls(TLS_EXPIRED, { name: 'expired.badssl.com' }, NOW);
+check(tl.pq === 'legacy' && tl.group === 'ECDH, prime256v1, 256 bits' && tl.findings.some(x => x.pq && x.level === 'warn' && /TLSv1\.2 cannot use ML-KEM/.test(x.text)), 'TLS 1.2 has no post-quantum key exchange, whatever the router offered', j([tl.pq, tl.group]));
+tl = m.parseTls(TLS_EXAMPLE.replace('Negotiated TLS1.3 group: X25519MLKEM768', 'Negotiated TLS1.3 group: X25519Kyber768Draft00'), { name: 'example.com' }, NOW);
+check(tl.pq === 'draft' && tl.findings.some(x => x.pq && x.level === 'warn' && /draft that ML-KEM/.test(x.text)), 'the Kyber draft is post-quantum but pre-standard');
+tl = m.parseTls(TLS_EXAMPLE.replace('Peer signature type: ecdsa_secp256r1_sha256', 'Peer signature type: mldsa65'), { name: 'example.com' }, NOW);
+check(tl.findings.some(x => x.pq && x.level === 'ok' && /post-quantum signature/.test(x.text)) && !tl.findings.some(x => x.pq && /classical algorithms/.test(x.text)), 'a post-quantum handshake signature (ML-DSA) is recognised');
+check(m.parseTls(TLS_RESET, { target: 'x.example:443' }, NOW).pq === null && m.parseTls(TLS_REFUSED, { target: '127.0.0.1:9' }, NOW).findings.every(x => !x.pq), 'a connection that failed says nothing about post-quantum cryptography');
+
 console.log('== connectivity check ==');
 let ck = m.parseCheck(CHECK_OK, false, { name: 'example.com' }, NOW);
 check(ck.steps.map(s => s.id).join() === m.CHECK_STEPS.map(s => s[0]).join() && ck.steps.every(s => s.state === 'ok') && ck.verdict.level === 'ok' && ck.done, 'a healthy router: every step ok and a good verdict', j(ck.steps.map(s => [s.id, s.state])));

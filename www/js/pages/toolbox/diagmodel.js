@@ -483,8 +483,33 @@ function keyOf(text) {
   return m[3] ? `${m[1]} ${m[2].trim()} bit` : `${m[1]} ${m[2].trim()}`;
 }
 
+// Signature algorithms that are post-quantum: ML-DSA (FIPS 204) and SLH-DSA (FIPS 205), and the names they had before.
+const PQ_SIG_RE = /ML-?DSA|SLH-?DSA|Dilithium|SPHINCS/i;
+
+// The kind of a key exchange group as s_client names it: 'hybrid' (ML-KEM, FIPS 203, combined with X25519 or a NIST curve:
+// X25519MLKEM768), 'pure' (ML-KEM alone), 'draft' (X25519Kyber768Draft00, the pre-standard form) or 'classical'.
+export function kexKind(group) {
+  if (/Kyber/i.test(group)) return 'draft';
+  if (!/ML-?KEM/i.test(group)) return 'classical';
+  return /^ML-?KEM\d+$/i.test(group) ? 'pure' : 'hybrid';
+}
+
+// Whether the session protects against a quantum computer, from the key exchange (the part that matters for traffic recorded
+// today and decrypted later): 'hybrid', 'pure', 'draft', or for a classical one why: 'legacy' (TLS 1.2 or older has no
+// post-quantum key exchange), 'no' (the router offered ML-KEM and the server did not take it), 'untested' (the router's
+// OpenSSL is older than 3.5 and cannot offer it) or 'unknown' (the router's version was not read). null without a handshake.
+function pqState(t) {
+  if (!t.cipher || !t.protocol) return null;
+  const kind = t.group ? kexKind(t.group) : 'classical';
+  if (kind !== 'classical') return kind;
+  if (/^(SSL|TLSv1(\.[0-2])?$)/.test(t.protocol)) return 'legacy';
+  return t.client == null ? 'unknown' : t.client.pq ? 'no' : 'untested';
+}
+
 // What a certificate check's output says: the connection, the chain and the findings.
-//   { running, error, address, protocol, cipher, group, verify: { code, text } | null, chain: [certificate], gaps, findings, level }
+//   { running, error, address, protocol, cipher, group, sigtype, client, pq, verify: { code, text } | null, chain: [certificate], gaps, findings, level }
+// `group` is the key exchange, `sigtype` the signature of the handshake, `client` the router's OpenSSL ({ text, pq }: whether it
+// offers ML-KEM, from 3.5 on) when the script printed its version, and `pq` the pqState.
 // `chain` is exactly what the server sent, in order; `gaps` the positions i where certificate i was not issued by
 // certificate i + 1.
 // A certificate is { n, subject, issuer, key, bits, sigalg, notBefore, notAfter, daysLeft, serial, sha256, sans, ca,
@@ -493,7 +518,7 @@ function keyOf(text) {
 // `now` the time to judge dates by, in milliseconds.
 export function parseTls(text, ctx = {}, now = Date.now()) {
   const block = parseBlocks(text).find(b => b.id === 'tls');
-  const out = { running: !block || block.running, error: null, address: null, protocol: null, cipher: null, group: null, verify: null, chain: [], gaps: [], findings: [], level: 'ok' };
+  const out = { running: !block || block.running, error: null, address: null, protocol: null, cipher: null, group: null, sigtype: null, client: null, pq: null, verify: null, chain: [], gaps: [], findings: [], level: 'ok' };
   if (!block) return out;
   const lines = block.output.split('\n');
   let section = '';
@@ -502,6 +527,7 @@ export function parseTls(text, ctx = {}, now = Date.now()) {
   for (const line of lines) {
     let m;
     if ((m = line.match(/^Connecting to (\S+)/))) out.address = m[1];
+    else if ((m = line.match(/^Client:\s*OpenSSL (\d+)\.(\d+)[^\n]*$/))) out.client = { text: m[0].slice(8), pq: +m[1] > 3 || (+m[1] === 3 && +m[2] >= 5) };
     if (/^Certificate chain/.test(line)) { section = 'chain'; continue; }
     if (/^### CERT (\d+)/.test(line)) { section = 'cert'; extra = {}; detail.set(+line.match(/(\d+)/)[1], extra); field = ''; continue; }
     if (section === 'chain') {
@@ -512,6 +538,7 @@ export function parseTls(text, ctx = {}, now = Date.now()) {
         const bits = m[1].match(/(\d+) \(bit\)/);
         cert.bits = bits ? +bits[1] : null;
         cert.sigalg = (m[1].match(/sigalg:\s*(\S+)/) ?? [])[1] ?? null;
+        cert.pqSignature = PQ_SIG_RE.test(m[1]);
       } else if (cert && (m = line.match(/^\s+v:NotBefore:\s*(.*?);\s*NotAfter:\s*(.*)$/))) {
         cert.notBefore = parseCertDate(m[1]);
         cert.notAfter = parseCertDate(m[2]);
@@ -532,7 +559,8 @@ export function parseTls(text, ctx = {}, now = Date.now()) {
     if ((m = line.match(/^Protocol:\s*(\S+)/))) out.protocol = m[1];
     else if ((m = line.match(/Cipher is (\S+)/)) && m[1] !== '(NONE)') out.cipher = m[1];
     else if ((m = line.match(/^Negotiated TLS1\.3 group:\s*(\S+)/)) && m[1] !== '<NULL>') out.group = m[1];
-    else if ((m = line.match(/^Server Temp Key:\s*(.*)$/))) out.group = m[1].trim();
+    else if ((m = line.match(/^(?:Server|Peer) Temp Key:\s*(.*)$/))) out.group = m[1].trim();
+    else if ((m = line.match(/^Peer signature type:\s*(\S+)/))) out.sigtype = m[1];
     else if ((m = line.match(/^\s*Verify return code:\s*(\d+) \((.*)\)/))) out.verify = { code: +m[1], text: m[2] };
   }
   for (const c of out.chain) {
@@ -549,8 +577,13 @@ export function parseTls(text, ctx = {}, now = Date.now()) {
     out.error = connectionError(block.output, ctx);
     out.verify = null;
     out.findings = [{ level: 'bad', text: out.error }];
-  } else if (!block.running) out.findings = findingsOf(out, ctx, now);
-  out.level = out.findings.some(f => f.level === 'bad') ? 'bad' : out.findings.some(f => f.level === 'warn') ? 'warn' : 'ok';
+  } else if (!block.running) {
+    out.pq = pqState(out);
+    out.findings = findingsOf(out, ctx, now);
+  }
+  // The post-quantum findings say how well the session is protected for the future; they do not make the connection a failure.
+  const judged = out.findings.filter(f => !f.pq);
+  out.level = judged.some(f => f.level === 'bad') ? 'bad' : judged.some(f => f.level === 'warn') ? 'warn' : 'ok';
   return out;
 }
 
@@ -617,6 +650,27 @@ function findingsOf(t, ctx, now) {
     if (/sha1|md5/i.test(c.sigalg ?? '') && !c.selfSigned) f.push({ level: 'warn', text: `Certificate ${c.n} is signed with ${c.sigalg}, which is no longer considered safe.` });
   }
   if (t.protocol && /^(SSL|TLSv1(\.[01])?$)/.test(t.protocol)) f.push({ level: 'warn', text: `The server negotiated ${t.protocol}, which is older than TLS 1.2.` });
+  f.push(...pqFindings(t));
+  return f;
+}
+
+// What the session means against a quantum computer (NIST FIPS 203 ML-KEM for key exchange, FIPS 204 ML-DSA and FIPS 205
+// SLH-DSA for signatures). The key exchange decides whether traffic recorded today can be read later; signatures only
+// have to hold while the connection is made, so classical ones are noted, not warned about. Each finding has `pq: true`.
+function pqFindings(t) {
+  const f = [];
+  const group = t.group?.replace(/,\s*\d+ bits$/, '') ?? 'a classical key exchange';
+  const say = (level, text) => f.push({ level, pq: true, text });
+  if (t.pq === 'hybrid') say('ok', `Post-quantum key exchange: ${t.group} combines a classical algorithm with ML-KEM (NIST FIPS 203), so recorded traffic stays confidential even if a quantum computer is built later.`);
+  else if (t.pq === 'pure') say('ok', `Post-quantum key exchange: ${t.group} uses ML-KEM (NIST FIPS 203), so recorded traffic stays confidential even if a quantum computer is built later.`);
+  else if (t.pq === 'draft') say('warn', `The key exchange ${t.group} is post-quantum, but it is the draft that ML-KEM (NIST FIPS 203) replaced. The server should move to X25519MLKEM768.`);
+  else if (t.pq === 'legacy') say('warn', `No post-quantum key exchange: ${t.protocol} cannot use ML-KEM, which needs TLS 1.3. Traffic recorded today could be decrypted by a future quantum computer.`);
+  else if (t.pq === 'no') say('warn', `No post-quantum key exchange: the router offered X25519MLKEM768 (ML-KEM, NIST FIPS 203) and the server chose ${group}. Traffic recorded today could be decrypted by a future quantum computer.`);
+  else if (t.pq === 'untested') say('info', `The key exchange is classical (${group}). The router's ${t.client.text} cannot offer post-quantum key exchange (ML-KEM needs OpenSSL 3.5), so this does not show whether the server supports it.`);
+  else if (t.pq === 'unknown') say('info', `The key exchange is classical (${group}). Whether the router offered a post-quantum one could not be told.`);
+  const pqSignature = t.chain.some(c => c.pqSignature) || PQ_SIG_RE.test(t.sigtype ?? '');
+  if (pqSignature) say('ok', 'The certificates or the handshake use a post-quantum signature (ML-DSA or SLH-DSA, NIST FIPS 204 and 205).');
+  else if (t.pq) say('info', `The certificate chain and the handshake are signed with classical algorithms (${[t.chain[0]?.key, t.sigtype].filter(Boolean).join(', ') || 'RSA or elliptic curve'}). Post-quantum signatures are not in common use yet; they matter once a quantum computer can forge a signature while the connection is made.`);
   return f;
 }
 

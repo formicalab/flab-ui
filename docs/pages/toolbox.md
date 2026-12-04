@@ -125,6 +125,14 @@ again. The form remembers its values while the page is open; Run is disabled for
   one label), whether it is expired, not yet valid or ends within 14 days, a weak RSA key or a SHA-1 or MD5 signature, a
   protocol older than TLS 1.2, and why a connection failed (refused, timed out, name not found, or a server that hung up
   without sending a certificate).
+  The session also says whether it is protected against a quantum computer (**Post-quantum** figure and findings,
+  after NIST's post-quantum standards FIPS 203, 204 and 205). The key exchange decides it, because traffic recorded
+  today could be decrypted later: a hybrid (`X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) or pure ML-KEM
+  group is a good finding, the pre-standard Kyber draft is a warning, and a classical key exchange is a warning when the
+  router did offer ML-KEM (OpenSSL 3.5 or later, whose version the check reads) and the server did not take it, or when
+  the server negotiated TLS 1.2 or older, which cannot use it. With an older OpenSSL the router cannot offer ML-KEM, so
+  the result is only a note ("Not tested"). Certificate and handshake signatures are noted as classical unless they use
+  ML-DSA or SLH-DSA. These findings never turn the connectivity check's last step amber.
 - **Packet capture:** records the packets that cross an interface (or every interface, `any`) with `tcpdump` and lists them as
   they arrive. The filter is built from the form: a protocol (TCP, UDP, ICMP, ICMPv6, ARP), an IP address (packets to or from
   it; an address, not a name), a port (TCP and UDP only) and an **advanced filter**, a tcpdump (BPF) expression such as

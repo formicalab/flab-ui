@@ -13,11 +13,11 @@ const BANNER = { error: ['danger', 'x-circle', ''], warn: ['warning', 'exclamati
 // A message line with its icon: `kind` is 'error' (red), 'warn' (amber) or 'ok' (green).
 export const banner = (text, kind = 'error') => alert(BANNER[kind][0], BANNER[kind][1], null, text, null, { className: `mb-0 rt-error${BANNER[kind][2]}` });
 
-// The icon of a finding or verdict level: 'ok', 'warn' or 'bad'.
-export const LEVEL_ICON = { ok: 'check-circle', warn: 'exclamation-triangle', bad: 'x-circle' };
+// The icon of a finding or verdict level: 'ok', 'warn', 'bad' or 'info' (a note that is neither good nor bad).
+export const LEVEL_ICON = { ok: 'check-circle', warn: 'exclamation-triangle', bad: 'x-circle', info: 'info-circle' };
 
 // The text colour of each level.
-export const LEVEL_TEXT = { ok: 'text-success', warn: 'text-warning', bad: 'text-danger' };
+export const LEVEL_TEXT = { ok: 'text-success', warn: 'text-warning', bad: 'text-danger', info: 'text-secondary' };
 
 // The icon of a level, in the colour of the level.
 function levelIcon(level) {

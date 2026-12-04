@@ -187,15 +187,20 @@ function missingNote(c, kind, count) {
   return alert('warning', 'exclamation-triangle', null, [h('strong', {}, text[0]), text[1]], null, { className: 'mb-0 rt-chain-missing' });
 }
 
+// The "Post-quantum" figure of a certificate check, by the session's pqState: its words and the colour.
+const PQ_STAT = { hybrid: ['Yes (hybrid ML-KEM)', 'ok'], pure: ['Yes (ML-KEM)', 'ok'], draft: ['Draft Kyber only', 'warn'], legacy: ['No (TLS 1.2 or older)', 'warn'], no: ['No', 'warn'], untested: ['Not tested', ''], unknown: ['Unknown', ''] };
+
 // The certificate check: the verdicts first, then the session and the chain exactly as the server sent it.
 export function tlsBody(job) {
   const t = parseTls(job.text, { name: job.name, target: job.target });
   if (t.running && !t.chain.length) return working('Connecting…');
-  const session = [['Protocol', t.protocol], ['Cipher', t.cipher], ['Key exchange', t.group], ['Address', t.address]].filter(([, v]) => v);
+  const session = [['Protocol', t.protocol], ['Cipher', t.cipher], ['Key exchange', t.group], ['Address', t.address]].filter(([, v]) => v).map(([l, v]) => stat(l, v, '', false));
+  const [pqText, pqKind] = PQ_STAT[t.pq] ?? [];
+  if (pqText) session.push(stat('Post-quantum', pqText, pqKind, false));
   const diagram = chainDiagram(t), timeline = expiryTimeline(t);
   return h('div', { className: 'vstack gap-3' },
     findingList(t.findings),
-    session.length ? statGrid(session.map(([l, v]) => stat(l, v, '', false))) : null,
+    session.length ? statGrid(session) : null,
     t.chain.length ? h('div', { className: 'rt-chain card' },
       cardHead({ iconName: 'diagram-3', title: 'Chain and expiry', subtitle: 'Who signed whom, and when each certificate is valid' }),
       h('div', { className: 'card-body row g-4' }, diagram ? h('div', { className: 'col-lg-6' }, diagram) : null, timeline ? h('div', { className: 'col-lg-6' }, timeline) : null)) : null,

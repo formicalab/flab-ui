@@ -345,13 +345,15 @@ function compare_script(tool, name, type_, servers) {
 // The script of the certificate check: the handshake with the full chain, then `openssl x509` on every certificate the
 // server sent (serial, SHA-256 fingerprint, alternative names, CA flag), each under a `### CERT n` line. s_client lists
 // the certificates received, in the order received, even when the router's CA store could complete the chain. `sni` is the
-// name sent to the server (null for an address) and `starttls` an allow-listed protocol or null.
+// name sent to the server (null for an address) and `starttls` an allow-listed protocol or null. The router's OpenSSL
+// version goes first ("Client: OpenSSL 3.5.x"): the page needs it to tell a server without post-quantum key exchange from a
+// router that could not ask for one (OpenSSL offers ML-KEM from 3.5 on).
 function tls_script(host, port, sni, starttls) {
 	let s = PRELUDE;
 	let extra = (sni != null ? `-servername '${sni}' ` : '') + (is_address(host) ? `-verify_ip '${host}'` : `-verify_hostname '${sni ?? host}'`);
 	if (starttls != null)
 		extra += ' -starttls ' + starttls;
-	s += `blk tls ${host} ${port}\n`;
+	s += `blk tls ${host} ${port}\necho "Client: $(openssl version 2>&1 | head -n 1)"\n`;
 	s += `cap tls.raw 15 openssl s_client -connect '${connect_target(host, port)}' ${extra} -showcerts </dev/null\nrc=$?\ncat tls.raw\n`;
 	s += `awk 'BEGIN{n=0} /-----BEGIN CERTIFICATE-----/{n++; f="cert" n ".pem"} f{print > f} /-----END CERTIFICATE-----/{close(f); f=""}' tls.raw\n`;
 	s += `n=$(ls cert*.pem 2>/dev/null | wc -l); i=1\nwhile [ $i -le $n ]; do echo "### CERT $i"; openssl x509 -in cert$i.pem -noout -serial -fingerprint -sha256 2>&1; openssl x509 -in cert$i.pem -noout -ext subjectAltName,basicConstraints 2>&1; i=$((i + 1)); done\nend $rc\n`;

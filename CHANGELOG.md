@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2 - 2026-12-04
+
+### User interface
+
+- **Toolbox, TLS certificate:** the check says whether the session is protected against a quantum computer (NIST FIPS 203, 204 and 205). A new
+  **Post-quantum** figure and findings tell hybrid or pure ML-KEM key exchange (`X25519MLKEM768`), the pre-standard Kyber draft, a classical key exchange
+  the server chose although the router offered ML-KEM, and TLS 1.2 or older, which cannot use it. A router whose OpenSSL is older than 3.5 cannot offer
+  ML-KEM, so the result is only a note then. Certificate and handshake signatures are noted as classical unless they use ML-DSA or SLH-DSA. These
+  findings never change the connectivity check's verdict. The key exchange is now also shown for servers that print it as `Peer Temp Key`.
+
 ## 0.2.1 - 2026-12-02
 
 ### User interface
