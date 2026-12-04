@@ -186,7 +186,7 @@ export function requestOf(form) {
   } else if (form.tool === 'tls') {
     problem = need('port', 'The port');
     const sni = String(form.sni ?? '').trim();
-    if (sni && !isHost(sni)) return { error: 'The server name must be a host name.' };
+    if (sni && (!isHost(sni) || isAddress(sni))) return { error: 'The server name must be a host name.' };
     if (sni) args.sni = sni;
     if (form.starttls) {
       if (!STARTTLS.includes(form.starttls)) return { error: 'Choose one of the STARTTLS protocols, or none.' };
@@ -473,7 +473,7 @@ const VERIFY_TEXT = {
   20: 'The router does not know the issuer of this certificate. Either the server did not send its whole chain, or the router has no CA bundle (ca-bundle package).',
   21: 'The chain cannot be completed: the server probably did not send its intermediate certificate.',
   62: 'The certificate does not cover the name that was asked for.',
-  64: 'The certificate does not cover the address that was asked for.',
+  64: 'The certificate does not cover the address that was asked for. If the server\'s certificate is for a name, enter that name as the server name to check it by name.',
 };
 
 // The short key description of an s_client "a:" line: "RSA 2048 bit", "EC prime256v1".

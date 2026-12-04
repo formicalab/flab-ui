@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.3 - 2026-12-04
+
+### User interface
+
+- **Toolbox, TLS certificate:** a server name (SNI) now also works with an IP address as the host. The certificate is checked against the server name when
+  one is given, so a server reached by its address (a Home Assistant at `192.168.1.3` with a certificate for `*.example.com`) no longer fails with "IP address
+  mismatch". An address is no longer accepted as the server name; leave it empty to check an address against the certificate's IP names. The hint of the
+  field and the finding for a certificate that does not cover the address say to enter the server name.
+
 ## 0.2.2 - 2026-12-04
 
 ### User interface

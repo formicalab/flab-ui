@@ -350,7 +350,9 @@ function compare_script(tool, name, type_, servers) {
 // router that could not ask for one (OpenSSL offers ML-KEM from 3.5 on).
 function tls_script(host, port, sni, starttls) {
 	let s = PRELUDE;
-	let extra = (sni != null ? `-servername '${sni}' ` : '') + (is_address(host) ? `-verify_ip '${host}'` : `-verify_hostname '${sni ?? host}'`);
+	// The certificate is checked against the server name when there is one (also when the host is an address, as with a
+// server reached by its IP address that serves a certificate for its name), else against the address.
+	let extra = sni != null ? `-servername '${sni}' -verify_hostname '${sni}'` : `-verify_ip '${host}'`;
 	if (starttls != null)
 		extra += ' -starttls ' + starttls;
 	s += `blk tls ${host} ${port}\necho "Client: $(openssl version 2>&1 | head -n 1)"\n`;
@@ -525,7 +527,7 @@ function build_tls(a) {
 	if (port == null)
 		return { error: 'The port must be between 1 and 65535.' };
 	let sni = a.sni == null || a.sni == '' ? null : a.sni;
-	if (sni != null && !valid_host(sni))
+	if (sni != null && (!valid_host(sni) || is_address(sni)))
 		return { error: 'The server name must be a host name.' };
 	let starttls = a.starttls == null || a.starttls == '' ? null : a.starttls;
 	if (starttls != null && index(STARTTLS, starttls) < 0)

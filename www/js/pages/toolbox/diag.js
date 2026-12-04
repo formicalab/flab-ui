@@ -419,7 +419,7 @@ function formCard(state, status) {
     field('Address family', 'Ask the servers over IPv4 or IPv6', selectInput(state, 'family', [['', 'IPv4'], ['6', 'IPv6']], running)),
   ] : f.tool === 'tls' ? [
     field('Port', 'The TCP port to connect to (default 443)', textInput(state, 'port', { type: 'number', placeholder: '443', disabled: running })),
-    field('Server name (optional)', 'The name to ask the server for (SNI) and to check the certificate against, when it differs from the host', textInput(state, 'sni', { placeholder: 'same as the host', mono: true, disabled: running })),
+    field('Server name (optional)', 'The name to ask the server for (SNI) and to check the certificate against. Enter it when the host is an IP address and the certificate is for a name, or when the name differs from the host', textInput(state, 'sni', { placeholder: 'same as the host', mono: true, disabled: running })),
     field('STARTTLS', 'Start in plain text and upgrade to TLS, as mail and FTP servers do', selectInput(state, 'starttls', [['', 'none (TLS from the start)'], ...STARTTLS.map(s => [s, s.toUpperCase()])], running)),
   ] : f.tool === 'iperf' ? [
     field('Run for', 'The server stops by itself after this time', selectInput(state, 'minutes', [...IPERF_MINUTES].sort((a, b) => a - b).map(m => [String(m), `${m} minute${m === 1 ? '' : 's'}`]), running)),
