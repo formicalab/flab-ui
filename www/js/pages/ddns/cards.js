@@ -7,6 +7,7 @@ import { alert, badge, button, cardHead, datagrid, extraOptions, mono, muted, sp
 import { GLOBAL_FIELDS, SERVICE_FIELDS } from './schema.js';
 import { ago, currentIp, effective, isNoteworthy, parseLog, removeService, restoreService, spanWords, timing, verdictOf } from './model.js';
 import { controlFor } from './fields.js';
+import { openTool, toolboxAvailable } from '../index.js';
 
 //#region State that survives a redraw
 
@@ -122,6 +123,10 @@ function statusBlock(ctx, svc) {
       act('Check now', 'arrow-clockwise', 'check', 'Restart the updater: it reads the address and updates the provider if it differs from the registered one.'),
       act('Force update', 'upload', 'force', 'Restart the updater and send the address to the provider even if it has not changed.'),
       toggleLog,
+      toolboxAvailable() && (svc.values?.lookup_host || svc.values?.domain) ? button('Lookup', 'globe2', () => {
+        const host = svc.values.lookup_host || svc.values.domain;
+        openTool('dns', host, { type: svc.values.use_ipv6 === '1' ? 'AAAA' : 'A', servers: ['router', '1.1.1.1'] });
+      }, 'btn-outline-secondary', { title: 'Compare the router\'s DNS answer for this hostname against 1.1.1.1 in the Toolbox' }) : null,
       mine ? h('span', { className: 'ddns-busy d-inline-flex align-items-center gap-2 text-secondary' }, spinner('Updating Dynamic DNS'), busy.action === 'force' ? 'Sending the update…' : 'Restarting the updater…') : null),
     out ? outcomeAlert(out.kind, out.text) : null,
     log?.open ? logPanel(ctx, svc.section, log) : null);

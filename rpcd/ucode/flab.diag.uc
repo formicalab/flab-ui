@@ -67,8 +67,9 @@ const STARTTLS = [ 'smtp', 'imap', 'pop3', 'ftp' ];
 const MAX_SERVERS = 6;
 // The name the connectivity check looks up and connects to when none is given.
 const CHECK_HOST = 'example.com';
-// DNS record types the page offers.
+// DNS record types and query transports the page offers.
 const TYPES = [ 'A', 'AAAA', 'MX', 'TXT', 'NS', 'CNAME', 'SOA', 'PTR', 'SRV', 'CAA' ];
+const DNS_PROTOS = [ 'udp', 'tcp', 'tls', 'quic', 'https' ];
 // How many pings one run may send, and the range of mtr cycles (one probe per hop and second each).
 const MAX_PINGS = 60;
 const MTR_CYCLES = [ 3, 60, 10 ];
@@ -91,6 +92,8 @@ const CAPTURE_SNAPLEN = [ 96, 256, 1514 ];
 const CAPTURE_PROTOS = [ 'tcp', 'udp', 'icmp', 'icmp6', 'arp' ];
 const CAPTURE_SHOWN = 1000;
 const CAPTURE_FSIZE = 70000;
+// Minimum free space (KiB) kept untouched in /tmp so a capture in tmpfs cannot starve rpcd, ubus or DHCP leases.
+const CAPTURE_MIN_FREE_KB = 8192;
 // The advanced filter: a tcpdump (BPF) expression of at most this many characters, made of these characters only (no
 // quotes, backslashes, `$`, backticks, `;` or line breaks, so it stays one harmless word inside single quotes), not
 // starting with "-" (and passed after `--` anyway, so it can never be taken for an option).
@@ -121,6 +124,41 @@ function first_tool(list, known) {
 // resort and cannot show MX, SRV and similar records in full.
 function dns_tool(known) {
 	return first_tool([ 'dig', 'kdig', 'drill', 'nslookup' ], known);
+}
+
+// Which DNS query transports this router's installed tools support ('udp' is always available when any DNS tool exists;
+// 'tcp' needs dig or kdig; 'tls', 'quic' and 'https' are probed from `kdig -h`).
+function dns_protos(tools) {
+	if (dns_tool(tools) == '')
+		return [];
+	let out = [ 'udp' ];
+	if (tools.dig || tools.kdig)
+		push(out, 'tcp');
+	if (tools.kdig) {
+		let help = run('kdig -h 2>&1') ?? '';
+		for (let p in [ 'tls', 'quic', 'https' ])
+			if (index(help, `+[no]${p}`) >= 0)
+				push(out, p);
+	}
+	return out;
+}
+
+// Validates the requested DNS transport (`a.proto`, default 'udp') and selects the matching lookup binary.
+function resolve_dns_proto(a) {
+	let proto = (a.proto == null || a.proto == '') ? 'udp' : a.proto;
+	if (type(proto) != 'string' || index(DNS_PROTOS, proto) < 0)
+		return { error: 'The DNS protocol must be one of ' + join(', ', DNS_PROTOS) + '.' };
+	if (proto == 'udp') {
+		let tool = dns_tool();
+		return tool == '' ? { error: NO_DNS_TOOL } : { tool, proto };
+	}
+	if (proto == 'tcp') {
+		let tool = first_tool([ 'dig', 'kdig' ]);
+		return tool == '' ? { error: 'DNS over TCP needs dig or kdig, which this router does not have.' } : { tool, proto };
+	}
+	if (!have('kdig') || index(run('kdig -h 2>&1') ?? '', `+[no]${proto}`) < 0)
+		return { error: `DNS over ${uc(proto)} needs kdig with +${proto} support, which this router does not have.` };
+	return { tool: 'kdig', proto };
 }
 
 // The argument list of a ping from the request: [ argv ] or { error }. The run lasts `count` seconds (one ping a second)
@@ -227,8 +265,8 @@ function build_iperf(a) {
 //#endregion
 
 // The argument list of a DNS query with `tool` for `host` and record type `type_`, against `server` (null: the router's
-// own resolver). PTR on an address becomes a reverse lookup. The server and host are validated by the callers.
-function dns_argv(tool, host, type_, server) {
+// own resolver) over `proto` ('udp', 'tcp', 'tls', 'quic', 'https'). PTR on an address becomes a reverse lookup.
+function dns_argv(tool, host, type_, server, proto) {
 	let reverse = type_ == 'PTR' && is_address(host);
 	if (tool == 'nslookup') {
 		let argv = [ 'nslookup', `-type=${type_}`, host ];
@@ -237,6 +275,8 @@ function dns_argv(tool, host, type_, server) {
 		return argv;
 	}
 	let argv = tool == 'dig' ? [ 'dig', '+time=3', '+tries=1' ] : (tool == 'kdig' ? [ 'kdig', '+time=3', '+retry=0' ] : [ 'drill' ]);
+	if (proto != null && proto != '' && proto != 'udp')
+		push(argv, `+${proto}`);
 	if (server != null)
 		push(argv, `@${server}`);
 	if (reverse)
@@ -256,18 +296,18 @@ const NOT_A_TYPE = 'The record type is not one of ' + join(', ', TYPES) + '.';
 const NO_DNS_TOOL = 'The router has no DNS lookup tool (dig, kdig, drill or nslookup).';
 
 // The argument list of a DNS lookup with the best tool the router has. A server may be named (it must be a host
-// name or an address).
+// name or an address), and `proto` may select TCP or encrypted DNS (DoT/DoQ/DoH via kdig).
 function build_dns(a) {
-	let tool = dns_tool();
-	if (tool == '')
-		return { error: NO_DNS_TOOL };
+	let dp = resolve_dns_proto(a);
+	if (dp.error != null)
+		return { error: dp.error };
 	let type_ = record_type(a);
 	if (type_ == null)
 		return { error: NOT_A_TYPE };
 	let server = a.server == null || a.server == '' ? null : a.server;
 	if (server != null && !valid_host(server))
 		return { error: 'The DNS server must be a host name or an address.' };
-	return { argv: dns_argv(tool, a.host, type_, server), limit: LIMITS.dns, tool };
+	return { argv: dns_argv(dp.tool, a.host, type_, server, dp.proto), limit: LIMITS.dns, tool: dp.tool };
 }
 
 //#endregion
@@ -306,39 +346,79 @@ function connect_target(host, port) {
 	return is_address(host) && index(host, ':') >= 0 ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
-// The script of the connectivity check: the default routes, the next hop (found the way the kernel would route to
-// 1.1.1.1; a PPP link has no gateway address, so its peer address is used), pings of the gateway and of two public
-// addresses, a lookup through the router's resolver and through a public one, the IPv6 equivalents, and a TLS
-// handshake that also shows a wrong clock (a certificate that is "not yet valid" or "expired"). `name` is the host
-// used for the lookups and the handshake, `port` the port of the handshake: s_client also shows whether the TCP
-// connection itself was made, so a port that does not speak TLS is told apart from one that is closed. Every block's raw
-// output goes to the page, which draws the verdict.
-function check_script(tool, name, port) {
+// The script of the connectivity check: the default routes (or the route on `iface` when a specific interface/tunnel is
+// tested), the next hop (found the way the kernel would route to 1.1.1.1; a PPP link has no gateway address, so its peer
+// address is used), pings of the gateway and of two public addresses, a lookup through the router's resolver and through a
+// public one, the IPv6 equivalents, and a TLS handshake that also shows a wrong clock.
+function check_script(tool, name, port, iface) {
 	let s = PRELUDE;
-	s += `blk route4\n/sbin/ip -4 route show default 2>&1\nend 0\n`;
-	s += `blk route6\n/sbin/ip -6 route show default 2>&1\nend 0\n`;
-	s += `route=$(/sbin/ip -4 route get 1.1.1.1 2>/dev/null)
+	if (iface != null) {
+		s += `blk route4
+r4=$(/sbin/ip -4 route show default dev '${iface}' 2>/dev/null)
+if [ -z "$r4" ]; then
+  rg=$(/sbin/ip -4 route get 1.1.1.1 oif '${iface}' 2>/dev/null | head -n 1)
+  gw4=$(echo "$rg" | awk '{for(i=1;i<=NF;i++) if($i=="via") {print $(i+1); exit}}')
+  if [ -n "$rg" ]; then
+    if [ -n "$gw4" ]; then r4="default via $gw4 dev ${iface}"; else r4="default dev ${iface}"; fi
+  fi
+fi
+[ -n "$r4" ] && printf '%s\\n' "$r4"
+end 0
+blk route6
+r6=$(/sbin/ip -6 route show default dev '${iface}' 2>/dev/null)
+if [ -z "$r6" ]; then
+  rg6=$(/sbin/ip -6 route get 2606:4700:4700::1111 oif '${iface}' 2>/dev/null | head -n 1)
+  gw6=$(echo "$rg6" | awk '{for(i=1;i<=NF;i++) if($i=="via") {print $(i+1); exit}}')
+  if [ -n "$rg6" ]; then
+    if [ -n "$gw6" ]; then r6="default via $gw6 dev ${iface}"; else r6="default dev ${iface}"; fi
+  fi
+fi
+[ -n "$r6" ] && printf '%s\\n' "$r6"
+end 0
+route=$(/sbin/ip -4 route get 1.1.1.1 oif '${iface}' 2>/dev/null)
+dev='${iface}'
+gw=$(echo "$route" | awk '{for(i=1;i<=NF;i++) if($i=="via") {print $(i+1); exit}}')
+if [ -z "$gw" ]; then gw=$(/sbin/ip -4 addr show dev "$dev" 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="peer") {sub("/.*","",$(i+1)); print $(i+1); exit}}'); fi
+blk gateway "$gw" "$dev"
+if [ -n "$gw" ]; then run 8 ping -I '${iface}' -c 2 -W 2 -w 6 "$gw"; else echo "no next hop address"; end 2; fi
+`;
+		s += block('internet4', '1.1.1.1', 8, [ 'ping', '-4', '-I', iface, '-c', 2, '-W', 2, '-w', 6, '1.1.1.1' ]);
+		s += block('internet4', '8.8.8.8', 8, [ 'ping', '-4', '-I', iface, '-c', 2, '-W', 2, '-w', 6, '8.8.8.8' ]);
+		s += block('dns_router', name, 8, dns_argv(tool, name, 'A', null, 'udp'));
+		if (tool == 'dig' || tool == 'kdig') {
+			let pub = join(' ', map(dns_argv(tool, name, 'A', '1.1.1.1', 'udp'), (w) => `'${w}'`));
+			s += `src4=$(/sbin/ip -4 -o addr show dev '${iface}' scope global 2>/dev/null | awk '{sub("/.*","",$4); print $4; exit}')\nblk dns_public '${name}'\nif [ -n "$src4" ]; then run 8 ${tool} -b "$src4" +time=3 ${tool == 'dig' ? '+tries=1' : '+retry=0'} '@1.1.1.1' '${name}' A; else run 8 ${pub}; fi\n`;
+		} else {
+			s += block('dns_public', name, 8, dns_argv(tool, name, 'A', '1.1.1.1', 'udp'));
+		}
+		s += block('internet6', '2606:4700:4700::1111', 8, [ 'ping', '-6', '-I', iface, '-c', 2, '-W', 2, '-w', 6, '2606:4700:4700::1111' ]);
+		s += block('dns6', name, 8, dns_argv(tool, name, 'AAAA', null, 'udp'));
+	} else {
+		s += `blk route4\n/sbin/ip -4 route show default 2>&1\nend 0\n`;
+		s += `blk route6\n/sbin/ip -6 route show default 2>&1\nend 0\n`;
+		s += `route=$(/sbin/ip -4 route get 1.1.1.1 2>/dev/null)
 dev=$(echo "$route" | awk '{for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}')
 gw=$(echo "$route" | awk '{for(i=1;i<=NF;i++) if($i=="via") {print $(i+1); exit}}')
 if [ -z "$gw" ] && [ -n "$dev" ]; then gw=$(/sbin/ip -4 addr show dev "$dev" 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="peer") {sub("/.*","",$(i+1)); print $(i+1); exit}}'); fi
 blk gateway "$gw" "$dev"
 if [ -n "$gw" ]; then run 8 ping -c 2 -W 2 -w 6 "$gw"; else echo "no next hop address"; end 2; fi
 `;
-	s += block('internet4', '1.1.1.1', 8, [ 'ping', '-4', '-c', 2, '-W', 2, '-w', 6, '1.1.1.1' ]);
-	s += block('internet4', '8.8.8.8', 8, [ 'ping', '-4', '-c', 2, '-W', 2, '-w', 6, '8.8.8.8' ]);
-	s += block('dns_router', name, 8, dns_argv(tool, name, 'A', null));
-	s += block('dns_public', name, 8, dns_argv(tool, name, 'A', '1.1.1.1'));
-	s += block('internet6', '2606:4700:4700::1111', 8, [ 'ping', '-6', '-c', 2, '-W', 2, '-w', 6, '2606:4700:4700::1111' ]);
-	s += block('dns6', name, 8, dns_argv(tool, name, 'AAAA', null));
+		s += block('internet4', '1.1.1.1', 8, [ 'ping', '-4', '-c', 2, '-W', 2, '-w', 6, '1.1.1.1' ]);
+		s += block('internet4', '8.8.8.8', 8, [ 'ping', '-4', '-c', 2, '-W', 2, '-w', 6, '8.8.8.8' ]);
+		s += block('dns_router', name, 8, dns_argv(tool, name, 'A', null, 'udp'));
+		s += block('dns_public', name, 8, dns_argv(tool, name, 'A', '1.1.1.1', 'udp'));
+		s += block('internet6', '2606:4700:4700::1111', 8, [ 'ping', '-6', '-c', 2, '-W', 2, '-w', 6, '2606:4700:4700::1111' ]);
+		s += block('dns6', name, 8, dns_argv(tool, name, 'AAAA', null, 'udp'));
+	}
 	s += `blk tls ${name} ${port}\ncap tls.raw 12 openssl s_client -connect '${connect_target(name, port)}' ${verify_options(name)} </dev/null\nrc=$?\ncat tls.raw\nend $rc\n`;
 	return s;
 }
 
 // The script of the DNS comparison: the same question put to each server in turn, one block per server.
-function compare_script(tool, name, type_, servers) {
+function compare_script(tool, name, type_, servers, proto) {
 	let s = PRELUDE;
 	for (let server in servers)
-		s += block('server', server, 8, dns_argv(tool, name, type_, server == 'router' ? null : server));
+		s += block('server', server, 8, dns_argv(tool, name, type_, server == 'router' ? null : server, proto));
 	return s;
 }
 
@@ -402,21 +482,20 @@ const WHOIS_AWK = `NF == 0 { if (n) exit; next }
 /^(inetnum|inet6num|netname|country):/ || (/^descr:/ && !d) { if (/^descr:/) d = 1; print }`;
 
 // The script of a traceroute or mtr run with AS lookups: the run itself (its output streams as usual, inside a block named
-// `id`, for `seconds`), then
-// for each public address that answered a TXT lookup of its origin record at Team Cymru (`asn` blocks: the AS number, the
-// prefix and the registry), for the first MAX_WHOIS of those without an origin (an address no AS announces, such as an
-// operator's own infrastructure range) a whois query to RIPE for the registered network name (`net` blocks), then one
-// lookup per distinct AS number for its name (`asname` blocks). `argv` is the
-// validated traceroute or mtr command, `tool` dig or kdig.
+// `id`, for `seconds`), then parallel waves of TXT lookups at Team Cymru (`asn` blocks: the AS number, the prefix and the
+// registry), parallel RIPE whois queries for the first MAX_WHOIS unannounced addresses (`net` blocks), and parallel AS-name
+// lookups (`asname` blocks), emitted in deterministic order so `parseAsn` sees the exact block sequence without waiting for
+// sequential timeouts. `argv` is the validated traceroute or mtr command, `tool` dig or kdig.
 function trace_asn_script(tool, argv, id, seconds) {
 	let s = PRELUDE;
-	s += `set -f\nblk ${id}\nrun ${seconds} ${join(' ', map(argv, (w) => `'${w}'`))}\n`;
-	s += `awk '${ASN_AWK}' out > ips.all\nhead -n ${MAX_ASN} ips.all > ips.txt\n: > asns.txt\nnw=0\n`;
-	s += `while read ip rev; do\n  blk asn "$ip"\n  cap a.out 4 ${tool} +short TXT "$rev"\n  rc=$?\n  cat a.out\n  end $rc\n`;
-	s += `  awk -F'|' 'NR == 1 { gsub(/[^0-9]/, "", $1); if ($1 != "") print $1 }' a.out >> asns.txt\n`;
-	s += `  if ! grep -q '^"[0-9]' a.out && [ $nw -lt ${MAX_WHOIS} ]; then\n    nw=$((nw + 1))\n    blk net "$ip"\n`;
-	s += `    cap w.out 6 sh -c '(printf "%s\\n" "$0"; sleep 1) | nc -w 4 whois.ripe.net 43' "$ip" </dev/null\n    rc=$?\n    awk '${WHOIS_AWK}' w.out\n    end $rc\n  fi\ndone < ips.txt\n`;
-	s += `for asn in $(sort -u asns.txt); do\n  blk asname "$asn"\n  cap n.out 4 ${tool} +short TXT "AS$asn.asn.cymru.com"\n  rc=$?\n  cat n.out\n  end $rc\ndone\n`;
+	s += `set -f\nbgpids=\ntrap 'kill $bgpids $cpid 2>/dev/null; exit 143' TERM\n`;
+	s += `blk ${id}\nrun ${seconds} ${join(' ', map(argv, (w) => `'${w}'`))}\n`;
+	s += `awk '${ASN_AWK}' out > ips.all\nhead -n ${MAX_ASN} ips.all > ips.txt\nmkdir -p asn_q net_q asname_q\n`;
+	s += `idx=0; batch=0; bgpids=\nwhile read ip rev; do\n  idx=$((idx + 1))\n  (timeout 4 ${tool} +short TXT "$rev" >"asn_q/$idx.out" 2>&1; echo $? >"asn_q/$idx.rc") &\n  bgpids="$bgpids $!"; batch=$((batch + 1))\n  if [ $batch -ge 10 ]; then wait; batch=0; bgpids=; fi\ndone < ips.txt\nwait; bgpids=\n`;
+	s += `: > asns.txt; idx=0; nw=0\nwhile read ip rev; do\n  idx=$((idx + 1))\n  awk -F'|' 'NR == 1 { gsub(/[^0-9]/, "", $1); if ($1 != "") print $1 }' "asn_q/$idx.out" >> asns.txt\n  if ! grep -q '^"[0-9]' "asn_q/$idx.out" && [ $nw -lt ${MAX_WHOIS} ]; then\n    nw=$((nw + 1))\n    (timeout 6 sh -c '(printf "%s\\n" "$0"; sleep 1) | nc -w 4 whois.ripe.net 43' "$ip" </dev/null >"net_q/$idx.raw" 2>&1; echo $? >"net_q/$idx.rc") &\n    bgpids="$bgpids $!"\n  fi\ndone < ips.txt\nwait; bgpids=\n`;
+	s += `idx=0\nwhile read ip rev; do\n  idx=$((idx + 1))\n  blk asn "$ip"\n  cat "asn_q/$idx.out"\n  read rc <"asn_q/$idx.rc" || rc=1\n  end "$rc"\n  if [ -f "net_q/$idx.rc" ]; then\n    blk net "$ip"\n    awk '${WHOIS_AWK}' "net_q/$idx.raw"\n    read wrc <"net_q/$idx.rc" || wrc=1\n    end "$wrc"\n  fi\ndone < ips.txt\n`;
+	s += `sort -u asns.txt > asns.uniq\nbatch=0\nfor asn in $(cat asns.uniq); do\n  (timeout 4 ${tool} +short TXT "AS$asn.asn.cymru.com" >"asname_q/$asn.out" 2>&1; echo $? >"asname_q/$asn.rc") &\n  bgpids="$bgpids $!"; batch=$((batch + 1))\n  if [ $batch -ge 10 ]; then wait; batch=0; bgpids=; fi\ndone\nwait; bgpids=\n`;
+	s += `for asn in $(cat asns.uniq); do\n  blk asname "$asn"\n  cat "asname_q/$asn.out"\n  read nrc <"asname_q/$asn.rc" || nrc=1\n  end "$nrc"\ndone\n`;
 	return s;
 }
 
@@ -539,12 +618,12 @@ function build_tls(a) {
 	return { script: tls_script(a.host, port, name, starttls), limit: LIMITS.tls, display: `openssl s_client -connect ${a.host}:${port}` + (starttls != null ? ` -starttls ${starttls}` : '') };
 }
 
-// The DNS comparison: the name, the record type and one to MAX_SERVERS servers (host names or addresses, or "router" for
-// the router's own resolver).
+// The DNS comparison: the name, the record type, optional protocol and one to MAX_SERVERS servers (host names or addresses,
+// or "router" for the router's own resolver).
 function build_compare(a) {
-	let tool = dns_tool();
-	if (tool == '')
-		return { error: NO_DNS_TOOL };
+	let dp = resolve_dns_proto(a);
+	if (dp.error != null)
+		return { error: dp.error };
 	let type_ = record_type(a);
 	if (type_ == null)
 		return { error: NOT_A_TYPE };
@@ -557,11 +636,12 @@ function build_compare(a) {
 		if (index(servers, s) < 0)
 			push(servers, s);
 	}
-	return { script: compare_script(tool, a.host, type_, servers), limit: LIMITS.compare, tool, display: `${tool} ${a.host} ${type_} @${join(' @', servers)}` };
+	let pflag = dp.proto != 'udp' ? ` +${dp.proto}` : '';
+	return { script: compare_script(dp.tool, a.host, type_, servers, dp.proto), limit: LIMITS.compare, tool: dp.tool, display: `${dp.tool}${pflag} ${a.host} ${type_} @${join(' @', servers)}` };
 }
 
-// The connectivity check, which takes an optional host (default CHECK_HOST) to look up and connect to, and an optional port
-// (default 443) for the last step.
+// The connectivity check, which takes an optional host (default CHECK_HOST) to look up and connect to, an optional port
+// (default 443) for the last step, and an optional source interface (`a.source`) to test a specific WAN or tunnel.
 function build_check(a) {
 	let tool = dns_tool();
 	if (tool == '')
@@ -569,7 +649,13 @@ function build_check(a) {
 	let port = int_in(a.port, 1, 65535, 443);
 	if (port == null)
 		return { error: 'The port must be between 1 and 65535.' };
-	return { script: check_script(tool, a.host, port), limit: LIMITS.check, tool, display: `connectivity check (${a.host}${port != 443 ? `:${port}` : ''})` };
+	let iface = (a.source == null || a.source == '') ? null : a.source;
+	if (iface != null && (!valid_iface(iface) || index(lsdir('/sys/class/net') ?? [], iface) < 0))
+		return { error: 'The source interface must be a network device of this router.' };
+	return {
+		script: check_script(tool, a.host, port, iface), limit: LIMITS.check, tool,
+		display: `connectivity check (${a.host}${port != 443 ? `:${port}` : ''}${iface != null ? ` via ${iface}` : ''})`,
+	};
 }
 
 // Why the `resolve` and `asn` switches of a traceroute or mtr request are not usable (each must be a real boolean when
@@ -713,6 +799,15 @@ function capture_script(iface, bpf, seconds, packets, snaplen) {
 	return s;
 }
 
+// Available KiB in /tmp (tmpfs), or null when `df` cannot report it.
+function tmp_free_kb() {
+	let lines = split(trim(run('df -Pk /tmp 2>/dev/null') ?? ''), '\n');
+	if (length(lines) < 2)
+		return null;
+	let f = split(trim(lines[length(lines) - 1]), /[ \t]+/);
+	return length(f) >= 4 && match(f[3], /^[0-9]+$/) ? +f[3] : null;
+}
+
 // A packet capture: the interface ("any" or one of the router's devices), an optional filter (a protocol, an address and a
 // port, and an advanced tcpdump expression made of safe characters only, joined with "and" into one filter expression) how
 // long, at most how many packets
@@ -759,6 +854,17 @@ function build_capture(a) {
 	}
 	if (trim(run('pidof tcpdump 2>/dev/null') ?? '') != '')
 		return { error: 'A packet capture is already running on this router. Stop it first.' };
+	// Reclaim any finished capture file before checking free tmpfs space.
+	run(`rm -f ${ROOT}/*/cap.pcap`);
+	let free_kb = tmp_free_kb();
+	if (free_kb != null && free_kb < CAPTURE_MIN_FREE_KB + 1024)
+		return { error: sprintf('Not enough free memory in /tmp (%d MB available) to start a packet capture.', int(free_kb / 1024)) };
+	let fsize = CAPTURE_FSIZE;
+	if (free_kb != null) {
+		let max_blocks = (free_kb - CAPTURE_MIN_FREE_KB) * 2;
+		if (max_blocks < fsize)
+			fsize = max_blocks;
+	}
 	let terms = [];
 	if (proto != '')
 		push(terms, proto);
@@ -770,7 +876,7 @@ function build_capture(a) {
 		push(terms, length(terms) ? `(${custom})` : custom);
 	let bpf = join(' and ', terms);
 	return {
-		script: capture_script(iface, bpf, seconds, packets, snaplen), limit: seconds + 20, fsize: CAPTURE_FSIZE, capture: true,
+		script: capture_script(iface, bpf, seconds, packets, snaplen), limit: seconds + 20, fsize, capture: true,
 		display: `tcpdump -i ${iface}${bpf != '' ? ` ${bpf}` : ''} (${seconds} s, up to ${packets} packets, ${snaplen} bytes each)`,
 	};
 }
@@ -1000,9 +1106,9 @@ function status() {
 		tools[t] = have(t);
 	let devices = sort(filter(lsdir('/sys/class/net') ?? [], valid_iface));
 	return {
-		generated: time(), tools, dns_tool: dns_tool(tools), asn: asn_tool(tools) != '', types: TYPES, devices, limits: LIMITS, max_pings: MAX_PINGS, mtr_cycles: MTR_CYCLES,
+		generated: time(), tools, dns_tool: dns_tool(tools), dns_protos: dns_protos(tools), asn: asn_tool(tools) != '', types: TYPES, devices, limits: LIMITS, max_pings: MAX_PINGS, mtr_cycles: MTR_CYCLES,
 		starttls: STARTTLS, upstream: upstream_resolvers(), check_host: CHECK_HOST, wol: wol_method(tools), hosts: wol_hosts(), iperf: tools.iperf3 ? iperf_info() : null,
-		capture: tools.tcpdump ? { seconds: CAPTURE_SECONDS, packets: CAPTURE_PACKETS, snaplen: CAPTURE_SNAPLEN, protos: CAPTURE_PROTOS, shown: CAPTURE_SHOWN, filter_max: CAPTURE_FILTER_MAX } : null,
+		capture: tools.tcpdump ? { seconds: CAPTURE_SECONDS, packets: CAPTURE_PACKETS, snaplen: CAPTURE_SNAPLEN, protos: CAPTURE_PROTOS, shown: CAPTURE_SHOWN, filter_max: CAPTURE_FILTER_MAX, tmp_free_kb: tmp_free_kb() } : null,
 	};
 }
 

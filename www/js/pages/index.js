@@ -50,9 +50,9 @@ let toolboxInstalled = false;
 export const toolboxAvailable = () => toolboxInstalled;
 
 // Lightweight deep-link bridge: importing this from another page must not fetch Toolbox's implementation.
-export function openTool(tool, host) {
+export function openTool(tool, host, options) {
   if (!toolboxInstalled) return false;
-  pendingTool = { tool, host };
+  pendingTool = { tool, host, options };
   location.hash = '#toolbox';
   return true;
 }
@@ -60,9 +60,10 @@ export function openTool(tool, host) {
 // Called by the shell only after the Toolbox import completes and this navigation is still current.
 function activateToolbox(module) {
   if (!pendingTool) return;
-  const { tool, host } = pendingTool;
+  const { tool, host, options } = pendingTool;
   pendingTool = null;
-  module.openTool(tool, host);
+  if (options !== undefined) module.openTool(tool, host, options);
+  else module.openTool(tool, host);
 }
 
 // Keep this module free of page imports, including Toolbox's openTool helper, so that pages can import it without pulling in the Toolbox.

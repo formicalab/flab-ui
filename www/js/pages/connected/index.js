@@ -11,6 +11,7 @@ import { openDrawer } from '../../core/drawer.js';
 import { alert, badge, button, card, datagrid, datagridItem, emptyState, muted, statCard, statCards, GRADE_KIND, SECURITY_KIND } from '../../core/ui.js';
 import { searchControl, selectControl } from '../../core/controls.js';
 import { fmtBytes, fmtDur, fmtRate, ipNum } from '../../core/format.js';
+import { openTool, toolboxAvailable } from '../index.js';
 
 //#region Signal
 
@@ -246,6 +247,21 @@ const grid = items => datagrid(items.map(i => i && datagridItem(i[0], i[1], { no
 // A titled part of the panel.
 const part = (title, body) => h('div', {}, h('div', { className: 'subheader mb-2' }, title), body);
 
+// Toolbox actions (Ping and Packet capture) for a connected device, offered only when the Toolbox module is installed.
+function toolboxActions(d) {
+  if (!toolboxAvailable()) return [];
+  const addr = d.ipv4 ?? d.ipv6?.[0] ?? null;
+  const capDev = d.kind === 'wifi' ? d.iface?.ifname : d.bridge;
+  const mac = d.mac?.toLowerCase();
+  return [
+    addr ? button('Ping', 'activity', () => { closePanel(); openTool('ping', addr); }, 'btn-outline-secondary', { title: `Ping ${addr} in the Toolbox` }) : null,
+    mac ? button('Capture', 'broadcast', () => {
+      closePanel();
+      openTool('capture', addr ?? '', { autorun: false, ...(capDev ? { capIface: capDev } : {}), ...(addr ? {} : { capFilter: `ether host ${mac}` }) });
+    }, 'btn-outline-secondary', { title: `Open a packet capture for ${d.name} in the Toolbox` }) : null,
+  ].filter(Boolean);
+}
+
 // The panel of one device: where it is, what the link is like, what its security means, and the actions (the footer).
 function deviceDetail(d, all) {
   const addresses = part('Addresses', grid([['MAC address', h('span', { className: 'font-monospace' }, d.mac)], ['IPv4', d.ipv4 ?? 'none learned'],
@@ -254,7 +270,7 @@ function deviceDetail(d, all) {
   if (d.kind === 'wired') {
     return { body: h('div', { className: 'vstack gap-4' }, addresses,
       part('Connection', grid([['Through port', h('span', { className: 'text-uppercase' }, d.port), 'Learned from the bridge forwarding table: the device may be behind a switch attached to this port.'],
-        ['Bridge', d.bridge], ['Port link', speedText(d.speed), d.duplex ? `${d.duplex} duplex` : null]]))), footer: [] };
+        ['Bridge', d.bridge], ['Port link', speedText(d.speed), d.duplex ? `${d.duplex} duplex` : null]]))), footer: toolboxActions(d) };
   }
   const i = d.iface;
   const rating = d.rating ? h('span', {}, badge(`${d.rating.grade} · ${d.rating.score}${d.rating.partial ? '*' : ''}`, GRADE_KIND[d.rating.grade]), ` ${GRADE_WORDS[d.rating.grade] ?? ''}`) : null;
@@ -267,7 +283,7 @@ function deviceDetail(d, all) {
       ['Key management', d.akm, AKM_WORDS[d.akm]], ['Cipher', d.cipher, CIPHER_WORDS[d.cipher]],
       ['Protected frames (PMF)', d.pmf != null ? String(d.pmf) : null, PMF_WORDS[d.pmf]], ['SAE group', d.sae_group != null ? String(d.sae_group) : null, SAE_GROUP_WORDS[d.sae_group]],
       ['Security score', rating, d.rating?.partial ? '* some values were unavailable, neutral defaults were used' : null]])));
-  const footer = [];
+  const footer = toolboxActions(d);
   if (i.ifname && can('flab.wifi', 'disconnect')) {
     for (const t of targetsOf(all, d.radio, i)) footer.push(button(`Move to ${t.band}`, 'arrows-exchange', () => confirmOver(i, d, t), 'btn-outline-secondary', { title: `Ask ${d.name} to roam to ${t.radio} (${t.band})` }));
     footer.push(button('Disconnect', 'user-x', () => confirmAway(i, d), 'btn-outline-secondary', { title: `Send ${d.name} away from this network` }));

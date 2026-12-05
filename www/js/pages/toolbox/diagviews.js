@@ -6,7 +6,7 @@ import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { copyButton } from '../../core/clipboard.js';
 import { alert, badge, button, datagrid, mono, muted, spinner } from '../../core/ui.js';
-import { PUBLIC_RESOLVERS, fmtMs, hostOf, parseCheck, parseCompare, parseTls } from './diagmodel.js';
+import { PUBLIC_RESOLVERS, checkReport, compareReport, fmtMs, hostOf, parseCheck, parseCompare, parseTls, tlsReport } from './diagmodel.js';
 import { LEVEL_ICON, LEVEL_TEXT, banner, cardHead, day, findingList, fold, tableFrame, timeBar, working } from './parts.js';
 import { chainDiagram, expiryTimeline } from './tlsdiagram.js';
 
@@ -46,11 +46,14 @@ function stepRow(s) {
 
 // The connectivity check: the verdict first (once there is one), then the steps with their findings.
 export function checkBody(job) {
-  const c = parseCheck(job.text, job.running, { name: job.host, port: job.port });
+  const c = parseCheck(job.text, job.running, { name: job.host, port: job.port, source: job.source });
   const v = c.verdict;
   return h('div', { className: 'vstack gap-3' },
     v ? alert(VERDICT[v.level], LEVEL_ICON[v.level], v.text, v.notes.map(n => h('div', {}, n)), null, { className: `mb-0 rt-verdict ${v.level}` }) : null,
-    h('div', { className: 'card card-sm overflow-hidden' }, h('div', { className: 'list-group list-group-flush' }, c.steps.map(stepRow))));
+    h('div', { className: 'card card-sm overflow-hidden' }, h('div', { className: 'list-group list-group-flush' }, c.steps.map(stepRow))),
+    !job.running && c.steps.some(s => s.state !== 'pending')
+      ? h('div', { className: 'rt-actions btn-list' }, copyButton(checkReport({ host: job.host, port: job.port, source: job.source, command: job.command, when: new Date(job.t0).toLocaleString(), check: c }), 'Copy report'))
+      : null);
 }
 
 //#endregion
@@ -124,7 +127,10 @@ export function compareBody(job, status) {
     tableFrame(h('table', { className: 'table table-vcenter table-hover card-table mb-0 rt-compare' },
       h('thead', {}, h('tr', {}, ['Server', 'Result', 'Answers', 'Time', ''].map((t, i) => h('th', { className: i === 3 ? 'text-end' : '' }, t)))),
       h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 5, className: 'text-secondary' }, 'Waiting for the first answer…'))))),
-    summary);
+    summary,
+    !job.running && c.rows.length
+      ? h('div', { className: 'rt-actions btn-list' }, copyButton(compareReport({ host: job.host, type: job.dnsType, proto: job.proto, command: job.command, when: new Date(job.t0).toLocaleString(), cmp: c }), 'Copy report'))
+      : null);
 }
 
 //#endregion
@@ -208,7 +214,10 @@ export function tlsBody(job) {
       h('h4', { className: 'mb-0' }, `Certificate chain sent by the server (${t.chain.length})`),
       h('p', { className: 'rt-chain-note text-secondary small mb-0' }, 'The certificates exactly as the server sent them, in order. The router\'s own certificate authorities are not used to add any.'),
       t.chain.flatMap((c, i) => [certCard(c), t.gaps.includes(i) ? missingNote(c, 'gap') : null]),
-      t.chain.at(-1).selfSigned || (t.chain.length > 1 && t.verify?.code !== 20 && t.verify?.code !== 21) ? null : missingNote(t.chain.at(-1), 'end', t.chain.length)) : null);
+      t.chain.at(-1).selfSigned || (t.chain.length > 1 && t.verify?.code !== 20 && t.verify?.code !== 21) ? null : missingNote(t.chain.at(-1), 'end', t.chain.length)) : null,
+    !job.running && (t.chain.length || t.findings.length || t.error)
+      ? h('div', { className: 'rt-actions btn-list' }, copyButton(tlsReport({ host: job.host, port: job.port, sni: job.sni, command: job.command, when: new Date(job.t0).toLocaleString(), tls: t }), 'Copy report'))
+      : null);
 }
 
 //#endregion

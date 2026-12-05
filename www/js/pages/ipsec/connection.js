@@ -4,11 +4,12 @@
 
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { badge, cardHead, datagrid, trend, muted, mono, GRADE_KIND } from '../../core/ui.js';
+import { badge, button, cardHead, datagrid, trend, muted, mono, GRADE_KIND } from '../../core/ui.js';
 import { fmtBytes, fmtBps, fmtSpan, fmtNum } from '../../core/format.js';
 import { encName, hashName, keName, authName, isAead, stateKind } from './names.js';
 import { series, latest } from './rates.js';
 import { alg as chip, levelBar, lifetime } from './parts.js';
+import { openTool, toolboxAvailable } from '../index.js';
 
 // Helpers over the backend's security rating: the scored part with a given key (ike_enc, esp_pfs, ...),
 // its level (good/fair/weak/...) used as a badge color, and a "0xhex (decimal)" number format.
@@ -68,18 +69,30 @@ function flow(conn) {
     h('div', { className: 'col-md-3' }, node('cloud', 'Remote gateway', remote, ike?.remote_id)));
 }
 
+// Concrete remote gateway host/IP for Toolbox probing, or null when wildcarded (%any, 0.0.0.0, ::, or a subnet).
+function remotePeerHost(conn) {
+  const raw = String(conn.ike?.remote_host ?? conn.config?.remote_addrs?.[0] ?? '').trim();
+  return raw && raw !== '%any' && raw !== '0.0.0.0' && raw !== '::' && !raw.includes('/') && !raw.startsWith('%') ? raw : null;
+}
+
 // The first card of a connection: its name, state and grade, and the flow diagram.
 function headCard(conn) {
   const up = conn.state === 'ESTABLISHED';
   const r = conn.rating;
   const cfg = conn.config;
   const where = conn.ike ? `${conn.ike.local_host} ⇄ ${conn.ike.remote_host}` : `${cfg.local_addrs[0] ?? '%any'} ⇄ ${cfg.remote_addrs[0] ?? '%any'}`;
+  const peer = toolboxAvailable() ? remotePeerHost(conn) : null;
   return h('div', { className: 'card ipsec-head' },
     h('div', { className: `card-status-top bg-${up ? 'success' : 'danger'}` }),
     cardHead({
       iconName: 'shield-lock', tone: up ? 'success' : 'danger', title: connTitle(conn), subtitle: where,
-      end: [...stateBadges(conn), h('span', { className: `grade badge fs-3 bg-${GRADE_KIND[r.grade] ?? 'secondary'}-lt`, title: `Security score ${r.score}/100` },
-        r.grade, h('span', { className: 'fw-normal ms-1' }, `${r.score}/100`))],
+      end: [
+        ...stateBadges(conn),
+        peer ? button('Ping', 'activity', () => openTool('ping', peer), 'btn-outline-secondary', { title: `Ping remote gateway ${peer} in the Toolbox` }) : null,
+        peer ? button('Traceroute', 'signpost-split', () => openTool('traceroute', peer), 'btn-outline-secondary', { title: `Trace the route to ${peer} in the Toolbox` }) : null,
+        h('span', { className: `grade badge fs-3 bg-${GRADE_KIND[r.grade] ?? 'secondary'}-lt`, title: `Security score ${r.score}/100` },
+          r.grade, h('span', { className: 'fw-normal ms-1' }, `${r.score}/100`)),
+      ],
     }),
     h('div', { className: 'card-body' }, flow(conn)));
 }

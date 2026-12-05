@@ -3,11 +3,12 @@
 // it), a bar that shows where the time went, and what the router's own resolver says at the end. The meaning of the output
 // comes from dnstracemodel.js; the view is repainted every time new output arrives, so a trace that is still running shows
 // the steps so far and a spinner on the marker of the one being asked.
+import { copyButton } from '../../core/clipboard.js';
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { alert, badge, mono, spinner } from '../../core/ui.js';
 import { fmtMs } from './diagmodel.js';
-import { parseDnsTrace, stepVerdict, zoneLabel } from './dnstracemodel.js';
+import { dnsTraceReport, parseDnsTrace, stepVerdict, zoneLabel } from './dnstracemodel.js';
 import { cardHead, day, fold, working } from './parts.js';
 
 // The visual kind of a step (its colour class and the Tabler tint of its marker and timing segment): referral, answer, alias, negative,
@@ -154,5 +155,8 @@ export function dnsTraceBody(job) {
   return h('div', { className: 'vstack gap-3' },
     headline(trace, job, steps),
     h('div', { className: 'vstack gap-3' }, ladder.length ? ladder : working('Asking a root server…')),
-    trace.resolver ? resolverCard(trace.resolver, trace) : null);
+    trace.resolver ? resolverCard(trace.resolver, trace) : null,
+    !job.running && steps.length
+      ? h('div', { className: 'rt-actions btn-list' }, copyButton(dnsTraceReport({ host: job.host, type: job.dnsType ?? 'A', command: job.command, when: new Date(job.t0).toLocaleString(), trace }), 'Copy report'))
+      : null);
 }

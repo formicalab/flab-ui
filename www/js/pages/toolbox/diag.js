@@ -13,7 +13,7 @@ import { icon } from '../../core/icons.js';
 import { can, ubus } from '../../core/ubus.js';
 import { copyButton } from '../../core/clipboard.js';
 import { badge, button, mono, muted, spinner } from '../../core/ui.js';
-import { CAPTURE, DNS_TYPES, dnsReply, IPERF_MINUTES, MAX_SERVERS, PUBLIC_RESOLVERS, STARTTLS, WEAK_NSLOOKUP, blankForm, endOf, fmtMs, hostOf, isAddress, isMac, normMac, parseBlocks, parsePing, parseTraceroute, pingVerdict, requestOf, scriptProblem } from './diagmodel.js';
+import { CAPTURE, DNS_PROTOS, DNS_TYPES, dnsReply, IPERF_MINUTES, MAX_SERVERS, PUBLIC_RESOLVERS, STARTTLS, WEAK_NSLOOKUP, blankForm, endOf, fmtMs, hostOf, isAddress, isMac, normMac, parseBlocks, parsePing, parseTraceroute, pingVerdict, requestOf, scriptProblem } from './diagmodel.js';
 import { checkBody, compareBody, stat, statGrid, tlsBody, wolBody } from './diagviews.js';
 import { pingChart } from './charts.js';
 import { captureBody } from './captureview.js';
@@ -58,7 +58,7 @@ let cachedAt = 0;
 // and result element, whether a button elsewhere asked for a run (`autorun`), the plugin's last `status`, whether the
 // result's "Raw output" is open, what each tool's form and last result looked like when another tool was chosen (`saved`, so a tool
 // comes back as it was left), and the hosts run before (`recent`, newest first).
-export const newDiag = () => ({ form: blankForm(), formError: null, job: null, timer: null, polling: false, resultEl: null, autorun: false, status: null, rawOpen: false, saved: {}, recent: [] });
+export const newDiag = () => ({ form: blankForm(), formError: null, job: null, timer: null, polling: false, resultEl: null, autorun: false, autoPtr: false, status: null, rawOpen: false, saved: {}, recent: [] });
 
 // Reads what the router can run (the tools, the DNS tool it would use, its interfaces), reusing the last answer for a
 // minute because it does not change while the page is open.
@@ -90,12 +90,14 @@ async function start(state) {
   const job = {
     tool: req.args.tool, host: req.args.tool === 'iperf' || req.args.tool === 'capture' ? '' : req.args.host ?? req.args.mac ?? cached?.check_host ?? 'example.com', id: null, command: '', text: '', size: 0, running: true, exit: null, stopped: false, stopRequested: false, timedOut: false, error: null, limit: null, t0: Date.now(), t1: null,
     name: req.args.sni ?? (isAddress(req.args.host) ? null : req.args.host), target: req.args.port ? `${req.args.host}:${req.args.port}` : req.args.host, total: req.args.servers?.length ?? null,
+    port: req.args.port ?? null, sni: req.args.sni ?? null, proto: req.args.proto ?? null,
     dnsType: req.args.type ?? null, asn: Boolean(req.args.asn), iperf: req.args.tool === 'iperf' ? { port: req.args.port ?? d.status?.iperf?.port ?? 5201, bind: req.args.bind ?? null, minutes: req.args.minutes } : null,
   };
-  // The connectivity check's port is shown with its host; without a host the plugin's default name is used.
+  // The connectivity check's port and optional source interface are shown with its host; without a host the plugin's default name is used.
   if (req.args.tool === 'check') {
     job.port = req.args.port ?? null;
-    job.target = job.port ? `${job.host}:${job.port}` : job.host;
+    job.source = req.args.source ?? null;
+    job.target = `${job.port ? `${job.host}:${job.port}` : job.host}${job.source ? ` via ${job.source}` : ''}`;
   }
   // A packet capture remembers what it was asked for, to say how it ended and to name the file.
   if (req.args.tool === 'capture') {
@@ -262,10 +264,59 @@ function textInput(state, key, { placeholder = '', mono: m = false, disabled = f
 
 // A select bound to form[key]; options are [value, label].
 function selectInput(state, key, options, disabled = false) {
-  const select = h('select', { className: 'form-select form-select-sm', disabled, onchange: e => { state.diag.form[key] = e.target.value; state.rerender(); } },
+  const select = h('select', { className: 'form-select form-select-sm', disabled, onchange: e => {
+    state.diag.form[key] = e.target.value;
+    if (key === 'type') state.diag.autoPtr = false;
+    state.rerender();
+  } },
     options.map(([value, label]) => h('option', { value }, label)));
   select.value = state.diag.form[key];
   return select;
+}
+
+// Known-device picker for packet captures: fills either the IP filter (`form.host`) or a Layer-2 MAC filter
+// (`ether host <mac>` in `form.capFilter`, which also catches DHCP/ARP before the device has an IP) and picks its interface.
+function captureDevicePicker(state, status, disabled) {
+  const hosts = status.hosts ?? [];
+  if (!hosts.length) return null;
+  const f = state.diag.form;
+  const devices = status.devices ?? [];
+  const etherRe = /^ether host ([0-9a-f:]{17})$/i;
+  const items = list => list.flatMap(x => {
+    const name = x.name ?? 'unnamed';
+    return [
+      x.ip ? h('option', { value: `ip:${x.mac}` }, `${name} · ${x.ip} (IP)`) : null,
+      h('option', { value: `mac:${x.mac}` }, `${name} · ${x.mac} (MAC)`),
+    ].filter(Boolean);
+  });
+  const group = (title, list) => (list.length ? h('optgroup', { label: title }, items(list)) : null);
+  const select = h('select', { className: 'form-select form-select-sm', disabled, onchange: e => {
+    const v = e.target.value;
+    if (!v) {
+      f.host = '';
+      if (etherRe.test(f.capFilter.trim())) f.capFilter = '';
+    } else {
+      const [mode, mac] = [v.slice(0, v.indexOf(':')), v.slice(v.indexOf(':') + 1)];
+      const hit = hostOf(hosts, mac);
+      if (hit?.dev && devices.includes(hit.dev)) f.capIface = hit.dev;
+      if (mode === 'ip' && hit?.ip) {
+        f.host = hit.ip;
+        if (etherRe.test(f.capFilter.trim())) f.capFilter = '';
+      } else if (mode === 'mac' && hit?.mac) {
+        f.host = '';
+        f.capFilter = `ether host ${hit.mac}`;
+      }
+    }
+    state.rerender();
+  } },
+  h('option', { value: '' }, 'all / manual'),
+  group('Reservations', hosts.filter(x => x.reserved)),
+  group('Seen on the network', hosts.filter(x => !x.reserved)));
+  const macMatch = f.capFilter.trim().match(etherRe);
+  const byMac = !f.host && macMatch ? hostOf(hosts, macMatch[1]) : null;
+  const byIp = f.host ? hosts.find(x => x.ip === f.host.trim()) : null;
+  select.value = byMac ? `mac:${byMac.mac}` : byIp ? `ip:${byIp.mac}` : '';
+  return field('Device (optional)', 'Pick a known client by IP address or by MAC address (MAC also catches DHCP and ARP before an IP is assigned)', select);
 }
 
 // The source field: a select of "automatic" and the router's interface names (a value already in the form that is not one of
@@ -396,6 +447,10 @@ function formCard(state, status) {
   // The optional source field (the interface the probes leave from), shared by ping and traceroute.
   const source = () => field('From', 'The interface the probes leave from; automatic lets the routing table decide', sourceInput(state, status, running));
 
+  const dnsProtos = status.dns_protos ?? ['udp'];
+  if (f.dnsProto && !dnsProtos.includes(f.dnsProto)) f.dnsProto = '';
+  let typeSelect = null;
+
   const options = f.tool === 'ping' ? [
     field('Pings', `How many echo requests to send (1 to ${status.max_pings ?? 60}), one a second`, textInput(state, 'count', { type: 'number', disabled: running })),
     field('Size (bytes)', 'The payload size (0 to 1400)', textInput(state, 'size', { type: 'number', disabled: running })),
@@ -419,9 +474,11 @@ function formCard(state, status) {
     family(), source(),
   ] : f.tool === 'check' ? [
     field('Port', 'The port of the last step. 443 (the default) is a TLS handshake; another port is a TCP connection, which is also judged as TLS when the service speaks it', textInput(state, 'checkPort', { type: 'number', placeholder: '443', disabled: running })),
+    source(),
   ] : f.tool === 'dns' ? [
     method(),
-    field('Record type', 'The kind of DNS record to ask for', selectInput(state, 'type', DNS_TYPES.map(t => [t, t]), running)),
+    field('Record type', 'The kind of DNS record to ask for (entering an IP address switches to PTR automatically)', (typeSelect = selectInput(state, 'type', DNS_TYPES.map(t => [t, t]), running))),
+    dnsProtos.length > 1 ? field('Protocol', 'Query over UDP or TCP on port 53, or encrypted DNS (DoT/DoQ/DoH) via kdig when the chosen server supports it', selectInput(state, 'dnsProto', DNS_PROTOS.filter(([p]) => !p || dnsProtos.includes(p)), running)) : null,
   ] : f.tool === 'trace' ? [
     method(),
     field('Record type', 'The kind of DNS record to look up', selectInput(state, 'type', DNS_TYPES.filter(t => t !== 'PTR').map(t => [t, t]), running)),
@@ -435,6 +492,7 @@ function formCard(state, status) {
     field('Port', 'The TCP and UDP port the server listens on (1024 to 65535, default 5201)', textInput(state, 'iperfPort', { type: 'number', placeholder: '5201', disabled: running })),
     field('Listen on', 'Every address of the router (the firewall decides who can connect), or just one of them', selectInput(state, 'bind', [['', 'every address'], ...(status.iperf?.addresses ?? []).map(a => [a.ip, `${a.ip} (${a.iface}${a.zone ? `, ${a.zone}` : ''})`])], running)),
   ] : f.tool === 'capture' ? [
+    captureDevicePicker(state, status, running),
     field('Interface', 'Where to listen: one network device, or every interface at once (any)', selectInput(state, 'capIface', [['any', 'all interfaces (any)'], ...(status.devices ?? []).map(x => [x, x])], running)),
     field('Protocol', 'Only packets of this protocol', selectInput(state, 'capProto', [['', 'all'], ...CAPTURE.protos], running)),
     !f.capProto || f.capProto === 'tcp' || f.capProto === 'udp' ? field('Port', 'Only packets to or from this port', textInput(state, 'capPort', { type: 'number', placeholder: 'any', disabled: running })) : null,
@@ -452,19 +510,30 @@ function formCard(state, status) {
   const hostHolder = f.tool === 'check' ? (status.check_host ?? 'example.com') : f.tool === 'capture' ? 'e.g. 192.168.1.50' : f.tool === 'wol' ? 'aa:bb:cc:dd:ee:ff' : f.tool === 'trace' ? 'e.g. www.example.com' : 'e.g. example.com or 1.1.1.1';
   const choices = hostChoices(d, status, f.tool);
   const hostInput = textInput(state, 'host', { placeholder: hostHolder, mono: true, disabled: running });
+  if (f.tool === 'dns') {
+    hostInput.addEventListener('input', e => {
+      const v = e.target.value.trim();
+      if (isAddress(v) && (f.type === 'A' || f.type === 'AAAA')) {
+        f.type = 'PTR'; d.autoPtr = true; if (typeSelect) typeSelect.value = 'PTR';
+      } else if (!isAddress(v) && d.autoPtr && f.type === 'PTR') {
+        f.type = 'A'; d.autoPtr = false; if (typeSelect) typeSelect.value = 'A';
+      }
+    });
+  }
   if (choices.length) hostInput.setAttribute('list', 'rt-host-list');
   const hostControl = f.tool === 'wol' ? wolPicker(state, status, running)
     : choices.length ? [hostInput, h('datalist', { id: 'rt-host-list' }, choices.map(([value, label]) => h('option', { value, label })))] : hostInput;
   const serving = f.tool === 'iperf';
   const capturing = f.tool === 'capture';
+  const freeMb = status.capture?.tmp_free_kb != null ? Math.round(status.capture.tmp_free_kb / 1024) : null;
   // An explanation or caution line under the form: an icon and muted text.
   const note = (iconName, text) => h('div', { className: 'rt-note d-flex align-items-center gap-2 text-secondary' }, icon(iconName), text);
   const notes = [
     d.formError ? banner(d.formError) : null,
     !allowed ? banner('This login is not allowed to run diagnostics.') : null,
     weak ? note('info-circle', `This router only has busybox nslookup, which cannot show ${f.type} records in full. Installing bind-dig, knot-dig or ldns-drill gives complete answers.`) : null,
-    ['dns', 'check'].includes(f.tool) && status.dns_tool && status.dns_tool !== 'nslookup' ? note('info-circle', `Using ${status.dns_tool}.`) : null,
-    capturing ? note('exclamation-triangle', 'A capture sees everyone\'s traffic, including what is not encrypted, so keep the filter narrow and the capture short.') : null,
+    ['dns', 'check'].includes(f.tool) && status.dns_tool && status.dns_tool !== 'nslookup' ? note('info-circle', `Using ${['tls', 'quic', 'https'].includes(f.dnsProto) && f.tool === 'dns' ? 'kdig' : status.dns_tool}.`) : null,
+    capturing ? note('exclamation-triangle', `A capture sees everyone's traffic, including what is not encrypted${freeMb != null ? ` (stored in /tmp: ${freeMb} MB available)` : ''}, so keep the filter narrow and the capture short.`) : null,
     f.tool === 'ping' ? about('ping', 'Sends echo requests to a host and shows how many were answered, the fastest, average and slowest round trip and the jitter, updating as it runs, with a chart of every ping. A gap in the sequence numbers is a lost packet. Use it to see whether a host is reachable and how fast; the interface in "From" chooses where the packets leave, and the address family forces IPv4 or IPv6.') : null,
     f.tool === 'traceroute' ? about('traceroute', 'Lists the routers a packet crosses on its way to a host, one row per hop as it arrives, with the round-trip time of each probe (* is a lost probe) and the routers that answered. A hop that says "no reply" is a router that does not answer such probes, not necessarily a fault. "Networks (AS)" adds which network and organization each public router belongs to.') : null,
     f.tool === 'dns' ? about('dns', 'Asks the DNS servers you tick for a record of a name (an address for a PTR lookup) and shows how it went: the answers, the server that replied and its own output. Tick two or more servers to compare them, with a chart of their response times and whether each validated the answer with DNSSEC. Different answers are normal for names served by a CDN. The Method "trace from the root" follows the delegations instead.') : null,

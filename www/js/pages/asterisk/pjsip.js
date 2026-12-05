@@ -8,6 +8,7 @@ import { openDrawer } from '../../core/drawer.js';
 import { CONTACT_TEXT, ENDPOINT_GROUPS, ROLE_TEXT, allContacts, contactKind, countdown, endpointKind, endpointNotes, fmtRtt, matchesEndpoint, registrationKind } from './pjsipmodel.js';
 import { acard, block, chip, chips, dataTable, dot, facts, wire } from './parts.js';
 import { go, rtt, state, visit } from './state.js';
+import { openTool, toolboxAvailable } from '../index.js';
 
 // One card per outbound registration.
 export function registrationCards(p) {
@@ -155,8 +156,35 @@ export function openEndpointDrawer(e) {
     e.contacts.length ? block('Contacts', facts(e.contacts.map(c => [c.status === 'Avail' ? 'Reachable' : (CONTACT_TEXT[c.status] ?? c.status), h('span', {}, mono(c.uri), ' ', muted(fmtRtt(c.rtt)))]), '16rem')) : null,
     e.identifies.length ? block('Identified by address', facts(e.identifies.map(i => [i.name, mono(i.matches.join(', '))]), '16rem')) : null,
     params);
+  const peerHost = toolboxAvailable() ? endpointTarget(e) : null;
   const drawer = openDrawer({
     title: e.name, subtitle: `${ROLE_TEXT[e.role] ?? 'Endpoint'}${e.context ? ` · context ${e.context}` : ''}`, icon: icon('telephone'), body,
-    footer: e.context ? button('Show its context in the dialplan', 'diagram-3', () => { drawer.close(); visit(() => go('dialplan', { ctx: e.context, ext: null })); }, 'btn-outline-primary') : null,
+    footer: [
+      e.context ? button('Show its context in the dialplan', 'diagram-3', () => { drawer.close(); visit(() => go('dialplan', { ctx: e.context, ext: null })); }, 'btn-outline-primary') : null,
+      peerHost ? button('Ping', 'activity', () => { drawer.close(); openTool('ping', peerHost); }, 'btn-outline-secondary', { title: `Ping ${peerHost} in the Toolbox` }) : null,
+      peerHost ? button('Traceroute', 'signpost-split', () => { drawer.close(); openTool('traceroute', peerHost); }, 'btn-outline-secondary', { title: `Trace the route to ${peerHost} in the Toolbox` }) : null,
+    ],
   });
+}
+
+// Concrete non-loopback host or IP from a PJSIP endpoint's contact URIs or identify matches, or null.
+function endpointTarget(e) {
+  for (const c of e.contacts ?? []) {
+    const m = /^sips?:(?:[^@;?>]+@)?(\[[0-9a-fA-F:]+\]|[A-Za-z0-9_.-]+)(?::\d+)?/.exec(c.uri ?? '');
+    if (m) {
+      const host = m[1].replace(/^\[|\]$/g, '');
+      if (host && host !== '127.0.0.1' && host !== '::1' && host !== 'localhost') return host;
+    }
+  }
+  for (const id of e.identifies ?? []) {
+    for (const raw of id.matches ?? []) {
+      const s = String(raw).trim();
+      const m = /^([^/]+)(?:\/(32|128))?$/.exec(s);
+      if (m && (!s.includes('/') || m[2])) {
+        const host = m[1];
+        if (host && host !== '127.0.0.1' && host !== '::1') return host;
+      }
+    }
+  }
+  return null;
 }

@@ -29,7 +29,7 @@ const HOSTS = [{ mac: '34:c6:dd:35:4d:db', name: 'H7c', ip: '192.168.1.7', dev: 
 const LIMITS = { ping: 25, traceroute: 60, dns: 15, tls: 25, compare: 60, check: 75, trace: 60, mtr: 15 };
 const IPERF_ADDRESSES = [{ iface: 'lan', device: 'br-lan', ip: '192.168.1.1', family: 4, zone: 'lan', input: 'ACCEPT' }, { iface: 'lan6', device: 'br-lan', ip: '2001:db8:1::1', family: 6, zone: 'lan', input: 'ACCEPT' }, { iface: 'wan', device: 'wan', ip: '203.0.113.9', family: 4, zone: 'wan', input: 'REJECT' }];
 // The mock `status` reply: available tools, limits, devices, and hosts, reflecting the current `mock` switches.
-const STATUS = () => ({ generated: 1, tools: { ping: true, traceroute: true, nslookup: true, dig: false, kdig: mock.kdig, drill: true, openssl: mock.openssl, mtr: mock.mtr, iperf3: mock.iperf3 }, dns_tool: mock.dnsTool, asn: true, types: ['A', 'AAAA', 'MX', 'TXT', 'NS', 'CNAME', 'SOA', 'PTR', 'SRV', 'CAA'], devices: ['br-lan', 'lo', 'wan'], limits: LIMITS, max_pings: 60, mtr_cycles: [3, 60, 10], starttls: ['smtp', 'imap', 'pop3', 'ftp'], upstream: ['2a01:8d0:601:5002:91:80:35:166', '1.1.1.1'], check_host: 'example.com', capture: mock.capture ? { seconds: [10, 30, 60, 120, 300], packets: [100, 500, 2000, 10000, 20000], snaplen: [96, 256, 1514], protos: ['tcp', 'udp', 'icmp', 'icmp6', 'arp'], shown: 1000 } : null, wol: mock.wol, hosts: mock.noHosts ? [] : HOSTS, iperf: mock.iperf3 ? { minutes: [1, 2, 5, 15, 30], port: 5201, min_port: 1024, addresses: IPERF_ADDRESSES, exposed: mock.exposed ? ['wan'] : [] } : null });
+const STATUS = () => ({ generated: 1, tools: { ping: true, traceroute: true, nslookup: true, dig: false, kdig: mock.kdig, drill: true, openssl: mock.openssl, mtr: mock.mtr, iperf3: mock.iperf3 }, dns_tool: mock.dnsTool, dns_protos: mock.dnsTool === 'nslookup' ? ['udp'] : mock.kdig ? ['udp', 'tcp', 'tls', 'quic'] : ['udp', 'tcp'], asn: true, types: ['A', 'AAAA', 'MX', 'TXT', 'NS', 'CNAME', 'SOA', 'PTR', 'SRV', 'CAA'], devices: ['br-lan', 'lo', 'wan'], limits: LIMITS, max_pings: 60, mtr_cycles: [3, 60, 10], starttls: ['smtp', 'imap', 'pop3', 'ftp'], upstream: ['2a01:8d0:601:5002:91:80:35:166', '1.1.1.1'], check_host: 'example.com', capture: mock.capture ? { seconds: [10, 30, 60, 120, 300], packets: [100, 500, 2000, 10000, 20000], snaplen: [96, 256, 1514], protos: ['tcp', 'udp', 'icmp', 'icmp6', 'arp'], shown: 1000, tmp_free_kb: 488000 } : null, wol: mock.wol, hosts: mock.noHosts ? [] : HOSTS, iperf: mock.iperf3 ? { minutes: [1, 2, 5, 15, 30], port: 5201, min_port: 1024, addresses: IPERF_ADDRESSES, exposed: mock.exposed ? ['wan'] : [] } : null });
 
 // A block of the connectivity check's output with its body replaced (the END line keeps the given exit code).
 function swapBlock(text, id, body, exit = 1) {
@@ -424,7 +424,7 @@ await fieldOf('One more (optional)').locator('input').fill(''); await page.locat
 
 console.log('\n== the connectivity check ==');
 await tool('Connectivity check').click(); await host().fill('');
-check(await fieldOf('Host to test (optional)').count() === 1 && await fieldOf('Port').locator('input').getAttribute('placeholder') === '443' && /Walks down the stack/.test(await page.locator('.rt-about').textContent()) && await page.locator('.rt-diagform label').count() === 2, 'the check asks for an optional host and an optional port');
+check(await fieldOf('Host to test (optional)').count() === 1 && await fieldOf('Port').locator('input').getAttribute('placeholder') === '443' && await fieldOf('From').locator('select').inputValue() === '' && /Walks down the stack/.test(await page.locator('.rt-about').textContent()) && await page.locator('.rt-diagform label').count() === 3, 'the check asks for an optional host, an optional port and an optional source interface');
 await runBtn().click();
 let stepsSeen = false;
 for (let i = 0; i < 80 && !(await page.locator('.rt-state .badge').count()); i++) {
@@ -456,7 +456,9 @@ check((await page.locator('.rt-step-title').allInnerTexts()).at(-1) === 'Connect
 await fieldOf('Port').locator('input').fill('70000'); await runBtn().click();
 check(/port must be a whole number from 1 to 65535/.test(await page.locator('.rt-diag .rt-error').innerText()), 'a port outside 1 to 65535 is refused in the form');
 await fieldOf('Port').locator('input').fill('');
-await host().fill('');
+await fieldOf('From').locator('select').selectOption('wan'); await host().fill(''); await runBtn().click(); await waitDone();
+check(j(mock.starts.at(-1)) === j({ tool: 'check', source: 'wan' }) && (await page.locator('.rt-step-title').first().innerText()) === 'Route on wan' && await page.locator('.rt-actions button:has-text("Copy report")').count() === 1, 'connectivity check accepts a source interface and offers Copy report', j(mock.starts.at(-1)));
+await fieldOf('From').locator('select').selectOption('');
 
 console.log('\n== the DNS lookup of several servers (a comparison) ==');
 await tool('DNS').click(); await dnsMethod('dns'); await host().fill('example.com');
@@ -483,7 +485,14 @@ await shot('compare');
 await host().fill('nx.example'); await fieldOf('One more (optional)').locator('input').fill(''); await runBtn().click(); await waitDone();
 check(await page.locator('.rt-compare tbody tr').count() === 2 && await page.locator('.rt-compare tbody tr').first().innerText().then(t => /No answer/.test(t)), 'a name that gives no answer is shown as "No answer" for each server');
 await fieldOf('Record type').locator('select').selectOption('AAAA'); await runBtn().click(); await waitDone();
-check(mock.starts.at(-1).type === 'AAAA', 'the record type is sent');
+check(mock.starts.at(-1).type === 'AAAA' && await page.locator('.rt-actions button:has-text("Copy report")').count() === 1, 'the record type is sent and comparison offers Copy report');
+await host().fill('1.1.1.1');
+check(await fieldOf('Record type').locator('select').inputValue() === 'PTR', 'typing an IP address switches Record type to PTR automatically');
+await host().fill('example.com');
+check(await fieldOf('Record type').locator('select').inputValue() === 'A', 'typing a host name after auto-PTR switches Record type back to A');
+await fieldOf('Protocol').locator('select').selectOption('tls'); await runBtn().click(); await waitDone();
+check(mock.starts.at(-1).proto === 'tls', 'choosing DNS-over-TLS sends proto=tls', j(mock.starts.at(-1)));
+await fieldOf('Protocol').locator('select').selectOption('');
 
 console.log('\n== the certificate check ==');
 await tool('TLS certificate').click(); await host().fill('example.com');
@@ -506,6 +515,7 @@ await ctx.grantPermissions(['clipboard-read', 'clipboard-write']);
 await page.locator('.rt-cert.leaf button:has-text("Copy PEM")').click();
 await page.locator('.rt-cert.leaf button:has-text("Copied")').waitFor({ timeout: 5000 });
 check((await page.evaluate(() => navigator.clipboard.readText())).startsWith('-----BEGIN CERTIFICATE-----'), 'Copy PEM puts the certificate on the clipboard');
+check(await page.locator('.rt-actions button:has-text("Copy report")').count() === 1, 'finished TLS check offers Copy report');
 await shot('tls');
 await fieldOf('Server name (optional)').locator('input').fill('expired.badssl.com'); await host().fill('expired.example'); await runBtn().click(); await waitDone();
 check(j(mock.starts.at(-1)) === j({ tool: 'tls', host: 'expired.example', port: 443, sni: 'expired.badssl.com' }) && await page.locator('.rt-finding.bad').count() === 1 && /expired \d+ days ago/.test(await page.locator('.rt-finding.bad').innerText()) && /expired \d+ days ago/.test(await page.locator('.rt-cert.leaf .card-actions .badge').last().innerText()), 'an expired certificate: said once as a finding and as a badge; the server name is sent', await page.locator('.rt-findings').innerText());
@@ -673,7 +683,7 @@ await shot('dnstrace-aliases');
 await host().fill('nope-flab-test.example.com'); await runBtn().click(); await waitDone();
 check(/does not exist/.test(await resultText()), 'a name that does not exist is reported as such');
 await host().fill('www.example.com'); await fieldOf('Address family').locator('select').selectOption('6'); await fieldOf('Record type').locator('select').selectOption('AAAA'); await runBtn().click(); await waitDone();
-check(j(mock.starts.at(-1)) === j({ tool: 'trace', host: 'www.example.com', type: 'AAAA', family: '6' }) && /2001:503:ba3e::2:30/.test(await resultText()), 'over IPv6 the servers are IPv6', j(mock.starts.at(-1)));
+check(j(mock.starts.at(-1)) === j({ tool: 'trace', host: 'www.example.com', type: 'AAAA', family: '6' }) && /2001:503:ba3e::2:30/.test(await resultText()) && await page.locator('.rt-actions button:has-text("Copy report")').count() === 1, 'over IPv6 the servers are IPv6 and trace offers Copy report', j(mock.starts.at(-1)));
 
 console.log('\n== the iperf3 server ==');
 await tool('iperf3 server').click();
@@ -715,6 +725,12 @@ mock.exposed = false;
 const capBtn = () => page.locator('.rt-diag button:has-text("Start capture")');
 console.log('\n== the packet capture ==');
 await tool('Packet capture').click(); await host().fill('');
+check(await fieldOf('Device (optional)').count() === 1 && /477 MB available/.test(await page.locator('.rt-note').last().innerText()), 'packet capture offers the known-device picker and shows free /tmp memory');
+await fieldOf('Device (optional)').locator('select').selectOption('mac:34:c6:dd:35:4d:db');
+check(await fieldOf('Advanced filter (optional)').locator('input').inputValue() === 'ether host 34:c6:dd:35:4d:db' && await host().inputValue() === '', 'picking a device by MAC sets ether host <mac>');
+await fieldOf('Device (optional)').locator('select').selectOption('ip:34:c6:dd:35:4d:db');
+check(await host().inputValue() === '192.168.1.7' && await fieldOf('Advanced filter (optional)').locator('input').inputValue() === '', 'picking a device by IP sets the host filter and clears the MAC filter');
+await fieldOf('Device (optional)').locator('select').selectOption('');
 check(await fieldOf('Interface').locator('select').inputValue() === 'br-lan' && (await fieldOf('Interface').locator('option').evaluateAll(o => o.map(x => x.value))).join() === 'any,br-lan,lo,wan' && await fieldOf('Duration').locator('select').inputValue() === '30' && await fieldOf('Packets').locator('select').inputValue() === '2000' && await fieldOf('Keep per packet').locator('select').inputValue() === '96' && await fieldOf('Port').count() === 1 && await fieldOf('Host to filter on (optional)').count() === 1 && /Start capture/.test(await capBtn().innerText()) && /sees everyone's traffic/.test(await page.locator('.rt-note').last().innerText()), 'the form offers the interface (the LAN bridge to begin with), the filter, the limits and Start capture, and warns what a capture sees');
 await fieldOf('Protocol').locator('select').selectOption('icmp');
 check(await fieldOf('Port').count() === 0, 'a protocol with no ports hides the port');

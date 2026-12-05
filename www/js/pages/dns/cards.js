@@ -1,10 +1,11 @@
 // The panels of the DNS page that are not the zones: the areas of the resolver's configuration and Activity (Tabler cards, badges, tables and progress bars).
 import { h } from '../../core/dom.js';
-import { badge, cardHead, muted } from '../../core/ui.js';
+import { badge, button, cardHead, muted } from '../../core/ui.js';
 import { fmtNum, fmtSpan } from '../../core/format.js';
 import { fieldRow } from '../../core/forms.js';
 import { activity, configAreas, engineName, fmtPct, listenerChips, subject } from './model.js';
 import { isEditable } from './edit.js';
+import { openTool, toolboxAvailable } from '../index.js';
 
 //#region Configuration
 
@@ -19,7 +20,8 @@ function listeningPart(data, chips) {
         h('span', { className: 'font-monospace' }, c.text),
         h('span', { className: 'text-secondary small fw-bold text-uppercase' }, c.protos.join('/')),
         c.wildcard ? badge('all addresses', 'info') : null,
-        both ? badge(engineName(c.engine), '') : null))))
+        both ? badge(engineName(c.engine), '') : null))),
+      toolboxAvailable() ? h('div', {}, button('Test in Toolbox', 'globe2', () => openTool('dns', '', { autorun: false }), 'btn-outline-secondary', { title: 'Test DNS lookups, server comparisons or root traces in the Toolbox' })) : null)
     : h('div', { className: 'text-secondary' }, data.engine ? 'The resolver is running, but no listening socket was found for it.' : 'No resolver is listening: nothing answers DNS queries on this router.');
 }
 

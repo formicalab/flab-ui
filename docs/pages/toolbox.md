@@ -18,15 +18,15 @@ for ping the count
 interfaces, "automatic" by default; the plugin also accepts an address); for traceroute the maximum hops (1 to 30), the probes per hop (1 to 3), UDP or ICMP
 probes, whether to look up host names and networks, family and source; for MTR (the other method of the same entry, offered when the router has `mtr`) the rounds (3 to 60), ICMP, UDP or TCP, a port, a
 packet size, whether to look up host names and networks, family and source; for
-DNS the method (ask servers, or trace from the root when the router has `kdig`), the record type (A, AAAA, MX, TXT, NS, CNAME, SOA, PTR, SRV, CAA) and the servers to ask (the router's resolver by default); for the trace the record type and the address family; for
+DNS the method (ask servers, or trace from the root when the router has `kdig`), the record type (A, AAAA, MX, TXT, NS, CNAME, SOA, PTR, SRV, CAA; typing an IP address switches A/AAAA to PTR automatically), the protocol (UDP, TCP, and DNS-over-TLS / DNS-over-QUIC / DNS-over-HTTPS when `kdig` supports them) and the servers to ask (the router's resolver by default); for the trace the record type and the address family; for
 the certificate check the port, a server name and a STARTTLS
-protocol; for the connectivity check the port of its last step; for the packet capture the interface, a protocol, an address, a port, an advanced filter, the duration, the number of packets and how much of each to keep; for the iperf3 server the time to run, the port and the address to listen on. A tool is offered only when the router has what it needs (the certificate check needs `openssl`,
+protocol; for the connectivity check the port of its last step and an optional source interface (`From`, to test a specific WAN or tunnel); for the packet capture a known LAN device picker (by IP or by MAC `ether host`), the interface, a protocol, an address, a port, an advanced filter, the duration, the number of packets and how much of each to keep; for the iperf3 server the time to run, the port and the address to listen on. A tool is offered only when the router has what it needs (the certificate check needs `openssl`,
 MTR needs `mtr`, the DNS trace needs `kdig`, the packet capture needs `tcpdump`, the iperf3 server needs `iperf3`, the DNS tools
 and the check need a DNS tool). The form is checked in the browser
 first (a host with a space, a leading `-` or shell characters never reaches the router), and the plugin checks everything
 again. The form remembers its values while the page is open; Run is disabled for a login that may not start diagnostics.
-- **Connectivity check:** one click that walks down the stack and says where it breaks: the default route, the next hop
-  (found the way the kernel would route to 1.1.1.1, a PPP peer address when the link has no gateway) and a ping of it, two
+- **Connectivity check:** one click that walks down the stack and says where it breaks: the default route (or the route on a chosen `From` interface/tunnel), the next hop
+  (found the way the kernel would route to 1.1.1.1, a PPP peer address when the link has no gateway, or skipped on a point-to-point tunnel) and a ping of it, two
   public addresses (1.1.1.1 and 8.8.8.8), a DNS lookup through the router's resolver and through 1.1.1.1, the IPv6
   equivalents (skipped when there is no IPv6 default route) and a connection to the host (`example.com` unless another is
   given), on port 443 as a TLS handshake unless another **port** is given. With another port the last step is called
@@ -36,7 +36,7 @@ again. The form remembers its values while the page is open; Run is disabled for
   The steps turn from waiting to done while it runs, and a verdict says what is wrong in the order the problems
   matter: no default route; a dead next hop; a next hop that answers while the internet does not; a router resolver that
   fails while a public one answers; no DNS at all (port 53 blocked); a certificate that is not yet valid or expired (the
-  router's clock is the first suspect); an IPv6 route that leads nowhere (a note, not the verdict). A script that cannot run
+  router's clock is the first suspect); an IPv6 route that leads nowhere (a note, not the verdict). **Copy report** copies a plain-text summary of the verdict and steps. A script that cannot run
   at all (the shell's own message, such as a syntax error) is shown as the result instead of an empty checklist.
 - **Ping:** figures (sent, received, loss, fastest, average, slowest, jitter) that update while it runs, and a line chart of
   the round-trip time of each ping (the average as a dashed line, the range between fastest and slowest as a band, a lost
@@ -51,11 +51,11 @@ again. The form remembers its values while the page is open; Run is disabled for
   default is addresses only, because every lookup waits for the resolver and a hop without a reverse record can be slow.
   "Networks (AS)" (on by default, offered when the router has `dig` or `kdig`) turns the job into a script: the traceroute
   is the first block, then each public address that answered (up to 30; private, loopback, link-local, shared-address and multicast addresses are
-  skipped) is looked up through the router's own resolver in Team Cymru's DNS service (`<reversed address>.origin.asn.cymru.com`,
+  skipped) is looked up in parallel waves through the router's own resolver in Team Cymru's DNS service (`<reversed address>.origin.asn.cymru.com`,
   `origin6` for IPv6, and `AS<n>.asn.cymru.com` for the name). Each router then shows its AS number, the organization
   and the country beneath the address, and a line under the table lists the
   networks the path crosses in order. An address that no AS announces (an operator's own infrastructure range, which has no
-  origin record) is looked up in RIPE's whois instead (a TCP query to `whois.ripe.net` port 43, for the first 8 such
+  origin record) is looked up in parallel in RIPE's whois instead (a TCP query to `whois.ripe.net` port 43, for the first 8 such
   addresses of a job; `nc` is needed) and shown as "not announced · NETNAME · country", with the registered range in the
   tooltip; a range RIPE does not manage, or an answer that does not come, leaves "no AS data". The addresses leave the
   router only inside those DNS queries and the whois queries.
@@ -92,8 +92,8 @@ again. The form remembers its values while the page is open; Run is disabled for
   and the result is a comparison: a bar chart (fastest first, the fastest marked) shows each server's response time, and a
   row per server shows the result, the addresses, whether the resolver validated the answer with DNSSEC (the AD flag), the
   time the tool reports and the fastest server. Differing answers are highlighted, with the note that a CDN gives each
-  resolver its own, correct set; a server that does not answer shows "No reply". A lookup of one server is sent to the
-  plugin as its `dns` tool and one of several as its `compare` tool.
+  resolver its own, correct set; a server that does not answer shows "No reply". **Copy report** copies an aligned plain-text comparison table. A lookup of one server is sent to the
+  plugin as its `dns` tool and one of several as its `compare` tool; `Protocol` can force TCP (`+tcp`) or encrypted DNS (`+tls`, `+quic`, `+https` when `kdig` supports them).
 - **DNS (method *trace from the root*):** the way a resolver finds a name, step by step, as a script that needs `kdig`. It asks a root server
   (a, c, f or m), then the servers each answer points to, down to the zone's own server, with `+norecurse +dnssec`, one block
   per step (`step <n> <address> <name> <zone>`), and ends by asking the router's resolver the same question. A name server
@@ -151,8 +151,10 @@ again. The form remembers its values while the page is open; Run is disabled for
   **Download .pcap** button on a finished capture fetches the whole file, which has every packet, in pieces of 192 KB (`flab.diag
   download`, base64) and saves it as `capture-<interface>-<date>-<time>.pcap` for Wireshark; it is offered to every finished
   capture, and disabled with the reason for a session opened before the plugin offered the permission (sign out and in again).
-  A capture sees everyone's traffic, including what is not encrypted, so the form warns about it. Only one capture runs at a
-  time; the file lives in memory (tmpfs), is removed when a newer capture starts and ten minutes after the job ends.
+  A capture sees everyone's traffic, including what is not encrypted, so the form warns about it and shows free `/tmp` RAM. Only one capture runs at a
+  time; the file lives in memory (tmpfs, bounded by `ulimit -f` so at least 8 MiB of `/tmp` stays free), is removed when a newer capture starts and ten minutes after the job ends.
+- **Deep links from other pages:** `openTool(tool, host, options)` in `www/js/pages/index.js` opens `#toolbox` pre-filled (and auto-running unless `options.autorun === false`) from Routing (route lookup), DHCP (clients), Connected devices (device drawer Ping & Capture), WireGuard (peer endpoint Ping & full-tunnel Check), IPsec (remote gateway Ping & Traceroute), DNS / Dynamic DNS (Test in Toolbox & hostname Lookup) and Asterisk (PJSIP endpoint Ping & Traceroute) whenever `toolboxAvailable()` is true.
+- **Plain-text reports (`Copy report`):** MTR, Connectivity check, DNS comparison, DNS trace and TLS certificate checks each offer a **Copy report** button once finished, formatting a concise plain-text summary suitable for pasting into a ticket or chat.
 - **iperf3 server:** starts `iperf3 -s` on the router for a chosen time (1, 2, 5, 15 or 30 minutes; 2 is the default) so a
   computer on the LAN can measure the path to the router. The server prints one JSON event per line (`--json-stream`,
   flushed as produced) and stops by itself when the time is up (the job's `timeout` ends it, code 124); Stop ends it

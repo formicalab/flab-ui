@@ -11,6 +11,7 @@ import { createTracker, latest } from '../../core/rates.js';
 import { fmtBytes, fmtLine, fmtSpan } from '../../core/format.js';
 import { adminLinks, adminSentence, peerList, removeInterface, removePeer, restoreInterface, restorePeer, shortKey } from './model.js';
 import { confirmDanger } from './edit.js';
+import { openTool, toolboxAvailable } from '../index.js';
 
 // Module-level so the rate history survives the redraw on every poll; a peer series is keyed by the
 // interface and the peer's public key.
@@ -103,9 +104,12 @@ function ifaceHead(ctx, item) {
   if (!i) return cardHead({ iconName: 'key', tone: 'info', title: name, subtitle: 'Not saved yet', end: [badge('new', 'info', 'Not saved yet'), settings, remove] });
   const state = !i.enabled ? ['disabled', ''] : i.up ? ['up', 'success'] : ['down', 'danger'];
   const tone = !i.enabled ? 'secondary' : i.up ? 'success' : 'danger';
+  const checkTunnel = i.up && toolboxAvailable() && i.peers.some(p => p.allowed_ips.some(a => /\/0$/.test(a)))
+    ? button('Check tunnel', 'check-circle', () => openTool('check', '', { source: i.name }), 'btn-outline-secondary', { title: `Run a connectivity check through ${i.name} in the Toolbox` })
+    : null;
   return cardHead({
     iconName: 'key', tone, title: i.name, subtitle: `${i.peers.length} peer${i.peers.length === 1 ? '' : 's'} · ${i.peers.filter(p => p.state === 'connected').length} connected`,
-    end: [badge(state[0], state[1]), i.zone ? badge(`zone ${i.zone}`, 'info', 'Firewall zone of this interface') : badge('no firewall zone', 'warning'), settings, remove],
+    end: [badge(state[0], state[1]), i.zone ? badge(`zone ${i.zone}`, 'info', 'Firewall zone of this interface') : badge('no firewall zone', 'warning'), checkTunnel, settings, remove],
   });
 }
 
@@ -158,10 +162,19 @@ function viewOf(ctx, item, pe) {
   };
 }
 
-// The cell with the buttons of a peer row: the cogwheel (opens the side panel of the peer's options), remove (asks first when this is probably the
-// administrator's own tunnel) and undo. A peer that is not in the configuration has none.
+// Host or IP part of a WireGuard peer endpoint ("host:port" or "[ipv6]:port").
+function endpointHost(ep) {
+  if (!ep) return null;
+  const m = /^\[([^\]]+)\]:\d+$/.exec(ep) ?? /^([^:]+):\d+$/.exec(ep);
+  return m ? m[1] : ep;
+}
+
+// The cell with the buttons of a peer row: Ping (when the peer has an endpoint and the Toolbox is installed), the cogwheel (opens the side panel of the peer's
+// options), remove (asks first when this is probably the administrator's own tunnel) and undo.
 function peerActions(ctx, item, pe, p) {
-  if (!pe.editable) return h('td', {});
+  const epHost = !pe.removed && toolboxAvailable() ? endpointHost(p.endpoint) : null;
+  const ping = epHost ? button('', 'activity', () => openTool('ping', epHost), 'btn-icon btn-ghost-secondary', { title: `Ping endpoint ${epHost} in the Toolbox`, ariaLabel: `Ping endpoint ${epHost}` }) : null;
+  if (!pe.editable) return h('td', { className: 'text-end' }, ping ? h('div', { className: 'btn-list flex-nowrap justify-content-end' }, ping) : null);
   const label = p.name ?? (shortKey(p.public_key) || 'this peer');
   if (pe.removed) return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' },
     button('Undo', 'arrow-counterclockwise', () => { restorePeer(ctx.draft, item.id, pe.id); ctx.touched(); ctx.redraw(); })));
@@ -173,7 +186,7 @@ function peerActions(ctx, item, pe, p) {
     ctx.touched();
     ctx.redraw();
   }, 'btn-icon btn-ghost-secondary', { disabled: !ctx.canEdit, title: `Remove peer ${label}`, ariaLabel: `Remove peer ${label}` });
-  return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, settings, remove));
+  return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, ping, settings, remove));
 }
 
 // One peer row: identity and role, endpoint, allowed IPs (networks highlighted), handshake state and traffic, and the buttons. Disabled peers are dimmed;

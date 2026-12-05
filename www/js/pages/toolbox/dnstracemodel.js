@@ -190,3 +190,32 @@ export function stepVerdict(step) {
 
 // The zone of a step as the page shows it: "." is the root.
 export const zoneLabel = zone => (!zone || zone === '.' ? '. (root)' : zone.replace(/\.$/, ''));
+
+// Plain-text summary of a DNS delegation trace from the root servers.
+export function dnsTraceReport({ host, type, command, when, trace }) {
+  const out = [`DNS trace for ${host} ${type ?? 'A'}`, command, when].filter(Boolean);
+  const parts = [];
+  if (trace.outcome) parts.push(`Outcome: ${trace.outcome.toUpperCase()}`);
+  if (trace.networkMs) parts.push(`Authoritative time: ${Math.round(trace.networkMs)} ms`);
+  if (trace.dnssec?.level) parts.push(`DNSSEC: ${trace.dnssec.level} (${trace.dnssec.signed}/${trace.dnssec.total} signed delegations${trace.dnssec.answerSigned ? ', signed answer' : ''})`);
+  if (parts.length) out.push('', parts.join(' · '));
+  for (const seg of trace.segments) {
+    out.push('', seg.aliasOf ? `Alias ${seg.name} (CNAME from ${seg.aliasOf}):` : `Query ${seg.name}:`);
+    for (const s of seg.steps) {
+      const [, label] = stepVerdict(s);
+      const time = s.rttMs != null ? `, ${Math.round(s.rttMs)} ms` : '';
+      const ds = s.signedDelegation ? ' [DS]' : s.signed ? ' [RRSIG]' : '';
+      const detail = s.kind === 'referral' && s.delegatedTo ? ` -> ${zoneLabel(s.delegatedTo)} (${s.nameServers.length} NS)`
+        : s.answer.length ? ` -> ${s.answer.map(r => `${r.type} ${r.data}`).join(', ')}` : '';
+      out.push(`  ${s.n}. ${zoneLabel(s.zone)} @ ${s.server || s.address} (${s.address}) — ${label}${time}${ds}${detail}`);
+    }
+  }
+  if (trace.resolver && !trace.resolver.running) {
+    const r = trace.resolver;
+    const recs = r.records.length ? r.records.map(x => `${x.type} ${x.data}`).join(', ') : (r.rcode ?? 'no answer');
+    const ad = r.ad ? ', AD validated' : '';
+    const match = r.sameAnswer === true ? ', matches authoritative' : r.sameAnswer === false ? ', differs from authoritative' : '';
+    out.push('', `Router resolver: ${recs}${r.rttMs != null ? ` (${Math.round(r.rttMs)} ms)` : ''}${ad}${match}`);
+  }
+  return out.join('\n');
+}

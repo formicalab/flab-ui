@@ -28,8 +28,12 @@ const LIMITS = { count: [1, 60, 4], size: [0, 1400, 56], hops: [1, 30, 20], prob
 // The minutes an iperf3 server may run for, as the plugin allows them (the first is the default).
 export const IPERF_MINUTES = [2, 1, 5, 15, 30];
 
-// The DNS record types the page offers.
+// The DNS record types and query transports the page offers.
 export const DNS_TYPES = ['A', 'AAAA', 'MX', 'TXT', 'NS', 'CNAME', 'SOA', 'PTR', 'SRV', 'CAA'];
+export const DNS_PROTOS = [
+  ['', 'UDP (port 53)'], ['tcp', 'TCP (port 53)'], ['tls', 'DNS-over-TLS (853)'],
+  ['quic', 'DNS-over-QUIC (853)'], ['https', 'DNS-over-HTTPS (443)'],
+];
 
 // The public resolvers the DNS lookup offers next to the router's own: [address, name].
 export const PUBLIC_RESOLVERS = [['1.1.1.1', 'Cloudflare'], ['8.8.8.8', 'Google'], ['9.9.9.9', 'Quad9']];
@@ -58,7 +62,7 @@ export const blankForm = () => ({
   count: String(LIMITS.count[2]), size: String(LIMITS.size[2]),
   hops: String(LIMITS.hops[2]), probes: String(LIMITS.probes[2]), method: 'udp', resolve: '', asn: '1',
   cycles: String(LIMITS.cycles[2]), mtrMethod: 'icmp', mtrSize: '', mtrPort: '',
-  type: 'A',
+  type: 'A', dnsProto: '',
   port: '', sni: '', starttls: '', checkPort: '',
   servers: ['router'], extraServer: '', iface: '', wolOther: false,
   minutes: String(IPERF_MINUTES[0]), iperfPort: String(LIMITS.iperfPort[2]), bind: '',
@@ -85,13 +89,17 @@ export function requestOf(form) {
     return { args: iface ? { tool: 'wol', mac: normMac(host), iface } : { tool: 'wol', mac: normMac(host) } };
   }
   // The connectivity check works without a host (it uses the plugin's default name). The port of its last step is optional:
-  // empty and 443 are the same (a TLS handshake); another port is sent.
+  // empty and 443 are the same (a TLS handshake); another port is sent. An optional source interface tests a specific WAN/tunnel.
   if (form.tool === 'check') {
     if (host && !isHost(host)) return { error: 'Enter a host name, or leave it empty to use the default.' };
     const t = String(form.checkPort ?? '').trim();
     const port = t === '' ? LIMITS.port[2] : numberOf(t, 'port');
     if (port == null) return { error: `The port must be a whole number from ${LIMITS.port[0]} to ${LIMITS.port[1]}.` };
-    return { args: { tool: 'check', ...(host ? { host } : {}), ...(port !== LIMITS.port[2] ? { port } : {}) } };
+    const iface = String(form.source ?? '').trim();
+    if (iface && (!/^[A-Za-z0-9_.:-]{1,15}$/.test(iface) || iface.startsWith('-') || iface === '.' || iface === '..')) {
+      return { error: 'The source must be a network interface name.' };
+    }
+    return { args: { tool: 'check', ...(host ? { host } : {}), ...(port !== LIMITS.port[2] ? { port } : {}), ...(iface ? { source: iface } : {}) } };
   }
   // The iperf3 server has no host: it listens for a chosen number of minutes on a port, on every address or on one of the
   // router's own.
@@ -170,6 +178,11 @@ export function requestOf(form) {
     // are a comparison, which the plugin runs as its own tool.
     if (!DNS_TYPES.includes(form.type)) return { error: 'Choose a record type.' };
     args.type = form.type;
+    const proto = String(form.dnsProto ?? '').trim();
+    if (proto && proto !== 'udp') {
+      if (!DNS_PROTOS.some(([p]) => p === proto)) return { error: 'Choose one of the DNS protocols.' };
+      args.proto = proto;
+    }
     const servers = [...(form.servers ?? [])];
     const extra = String(form.extraServer ?? '').trim();
     if (extra && !isHost(extra)) return { error: 'The extra DNS server must be a host name or an address.' };
@@ -721,6 +734,7 @@ export function parseCheck(text, running, ctx = {}, now = Date.now()) {
   // does not speak TLS is a plain TCP connection that works, and a refusal or silence is a failure of its own.
   const port = ctx.port && ctx.port !== 443 ? ctx.port : null;
   const target = port ? `${ctx.name}:${port}` : ctx.name;
+  if (ctx.source) steps.find(s => s.id === 'route').title = `Route on ${ctx.source}`;
   if (port) steps.find(s => s.id === 'tls').title = `Connection to ${target}`;
   let plain = false;
   // The step with the given id.
@@ -738,7 +752,7 @@ export function parseCheck(text, running, ctx = {}, now = Date.now()) {
   // Default route
   const r4 = first('route4');
   const via = r4?.output.match(/^default(?: via (\S+))? dev (\S+)/m);
-  if (r4 && !r4.running) set('route', via ? 'ok' : 'bad', via ? `${via[1] ? `via ${via[1]} ` : ''}on ${via[2]}` : 'The router has no default IPv4 route, so it does not know where to send internet traffic.', [r4]);
+  if (r4 && !r4.running) set('route', via ? 'ok' : 'bad', via ? `${via[1] ? `via ${via[1]} ` : ''}on ${via[2]}` : ctx.source ? `Interface ${ctx.source} has no IPv4 route to the internet.` : 'The router has no default IPv4 route, so it does not know where to send internet traffic.', [r4]);
 
   // Next hop
   const gw = first('gateway');
@@ -816,7 +830,7 @@ export function parseCheck(text, running, ctx = {}, now = Date.now()) {
   if (state('ipv6') === 'bad') notes.push('IPv4 works, but IPv6 does not: the router has an IPv6 default route that does not lead anywhere. Applications that prefer IPv6 can be slow.');
   let verdict = null;
   const anyPending = steps.some(s => s.state === 'pending' || s.state === 'running');
-  if (state('route') === 'bad') verdict = { level: 'bad', text: 'The router has no default route, so it cannot reach the internet. Check that the WAN interface is up and has an address.' };
+  if (state('route') === 'bad') verdict = { level: 'bad', text: ctx.source ? `Interface ${ctx.source} has no IPv4 route to the internet. Check that ${ctx.source} is up and has an address or tunnel peer.` : 'The router has no default route, so it cannot reach the internet. Check that the WAN interface is up and has an address.' };
   else if (state('internet') === 'bad' && state('gateway') === 'bad') verdict = { level: 'bad', text: `The next hop ${gwAddr} does not answer. The link to the provider (the modem, the cable or the PPP session) is the first thing to check.` };
   else if (state('internet') === 'bad') verdict = { level: 'bad', text: `${state('gateway') === 'ok' ? 'The next hop answers, but nothing' : 'Nothing'} on the internet does. The provider may have an outage, or a firewall or routing rule is blocking the traffic.` };
   else if (state('dns_router') === 'bad' && state('dns_public') === 'ok') verdict = { level: 'bad', text: 'The internet works, but the router\'s DNS resolver fails while a public one answers. Check the resolver on the router (Unbound or dnsmasq) and the servers it asks.' };
@@ -849,6 +863,76 @@ export function endOf(job, limit) {
 export function fmtMs(n) {
   if (n == null) return '–';
   return `${n < 10 ? n.toFixed(n < 1 ? 2 : 1) : Math.round(n)} ms`;
+}
+
+//#endregion
+
+//#region Plain-text reports
+
+const STATE_TAG = { ok: 'OK  ', warn: 'WARN', bad: 'FAIL', skip: 'SKIP', running: 'RUN ', pending: 'WAIT', info: 'INFO' };
+
+// Plain-text summary of a connectivity check for a ticket or chat.
+export function checkReport({ host, port, source, command, when, check }) {
+  const target = `${host}${port && port !== 443 ? `:${port}` : ''}${source ? ` via ${source}` : ''}`;
+  const out = [`Connectivity check (${target})`, command, when].filter(Boolean);
+  if (check.verdict) {
+    out.push('', `Verdict [${(STATE_TAG[check.verdict.level] ?? 'INFO').trim()}]: ${check.verdict.text}`);
+    for (const n of check.verdict.notes ?? []) out.push(`Note: ${n}`);
+  }
+  out.push('');
+  const width = Math.max(...check.steps.map(s => s.title.length));
+  for (const s of check.steps) {
+    out.push(`[${STATE_TAG[s.state] ?? '    '}] ${s.title.padEnd(width)}  ${s.text || '–'}`);
+  }
+  return out.join('\n');
+}
+
+// Plain-text summary of a TLS certificate check (session, chain and findings, without PEM blobs).
+export function tlsReport({ host, port, sni, command, when, tls }) {
+  const target = `${host}${port ? `:${port}` : ''}${sni && sni !== host ? ` (SNI ${sni})` : ''}`;
+  const out = [`TLS certificate check for ${target}`, command, when].filter(Boolean);
+  out.push('');
+  if (tls.error) out.push(`Error: ${tls.error}`);
+  if (tls.address || tls.protocol || tls.cipher) {
+    const parts = [tls.protocol, tls.cipher, tls.group, tls.sigtype].filter(Boolean);
+    if (tls.address) out.push(`Server:   ${tls.address}`);
+    if (parts.length) out.push(`Session:  ${parts.join(' · ')}`);
+  }
+  if (tls.verify) out.push(`Verify:   code ${tls.verify.code} (${tls.verify.text})`);
+  if (tls.chain.length) {
+    out.push('', 'Certificate chain:');
+    for (const c of tls.chain) {
+      const exp = c.notAfter != null ? new Date(c.notAfter).toISOString().slice(0, 10) : null;
+      const days = c.daysLeft != null ? ` (${c.daysLeft < 0 ? `expired ${-c.daysLeft}d ago` : `${c.daysLeft}d left`})` : '';
+      const meta = [c.key, exp ? `until ${exp}${days}` : null].filter(Boolean).join(', ');
+      out.push(`  #${c.n} ${c.subject || '(no subject)'} <- ${c.issuer || '(no issuer)'}${meta ? ` [${meta}]` : ''}`);
+    }
+  }
+  if (tls.findings.length) {
+    out.push('', 'Findings:');
+    for (const f of tls.findings) out.push(`  [${STATE_TAG[f.level] ?? 'INFO'}] ${f.text}`);
+  }
+  return out.join('\n');
+}
+
+// Plain-text summary of a multi-server DNS comparison.
+export function compareReport({ host, type, proto, command, when, cmp }) {
+  const out = [`DNS comparison for ${host} ${type ?? 'A'}${proto && proto !== 'udp' ? ` (${proto.toUpperCase()})` : ''}`, command, when].filter(Boolean);
+  out.push('');
+  if (cmp.agree === true) out.push(`Summary: All answering servers returned the same records${cmp.fastest ? ` (fastest: ${cmp.fastest})` : ''}.`);
+  else if (cmp.agree === false) out.push(`Summary: Servers returned different answers${cmp.fastest ? ` (fastest: ${cmp.fastest})` : ''}.`);
+  const head = ['Server', 'Status', 'Time', 'DNSSEC', 'Answers'];
+  const rows = cmp.rows.map(r => [
+    r.server === 'router' ? 'router (127.0.0.1)' : r.server,
+    r.running ? 'running' : (r.verdict ?? '-').toUpperCase(),
+    r.ms != null ? fmtMs(r.ms) : '-',
+    r.ad ? 'AD' : '-',
+    r.data.length ? r.data.join(', ') : '-',
+  ]);
+  const widths = head.map((c, i) => Math.max(c.length, ...rows.map(r => r[i].length)));
+  const line = cells => cells.map((c, i) => c.padEnd(widths[i])).join('  ').trimEnd();
+  out.push('', line(head), ...rows.map(line));
+  return out.join('\n');
 }
 
 //#endregion

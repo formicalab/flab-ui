@@ -13,14 +13,16 @@ const state = {
   rerender: () => {},
 };
 
-// Opens the Toolbox with `tool` and `host` filled in and starts it (the Routing page's lookup answer and the DHCP clients use this,
-// through openTool in pages/index.js, which only offers it when the Toolbox is installed).
-export function openTool(tool, host) {
+// Opens the Toolbox with `tool`, `host` and optional form fields filled in, starting the job immediately unless
+// `options.autorun === false` (used by Routing, DHCP, Connected devices, WireGuard, IPsec, DNS/DDNS and Asterisk).
+export function openTool(tool, host = '', options = {}) {
+  const { autorun = true, ...fields } = options ?? {};
   const d = state.diag;
-  Object.assign(d.form, { tool, host, wolOther: false });
+  Object.assign(d.form, { tool, host: host ?? '', wolOther: false, ...fields });
+  if (d.saved) delete d.saved[tool === 'mtr' ? 'traceroute' : tool === 'trace' ? 'dns' : tool];
   d.job = null;
   d.formError = null;
-  d.autorun = true;
+  d.autorun = Boolean(autorun);
   location.hash = '#toolbox';
 }
 
