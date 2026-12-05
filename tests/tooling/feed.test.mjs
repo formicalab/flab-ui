@@ -6,7 +6,14 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkCommitObjects, checkFeed } from '../../tools/check-openwrt-feed.mjs';
+import {
+  buildArtifactChecksums,
+  checkCommitObjects,
+  checkFeed,
+  extractReleaseNotes,
+  prepareFormalityRepo,
+  stageFeed,
+} from '../../tools/check-openwrt-feed.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const canonicalTestSh = fs.readFileSync(path.join(root, 'tools', 'package-test.sh'), 'utf8');
@@ -225,6 +232,10 @@ test('GitHub workflows pin every action to a commit SHA, enforce least privilege
     assert.ok(checkouts.length >= 1, `${file} has at least one checkout step`);
     for (const block of checkouts) {
       assert.match(block[0], /persist-credentials:\s*false/, `${file}: every actions/checkout step must set persist-credentials: false`);
+      const repoMatch = /^\s*repository:\s*(\S+)/m.exec(block[0]);
+      if (repoMatch && !repoMatch[1].startsWith('formicalab/')) {
+        assert.match(block[0], /^\s*ref:\s*[0-9a-f]{40}\b/m, `${file}: external checkout ${repoMatch[1]} must pin ref to a 40-char commit SHA`);
+      }
     }
     assert.doesNotMatch(src, /git config[^\n]*(?:github-actions\[bot\]|@users\.noreply\.github\.com)/, `${file} must not configure git as github-actions[bot] or noreply`);
     assert.doesNotMatch(src, /git commit[^\n]*--signoff/, `${file} must not forge a Signed-off-by from automation`);
@@ -233,5 +244,41 @@ test('GitHub workflows pin every action to a commit SHA, enforce least privilege
   assert.equal(pkgTest.includes('\r'), false, 'tools/package-test.sh must keep LF line endings');
   const pkgPs1 = fs.readFileSync(path.join(root, 'tools/package.ps1'), 'utf8');
   assert.doesNotMatch(pkgPs1, /\bwsl\b/i, 'tools/package.ps1 must not depend on WSL');
+});
+
+test('extractReleaseNotes, stageFeed, prepareFormalityRepo, and buildArtifactChecksums enforce release contracts', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'flab-stage-test-'));
+  try {
+    const notes = path.join(work, 'CHANGELOG.md');
+    fs.writeFileSync(notes, '# Changelog\n\n## 1.2.3 - 2026-12-05\n\n- Added feature X.\n\n## 1.2.2 - 2026-12-01\n\n- Older.\n');
+    assert.equal(extractReleaseNotes(notes, '1.2.3'), '- Added feature X.');
+    assert.throws(() => extractReleaseNotes(notes, '9.9.9'), /has no '## 9\.9\.9' section/);
+    fs.writeFileSync(notes, '# Changelog\n\n## 1.2.4\n\n## 1.2.3\n\n- Body.\n');
+    assert.throws(() => extractReleaseNotes(notes, '1.2.4'), /is empty/);
+
+    const pkgDir = path.join(work, 'pkg');
+    buildValidPackage(pkgDir);
+    fs.writeFileSync(path.join(pkgDir, 'files/usr/share/rpcd/acl.d/flab-stale.json'), '{}\n');
+    fs.writeFileSync(path.join(pkgDir, 'test.sh'), '#!/bin/sh\necho outdated\n');
+    const newHash = 'b'.repeat(64);
+    stageFeed({ packageDir: pkgDir, sourceRoot: root, version: '1.2.3', hash: newHash });
+    assert.equal(fs.existsSync(path.join(pkgDir, 'files/usr/share/rpcd/acl.d/flab-stale.json')), false);
+    assert.deepEqual(checkFeed({ packageDir: pkgDir, sourceRoot: root, strictTestSync: true }), { errors: [], warnings: [] });
+
+    const formalityRepo = path.join(work, 'formalities');
+    const { baseSha, headSha } = prepareFormalityRepo({ packageDir: pkgDir, outDir: formalityRepo });
+    assert.match(baseSha, /^[0-9a-f]{40}$/);
+    assert.match(headSha, /^[0-9a-f]{40}$/);
+    assert.notEqual(baseSha, headSha);
+
+    const sums = buildArtifactChecksums(root).trim().split('\n');
+    assert.ok(sums.length > 50);
+    assert.ok(sums.some(l => /^[0-9a-f]{64}  \/www\/flab\/index\.html$/.test(l)));
+    assert.ok(sums.some(l => /^[0-9a-f]{64}  \/usr\/share\/rpcd\/ucode\/flab\.system\.uc$/.test(l)));
+    assert.ok(sums.some(l => /^[0-9a-f]{64}  \/usr\/share\/ucode\/flab\/util\.uc$/.test(l)));
+    assert.ok(sums.some(l => /^[0-9a-f]{64}  \/usr\/share\/rpcd\/acl\.d\/flab-base\.json$/.test(l)));
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
 });
 

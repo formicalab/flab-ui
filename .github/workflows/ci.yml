@@ -37,6 +37,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: openwrt/actions-shared-workflows
+          ref: f2be15c384c0bb39d21ca710612f20c480bdff68 # main
           path: workflow_context
           persist-credentials: false
           sparse-checkout: |
@@ -55,29 +56,12 @@ jobs:
             sudo apt-get install --no-install-recommends -y xz-utils
           }
 
-          node - <<'JS'
-          const fs = require('node:fs');
-          const path = 'packages/admin/flab-ui/Makefile';
-          let text = fs.readFileSync(path, 'utf8');
-          const updates = {
-            PKG_RELEASE: '1',
-            PKG_SOURCE: '$(PKG_NAME)-$(PKG_VERSION).tar.xz',
-            PKG_SOURCE_URL: 'https://github.com/formicalab/flab-ui/releases/download/v$(PKG_VERSION)',
-            PKG_LICENSE_FILES: 'LICENSE www/LICENSE',
-          };
-          for (const [k, v] of Object.entries(updates)) {
-            const re = new RegExp(`^${k}:=.*$`, 'm');
-            if (!re.test(text)) throw new Error(`${k} must be set in ${path}`);
-            text = text.replace(re, `${k}:=${v}`);
-          }
-          fs.writeFileSync(path, text.replace(/\r\n/g, '\n'));
-          JS
-
-          find packages/admin/flab-ui/files/usr/share/rpcd/acl.d -maxdepth 1 -type f -name 'flab-*.json' -delete
-          mkdir -p packages/admin/flab-ui/files/usr/share/rpcd/acl.d
-          cp rpcd/acl.d/flab-*.json packages/admin/flab-ui/files/usr/share/rpcd/acl.d/
-          cp tools/package-test.sh packages/admin/flab-ui/test.sh
-          chmod 0755 packages/admin/flab-ui/test.sh
+          tmp_repo="$RUNNER_TEMP/formalities-repo"
+          out=$(node tools/check-openwrt-feed.mjs --packages packages --source . --stage --prepare-formalities "$tmp_repo")
+          printf '%s\n' "$out" | grep -v '^FORMALITY_SHAS='
+          shas=$(printf '%s\n' "$out" | sed -n 's/^FORMALITY_SHAS=//p')
+          base_sha=${shas%% *}
+          head_sha=${shas#* }
 
           sc_tar="$RUNNER_TEMP/shellcheck.tar.xz"
           curl --fail --silent --show-error --location --retry 3 \
@@ -87,22 +71,6 @@ jobs:
           tar -xf "$sc_tar" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" tools/package-test.sh packages/admin/flab-ui/test.sh
 
-          node tools/check-openwrt-feed.mjs --source . --packages packages --strict-test-sync
-
-          maintainer=$(sed -n 's/^PKG_MAINTAINER:=//p' packages/admin/flab-ui/Makefile)
-          m_name=${maintainer% <*}
-          m_email=${maintainer#*<}; m_email=${m_email%>}
-          tmp_repo="$RUNNER_TEMP/formalities-repo"
-          git init --initial-branch=main --quiet "$tmp_repo"
-          git -C "$tmp_repo" config user.name "$m_name"
-          git -C "$tmp_repo" config user.email "$m_email"
-          git -C "$tmp_repo" commit --allow-empty --quiet -m "base"
-          base_sha=$(git -C "$tmp_repo" rev-parse HEAD)
-          cp -a packages/admin "$tmp_repo/"
-          git -C "$tmp_repo" add admin/flab-ui
-          git -C "$tmp_repo" commit --quiet -m "$(printf 'flab-ui: add new package\n\nLightweight OpenWrt web administration UI.\n\nSigned-off-by: %s <%s>\n' "$m_name" "$m_email")"
-          head_sha=$(git -C "$tmp_repo" rev-parse HEAD)
-          node tools/check-openwrt-feed.mjs --packages "$tmp_repo" --commits "$base_sha..$head_sha"
           BRANCH=master BASE_SHA="$base_sha" HEAD_SHA="$head_sha" EXCLUDE_DEPENDABOT=false EXCLUDE_WEBLATE=false \
             bash workflow_context/.github/scripts/check_formalities.sh "$tmp_repo"
         shell: bash

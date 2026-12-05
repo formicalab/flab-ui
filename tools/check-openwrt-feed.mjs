@@ -4,8 +4,11 @@
 // and openwrt/actions-shared-workflows' check_formalities.sh + test_entrypoint.sh contracts.
 //
 // Usage:
-//   node tools/check-openwrt-feed.mjs --packages <packages-repo> [--source <flab-ui-repo>] [--commits <base..head>] [--strict-test-sync]
+//   node tools/check-openwrt-feed.mjs --packages <packages-repo> [--source <flab-ui-repo>] [--stage] [--version <x.y.z>] [--hash <sha256>] [--commits <base..head>] [--strict-test-sync] [--prepare-formalities <tmp-repo>]
+//   node tools/check-openwrt-feed.mjs --extract-notes <notes-file> --version <x.y.z>
+//   node tools/check-openwrt-feed.mjs --source <flab-ui-repo> --write-artifact-checksums <out-file>
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -341,27 +344,165 @@ export function readGitCommits(repoDir, range) {
   });
 }
 
+// Extracts the `## <version>` release-notes section from a markdown changelog file; throws when absent or empty.
+export function extractReleaseNotes(notesPath, version) {
+  if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version ?? ''))
+    throw new Error(`Invalid release version: '${version}'`);
+  const text = fs.readFileSync(notesPath, 'utf8').replace(/\r\n/g, '\n');
+  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`^## ${escaped}(?:[ \\t][^\\n]*)?\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm').exec(text);
+  if (!match)
+    throw new Error(`${notesPath} has no '## ${version}' section`);
+  const body = match[1].trim();
+  if (!body)
+    throw new Error(`'## ${version}' section in ${notesPath} is empty`);
+  return body;
+}
+
+// Stages `admin/flab-ui` (`Makefile` variables, LF `files/usr/share/rpcd/acl.d/flab-*.json`, and `0755` `test.sh`) from `sourceRoot`.
+export function stageFeed({ packageDir, sourceRoot, version = null, hash = null }) {
+  if (!sourceRoot) throw new Error('--stage requires --source <flab-ui-repo>');
+  const makefilePath = path.join(packageDir, 'Makefile');
+  let text = fs.readFileSync(makefilePath, 'utf8').replace(/\r\n/g, '\n');
+  const updates = {
+    ...(version ? { PKG_VERSION: version } : {}),
+    PKG_RELEASE: '1',
+    PKG_SOURCE: '$(PKG_NAME)-$(PKG_VERSION).tar.xz',
+    PKG_SOURCE_URL: 'https://github.com/formicalab/flab-ui/releases/download/v$(PKG_VERSION)',
+    ...(hash ? { PKG_HASH: hash } : {}),
+    PKG_LICENSE_FILES: 'LICENSE www/LICENSE',
+  };
+  for (const [name, value] of Object.entries(updates)) {
+    const matches = [...text.matchAll(new RegExp(`^${name}:=.*$`, 'gm'))];
+    if (matches.length !== 1)
+      throw new Error(`${name} must be set exactly once in ${makefilePath}`);
+    text = text.replace(new RegExp(`^${name}:=.*$`, 'm'), `${name}:=${value}`);
+  }
+  fs.writeFileSync(makefilePath, text, 'utf8');
+
+  const dstAclDir = path.join(packageDir, 'files', 'usr', 'share', 'rpcd', 'acl.d');
+  fs.mkdirSync(dstAclDir, { recursive: true });
+  for (const old of fs.readdirSync(dstAclDir).filter(f => /^flab-.*\.json$/.test(f)))
+    fs.unlinkSync(path.join(dstAclDir, old));
+  const srcAclDir = path.join(sourceRoot, 'rpcd', 'acl.d');
+  for (const acl of fs.readdirSync(srcAclDir).filter(f => /^flab-.*\.json$/.test(f)).sort()) {
+    const aclText = fs.readFileSync(path.join(srcAclDir, acl), 'utf8').replace(/\r\n/g, '\n');
+    fs.writeFileSync(path.join(dstAclDir, acl), aclText, 'utf8');
+  }
+
+  const testShSrc = fs.readFileSync(path.join(sourceRoot, 'tools', 'package-test.sh'), 'utf8').replace(/\r\n/g, '\n');
+  const testShDst = path.join(packageDir, 'test.sh');
+  fs.writeFileSync(testShDst, testShSrc, { encoding: 'utf8', mode: 0o755 });
+  fs.chmodSync(testShDst, 0o755);
+}
+
+// Builds a disposable git repository with one signed-off candidate commit for OpenWrt's `check_formalities.sh`.
+// Validates the generated commit with `checkCommitObjects` and returns { baseSha, headSha }.
+export function prepareFormalityRepo({ packageDir, outDir }) {
+  const makefile = fs.readFileSync(path.join(packageDir, 'Makefile'), 'utf8').replace(/\r\n/g, '\n');
+  const maintainer = makeVar(makefile, 'PKG_MAINTAINER') ?? '';
+  const m = /^(.+?)\s+<([^@\s>]+@[^@\s>]+)>$/.exec(maintainer);
+  if (!m) throw new Error(`Invalid PKG_MAINTAINER in Makefile: '${maintainer}'`);
+  const [, name, email] = m;
+
+  fs.rmSync(outDir, { recursive: true, force: true });
+  fs.mkdirSync(outDir, { recursive: true });
+  const git = gitArgs => {
+    const r = spawnSync('git', ['-C', outDir, ...gitArgs], { encoding: 'utf8' });
+    if (r.error || r.status !== 0)
+      throw new Error(`git ${gitArgs.join(' ')} failed: ${r.error?.message ?? r.stderr}`);
+    return r.stdout.trim();
+  };
+  git(['init', '--initial-branch=main', '--quiet']);
+  git(['config', 'user.name', name]);
+  git(['config', 'user.email', email]);
+  git(['commit', '--allow-empty', '--quiet', '-m', 'base']);
+  const baseSha = git(['rev-parse', 'HEAD']);
+
+  const dstPkg = path.join(outDir, 'admin', 'flab-ui');
+  fs.mkdirSync(path.dirname(dstPkg), { recursive: true });
+  fs.cpSync(packageDir, dstPkg, { recursive: true });
+  git(['add', 'admin/flab-ui']);
+  git(['commit', '--quiet', '-m', `flab-ui: add new package\n\nLightweight OpenWrt web administration UI.\n\nSigned-off-by: ${name} <${email}>\n`]);
+  const headSha = git(['rev-parse', 'HEAD']);
+
+  const check = checkCommitObjects(readGitCommits(outDir, `${baseSha}..${headSha}`));
+  if (check.errors.length)
+    throw new Error(`Candidate formality commit failed: ${check.errors.join('; ')}`);
+  return { baseSha, headSha };
+}
+
+// Computes expected `sha256sum -c` lines (`<sha256>  <target>`) for every shipped file in `tools/artifact-manifest.json`.
+export function buildArtifactChecksums(sourceRoot) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(sourceRoot, 'tools', 'artifact-manifest.json'), 'utf8'));
+  const textExts = new Set(['.css', '.html', '.js', '.json', '.md', '.svg', '.uc', '']);
+  const rows = [];
+  for (const entry of manifest.entries) {
+    const srcDir = path.join(sourceRoot, entry.source);
+    const globRe = entry.glob ? new RegExp(`^${entry.glob.replaceAll('.', '\\.').replaceAll('*', '.*')}$`) : null;
+    for (const full of walkFiles(srcDir)) {
+      if (globRe && !globRe.test(path.basename(full))) continue;
+      const rel = path.relative(srcDir, full).replaceAll('\\', '/');
+      const target = `${entry.target.replace(/\/$/, '')}/${rel}`;
+      const ext = path.extname(full);
+      const bytes = (target.startsWith('/usr/share/rpcd/acl.d/flab-') || textExts.has(ext))
+        ? Buffer.from(fs.readFileSync(full, 'utf8').replace(/\r\n/g, '\n').replace(/\r/g, '\n'), 'utf8')
+        : fs.readFileSync(full);
+      const sha = crypto.createHash('sha256').update(bytes).digest('hex');
+      rows.push({ target, line: `${sha}  ${target}` });
+    }
+  }
+  rows.sort((a, b) => a.target.localeCompare(b.target));
+  return rows.map(r => r.line).join('\n') + '\n';
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const take = flag => {
     const i = args.indexOf(flag);
     return i >= 0 ? args[i + 1] : null;
   };
+  const notesFile = take('--extract-notes');
+  const version = take('--version');
+  if (notesFile) {
+    process.stdout.write(extractReleaseNotes(path.resolve(notesFile), version) + '\n');
+    process.exit(0);
+  }
+
+  const checksumsOut = take('--write-artifact-checksums');
+  const sourceArg = take('--source');
+  if (checksumsOut && !take('--packages') && !take('--package-dir')) {
+    if (!sourceArg) {
+      console.error('--write-artifact-checksums requires --source <flab-ui-repo>');
+      process.exit(2);
+    }
+    fs.writeFileSync(path.resolve(checksumsOut), buildArtifactChecksums(path.resolve(sourceArg)), 'utf8');
+    process.exit(0);
+  }
+
   const packagesRepo = take('--packages');
   const pkgDirArg = take('--package-dir');
-  const sourceRoot = take('--source');
   const commitRange = take('--commits');
+  const hash = take('--hash');
+  const formalityDir = take('--prepare-formalities');
+  const doStage = args.includes('--stage');
   const strictTestSync = args.includes('--strict-test-sync');
 
   const packageDir = pkgDirArg ? path.resolve(pkgDirArg)
     : packagesRepo ? path.resolve(packagesRepo, 'admin', 'flab-ui')
     : null;
   if (!packageDir) {
-    console.error('Usage: node tools/check-openwrt-feed.mjs --packages <packages-repo> [--source <flab-ui-repo>] [--commits <base..head>] [--strict-test-sync]');
+    console.error('Usage: node tools/check-openwrt-feed.mjs --packages <packages-repo> [--source <flab-ui-repo>] [--stage] [--version <x.y.z>] [--hash <sha256>] [--commits <base..head>] [--strict-test-sync] [--prepare-formalities <tmp-repo>]');
     process.exit(2);
   }
 
-  const feed = checkFeed({ packageDir, sourceRoot: sourceRoot ? path.resolve(sourceRoot) : null, strictTestSync });
+  const resolvedSource = sourceArg ? path.resolve(sourceArg) : null;
+  if (doStage)
+    stageFeed({ packageDir, sourceRoot: resolvedSource, version, hash });
+  if (checksumsOut && resolvedSource)
+    fs.writeFileSync(path.resolve(checksumsOut), buildArtifactChecksums(resolvedSource), 'utf8');
+
+  const feed = checkFeed({ packageDir, sourceRoot: resolvedSource, strictTestSync: strictTestSync || doStage });
   const commits = commitRange && packagesRepo ? checkCommitObjects(readGitCommits(path.resolve(packagesRepo), commitRange)) : { errors: [], warnings: [] };
 
   for (const w of [...feed.warnings, ...commits.warnings]) console.warn(`WARN  ${w}`);
@@ -370,5 +511,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     console.error(`${feed.errors.length + commits.errors.length} OpenWrt formality check(s) failed.`);
     process.exit(1);
   }
-  console.log(`PASS OpenWrt feed and formality checks (${feed.warnings.length + commits.warnings.length} warning(s))`);
+
+  if (formalityDir) {
+    const { baseSha, headSha } = prepareFormalityRepo({ packageDir, outDir: path.resolve(formalityDir) });
+    console.log(`PASS OpenWrt feed and formality checks (${feed.warnings.length + commits.warnings.length} warning(s))`);
+    console.log(`FORMALITY_SHAS=${baseSha} ${headSha}`);
+  } else {
+    console.log(`PASS OpenWrt feed and formality checks (${feed.warnings.length + commits.warnings.length} warning(s))`);
+  }
 }

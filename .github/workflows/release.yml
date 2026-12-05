@@ -70,6 +70,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: openwrt/actions-shared-workflows
+          ref: f2be15c384c0bb39d21ca710612f20c480bdff68 # main
           path: workflow_context
           persist-credentials: false
           sparse-checkout: |
@@ -98,6 +99,7 @@ jobs:
           git ls-files --error-unmatch "$NOTES_FILE" >/dev/null
           test -s "$NOTES_FILE"
           if [ "$DRY_RUN" != true ]; then
+            node tools/check-openwrt-feed.mjs --extract-notes "$NOTES_FILE" --version "$VERSION" >/dev/null
             test -n "$PACKAGES_TOKEN" || {
               echo "Repository secret PACKAGES_TOKEN needs contents:write access to formicalab/packages." >&2
               exit 1
@@ -129,63 +131,26 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           set -eu
-          mkdir -p "$RUNNER_TEMP/release"
+          mkdir -p "$RUNNER_TEMP/release" "$RUNNER_TEMP/ci"
           archive="$RUNNER_TEMP/release/flab-ui-$VERSION.tar.xz"
           LC_ALL=C TZ=UTC git -c tar.umask=0022 archive --format=tar --prefix="flab-ui-$VERSION/" HEAD LICENSE www rpcd \
             | xz -9e --threads=1 > "$archive"
           hash=$(sha256sum "$archive" | cut -d' ' -f1)
 
-          python3 - "$VERSION" "$hash" <<'PY'
-          from pathlib import Path
-          import re
-          import sys
-
-          version, source_hash = sys.argv[1:]
-          path = Path("packages/admin/flab-ui/Makefile")
-          text = path.read_text(encoding="utf-8")
-          values = {
-              "PKG_VERSION": version,
-              "PKG_RELEASE": "1",
-              "PKG_SOURCE": "$(PKG_NAME)-$(PKG_VERSION).tar.xz",
-              "PKG_SOURCE_URL": "https://github.com/formicalab/flab-ui/releases/download/v$(PKG_VERSION)",
-              "PKG_HASH": source_hash,
-              "PKG_LICENSE_FILES": "LICENSE www/LICENSE",
-          }
-          for name, value in values.items():
-              text, count = re.subn(
-                  rf"^{re.escape(name)}:=.*$",
-                  f"{name}:={value}",
-                  text,
-                  count=1,
-                  flags=re.MULTILINE,
-              )
-              if count != 1:
-                  raise SystemExit(f"{name} must be set exactly once")
-          path.write_text(text, encoding="utf-8", newline="\n")
-          PY
-
-          find packages/admin/flab-ui/files/usr/share/rpcd/acl.d -maxdepth 1 -type f -name 'flab-*.json' -delete
-          mkdir -p packages/admin/flab-ui/files/usr/share/rpcd/acl.d
-          cp rpcd/acl.d/flab-*.json packages/admin/flab-ui/files/usr/share/rpcd/acl.d/
-          cp tools/package-test.sh packages/admin/flab-ui/test.sh
-          chmod 0755 packages/admin/flab-ui/test.sh
-
-          node tools/check-openwrt-feed.mjs --source . --packages packages --strict-test-sync
-
-          maintainer=$(sed -n 's/^PKG_MAINTAINER:=//p' packages/admin/flab-ui/Makefile)
-          m_name=${maintainer% <*}
-          m_email=${maintainer#*<}; m_email=${m_email%>}
           tmp_repo="$RUNNER_TEMP/formalities-repo"
-          git init --initial-branch=main --quiet "$tmp_repo"
-          git -C "$tmp_repo" config user.name "$m_name"
-          git -C "$tmp_repo" config user.email "$m_email"
-          git -C "$tmp_repo" commit --allow-empty --quiet -m "base"
-          base_sha=$(git -C "$tmp_repo" rev-parse HEAD)
-          cp -a packages/admin "$tmp_repo/"
-          git -C "$tmp_repo" add admin/flab-ui
-          git -C "$tmp_repo" commit --quiet -m "$(printf 'flab-ui: add new package\n\nLightweight OpenWrt web administration UI.\n\nSigned-off-by: %s <%s>\n' "$m_name" "$m_email")"
-          head_sha=$(git -C "$tmp_repo" rev-parse HEAD)
-          node tools/check-openwrt-feed.mjs --packages "$tmp_repo" --commits "$base_sha..$head_sha"
+          out=$(node tools/check-openwrt-feed.mjs \
+            --packages packages \
+            --source . \
+            --stage \
+            --version "$VERSION" \
+            --hash "$hash" \
+            --write-artifact-checksums "$RUNNER_TEMP/ci/expected-artifacts.sha256" \
+            --prepare-formalities "$tmp_repo")
+          printf '%s\n' "$out" | grep -v '^FORMALITY_SHAS='
+          shas=$(printf '%s\n' "$out" | sed -n 's/^FORMALITY_SHAS=//p')
+          base_sha=${shas%% *}
+          head_sha=${shas#* }
+
           BRANCH=master BASE_SHA="$base_sha" HEAD_SHA="$head_sha" EXCLUDE_DEPENDABOT=false EXCLUDE_WEBLATE=false \
             bash workflow_context/.github/scripts/check_formalities.sh "$tmp_repo"
 
@@ -258,7 +223,7 @@ jobs:
           echo "apk_count=$expected" >> "$GITHUB_OUTPUT"
         shell: bash
 
-      - name: Run OpenWrt generic + isolated test.sh checks in rootfs container
+      - name: Run OpenWrt generic + isolated test.sh + artifact-manifest checks in rootfs container
         run: |
           set -eu
           docker build \
@@ -275,6 +240,36 @@ jobs:
             --rm \
             --volume "$RUNNER_TEMP/ci:/ci" \
             flab-openwrt-test
+
+          # Also install the complete APK set together and verify every file in tools/artifact-manifest.json byte-for-byte.
+          docker run \
+            --platform linux/x86_64 \
+            --rm \
+            --volume "$RUNNER_TEMP/ci:/ci:ro" \
+            --entrypoint sh \
+            flab-openwrt-test -eu -c '
+              mkdir -p /var/lock
+              echo /ci/packages.adb >> /etc/apk/repositories.d/distfeeds.list
+              echo allow-untrusted >> /etc/apk/config
+              apk update
+              apk add /ci/*.apk
+              out=$(sha256sum -c /ci/expected-artifacts.sha256) || {
+                printf "%s\n" "$out" | grep -v ": OK$" >&2
+                exit 1
+              }
+              awk "{ print \$2 }" /ci/expected-artifacts.sha256 > /tmp/expected.paths
+              find /www/flab -type f | sort > /tmp/actual.web
+              grep "^/www/flab/" /tmp/expected.paths | sort > /tmp/expected.web
+              cmp /tmp/expected.web /tmp/actual.web
+              for pair in "/usr/share/rpcd/ucode:flab.*.uc" "/usr/share/ucode/flab:*.uc" "/usr/share/rpcd/acl.d:flab-*.json"; do
+                dir=${pair%:*}
+                pat=${pair#*:}
+                find "$dir" -maxdepth 1 -type f -name "$pat" | sort > /tmp/actual.group
+                grep "^$dir/" /tmp/expected.paths | sort > /tmp/expected.group
+                cmp /tmp/expected.group /tmp/actual.group
+              done
+              echo "PASS installed APK file set matches tools/artifact-manifest.json ($(wc -l < /tmp/expected.paths) files)"
+            '
         shell: bash
 
       - name: Upload verified release bundle
@@ -366,24 +361,7 @@ jobs:
 
           metapackage="$RUNNER_TEMP/release/flab-ui-$VERSION-r1.apk"
           apk_hash=$(sha256sum "$metapackage" | cut -d' ' -f1)
-          section=$(python3 - "$NOTES_FILE" "$VERSION" <<'PY'
-          from pathlib import Path
-          import re
-          import sys
-
-          path, version = sys.argv[1:]
-          text = Path(path).read_text(encoding="utf-8")
-          match = re.search(
-              rf"^## {re.escape(version)}(?:[ \t][^\n]*)?\n(.*?)(?=^## |\Z)",
-              text,
-              flags=re.MULTILINE | re.DOTALL,
-          )
-          body = match.group(1).strip() if match else text.strip()
-          if not body:
-              raise SystemExit(f"Release notes for {version} in {path} are empty")
-          print(body)
-          PY
-          )
+          section=$(node tools/check-openwrt-feed.mjs --extract-notes "$NOTES_FILE" --version "$VERSION")
           {
             echo "flab-ui $VERSION"
             echo
@@ -433,42 +411,12 @@ jobs:
           m_name=${maintainer% <*}
           m_email=${maintainer#*<}; m_email=${m_email%>}
 
-          python3 - "$VERSION" "$SOURCE_HASH" <<'PY'
-          from pathlib import Path
-          import re
-          import sys
-
-          version, source_hash = sys.argv[1:]
-          path = Path("admin/flab-ui/Makefile")
-          text = path.read_text(encoding="utf-8")
-          values = {
-              "PKG_VERSION": version,
-              "PKG_RELEASE": "1",
-              "PKG_SOURCE": "$(PKG_NAME)-$(PKG_VERSION).tar.xz",
-              "PKG_SOURCE_URL": "https://github.com/formicalab/flab-ui/releases/download/v$(PKG_VERSION)",
-              "PKG_HASH": source_hash,
-              "PKG_LICENSE_FILES": "LICENSE www/LICENSE",
-          }
-          for name, value in values.items():
-              text, count = re.subn(
-                  rf"^{re.escape(name)}:=.*$",
-                  f"{name}:={value}",
-                  text,
-                  count=1,
-                  flags=re.MULTILINE,
-              )
-              if count != 1:
-                  raise SystemExit(f"{name} must be set exactly once")
-          path.write_text(text, encoding="utf-8", newline="\n")
-          PY
-
-          find admin/flab-ui/files/usr/share/rpcd/acl.d -maxdepth 1 -type f -name 'flab-*.json' -delete
-          mkdir -p admin/flab-ui/files/usr/share/rpcd/acl.d
-          cp ../rpcd/acl.d/flab-*.json admin/flab-ui/files/usr/share/rpcd/acl.d/
-          cp ../tools/package-test.sh admin/flab-ui/test.sh
-          chmod 0755 admin/flab-ui/test.sh
-
-          node ../tools/check-openwrt-feed.mjs --source .. --packages . --strict-test-sync
+          node ../tools/check-openwrt-feed.mjs \
+            --packages . \
+            --source .. \
+            --stage \
+            --version "$VERSION" \
+            --hash "$SOURCE_HASH"
 
           # Use the maintainer's real identity (never github-actions[bot]@users.noreply.github.com), and never forge Signed-off-by from a bot.
           # Never amend a merge commit (e.g. after syncing fork/flab-ui with openwrt/master).
