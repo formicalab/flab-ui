@@ -36,7 +36,7 @@ registers only installed pages. Removing a feature package therefore removes its
 | `rpcd/lib/flab/*.uc` | `/usr/share/ucode/flab/` |
 | `admin/flab-ui/files/.../acl.d/*.json` in the packages checkout | `/usr/share/rpcd/acl.d/` |
 
-It depends only on `rpcd`, `rpcd-mod-ucode`, `ucode`, `ucode-mod-fs`, `ucode-mod-ubus`, `ucode-mod-uci`, `ucode-mod-uloop`, `uhttpd` and
+It depends only on `rpcd`, `rpcd-mod-ucode`, `ucode`, `ucode-mod-fs`, `ucode-mod-log`, `ucode-mod-ubus`, `ucode-mod-uci`, `ucode-mod-uloop`, `uhttpd` and
 `uhttpd-mod-ubus`. The programs the pages read from (`swanctl`, `birdc`, `asterisk`, `wg`, `nft`, `iw`, `nlbw`, ...) are optional
 runtime tools, not dependencies: install the ones for the pages you use. Installing and removing a package restarts rpcd
 so it rescans the plugin executables.

@@ -80,6 +80,7 @@ function buildValidPackage(dir) {
     'define Package/flab-ui-base',
     '  $(Package/flab-ui/Default)',
     '  TITLE:=Base shell',
+    '  DEPENDS:=+rpcd +rpcd-mod-ucode +ucode +ucode-mod-fs +ucode-mod-log +ucode-mod-ubus +ucode-mod-uci +ucode-mod-uloop +uhttpd +uhttpd-mod-ubus',
     'endef',
     '',
     modDefs,
@@ -155,6 +156,7 @@ test('OpenWrt Makefile and test.sh stoppers are caught (CRLF, PKG_NAME reuse, in
     buildValidPackage(work);
     let mk = fs.readFileSync(path.join(work, 'Makefile'), 'utf8');
     mk = mk
+      .replace(' +ucode-mod-log', '')
       .replace('$(eval $(call BuildPackage,flab-ui))', '$(eval $(call BuildPackage,$(PKG_NAME)))')
       .replace('#!/bin/sh', '  #!/bin/sh')
       .replace('\t$(INSTALL_DIR) $(1)/usr/share/flab-ui', '  $(INSTALL_DIR) $(1)/usr/share/flab-ui\n\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/rpcd/acl.d/flab-base.json $(1)/usr/share/rpcd/acl.d/');
@@ -172,6 +174,7 @@ test('OpenWrt Makefile and test.sh stoppers are caught (CRLF, PKG_NAME reuse, in
     assert.ok(errors.some(e => e.includes('installed from ./files/')));
     assert.ok(errors.some(e => e.includes('grep -q')));
     assert.ok(errors.some(e => e.includes('catch-all')));
+    assert.ok(errors.some(e => e.includes('+ucode-mod-log')));
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }

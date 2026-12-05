@@ -507,7 +507,10 @@ function Start-HostedRelease {
     } while ($info.status -ne 'completed')
     if ($info.conclusion -ne 'success') { throw "The hosted release run ended with '$($info.conclusion)': $($info.url)" }
     Write-Host "Hosted release completed: $($info.url)"
-    if (-not $DryRun) { Sync-PackagesCheckout }
+    if (-not $DryRun) {
+        $null = Invoke-Retry { Invoke-Native git @('-C', $root, 'fetch', '--quiet', '--tags', 'origin') }
+        Sync-PackagesCheckout
+    }
 }
 
 function Sync-PackagesCheckout {

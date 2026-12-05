@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.5 - 2026-12-05
+
+### Packaging and CI
+
+- **Package dependencies and release sync:** added `+ucode-mod-log` to `flab-ui-base`'s `DEPENDS` (needed by `flab.system` on
+  minimal OpenWrt snapshot rootfs images without preinstalled syslog ucode bindings), enforced native `ucode-mod-*` import
+  coverage in `tools/check-openwrt-feed.mjs`, and fetched the newly published tag in `tools/package.ps1` before running the
+  post-release consistency check.
+
 ## 0.2.4 - 2026-12-05
 
 ### User interface

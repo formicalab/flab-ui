@@ -241,6 +241,20 @@ export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = fals
     compareSet('module package definition', srcManifests, new Set(definedMods));
     compareSet('metapackage dependency', definedMods, metaDeps);
 
+    // Every native ucode module imported under rpcd/ must be declared in Package/flab-ui-base DEPENDS.
+    const baseBlock = /define Package\/flab-ui-base\n([\s\S]*?)\nendef/.exec(makefile)?.[1] ?? '';
+    const baseUcodeMods = new Set([...baseBlock.matchAll(/\+ucode-mod-([a-z0-9-]+)/g)].map(m => m[1]));
+    const importedUcodeMods = new Set();
+    for (const ucFile of walkFiles(path.join(sourceRoot, 'rpcd')).filter(f => f.endsWith('.uc'))) {
+      const ucText = fs.readFileSync(ucFile, 'utf8');
+      for (const m of ucText.matchAll(/^\s*import\s+[^\n;]*?\bfrom\s+['"]([a-z0-9_-]+)['"]/gm))
+        importedUcodeMods.add(m[1]);
+    }
+    for (const mod of [...importedUcodeMods].sort()) {
+      if (!baseUcodeMods.has(mod))
+        errors.push(`Makefile: Package/flab-ui-base DEPENDS is missing '+ucode-mod-${mod}' (imported in rpcd/)`);
+    }
+
     const canonicalTestSh = path.join(sourceRoot, 'tools', 'package-test.sh');
     if (strictTestSync && fs.existsSync(canonicalTestSh) && fs.existsSync(testShPath)) {
       const a = fs.readFileSync(canonicalTestSh, 'utf8').replace(/\r\n/g, '\n').trimEnd();
