@@ -212,13 +212,14 @@ test('GitHub workflows pin every action to a commit SHA, enforce least privilege
   const files = fs.readdirSync(wfDir).filter(f => f.endsWith('.yml') || f.endsWith('.yaml'));
   assert.ok(files.length >= 3);
   for (const file of files) {
-    const src = fs.readFileSync(path.join(wfDir, file), 'utf8');
+    const src = fs.readFileSync(path.join(wfDir, file), 'utf8').replace(/\r\n/g, '\n');
     assert.match(src, /^permissions:\s*\{\s*\}\s*$/m, `${file} sets top-level permissions: {}`);
     for (const m of src.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)(.*)$/gm)) {
       assert.match(m[1], /^[^@]+@[0-9a-f]{40}$/, `${file}: ${m[1]} must be pinned to a 40-char commit SHA`);
       assert.match(m[2], /#\s*v\d+/, `${file}: ${m[1]} must carry a # vX comment`);
     }
-    const checkouts = [...src.matchAll(/uses:\s*actions\/checkout@[0-9a-f]{40}[\s\S]*?(?=\n\s*-\s+(?:name|uses|run):|\n\s*[a-z_-]+:\n|$)/g)];
+    const checkouts = [...src.matchAll(/uses:\s*actions\/checkout@[0-9a-f]{40}[\s\S]*?(?=\n\s*-\s+(?:name|uses|run):|\n {0,4}[a-z_-]+:|$)/g)];
+    assert.ok(checkouts.length >= 1, `${file} has at least one checkout step`);
     for (const block of checkouts) {
       assert.match(block[0], /persist-credentials:\s*false/, `${file}: every actions/checkout step must set persist-credentials: false`);
     }

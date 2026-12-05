@@ -95,7 +95,13 @@ jobs:
           cp tools/package-test.sh packages/admin/flab-ui/test.sh
           chmod 0755 packages/admin/flab-ui/test.sh
 
-          shellcheck tools/package-test.sh packages/admin/flab-ui/test.sh
+          sc_tar="$RUNNER_TEMP/shellcheck.tar.xz"
+          curl --fail --location --retry 3 \
+            https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz \
+            --output "$sc_tar"
+          echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $sc_tar" | sha256sum --check
+          tar -xf "$sc_tar" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" tools/package-test.sh packages/admin/flab-ui/test.sh
           node tools/check-openwrt-feed.mjs --source . --packages packages --strict-test-sync
 
           # Verify commit format against OpenWrt's upstream check_formalities.sh using PKG_MAINTAINER.

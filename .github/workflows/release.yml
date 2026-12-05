@@ -96,11 +96,17 @@ jobs:
           fi
         shell: bash
 
-      - name: Run pure tests and ShellCheck
+      - name: Run pure tests and ShellCheck (BusyBox dialect)
         run: |
           set -eu
           node tests/run-pure.mjs
-          shellcheck tools/package-test.sh
+          sc_tar="$RUNNER_TEMP/shellcheck.tar.xz"
+          curl --fail --location --retry 3 \
+            https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz \
+            --output "$sc_tar"
+          echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $sc_tar" | sha256sum --check
+          tar -xf "$sc_tar" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" tools/package-test.sh
         shell: bash
 
       - name: Stage deterministic .tar.xz archive and verify OpenWrt feed rules
