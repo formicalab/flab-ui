@@ -18,13 +18,13 @@ permissions: {}
 
 concurrency:
   group: openwrt-feed-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   feed:
     name: Formalities, snapshot SDK build, and rootfs test
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
