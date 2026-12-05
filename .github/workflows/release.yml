@@ -115,7 +115,7 @@ jobs:
           set -eu
           node tests/run-pure.mjs
           sc_tar="$RUNNER_TEMP/shellcheck.tar.xz"
-          curl --fail --location --retry 3 \
+          curl --fail --silent --show-error --location --retry 3 \
             https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.xz \
             --output "$sc_tar"
           echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $sc_tar" | sha256sum --check
@@ -176,7 +176,7 @@ jobs:
           m_name=${maintainer% <*}
           m_email=${maintainer#*<}; m_email=${m_email%>}
           tmp_repo="$RUNNER_TEMP/formalities-repo"
-          git init --quiet "$tmp_repo"
+          git init --initial-branch=main --quiet "$tmp_repo"
           git -C "$tmp_repo" config user.name "$m_name"
           git -C "$tmp_repo" config user.email "$m_email"
           git -C "$tmp_repo" commit --allow-empty --quiet -m "base"
@@ -208,7 +208,7 @@ jobs:
           mkdir -p /tmp/openwrt-sdk-cache
           sdk_archive=/tmp/openwrt-sdk-cache/openwrt-sdk.tar.zst
           if [ ! -f "$sdk_archive" ]; then
-            curl --fail --location --retry 3 "$SDK_URL" --output "$sdk_archive"
+            curl --fail --silent --show-error --location --retry 3 "$SDK_URL" --output "$sdk_archive"
           fi
           echo "$SDK_SHA256  $sdk_archive" | sha256sum --check
           tar --zstd -xf "$sdk_archive" -C "$RUNNER_TEMP"
@@ -282,7 +282,7 @@ jobs:
         with:
           name: flab-ui-${{ inputs.version }}-apks
           path: ${{ runner.temp }}/release/*
-          retention-days: 30
+          retention-days: 7
 
       - name: Summarize dry run
         if: ${{ inputs.dry_run }}

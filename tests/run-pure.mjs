@@ -14,7 +14,7 @@ function run(args) {
 }
 // Re-enter once with --experimental-vm-modules so every module syntax check runs in-process instead of spawning ~330 processes.
 if (typeof vm.SourceTextModule !== 'function') {
-  run(['--experimental-vm-modules', self]);
+  run(['--no-warnings=ExperimentalWarning', '--experimental-vm-modules', self]);
   process.exit(0);
 }
 
@@ -44,4 +44,4 @@ for (const file of [...www, ...tests, ...tools].filter(file => /\.(m?js)$/.test(
   }
 }
 
-run(['--experimental-vm-modules', '--test', ...tests.filter(file => file.endsWith('.test.mjs'))]);
+run(['--no-warnings=ExperimentalWarning', '--experimental-vm-modules', '--test', ...tests.filter(file => file.endsWith('.test.mjs'))]);

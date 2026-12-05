@@ -93,7 +93,7 @@ function buildValidPackage(dir) {
     '',
     'define Package/flab-ui/restart',
     '#!/bin/sh',
-    '[ -n "$${IPKG_INSTROOT}" ] || /etc/init.d/rpcd restart',
+    '[ -n "$${IPKG_INSTROOT}" ] || [ ! -S /var/run/ubus/ubus.sock ] || /etc/init.d/rpcd restart',
     'exit 0',
     'endef',
     '',

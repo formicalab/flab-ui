@@ -96,7 +96,7 @@ try {
 
     Write-Host '1/5 Pure model tests'
     $models = @(Get-ChildItem $here -Filter '*.test.mjs' | ForEach-Object FullName)
-    if ($models) { Invoke-Native 'node' (@('--experimental-vm-modules', '--test') + $models) }
+    if ($models) { Invoke-Native 'node' (@('--no-warnings=ExperimentalWarning', '--experimental-vm-modules', '--test') + $models) }
 
     Write-Host '2/5 Uploading the plugin and capturing real Asterisk output'
     Invoke-Remote "rm -rf $remote; mkdir -p $remote/fx-real"
