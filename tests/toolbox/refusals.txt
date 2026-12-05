@@ -134,5 +134,9 @@
 {"tool":"dns","host":"example.com","proto":"bogus"}
 {"tool":"dns","host":"example.com","proto":"tls;touch /tmp/flab-diag-canary"}
 {"tool":"compare","host":"example.com","servers":["router"],"proto":"tls;touch /tmp/flab-diag-canary"}
+{"tool":"tls","host":"example.com","alpn":"spdy/3"}
+{"tool":"tls","host":"example.com","alpn":"h2;touch /tmp/flab-diag-canary"}
+{"tool":"tls","host":"example.com","groups":"bogus"}
+{"tool":"tls","host":"example.com","groups":"pq;touch /tmp/flab-diag-canary"}
 {"tool":"capture","iface":"lo","filter":{"a":1}}
 {"tool":"capture","iface":"lo","filter":"portxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx 80"}

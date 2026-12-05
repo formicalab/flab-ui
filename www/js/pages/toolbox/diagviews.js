@@ -6,7 +6,7 @@ import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { copyButton } from '../../core/clipboard.js';
 import { alert, badge, button, datagrid, mono, muted, spinner } from '../../core/ui.js';
-import { PUBLIC_RESOLVERS, checkReport, compareReport, fmtMs, hostOf, parseCheck, parseCompare, parseTls, tlsReport } from './diagmodel.js';
+import { PUBLIC_RESOLVERS, checkReport, compareReport, fmtMs, hostOf, isPqSig, kexKind, parseCheck, parseCompare, parseTls, sameGroup, sameTlsVersion, tlsReport } from './diagmodel.js';
 import { LEVEL_ICON, LEVEL_TEXT, banner, cardHead, day, findingList, fold, tableFrame, timeBar, working } from './parts.js';
 import { chainDiagram, expiryTimeline } from './tlsdiagram.js';
 
@@ -194,19 +194,113 @@ function missingNote(c, kind, count) {
 }
 
 // The "Post-quantum" figure of a certificate check, by the session's pqState: its words and the colour.
-const PQ_STAT = { hybrid: ['Yes (hybrid ML-KEM)', 'ok'], pure: ['Yes (ML-KEM)', 'ok'], draft: ['Draft Kyber only', 'warn'], legacy: ['No (TLS 1.2 or older)', 'warn'], no: ['No', 'warn'], untested: ['Not tested', ''], unknown: ['Unknown', ''] };
+const PQ_STAT = {
+  hybrid: ['Yes (hybrid ML-KEM)', 'ok'], pure: ['Yes (ML-KEM)', 'ok'], draft: ['Draft Kyber only', 'warn'],
+  legacy: ['No (TLS 1.2 or older)', 'warn'], no: ['No', 'warn'], 'not-offered': ['Not offered', ''],
+  untested: ['Not tested', ''], unknown: ['Unknown', ''],
+};
 
-// The certificate check: the verdicts first, then the session and the chain exactly as the server sent it.
+// One offered algorithm chip in the Handshake negotiation card: green when picked by the server, info-tinted when post-quantum.
+function offerChip(label, { picked = false, pq = false, keyShare = false, title = '' } = {}) {
+  const cls = picked ? 'bg-success text-success-fg fw-semibold' : pq ? 'bg-info-lt text-info' : 'badge-outline text-body';
+  const tags = [pq ? 'post-quantum (PQ)' : null, keyShare ? 'key share' : null, picked ? 'picked' : null].filter(Boolean);
+  const tip = [title, tags.length ? `(${tags.join(' · ')})` : ''].filter(Boolean).join(' ');
+  return h('span', { className: `badge font-monospace d-inline-flex align-items-center gap-1 ${cls}`, title: tip || undefined },
+    picked ? icon('check-circle', 14) : null,
+    label,
+    keyShare && !picked ? h('span', { className: 'text-secondary fw-normal', style: 'font-size: 0.7rem' }, 'KS') : null);
+}
+
+// Expandable chip list when ClientHello carries dozens of legacy items: shows `primary` items inline and folds `rest` behind `+N more`.
+function offerList(primary, rest) {
+  if (!rest.length) return h('div', { className: 'badge-list' }, primary);
+  const more = h('span', { className: 'badge-list d-none' }, rest);
+  const toggle = h('button', {
+    type: 'button', className: 'btn btn-sm btn-ghost-secondary py-0 px-2 small',
+    onclick: () => {
+      const open = more.classList.toggle('d-none') === false;
+      toggle.textContent = open ? 'Show fewer' : `+${rest.length} more offered`;
+    },
+  }, `+${rest.length} more offered`);
+  return h('div', { className: 'd-flex flex-wrap align-items-center gap-1' }, h('span', { className: 'badge-list' }, primary), more, toggle);
+}
+
+// Card comparing what the router's ClientHello offered (in preference order) against what the server picked, pqc.ninja style.
+function handshakeCard(t) {
+  const o = t.offered;
+  if (!o) return null;
+  const pickedCipherIana = o.pickedCipher ?? t.cipher;
+  const rows = [];
+
+  if (o.versions.length) {
+    rows.push(['TLS version', h('div', { className: 'badge-list' },
+      o.versions.map(v => offerChip(v, { picked: sameTlsVersion(v, t.protocol) })))]);
+  }
+
+  if (o.groups.length) {
+    const shares = new Set(o.keyShares.map(x => x.toLowerCase()));
+    const chips = o.groups.map((g, idx) => offerChip(g, {
+      picked: sameGroup(g, t.group),
+      pq: kexKind(g) !== 'classical',
+      keyShare: shares.has(g.toLowerCase()),
+      title: `Preference #${idx + 1}`,
+    }));
+    rows.push(['Key exchange (curves / KEMs)', h('div', { className: 'vstack gap-1' },
+      h('div', { className: 'badge-list' }, chips),
+      h('div', { className: 'text-secondary small' },
+        o.keyShares.length ? `Initial key share${o.keyShares.length === 1 ? '' : 's'}: ${o.keyShares.join(', ')}` : 'No TLS 1.3 key_share sent',
+        t.helloRetry ? [' · ', badge('HelloRetryRequest', 'warning', 'The server picked a group without an initial key share, requiring an extra round trip')] : null))]);
+  }
+
+  if (o.ciphers.length) {
+    const isPick = c => c === pickedCipherIana || c === t.cipher;
+    const isTls13 = c => /^TLS_(AES|CHACHA20)_/.test(c);
+    const keep = o.ciphers.map((c, idx) => ({ c, idx, picked: isPick(c), primary: isTls13(c) || isPick(c) || idx < 4 }));
+    const toChip = x => offerChip(x.c, { picked: x.picked, title: `Preference #${x.idx + 1}` });
+    const note = t.cipher && o.pickedCipher && t.cipher !== o.pickedCipher ? h('div', { className: 'text-secondary small' }, `OpenSSL name of picked suite: ${t.cipher}`) : null;
+    rows.push([`Cipher suites (${o.ciphers.length})`, h('div', { className: 'vstack gap-1' },
+      offerList(keep.filter(x => x.primary).map(toChip), keep.filter(x => !x.primary).map(toChip)),
+      note)]);
+  }
+
+  if (o.sigalgs.length) {
+    const keep = o.sigalgs.map((s, idx) => ({ s, idx, picked: s === t.sigtype, pq: isPqSig(s), primary: isPqSig(s) || s === t.sigtype || idx < 6 }));
+    const toChip = x => offerChip(x.s, { picked: x.picked, pq: x.pq, title: `Preference #${x.idx + 1}` });
+    rows.push([`Signature algorithms (${o.sigalgs.length})`, offerList(keep.filter(x => x.primary).map(toChip), keep.filter(x => !x.primary).map(toChip))]);
+  }
+
+  if (o.alpn.length || t.alpn) {
+    rows.push(['ALPN', o.alpn.length
+      ? h('div', { className: 'd-flex flex-wrap align-items-center gap-2' },
+        h('div', { className: 'badge-list' }, o.alpn.map(a => offerChip(a, { picked: a === t.alpn }))),
+        !t.alpn ? muted('server negotiated no ALPN') : null)
+      : mono(t.alpn)]);
+  }
+
+  if (!rows.length) return null;
+  return h('div', { className: 'rt-handshake card' },
+    cardHead({
+      iconName: 'arrows-exchange', title: 'Handshake negotiation',
+      subtitle: 'What the router offered in ClientHello (in preference order) and what the server picked',
+    }),
+    h('div', { className: 'card-body' },
+      h('div', { className: 'vstack gap-3' }, rows.map(([label, content]) => h('div', { className: 'row g-2 align-items-baseline' },
+        h('div', { className: 'col-md-3 text-secondary small fw-medium' }, label),
+        h('div', { className: 'col-md-9' }, content))))));
+}
+
+// The certificate check: the verdicts first, then the session, the ClientHello vs picked negotiation, and the chain.
 export function tlsBody(job) {
   const t = parseTls(job.text, { name: job.name, target: job.target });
-  if (t.running && !t.chain.length) return working('Connecting…');
-  const session = [['Protocol', t.protocol], ['Cipher', t.cipher], ['Key exchange', t.group], ['Address', t.address]].filter(([, v]) => v).map(([l, v]) => stat(l, v, '', false));
+  if (t.running && !t.chain.length && !t.offered) return working('Connecting…');
+  const session = [['Protocol', t.protocol], ['Cipher', t.cipher], ['Key exchange', t.group], ['ALPN', t.alpn], ['Address', t.address]].filter(([, v]) => v).map(([l, v]) => stat(l, v, '', false));
   const [pqText, pqKind] = PQ_STAT[t.pq] ?? [];
   if (pqText) session.push(stat('Post-quantum', pqText, pqKind, false));
   const diagram = chainDiagram(t), timeline = expiryTimeline(t);
   return h('div', { className: 'vstack gap-3' },
     findingList(t.findings),
     session.length ? statGrid(session) : null,
+    handshakeCard(t),
     t.chain.length ? h('div', { className: 'rt-chain card' },
       cardHead({ iconName: 'diagram-3', title: 'Chain and expiry', subtitle: 'Who signed whom, and when each certificate is valid' }),
       h('div', { className: 'card-body row g-4' }, diagram ? h('div', { className: 'col-lg-6' }, diagram) : null, timeline ? h('div', { className: 'col-lg-6' }, timeline) : null)) : null,

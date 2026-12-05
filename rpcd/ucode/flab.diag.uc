@@ -62,8 +62,14 @@ const MAX_OUTPUT = 65536;
 const LIMITS = { ping: 25, traceroute: 60, dns: 15, tls: 25, compare: 60, check: 75, trace: 60, mtr: 15 };
 // The tools `start` accepts.
 const TOOLS = [ 'ping', 'traceroute', 'dns', 'tls', 'compare', 'check', 'trace', 'mtr', 'iperf', 'capture' ];
-// The protocols s_client can upgrade to TLS in (STARTTLS), and the most servers one comparison asks.
+// The protocols s_client can upgrade to TLS in (STARTTLS), ALPN offers, group presets, and the most servers one comparison asks.
 const STARTTLS = [ 'smtp', 'imap', 'pop3', 'ftp' ];
+const TLS_ALPNS = [ 'h2,http/1.1', 'h2', 'http/1.1' ];
+const TLS_GROUPS = {
+	pq: 'X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024:MLKEM768:X25519:secp256r1:secp384r1',
+	'pq-only': 'X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024:MLKEM768:MLKEM1024',
+	classical: 'X25519:secp256r1:X448:secp384r1:secp521r1',
+};
 const MAX_SERVERS = 6;
 // The name the connectivity check looks up and connects to when none is given.
 const CHECK_HOST = 'example.com';
@@ -422,22 +428,95 @@ function compare_script(tool, name, type_, servers, proto) {
 	return s;
 }
 
-// The script of the certificate check: the handshake with the full chain, then `openssl x509` on every certificate the
-// server sent (serial, SHA-256 fingerprint, alternative names, CA flag), each under a `### CERT n` line. s_client lists
-// the certificates received, in the order received, even when the router's CA store could complete the chain. `sni` is the
-// name sent to the server (null for an address) and `starttls` an allow-listed protocol or null. The router's OpenSSL
-// version goes first ("Client: OpenSSL 3.5.x"): the page needs it to tell a server without post-quantum key exchange from a
-// router that could not ask for one (OpenSSL offers ML-KEM from 3.5 on).
-function tls_script(host, port, sni, starttls) {
+// awk filter for `openssl s_client -trace -showcerts`: strips verbose TLS record/ASN.1 dumps so Raw output stays clean
+// while summarizing the exact ClientHello offers (and ServerHello IANA cipher + HelloRetryRequest) under `### OFFERED`.
+// Contains no single quotes so the shell can wrap it in single quotes.
+const TLS_TRACE_AWK = `
+/^(Sent|Received) TLS Record$/ { intrace = 1; sec = ""; ext = ""; next }
+intrace && /^---$/ { intrace = 0 }
+intrace && (/^depth=/ || /^verify / || /^[0-9A-Fa-f]+:error:/ || /^connect:/ || /^Can.t use /) { print; next }
+intrace {
+  if (/^    ClientHello,/) { ch++; cur_ch = ch; in_sh = 0; sec = ""; ext = ""; next }
+  if (/^    ServerHello,/) { cur_ch = 0; in_sh = 1; sec = ""; ext = ""; next }
+  if (in_sh && /^      cipher_suite [{]0x/) {
+    sc = $0; sub(/^.*[}] /, "", sc); sub(/ +$/, "", sc)
+    picked_cipher = sc; next
+  }
+  if (in_sh && /^    [A-Za-z]/) { in_sh = 0 }
+  if (cur_ch == 1) {
+    if (/^      client_version=.*[(]TLS /) {
+      cv = $0; sub(/^.*[(]/, "", cv); sub(/[)].*$/, "", cv); fallback_ver = cv; next
+    }
+    if (/^      cipher_suites /) { sec = "ciphers"; ext = ""; next }
+    if (/^      compression_methods /) { sec = ""; next }
+    if (/^      extensions,/) { sec = "ext"; ext = ""; next }
+    if (sec == "ciphers" && match($0, /[{]0x[0-9A-Fa-f]+, 0x[0-9A-Fa-f]+[}] [^ ]+/)) {
+      line = $0; sub(/^.*[}] /, "", line); sub(/ +$/, "", line)
+      ciphers = ciphers ? ciphers "|" line : line; next
+    }
+    if (sec == "ext" && /^        extension_type=/) {
+      ext = $0; sub(/^        extension_type=/, "", ext); sub(/[(].*/, "", ext); next
+    }
+    if (sec == "ext" && ext == "supported_groups" && /^          [^ ]/) {
+      g = $0; sub(/^ +/, "", g); sub(/ [(][0-9]+[)]$/, "", g); sub(/ [(]P-[0-9]+[)]$/, "", g)
+      groups = groups ? groups "|" g : g; next
+    }
+    if (sec == "ext" && ext == "signature_algorithms" && /^          [^ ]/) {
+      sa = $0; sub(/^ +/, "", sa); sub(/ [(]0x[0-9A-Fa-f]+[)]$/, "", sa)
+      sigalgs = sigalgs ? sigalgs "|" sa : sa; next
+    }
+    if (sec == "ext" && ext == "supported_versions" && /^          TLS /) {
+      v = $0; sub(/^ +/, "", v); sub(/ [(][0-9]+[)]$/, "", v)
+      versions = versions ? versions "|" v : v; next
+    }
+    if (sec == "ext" && ext == "application_layer_protocol_negotiation" && /^          [^ ]/) {
+      a = $0; sub(/^ +/, "", a)
+      alpn = alpn ? alpn "|" a : a; next
+    }
+    if (sec == "ext" && ext == "key_share" && /^            NamedGroup: /) {
+      ks = $0; sub(/^            NamedGroup: /, "", ks); sub(/ [(][0-9]+[)]$/, "", ks); sub(/ [(]P-[0-9]+[)]$/, "", ks)
+      kshares = kshares ? kshares "|" ks : ks; next
+    }
+  }
+  next
+}
+{ print }
+END {
+  if (ciphers || groups) {
+    print "### OFFERED"
+    if (!versions && fallback_ver) versions = fallback_ver
+    if (versions) print "versions: " versions
+    if (groups) print "groups: " groups
+    if (kshares) print "key_shares: " kshares
+    if (ciphers) print "ciphers: " ciphers
+    if (picked_cipher) print "picked_cipher: " picked_cipher
+    if (sigalgs) print "sigalgs: " sigalgs
+    if (alpn) print "alpn: " alpn
+    if (ch > 1) print "hrr: 1"
+  }
+}`;
+
+// The script of the certificate check: the handshake with the full chain (plus ClientHello offers when `s_client -trace` is
+// available), then `openssl x509` on every certificate the server sent (serial, SHA-256 fingerprint, alternative names, CA
+// flag), each under a `### CERT n` line. s_client lists the certificates received, in the order received, even when the
+// router's CA store could complete the chain. `sni` is the name sent to the server (null for an address), `starttls`, `alpn`
+// and `groups` are allow-listed options or null.
+function tls_script(host, port, sni, starttls, alpn, groups) {
 	let s = PRELUDE;
 	// The certificate is checked against the server name when there is one (also when the host is an address, as with a
-// server reached by its IP address that serves a certificate for its name), else against the address.
+	// server reached by its IP address that serves a certificate for its name), else against the address.
 	let extra = sni != null ? `-servername '${sni}' -verify_hostname '${sni}'` : `-verify_ip '${host}'`;
 	if (starttls != null)
 		extra += ' -starttls ' + starttls;
+	if (alpn != null)
+		extra += ` -alpn '${alpn}'`;
+	if (groups != null)
+		extra += ` -groups '${groups}'`;
 	s += `blk tls ${host} ${port}\necho "Client: $(openssl version 2>&1 | head -n 1)"\n`;
-	s += `cap tls.raw 15 openssl s_client -connect '${connect_target(host, port)}' ${extra} -showcerts </dev/null\nrc=$?\ncat tls.raw\n`;
-	s += `awk 'BEGIN{n=0} /-----BEGIN CERTIFICATE-----/{n++; f="cert" n ".pem"} f{print > f} /-----END CERTIFICATE-----/{close(f); f=""}' tls.raw\n`;
+	s += `tflag=""\nif openssl s_client -help 2>&1 | grep -q -- '-trace'; then tflag="-trace"; fi\n`;
+	s += `cap tls.raw 15 openssl s_client -connect '${connect_target(host, port)}' ${extra} $tflag -showcerts </dev/null\nrc=$?\n`;
+	s += `if [ -n "$tflag" ]; then awk '${TLS_TRACE_AWK}' tls.raw > tls.clean; else cp tls.raw tls.clean; fi\ncat tls.clean\n`;
+	s += `awk 'BEGIN{n=0} /-----BEGIN CERTIFICATE-----/{n++; f="cert" n ".pem"} f{print > f} /-----END CERTIFICATE-----/{close(f); f=""}' tls.clean\n`;
 	s += `n=$(ls cert*.pem 2>/dev/null | wc -l); i=1\nwhile [ $i -le $n ]; do echo "### CERT $i"; openssl x509 -in cert$i.pem -noout -serial -fingerprint -sha256 2>&1; openssl x509 -in cert$i.pem -noout -ext subjectAltName,basicConstraints 2>&1; i=$((i + 1)); done\nend $rc\n`;
 	return s;
 }
@@ -599,8 +678,8 @@ function trace_script(name, type_, fam) {
 
 //#region Request builders for the script tools
 
-// The certificate check: host, port (default 443), the name sent as SNI (default the host; none for an address) and an
-// optional STARTTLS protocol.
+// The certificate check: host, port (default 443), the name sent as SNI (default the host; none for an address), and
+// optional STARTTLS, ALPN and key-exchange group preset options.
 function build_tls(a) {
 	let port = int_in(a.port, 1, 65535, 443);
 	if (port == null)
@@ -611,11 +690,24 @@ function build_tls(a) {
 	let starttls = a.starttls == null || a.starttls == '' ? null : a.starttls;
 	if (starttls != null && index(STARTTLS, starttls) < 0)
 		return { error: 'STARTTLS must be one of ' + join(', ', STARTTLS) + '.' };
+	let alpn = a.alpn == null || a.alpn == '' ? null : a.alpn;
+	if (alpn != null && (type(alpn) != 'string' || index(TLS_ALPNS, alpn) < 0))
+		return { error: 'ALPN must be one of ' + join(' | ', TLS_ALPNS) + '.' };
+	let gkey = a.groups == null || a.groups == '' ? null : a.groups;
+	if (gkey != null && (type(gkey) != 'string' || !(gkey in TLS_GROUPS)))
+		return { error: 'The key-exchange group preset is not valid.' };
 	if (!have('openssl'))
 		return { error: 'The router has no openssl, which this check needs.' };
+	if ((gkey == 'pq' || gkey == 'pq-only') && index(run('openssl list -tls-groups 2>/dev/null') ?? '', 'X25519MLKEM768') < 0)
+		return { error: 'This router\'s OpenSSL does not support ML-KEM post-quantum groups.' };
+	let groups = gkey != null ? TLS_GROUPS[gkey] : null;
 	// A name is sent as SNI (the host itself when none is given); an address is not.
 	let name = sni ?? (is_address(a.host) ? null : a.host);
-	return { script: tls_script(a.host, port, name, starttls), limit: LIMITS.tls, display: `openssl s_client -connect ${a.host}:${port}` + (starttls != null ? ` -starttls ${starttls}` : '') };
+	let display = `openssl s_client -connect ${a.host}:${port}`
+		+ (starttls != null ? ` -starttls ${starttls}` : '')
+		+ (alpn != null ? ` -alpn ${alpn}` : '')
+		+ (gkey != null ? ` -groups ${gkey}` : '');
+	return { script: tls_script(a.host, port, name, starttls, alpn, groups), limit: LIMITS.tls, display };
 }
 
 // The DNS comparison: the name, the record type, optional protocol and one to MAX_SERVERS servers (host names or addresses,
@@ -1105,9 +1197,10 @@ function status() {
 	for (let t in [ 'ping', 'traceroute', 'nslookup', 'dig', 'kdig', 'drill', 'openssl', 'mtr', 'iperf3', 'tcpdump' ])
 		tools[t] = have(t);
 	let devices = sort(filter(lsdir('/sys/class/net') ?? [], valid_iface));
+	let tls_pq = tools.openssl ? (index(run('openssl list -tls-groups 2>/dev/null') ?? '', 'X25519MLKEM768') >= 0) : false;
 	return {
 		generated: time(), tools, dns_tool: dns_tool(tools), dns_protos: dns_protos(tools), asn: asn_tool(tools) != '', types: TYPES, devices, limits: LIMITS, max_pings: MAX_PINGS, mtr_cycles: MTR_CYCLES,
-		starttls: STARTTLS, upstream: upstream_resolvers(), check_host: CHECK_HOST, wol: wol_method(tools), hosts: wol_hosts(), iperf: tools.iperf3 ? iperf_info() : null,
+		starttls: STARTTLS, tls_pq, upstream: upstream_resolvers(), check_host: CHECK_HOST, wol: wol_method(tools), hosts: wol_hosts(), iperf: tools.iperf3 ? iperf_info() : null,
 		capture: tools.tcpdump ? { seconds: CAPTURE_SECONDS, packets: CAPTURE_PACKETS, snaplen: CAPTURE_SNAPLEN, protos: CAPTURE_PROTOS, shown: CAPTURE_SHOWN, filter_max: CAPTURE_FILTER_MAX, tmp_free_kb: tmp_free_kb() } : null,
 	};
 }
@@ -1123,7 +1216,7 @@ return deferred({
 			},
 		},
 		start: {
-			args: { tool: '', host: '', count: 0, size: 0, hops: 0, probes: 0, resolve: false, asn: false, family: '', source: '', method: '', type: '', server: '', port: 0, sni: '', starttls: '', servers: [], cycles: 0, minutes: 0, bind: '', iface: '', proto: '', seconds: 0, packets: 0, snaplen: 0, filter: '' },
+			args: { tool: '', host: '', count: 0, size: 0, hops: 0, probes: 0, resolve: false, asn: false, family: '', source: '', method: '', type: '', server: '', port: 0, sni: '', starttls: '', alpn: '', groups: '', servers: [], cycles: 0, minutes: 0, bind: '', iface: '', proto: '', seconds: 0, packets: 0, snaplen: 0, filter: '' },
 			call: function(request) {
 				return start(request);
 			},

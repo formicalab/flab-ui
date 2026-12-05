@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.2.7 - 2026-12-05
+
+### Toolbox and diagnostics
+
+- **TLS ClientHello negotiation, ALPN and post-quantum (PQ) presets:** the **TLS certificate** check now captures the
+  router's actual `ClientHello` via `openssl s_client -trace` (when supported) and renders a **Handshake negotiation**
+  card comparing offered TLS versions, key-exchange curves/KEMs (with initial `key_share` and `HelloRetryRequest`
+  indicators), cipher suites, signature algorithms and ALPN protocols against what the server picked; added **ALPN** and
+  **Key exchange** preset selectors (including post-quantum ML-KEM + classical, post-quantum only and classical only) and
+  recognised musl/OpenSSL `BIO_lookup_ex: Name does not resolve` failures clearly.
+- **Faster AS lookups, per-interface checks, encrypted DNS and capture safeguards:** **Traceroute** and **MTR** now run
+  Team Cymru origin, RIPE `whois` and AS-name lookups in parallel waves; **Connectivity check** accepts an optional source
+  interface or tunnel (`From`); **DNS** auto-switches `A`/`AAAA` to `PTR` when an IP address is entered and offers TCP and
+  encrypted DNS (`+tls`, `+quic`, `+https` when `kdig` supports them); **Packet capture** adds a known-device IP/MAC picker
+  and bounds `/tmp` tmpfs usage so at least 8 MiB remains free; and **Connectivity check**, **TLS certificate**, **DNS
+  comparison** and **DNS trace** now offer plain-text **Copy report** summaries.
+- **Cross-page Toolbox links:** extended `openTool()` with option overrides and added contextual **Ping**, **Traceroute**,
+  **Capture**, **Lookup** and **Check tunnel** actions across **Connected devices**, **WireGuard**, **IPsec**, **DNS /
+  Dynamic DNS** and **Asterisk**.
+
+### Packaging and CI
+
+- **Complete subpackage dependencies and APK manifest verification:** added missing `+flab-ui-mod-network` and
+  `+rpcd-mod-file` `DEPENDS` on `flab-ui-mod-wireless`, `flab-ui-mod-dhcp` and `flab-ui-mod-routing`, enforced cross-page
+  ES imports and rpcd ACL `ubus` object reachability in `tools/check-openwrt-feed.mjs` (plus `--subset` for phased upstream
+  submissions), verified installed rootfs files against `tools/artifact-manifest.json` in `release.yml`, and guarded post-install
+  `ubus` reloads inside unbooted containers.
+
 ## 0.2.6 - 2026-12-05
 
 ### Packaging and CI

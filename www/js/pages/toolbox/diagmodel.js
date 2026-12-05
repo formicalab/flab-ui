@@ -41,8 +41,15 @@ export const PUBLIC_RESOLVERS = [['1.1.1.1', 'Cloudflare'], ['8.8.8.8', 'Google'
 // The most servers one lookup asks (the plugin enforces the same limit).
 export const MAX_SERVERS = 6;
 
-// The protocols the certificate check can upgrade to TLS (STARTTLS), as the plugin accepts them.
+// The protocols the certificate check can upgrade to TLS (STARTTLS), ALPN offers and key-exchange group presets.
 export const STARTTLS = ['smtp', 'imap', 'pop3', 'ftp'];
+export const TLS_ALPNS = [
+  ['', 'none (default)'], ['h2,http/1.1', 'HTTPS (h2, http/1.1)'], ['h2', 'HTTP/2 only (h2)'], ['http/1.1', 'HTTP/1.1 only'],
+];
+export const TLS_GROUP_PRESETS = [
+  ['', 'OpenSSL default'], ['pq', 'Post-quantum (PQ) + classical (ML-KEM + ECDH)'],
+  ['pq-only', 'Post-quantum (PQ) only (ML-KEM)'], ['classical', 'Classical only (X25519 / NIST)'],
+];
 
 // Types busybox nslookup cannot show in full (it prints "mail exchanger = 0" with no host, for instance).
 export const WEAK_NSLOOKUP = ['MX', 'TXT', 'NS', 'CNAME', 'SOA', 'SRV', 'CAA'];
@@ -63,7 +70,7 @@ export const blankForm = () => ({
   hops: String(LIMITS.hops[2]), probes: String(LIMITS.probes[2]), method: 'udp', resolve: '', asn: '1',
   cycles: String(LIMITS.cycles[2]), mtrMethod: 'icmp', mtrSize: '', mtrPort: '',
   type: 'A', dnsProto: '',
-  port: '', sni: '', starttls: '', checkPort: '',
+  port: '', sni: '', starttls: '', tlsAlpn: '', tlsGroups: '', checkPort: '',
   servers: ['router'], extraServer: '', iface: '', wolOther: false,
   minutes: String(IPERF_MINUTES[0]), iperfPort: String(LIMITS.iperfPort[2]), bind: '',
   capIface: '', capProto: '', capPort: '', capSeconds: '30', capPackets: '2000', capSnap: '96', capFilter: '',
@@ -204,6 +211,16 @@ export function requestOf(form) {
     if (form.starttls) {
       if (!STARTTLS.includes(form.starttls)) return { error: 'Choose one of the STARTTLS protocols, or none.' };
       args.starttls = form.starttls;
+    }
+    const alpn = String(form.tlsAlpn ?? '').trim();
+    if (alpn) {
+      if (!TLS_ALPNS.some(([v]) => v === alpn)) return { error: 'Choose one of the ALPN options, or none.' };
+      args.alpn = alpn;
+    }
+    const groups = String(form.tlsGroups ?? '').trim();
+    if (groups) {
+      if (!TLS_GROUP_PRESETS.some(([v]) => v === groups)) return { error: 'Choose one of the key-exchange group presets.' };
+      args.groups = groups;
     }
   } else {
     return { error: 'Choose a tool.' };
@@ -498,6 +515,33 @@ function keyOf(text) {
 
 // Signature algorithms that are post-quantum: ML-DSA (FIPS 204) and SLH-DSA (FIPS 205), and the names they had before.
 const PQ_SIG_RE = /ML-?DSA|SLH-?DSA|Dilithium|SPHINCS/i;
+export const isPqSig = text => PQ_SIG_RE.test(String(text ?? ''));
+
+// Readable name of an OpenSSL `-trace` group ("ecdh_x25519" -> "X25519", "ecdh_x448" -> "X448").
+function normGroupName(group) {
+  const g = String(group ?? '').trim();
+  if (/^ecdh_x25519$/i.test(g)) return 'X25519';
+  if (/^ecdh_x448$/i.test(g)) return 'X448';
+  return g;
+}
+
+// Canonical lowercase key for matching an offered ClientHello group against s_client's negotiated group / Temp Key.
+function groupKey(group) {
+  const g = String(group ?? '').replace(/^ECDH,\s*/i, '').replace(/,\s*\d+\s*bits$/i, '').replace(/\s*\(P-\d+\)$/i, '').trim().toLowerCase();
+  if (g === 'ecdh_x25519') return 'x25519';
+  if (g === 'ecdh_x448') return 'x448';
+  if (g === 'prime256v1' || g === 'p-256') return 'secp256r1';
+  if (g === 'p-384') return 'secp384r1';
+  if (g === 'p-521') return 'secp521r1';
+  return g;
+}
+
+// Whether an offered ClientHello group (`a`) is the group the server picked (`b`).
+export const sameGroup = (a, b) => Boolean(a && b) && groupKey(a) === groupKey(b);
+
+// Whether an offered ClientHello version ("TLS 1.3") matches s_client's negotiated protocol ("TLSv1.3").
+export const sameTlsVersion = (offeredVer, protocol) => Boolean(offeredVer && protocol)
+  && String(offeredVer).replace(/\s+/g, '').replace(/^TLS/, 'TLSv').toLowerCase() === String(protocol).replace(/\s+/g, '').toLowerCase();
 
 // The kind of a key exchange group as s_client names it: 'hybrid' (ML-KEM, FIPS 203, combined with X25519 or a NIST curve:
 // X25519MLKEM768), 'pure' (ML-KEM alone), 'draft' (X25519Kyber768Draft00, the pre-standard form) or 'classical'.
@@ -509,40 +553,56 @@ export function kexKind(group) {
 
 // Whether the session protects against a quantum computer, from the key exchange (the part that matters for traffic recorded
 // today and decrypted later): 'hybrid', 'pure', 'draft', or for a classical one why: 'legacy' (TLS 1.2 or older has no
-// post-quantum key exchange), 'no' (the router offered ML-KEM and the server did not take it), 'untested' (the router's
-// OpenSSL is older than 3.5 and cannot offer it) or 'unknown' (the router's version was not read). null without a handshake.
+// post-quantum key exchange), 'no' (the router offered ML-KEM and the server did not take it), 'not-offered' (the ClientHello
+// intentionally offered classical groups only), 'untested' (the router's OpenSSL is older than 3.5 and cannot offer it) or
+// 'unknown' (the router's version was not read). null without a handshake.
 function pqState(t) {
   if (!t.cipher || !t.protocol) return null;
   const kind = t.group ? kexKind(t.group) : 'classical';
   if (kind !== 'classical') return kind;
   if (/^(SSL|TLSv1(\.[0-2])?$)/.test(t.protocol)) return 'legacy';
+  if (t.offered?.groups?.length) {
+    return t.offered.groups.some(g => kexKind(g) !== 'classical') ? 'no' : 'not-offered';
+  }
   return t.client == null ? 'unknown' : t.client.pq ? 'no' : 'untested';
 }
 
-// What a certificate check's output says: the connection, the chain and the findings.
-//   { running, error, address, protocol, cipher, group, sigtype, client, pq, verify: { code, text } | null, chain: [certificate], gaps, findings, level }
-// `group` is the key exchange, `sigtype` the signature of the handshake, `client` the router's OpenSSL ({ text, pq }: whether it
-// offers ML-KEM, from 3.5 on) when the script printed its version, and `pq` the pqState.
-// `chain` is exactly what the server sent, in order; `gaps` the positions i where certificate i was not issued by
-// certificate i + 1.
-// A certificate is { n, subject, issuer, key, bits, sigalg, notBefore, notAfter, daysLeft, serial, sha256, sans, ca,
-// selfSigned, role, pem }. `findings` is [{ level: 'ok' | 'warn' | 'bad', text }] and `level` the worst of them.
-// `ctx.name` is the name the certificate should cover (none for an address, which is matched against its IP names), and
-// `now` the time to judge dates by, in milliseconds.
+// What a certificate check's output says: the connection, what ClientHello offered, what the server picked, the chain and findings.
+//   { running, error, address, protocol, cipher, group, sigtype, alpn, helloRetry, offered, client, pq, verify, chain, gaps, findings, level }
 export function parseTls(text, ctx = {}, now = Date.now()) {
   const block = parseBlocks(text).find(b => b.id === 'tls');
-  const out = { running: !block || block.running, error: null, address: null, protocol: null, cipher: null, group: null, sigtype: null, client: null, pq: null, verify: null, chain: [], gaps: [], findings: [], level: 'ok' };
+  const out = {
+    running: !block || block.running, error: null, address: null, protocol: null, cipher: null, group: null, sigtype: null,
+    alpn: null, helloRetry: false, offered: null, client: null, pq: null, verify: null, chain: [], gaps: [], findings: [], level: 'ok',
+  };
   if (!block) return out;
   const lines = block.output.split('\n');
   let section = '';
-  let cert = null, pem = null, extra = null, field = '';
+  let cert = null, pem = null, extra = null, field = '', offered = null;
   const detail = new Map();
+  const splitPipe = v => v.split('|').map(x => x.trim()).filter(Boolean);
   for (const line of lines) {
     let m;
     if ((m = line.match(/^Connecting to (\S+)/))) out.address = m[1];
     else if ((m = line.match(/^Client:\s*OpenSSL (\d+)\.(\d+)[^\n]*$/))) out.client = { text: m[0].slice(8), pq: +m[1] > 3 || (+m[1] === 3 && +m[2] >= 5) };
     if (/^Certificate chain/.test(line)) { section = 'chain'; continue; }
+    if (/^### OFFERED\s*$/.test(line)) {
+      section = 'offered';
+      offered = { versions: [], groups: [], keyShares: [], ciphers: [], pickedCipher: null, sigalgs: [], alpn: [] };
+      continue;
+    }
     if (/^### CERT (\d+)/.test(line)) { section = 'cert'; extra = {}; detail.set(+line.match(/(\d+)/)[1], extra); field = ''; continue; }
+    if (section === 'offered') {
+      if ((m = line.match(/^versions:\s*(.+)$/))) { offered.versions = splitPipe(m[1]); continue; }
+      if ((m = line.match(/^groups:\s*(.+)$/))) { offered.groups = splitPipe(m[1]).map(normGroupName); continue; }
+      if ((m = line.match(/^key_shares:\s*(.+)$/))) { offered.keyShares = splitPipe(m[1]).map(normGroupName); continue; }
+      if ((m = line.match(/^ciphers:\s*(.+)$/))) { offered.ciphers = splitPipe(m[1]); continue; }
+      if ((m = line.match(/^picked_cipher:\s*(\S+)$/))) { offered.pickedCipher = m[1]; continue; }
+      if ((m = line.match(/^sigalgs:\s*(.+)$/))) { offered.sigalgs = splitPipe(m[1]); continue; }
+      if ((m = line.match(/^alpn:\s*(.+)$/))) { offered.alpn = splitPipe(m[1]); continue; }
+      if (/^hrr:\s*1\b/.test(line)) { out.helloRetry = true; continue; }
+      section = '';
+    }
     if (section === 'chain') {
       if ((m = line.match(/^\s*(\d+) s:(.*)$/))) { cert = { n: +m[1], subject: m[2].trim(), issuer: '', key: null, bits: null, sigalg: null, notBefore: null, notAfter: null, pem: '' }; out.chain.push(cert); pem = null; }
       else if (cert && (m = line.match(/^\s+i:(.*)$/))) cert.issuer = m[1].trim();
@@ -574,8 +634,10 @@ export function parseTls(text, ctx = {}, now = Date.now()) {
     else if ((m = line.match(/^Negotiated TLS1\.3 group:\s*(\S+)/)) && m[1] !== '<NULL>') out.group = m[1];
     else if ((m = line.match(/^(?:Server|Peer) Temp Key:\s*(.*)$/))) out.group = m[1].trim();
     else if ((m = line.match(/^Peer signature type:\s*(\S+)/))) out.sigtype = m[1];
+    else if ((m = line.match(/^ALPN protocol:\s*(\S+)/))) out.alpn = m[1];
     else if ((m = line.match(/^\s*Verify return code:\s*(\d+) \((.*)\)/))) out.verify = { code: +m[1], text: m[2] };
   }
+  if (offered && (offered.ciphers.length || offered.groups.length)) out.offered = offered;
   for (const c of out.chain) {
     const d = detail.get(c.n + 1) ?? {};
     Object.assign(c, { serial: d.serial ?? null, sha256: d.sha256 ?? null, sans: d.sans ?? [], ca: d.ca ?? null });
@@ -600,17 +662,17 @@ export function parseTls(text, ctx = {}, now = Date.now()) {
   return out;
 }
 
-// s_client's wording of a refused connection and of a name that does not resolve (shared by the certificate check's error and
-// the connectivity check's last step).
+// s_client's wording of a refused connection and of a name that does not resolve (musl prints "Name does not resolve" or
+// "Try again", glibc "Name or service not known" or "Temporary failure in name resolution").
 const REFUSED_RE = /errno=111|Connection refused/;
-const UNRESOLVED_RE = /Name or service not known|getaddrinfo|Temporary failure in name resolution|bad address/i;
+const UNRESOLVED_RE = /Name does not resolve|Name or service not known|getaddrinfo|Temporary failure in name resolution|bad address|Try again/i;
 
 // Why no certificate came back, in words: the refusal, the timeout, the unknown name or a server that hung up.
 function connectionError(output, ctx) {
   const target = ctx.target ?? 'the server';
   if (REFUSED_RE.test(output)) return `${target} refused the connection. Nothing is listening on that port.`;
   if (/errno=110|errno=113|timed out|Operation timed out/i.test(output)) return `${target} did not answer in time.`;
-  if (UNRESOLVED_RE.test(output)) return `The name ${target} could not be resolved.`;
+  if (UNRESOLVED_RE.test(output)) return `The name ${ctx.name ?? target} could not be resolved.`;
   if (/errno=104|no peer certificate/.test(output)) return `${target} closed the connection during the handshake without sending a certificate. A server that picks its certificate by name often does this when it does not know the name asked for.`;
   return `No certificate was received from ${target}.`;
 }
@@ -673,14 +735,18 @@ function findingsOf(t, ctx, now) {
 function pqFindings(t) {
   const f = [];
   const group = t.group?.replace(/,\s*\d+ bits$/, '') ?? 'a classical key exchange';
+  const offeredPq = t.offered?.groups?.filter(g => kexKind(g) !== 'classical') ?? [];
+  const offeredNames = offeredPq.length ? `${offeredPq.join(', ')} (ML-KEM, NIST FIPS 203)` : 'X25519MLKEM768 (ML-KEM, NIST FIPS 203)';
   const say = (level, text) => f.push({ level, pq: true, text });
   if (t.pq === 'hybrid') say('ok', `Post-quantum key exchange: ${t.group} combines a classical algorithm with ML-KEM (NIST FIPS 203), so recorded traffic stays confidential even if a quantum computer is built later.`);
   else if (t.pq === 'pure') say('ok', `Post-quantum key exchange: ${t.group} uses ML-KEM (NIST FIPS 203), so recorded traffic stays confidential even if a quantum computer is built later.`);
   else if (t.pq === 'draft') say('warn', `The key exchange ${t.group} is post-quantum, but it is the draft that ML-KEM (NIST FIPS 203) replaced. The server should move to X25519MLKEM768.`);
   else if (t.pq === 'legacy') say('warn', `No post-quantum key exchange: ${t.protocol} cannot use ML-KEM, which needs TLS 1.3. Traffic recorded today could be decrypted by a future quantum computer.`);
-  else if (t.pq === 'no') say('warn', `No post-quantum key exchange: the router offered X25519MLKEM768 (ML-KEM, NIST FIPS 203) and the server chose ${group}. Traffic recorded today could be decrypted by a future quantum computer.`);
+  else if (t.pq === 'no') say('warn', `No post-quantum key exchange: the router offered ${offeredNames} and the server chose ${group}. Traffic recorded today could be decrypted by a future quantum computer.`);
+  else if (t.pq === 'not-offered') say('info', `The key exchange is classical (${group}): this check offered classical groups only, so post-quantum support was not requested.`);
   else if (t.pq === 'untested') say('info', `The key exchange is classical (${group}). The router's ${t.client.text} cannot offer post-quantum key exchange (ML-KEM needs OpenSSL 3.5), so this does not show whether the server supports it.`);
   else if (t.pq === 'unknown') say('info', `The key exchange is classical (${group}). Whether the router offered a post-quantum one could not be told.`);
+  if (t.helloRetry) say('info', `The server sent a HelloRetryRequest because ${group} was not among the initial key shares (${t.offered?.keyShares?.join(', ') || 'none'}), adding one extra round trip.`);
   const pqSignature = t.chain.some(c => c.pqSignature) || PQ_SIG_RE.test(t.sigtype ?? '');
   if (pqSignature) say('ok', 'The certificates or the handshake use a post-quantum signature (ML-DSA or SLH-DSA, NIST FIPS 204 and 205).');
   else if (t.pq) say('info', `The certificate chain and the handshake are signed with classical algorithms (${[t.chain[0]?.key, t.sigtype].filter(Boolean).join(', ') || 'RSA or elliptic curve'}). Post-quantum signatures are not in common use yet; they matter once a quantum computer can forge a signature while the connection is made.`);
@@ -887,18 +953,27 @@ export function checkReport({ host, port, source, command, when, check }) {
   return out.join('\n');
 }
 
-// Plain-text summary of a TLS certificate check (session, chain and findings, without PEM blobs).
+// Plain-text summary of a TLS certificate check (session, ClientHello offers vs picked, chain and findings, without PEM blobs).
 export function tlsReport({ host, port, sni, command, when, tls }) {
   const target = `${host}${port ? `:${port}` : ''}${sni && sni !== host ? ` (SNI ${sni})` : ''}`;
   const out = [`TLS certificate check for ${target}`, command, when].filter(Boolean);
   out.push('');
   if (tls.error) out.push(`Error: ${tls.error}`);
   if (tls.address || tls.protocol || tls.cipher) {
-    const parts = [tls.protocol, tls.cipher, tls.group, tls.sigtype].filter(Boolean);
+    const parts = [tls.protocol, tls.cipher, tls.group, tls.sigtype, tls.alpn && `ALPN ${tls.alpn}`].filter(Boolean);
     if (tls.address) out.push(`Server:   ${tls.address}`);
     if (parts.length) out.push(`Session:  ${parts.join(' · ')}`);
   }
   if (tls.verify) out.push(`Verify:   code ${tls.verify.code} (${tls.verify.text})`);
+  if (tls.offered) {
+    const o = tls.offered;
+    out.push('', 'Handshake negotiation (offered -> picked):');
+    if (o.versions.length) out.push(`  Versions:   ${o.versions.join(', ')} -> ${tls.protocol ?? 'none'}`);
+    if (o.groups.length) out.push(`  Groups:     ${o.groups.join(', ')}${o.keyShares.length ? ` (key_share: ${o.keyShares.join(', ')})` : ''}${tls.helloRetry ? ' [HRR]' : ''} -> ${tls.group ?? 'none'}`);
+    if (o.ciphers.length) out.push(`  Ciphers:    ${o.ciphers.slice(0, 6).join(', ')}${o.ciphers.length > 6 ? ` (+${o.ciphers.length - 6} more)` : ''} -> ${tls.cipher ?? o.pickedCipher ?? 'none'}`);
+    if (o.sigalgs.length) out.push(`  Signatures: ${o.sigalgs.slice(0, 8).join(', ')}${o.sigalgs.length > 8 ? ` (+${o.sigalgs.length - 8} more)` : ''} -> ${tls.sigtype ?? 'none'}`);
+    if (o.alpn.length || tls.alpn) out.push(`  ALPN:       ${o.alpn.join(', ') || 'none'} -> ${tls.alpn ?? 'none'}`);
+  }
   if (tls.chain.length) {
     out.push('', 'Certificate chain:');
     for (const c of tls.chain) {

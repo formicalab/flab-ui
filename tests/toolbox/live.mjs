@@ -29,7 +29,7 @@ const HOSTS = [{ mac: '34:c6:dd:35:4d:db', name: 'H7c', ip: '192.168.1.7', dev: 
 const LIMITS = { ping: 25, traceroute: 60, dns: 15, tls: 25, compare: 60, check: 75, trace: 60, mtr: 15 };
 const IPERF_ADDRESSES = [{ iface: 'lan', device: 'br-lan', ip: '192.168.1.1', family: 4, zone: 'lan', input: 'ACCEPT' }, { iface: 'lan6', device: 'br-lan', ip: '2001:db8:1::1', family: 6, zone: 'lan', input: 'ACCEPT' }, { iface: 'wan', device: 'wan', ip: '203.0.113.9', family: 4, zone: 'wan', input: 'REJECT' }];
 // The mock `status` reply: available tools, limits, devices, and hosts, reflecting the current `mock` switches.
-const STATUS = () => ({ generated: 1, tools: { ping: true, traceroute: true, nslookup: true, dig: false, kdig: mock.kdig, drill: true, openssl: mock.openssl, mtr: mock.mtr, iperf3: mock.iperf3 }, dns_tool: mock.dnsTool, dns_protos: mock.dnsTool === 'nslookup' ? ['udp'] : mock.kdig ? ['udp', 'tcp', 'tls', 'quic'] : ['udp', 'tcp'], asn: true, types: ['A', 'AAAA', 'MX', 'TXT', 'NS', 'CNAME', 'SOA', 'PTR', 'SRV', 'CAA'], devices: ['br-lan', 'lo', 'wan'], limits: LIMITS, max_pings: 60, mtr_cycles: [3, 60, 10], starttls: ['smtp', 'imap', 'pop3', 'ftp'], upstream: ['2a01:8d0:601:5002:91:80:35:166', '1.1.1.1'], check_host: 'example.com', capture: mock.capture ? { seconds: [10, 30, 60, 120, 300], packets: [100, 500, 2000, 10000, 20000], snaplen: [96, 256, 1514], protos: ['tcp', 'udp', 'icmp', 'icmp6', 'arp'], shown: 1000, tmp_free_kb: 488000 } : null, wol: mock.wol, hosts: mock.noHosts ? [] : HOSTS, iperf: mock.iperf3 ? { minutes: [1, 2, 5, 15, 30], port: 5201, min_port: 1024, addresses: IPERF_ADDRESSES, exposed: mock.exposed ? ['wan'] : [] } : null });
+const STATUS = () => ({ generated: 1, tools: { ping: true, traceroute: true, nslookup: true, dig: false, kdig: mock.kdig, drill: true, openssl: mock.openssl, mtr: mock.mtr, iperf3: mock.iperf3 }, dns_tool: mock.dnsTool, dns_protos: mock.dnsTool === 'nslookup' ? ['udp'] : mock.kdig ? ['udp', 'tcp', 'tls', 'quic'] : ['udp', 'tcp'], asn: true, types: ['A', 'AAAA', 'MX', 'TXT', 'NS', 'CNAME', 'SOA', 'PTR', 'SRV', 'CAA'], devices: ['br-lan', 'lo', 'wan'], limits: LIMITS, max_pings: 60, mtr_cycles: [3, 60, 10], starttls: ['smtp', 'imap', 'pop3', 'ftp'], tls_pq: true, upstream: ['2a01:8d0:601:5002:91:80:35:166', '1.1.1.1'], check_host: 'example.com', capture: mock.capture ? { seconds: [10, 30, 60, 120, 300], packets: [100, 500, 2000, 10000, 20000], snaplen: [96, 256, 1514], protos: ['tcp', 'udp', 'icmp', 'icmp6', 'arp'], shown: 1000, tmp_free_kb: 488000 } : null, wol: mock.wol, hosts: mock.noHosts ? [] : HOSTS, iperf: mock.iperf3 ? { minutes: [1, 2, 5, 15, 30], port: 5201, min_port: 1024, addresses: IPERF_ADDRESSES, exposed: mock.exposed ? ['wan'] : [] } : null });
 
 // A block of the connectivity check's output with its body replaced (the END line keeps the given exit code).
 function swapBlock(text, id, body, exit = 1) {
@@ -101,7 +101,11 @@ function script(a) {
     return { chunks: reveal(CAPTURE_SAMPLE, 5), exit: 0 };
   }
   if (a.tool === 'tls') {
-    const sample = { 'expired.example': TLS_EXPIRED, 'self-signed.example': TLS_SELFSIGNED, 'leaf-only.example': TLS_LEAFONLY, 'gap.example': TLS_GAP, 'reset.example': TLS_RESET, 'closed.example': TLS_REFUSED }[h] ?? TLS_EXAMPLE;
+    const base = { 'expired.example': TLS_EXPIRED, 'self-signed.example': TLS_SELFSIGNED, 'leaf-only.example': TLS_LEAFONLY, 'gap.example': TLS_GAP, 'reset.example': TLS_RESET, 'closed.example': TLS_REFUSED }[h] ?? TLS_EXAMPLE;
+    const groups = a.groups === 'classical' ? 'ecdh_x25519|secp256r1|secp384r1' : a.groups === 'pq' ? 'X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024|MLKEM768|ecdh_x25519|secp256r1' : 'X25519MLKEM768|ecdh_x25519|secp256r1|ecdh_x448|secp384r1|secp521r1|ffdhe2048|ffdhe3072';
+    const offered = `### OFFERED\nversions: TLS 1.3|TLS 1.2\ngroups: ${groups}\nkey_shares: X25519MLKEM768|ecdh_x25519\nciphers: TLS_AES_256_GCM_SHA384|TLS_CHACHA20_POLY1305_SHA256|TLS_AES_128_GCM_SHA256|TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384|TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384|TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256\nsigalgs: mldsa65|mldsa87|mldsa44|ecdsa_secp256r1_sha256|ecdsa_secp384r1_sha384|ed25519|rsa_pss_rsae_sha256|rsa_pkcs1_sha256\n${a.alpn ? `alpn: ${a.alpn.replace(/,/g, '|')}\n` : ''}`;
+    let sample = base.includes('### CERT 1') ? base.replace('### CERT 1', `${offered}### CERT 1`) : base;
+    if (a.alpn) sample = sample.replace('No ALPN negotiated', `ALPN protocol: ${a.alpn.split(',')[0]}`);
     return { chunks: reveal(sample, 3), exit: 0 };
   }
   if (a.tool === 'ping') {
@@ -165,7 +169,7 @@ function answer(body) {
         traceroute: () => `traceroute ${args.resolve ? '' : '-n '}-w 2 -q ${args.probes} -m ${args.hops} ${args.host}`,
         dns: () => `${mock.dnsTool} ${args.host} ${args.type}`,
         compare: () => `${mock.dnsTool} ${args.host} ${args.type} @${args.servers.join(' @')}`,
-        tls: () => `openssl s_client -connect ${args.host}:${args.port}${args.starttls ? ` -starttls ${args.starttls}` : ''}`,
+        tls: () => `openssl s_client -connect ${args.host}:${args.port}${args.starttls ? ` -starttls ${args.starttls}` : ''}${args.alpn ? ` -alpn ${args.alpn}` : ''}${args.groups ? ` -groups ${args.groups}` : ''}`,
         check: () => `connectivity check (${args.host ?? 'example.com'}${args.port ? `:${args.port}` : ''})`,
         mtr: () => ['mtr --raw', ...(args.resolve ? [] : ['-n']), `-c ${args.cycles} -i 1 -G 2`, ...(args.family ? [`-${args.family}`] : []), ...(args.method ? [{ udp: '-u', tcp: '-T' }[args.method]] : []), ...(args.port ? [`-P ${args.port}`] : []), ...(args.size ? [`-s ${args.size}`] : []), ...(args.source ? [`${/^[\d.]+$|:/.test(args.source) ? '-a' : '-I'} ${args.source}`] : []), args.host].join(' ') + (args.asn ? ' (with AS lookups)' : ''),
         trace: () => `DNS trace ${args.host} ${args.type ?? 'A'}`,
@@ -516,6 +520,13 @@ await page.locator('.rt-cert.leaf button:has-text("Copy PEM")').click();
 await page.locator('.rt-cert.leaf button:has-text("Copied")').waitFor({ timeout: 5000 });
 check((await page.evaluate(() => navigator.clipboard.readText())).startsWith('-----BEGIN CERTIFICATE-----'), 'Copy PEM puts the certificate on the clipboard');
 check(await page.locator('.rt-actions button:has-text("Copy report")').count() === 1, 'finished TLS check offers Copy report');
+check(await page.locator('.rt-handshake').count() === 1 && /Handshake negotiation/.test(await page.locator('.rt-handshake').innerText()) && (await page.locator('.rt-handshake .bg-success').allInnerTexts()).some(t => /X25519MLKEM768/.test(t)) && await page.locator('.rt-handshake .bg-success').count() >= 4, 'Handshake negotiation card shows offered items and marks the picked version, group, cipher and signature');
+await fieldOf('ALPN').locator('select').selectOption('h2,http/1.1');
+await fieldOf('Key exchange').locator('select').selectOption('pq');
+await runBtn().click(); await waitDone();
+check(j(mock.starts.at(-1)) === j({ tool: 'tls', host: 'example.com', port: 443, alpn: 'h2,http/1.1', groups: 'pq' }) && await stat('ALPN') === 'h2' && /SecP256r1MLKEM768/.test(await page.locator('.rt-handshake').innerText()), 'ALPN and key-exchange group preset are sent and reflected in session stats and Handshake negotiation', j(mock.starts.at(-1)));
+await fieldOf('ALPN').locator('select').selectOption('');
+await fieldOf('Key exchange').locator('select').selectOption('');
 await shot('tls');
 await fieldOf('Server name (optional)').locator('input').fill('expired.badssl.com'); await host().fill('expired.example'); await runBtn().click(); await waitDone();
 check(j(mock.starts.at(-1)) === j({ tool: 'tls', host: 'expired.example', port: 443, sni: 'expired.badssl.com' }) && await page.locator('.rt-finding.bad').count() === 1 && /expired \d+ days ago/.test(await page.locator('.rt-finding.bad').innerText()) && /expired \d+ days ago/.test(await page.locator('.rt-cert.leaf .card-actions .badge').last().innerText()), 'an expired certificate: said once as a finding and as a badge; the server name is sent', await page.locator('.rt-findings').innerText());

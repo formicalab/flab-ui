@@ -108,11 +108,15 @@ again. The form remembers its values while the page is open; Run is disabled for
   that is intact, not complete or absent. The last card compares the router's own resolver (whether it validated the answer,
   the time, the cache age) with the authoritative answer, and says that differences are normal for CDN names. NXDOMAIN
   answers that Cloudflare-style servers give as NOERROR with an NSEC `NXNAME` record are read as NXDOMAIN.
-- **TLS certificate:** connects to a host and port (optionally with another server name, or after STARTTLS for SMTP, IMAP,
-  POP3 and FTP). The **server name** is sent as SNI and the certificate is checked against it, so a server reached by its
+- **TLS certificate:** connects to a host and port (optionally with another server name, after STARTTLS for SMTP, IMAP,
+  POP3 and FTP, with an **ALPN** protocol list such as `h2, http/1.1`, or with a **Key exchange** group preset: OpenSSL
+  default, Post-quantum (PQ) + classical, Post-quantum (PQ) only or Classical only). The **server name** is sent as SNI and the certificate is checked against it, so a server reached by its
   IP address (a Home Assistant at `192.168.1.3` with a certificate for `*.example.com`) is checked under the name its
   certificate is for; without one, an address is checked against the certificate's IP names, and a host name is its own
-  server name. It shows the session (protocol, cipher, key exchange) and the certificates exactly as the server sent
+  server name. It shows the session (protocol, cipher, key exchange, ALPN), a **Handshake negotiation** card comparing what
+  the router actually offered in `ClientHello` (TLS versions, preference-ordered key-exchange curves/KEMs with initial
+  `key_share` markers and `HelloRetryRequest` detection, cipher suites, signature algorithms and ALPN, extracted via
+  `openssl s_client -trace` when available) against the exact parameters the server picked, and the certificates exactly as the server sent
   them, in the order sent: the router's own certificate authorities are never used to add or reorder any (`openssl
   s_client` lists the certificates received, not the chain it verified). A "Chain and expiry" picture comes first: the
   certificates as boxes from the server's certificate down to the root (a missing issuer is a dashed placeholder; a root
