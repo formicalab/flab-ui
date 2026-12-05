@@ -41,6 +41,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/check_formalities.sh
+            .github/scripts/ci_helpers.sh
           sparse-checkout-cone-mode: false
 
       - name: Run pure tests
