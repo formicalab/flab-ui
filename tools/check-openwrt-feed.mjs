@@ -4,7 +4,7 @@
 // and openwrt/actions-shared-workflows' check_formalities.sh + test_entrypoint.sh contracts.
 //
 // Usage:
-//   node tools/check-openwrt-feed.mjs --packages <packages-repo> [--source <flab-ui-repo>] [--stage] [--version <x.y.z>] [--hash <sha256>] [--commits <base..head>] [--strict-test-sync] [--prepare-formalities <tmp-repo>]
+//   node tools/check-openwrt-feed.mjs --packages <packages-repo> [--source <flab-ui-repo>] [--subset] [--stage] [--version <x.y.z>] [--hash <sha256>] [--commits <base..head>] [--strict-test-sync] [--prepare-formalities <tmp-repo>]
 //   node tools/check-openwrt-feed.mjs --extract-notes <notes-file> --version <x.y.z>
 //   node tools/check-openwrt-feed.mjs --source <flab-ui-repo> --write-artifact-checksums <out-file>
 
@@ -34,8 +34,10 @@ function makeVar(text, name) {
 }
 
 // Validates `admin/flab-ui` (Makefile, test.sh, files/, patches/) and optional alignment with `sourceRoot`.
+// When `allowSubset` is true (for phased upstream PRs), `Makefile` may package `flab-ui-base` plus a subset of
+// `flab-ui-mod-*` modules (and optional `flab-ui` metapackage), provided `files/`, `test.sh`, pages and ACLs match that subset.
 // Returns { errors: string[], warnings: string[] }.
-export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = false }) {
+export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = false, allowSubset = false }) {
   const errors = [];
   const warnings = [];
   const makefilePath = path.join(packageDir, 'Makefile');
@@ -153,11 +155,23 @@ export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = fals
   }
 
   // 7. Defined & built packages.
+  const hasBaseDef = /^define Package\/flab-ui-base\s*$/m.test(makefile);
+  const hasMetaDef = /^define Package\/flab-ui\s*$/m.test(makefile);
+  if (!hasBaseDef) errors.push("Makefile: missing 'define Package/flab-ui-base'");
+  if (!allowSubset && !hasMetaDef) errors.push("Makefile: missing 'define Package/flab-ui' metapackage");
+
   const definedMods = [...makefile.matchAll(/^define Package\/flab-ui-mod-([a-z0-9-]+)\s*$/gm)].map(m => m[1]).sort();
   const builtPackages = new Set([...makefile.matchAll(/^\$\(eval \$\(call BuildPackage,([a-z0-9-]+)\)\)\s*$/gm)].map(m => m[1]));
-  const expectedPackages = ['flab-ui-base', 'flab-ui', ...definedMods.map(m => `flab-ui-mod-${m}`)];
+  const expectedPackages = [
+    ...(hasBaseDef ? ['flab-ui-base'] : []),
+    ...(hasMetaDef ? ['flab-ui'] : []),
+    ...definedMods.map(m => `flab-ui-mod-${m}`),
+  ];
   for (const pkg of expectedPackages) {
     if (!builtPackages.has(pkg)) errors.push(`Makefile: defined package '${pkg}' has no BuildPackage call`);
+  }
+  for (const pkg of builtPackages) {
+    if (!expectedPackages.includes(pkg)) errors.push(`Makefile: BuildPackage '${pkg}' has no matching define Package/${pkg}`);
   }
 
   // 8. `test.sh` checks (`CONTRIBUTING.md`, `llm-review-rules.md`, `test_entrypoint.sh`).
@@ -177,6 +191,10 @@ export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = fals
       if (!new RegExp(`(^|\\n|\\|)\\s*${escaped}\\s*\\)`).test(testSh))
         errors.push(`test.sh: missing case branch for package '${pkg}'`);
     }
+    for (const m of testSh.matchAll(/(?:^|\n|\|)\s*(flab-ui(?:-[a-z0-9-]+)?)\s*\)/g)) {
+      if (!expectedPackages.includes(m[1]))
+        errors.push(`test.sh: case branch '${m[1]}' is not built by Makefile`);
+    }
     if (!/\n\*\)\s*\n[\s\S]*?\bexit\s+1\b/.test(testSh))
       errors.push('test.sh: missing "*) ... exit 1 ;;" catch-all branch for unknown subpackages (CONTRIBUTING.md)');
   }
@@ -190,19 +208,6 @@ export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = fals
   }
 
   if (sourceRoot) {
-    const srcAclDir = path.join(sourceRoot, 'rpcd', 'acl.d');
-    const srcAcls = fs.readdirSync(srcAclDir).filter(f => /^flab-.*\.json$/.test(f)).sort();
-    for (const acl of srcAcls) {
-      const feedFile = path.join(feedAclDir, acl);
-      if (!fs.existsSync(feedFile)) { errors.push(`ACL file ${acl} is missing from files/usr/share/rpcd/acl.d/`); continue; }
-      const a = fs.readFileSync(path.join(srcAclDir, acl), 'utf8').replace(/\r\n/g, '\n').trimEnd();
-      const b = fs.readFileSync(feedFile, 'utf8').replace(/\r\n/g, '\n').trimEnd();
-      if (a !== b) errors.push(`ACL file ${acl} in files/ differs from rpcd/acl.d/${acl}`);
-    }
-    for (const acl of feedAcls) {
-      if (!srcAcls.includes(acl)) errors.push(`Stale ACL file ${acl} in files/ is not in rpcd/acl.d/`);
-    }
-
     const words = (matches, group) => matches.flatMap(m => m[group].trim().split(/\s+/)).filter(Boolean);
     const backendCalls = [...makefile.matchAll(/Install\/FlabBackend,\$\(1\),([^,]*),([^)]*)\)/g)];
     const frontendCalls = [...makefile.matchAll(/Install\/FlabFrontend,\$\(1\),([^,]*),([^)]*)\)/g)];
@@ -223,6 +228,23 @@ export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = fals
     const metaBlock = /define Package\/flab-ui\n([\s\S]*?)\nendef/.exec(makefile)?.[1] ?? '';
     const metaDeps = new Set([...metaBlock.matchAll(/\+flab-ui-mod-([a-z0-9-]+)/g)].map(m => m[1]));
 
+    const srcAclDir = path.join(sourceRoot, 'rpcd', 'acl.d');
+    const srcAcls = fs.readdirSync(srcAclDir).filter(f => /^flab-.*\.json$/.test(f)).sort();
+    const expectedAclFiles = allowSubset ? [...installedAcls].sort().map(a => `flab-${a}.json`) : srcAcls;
+    for (const acl of expectedAclFiles) {
+      const srcFile = path.join(srcAclDir, acl);
+      const feedFile = path.join(feedAclDir, acl);
+      if (!fs.existsSync(srcFile)) { errors.push(`Makefile references nonexistent ACL fragment '${acl}'`); continue; }
+      if (!fs.existsSync(feedFile)) { errors.push(`ACL file ${acl} is missing from files/usr/share/rpcd/acl.d/`); continue; }
+      const a = fs.readFileSync(srcFile, 'utf8').replace(/\r\n/g, '\n').trimEnd();
+      const b = fs.readFileSync(feedFile, 'utf8').replace(/\r\n/g, '\n').trimEnd();
+      if (a !== b) errors.push(`ACL file ${acl} in files/ differs from rpcd/acl.d/${acl}`);
+    }
+    for (const acl of feedAcls) {
+      if (!expectedAclFiles.includes(acl))
+        errors.push(`Unreferenced or stale ACL file ${acl} in files/usr/share/rpcd/acl.d/`);
+    }
+
     const srcPlugins = fs.readdirSync(path.join(sourceRoot, 'rpcd', 'ucode'))
       .filter(f => /^flab\..+\.uc$/.test(f)).map(f => f.slice(5, -3));
     const srcAclNames = srcAcls.map(f => f.slice(5, -5));
@@ -236,19 +258,105 @@ export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = fals
       for (const x of have) if (!installed.has(x)) errors.push(`Makefile does not install ${label} '${x}'`);
       for (const x of installed) if (!have.includes(x)) errors.push(`Makefile references nonexistent ${label} '${x}'`);
     };
-    compareSet('rpcd plugin', srcPlugins, installedPlugins);
-    compareSet('ACL fragment', srcAclNames, installedAcls);
-    compareSet('page directory', srcPages, installedPages);
-    compareSet('stylesheet', srcCss, installedCss);
-    compareSet('module manifest', srcManifests, installedManifests);
-    compareSet('module package definition', srcManifests, new Set(definedMods));
-    compareSet('metapackage dependency', definedMods, metaDeps);
 
-    // Every native ucode module imported under rpcd/ must be declared in Package/flab-ui-base DEPENDS.
+    if (!allowSubset) {
+      compareSet('rpcd plugin', srcPlugins, installedPlugins);
+      compareSet('ACL fragment', srcAclNames, installedAcls);
+      compareSet('page directory', srcPages, installedPages);
+      compareSet('stylesheet', srcCss, installedCss);
+      compareSet('module manifest', srcManifests, installedManifests);
+      compareSet('module package definition', srcManifests, new Set(definedMods));
+      compareSet('metapackage dependency', definedMods, metaDeps);
+    } else {
+      // Subset mode: base assets must be present, every referenced item must exist in sourceRoot,
+      // and each included module must install its manifest, its declared page directories, and its plugin ACL pairs.
+      compareSet('stylesheet', srcCss, installedCss);
+      for (const basePage of ['overview', 'settings'])
+        if (!installedPages.has(basePage)) errors.push(`Makefile does not install base page directory '${basePage}'`);
+      for (const basePlugin of ['system', 'sensors'])
+        if (!installedPlugins.has(basePlugin)) errors.push(`Makefile does not install base rpcd plugin '${basePlugin}'`);
+      for (const baseAcl of ['base', 'system', 'sensors', 'settings'])
+        if (!installedAcls.has(baseAcl)) errors.push(`Makefile does not install base ACL fragment '${baseAcl}'`);
+
+      for (const p of installedPlugins) {
+        if (!srcPlugins.includes(p)) errors.push(`Makefile references nonexistent rpcd plugin '${p}'`);
+        if (!installedAcls.has(p)) errors.push(`Makefile installs plugin 'flab.${p}.uc' without ACL 'flab-${p}.json'`);
+      }
+      for (const a of installedAcls)
+        if (!srcAclNames.includes(a)) errors.push(`Makefile references nonexistent ACL fragment '${a}'`);
+      for (const pg of installedPages)
+        if (!srcPages.includes(pg)) errors.push(`Makefile references nonexistent page directory '${pg}'`);
+      for (const m of definedMods) {
+        if (!srcManifests.includes(m)) {
+          errors.push(`Makefile references nonexistent module manifest '${m}'`);
+          continue;
+        }
+        if (!installedManifests.has(m))
+          errors.push(`Makefile defines 'flab-ui-mod-${m}' without installing manifest '${m}.json'`);
+        const modJson = JSON.parse(fs.readFileSync(path.join(sourceRoot, 'www', 'modules', `${m}.json`), 'utf8'));
+        for (const entry of modJson.entries ?? []) {
+          const pageDir = /^\.\/([a-z0-9-]+)\/index\.js$/.exec(entry.module ?? '')?.[1];
+          if (pageDir && !installedPages.has(pageDir))
+            errors.push(`Makefile defines 'flab-ui-mod-${m}' without installing page directory '${pageDir}'`);
+        }
+      }
+      for (const m of installedManifests)
+        if (!definedMods.includes(m)) errors.push(`Makefile installs manifest '${m}.json' without defining 'flab-ui-mod-${m}'`);
+      if (hasMetaDef)
+        compareSet('metapackage dependency', definedMods, metaDeps);
+    }
+
+    // Per-package cross-page ES import reachability: every `../<otherPage>/` import inside a package's installed
+    // page directories must be installed by that package itself or one of its transitive `+flab-ui-*` DEPENDS.
+    const pagesByPkg = new Map();
+    const depsByPkg = new Map();
+    for (const pkg of ['flab-ui-base', ...definedMods.map(m => `flab-ui-mod-${m}`)]) {
+      const defBody = new RegExp(`define Package/${pkg}\\n([\\s\\S]*?)\\nendef`).exec(makefile)?.[1] ?? '';
+      depsByPkg.set(pkg, [...defBody.matchAll(/\+(flab-ui(?:-[a-z0-9-]+)?)/g)].map(m => m[1]));
+      const instBody = new RegExp(`define Package/${pkg}/install\\n([\\s\\S]*?)\\nendef`).exec(makefile)?.[1] ?? '';
+      const pkgPages = new Set([
+        ...[...instBody.matchAll(/www\/js\/pages\/([A-Za-z0-9_-]+)\//g)].map(m => m[1]),
+        ...words([...instBody.matchAll(/Install\/FlabFrontend,\$\(1\),([^,]*),([^)]*)\)/g)], 1),
+      ]);
+      pagesByPkg.set(pkg, pkgPages);
+    }
+    const reachablePages = pkg => {
+      const seen = new Set();
+      const pages = new Set();
+      const visit = cur => {
+        if (seen.has(cur)) return;
+        seen.add(cur);
+        for (const pg of pagesByPkg.get(cur) ?? []) pages.add(pg);
+        for (const dep of depsByPkg.get(cur) ?? []) visit(dep);
+      };
+      visit(pkg);
+      return pages;
+    };
+    for (const [pkg, pkgPages] of pagesByPkg.entries()) {
+      const avail = reachablePages(pkg);
+      for (const pg of pkgPages) {
+        const pgDir = path.join(sourceRoot, 'www', 'js', 'pages', pg);
+        for (const jsFile of walkFiles(pgDir).filter(f => f.endsWith('.js'))) {
+          const jsText = fs.readFileSync(jsFile, 'utf8');
+          for (const im of jsText.matchAll(/\bfrom\s+['"]\.\.\/([a-z0-9-]+)\//g)) {
+            if (!avail.has(im[1]))
+              errors.push(`Makefile: '${pkg}' page '${pg}' imports '../${im[1]}/', which is not installed by '${pkg}' or its DEPENDS`);
+          }
+        }
+      }
+    }
+
+    // Every native ucode module imported by shipped rpcd code must be declared in Package/flab-ui-base DEPENDS.
     const baseBlock = /define Package\/flab-ui-base\n([\s\S]*?)\nendef/.exec(makefile)?.[1] ?? '';
     const baseUcodeMods = new Set([...baseBlock.matchAll(/\+ucode-mod-([a-z0-9-]+)/g)].map(m => m[1]));
     const importedUcodeMods = new Set();
-    for (const ucFile of walkFiles(path.join(sourceRoot, 'rpcd')).filter(f => f.endsWith('.uc'))) {
+    const ucFilesToScan = [
+      ...walkFiles(path.join(sourceRoot, 'rpcd', 'lib')).filter(f => f.endsWith('.uc')),
+      ...(allowSubset
+        ? [...installedPlugins].map(p => path.join(sourceRoot, 'rpcd', 'ucode', `flab.${p}.uc`)).filter(f => fs.existsSync(f))
+        : walkFiles(path.join(sourceRoot, 'rpcd', 'ucode')).filter(f => f.endsWith('.uc'))),
+    ];
+    for (const ucFile of ucFilesToScan) {
       const ucText = fs.readFileSync(ucFile, 'utf8');
       for (const m of ucText.matchAll(/^\s*import\s+[^\n;]*?\bfrom\s+['"]([a-z0-9_-]+)['"]/gm))
         importedUcodeMods.add(m[1]);
@@ -259,7 +367,7 @@ export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = fals
     }
 
     const canonicalTestSh = path.join(sourceRoot, 'tools', 'package-test.sh');
-    if (strictTestSync && fs.existsSync(canonicalTestSh) && fs.existsSync(testShPath)) {
+    if (strictTestSync && !allowSubset && fs.existsSync(canonicalTestSh) && fs.existsSync(testShPath)) {
       const a = fs.readFileSync(canonicalTestSh, 'utf8').replace(/\r\n/g, '\n').trimEnd();
       const b = fs.readFileSync(testShPath, 'utf8').replace(/\r\n/g, '\n').trimEnd();
       if (a !== b) errors.push('test.sh differs from tools/package-test.sh');
@@ -487,12 +595,13 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const formalityDir = take('--prepare-formalities');
   const doStage = args.includes('--stage');
   const strictTestSync = args.includes('--strict-test-sync');
+  const allowSubset = args.includes('--subset');
 
   const packageDir = pkgDirArg ? path.resolve(pkgDirArg)
     : packagesRepo ? path.resolve(packagesRepo, 'admin', 'flab-ui')
     : null;
   if (!packageDir) {
-    console.error('Usage: node tools/check-openwrt-feed.mjs --packages <packages-repo> [--source <flab-ui-repo>] [--stage] [--version <x.y.z>] [--hash <sha256>] [--commits <base..head>] [--strict-test-sync] [--prepare-formalities <tmp-repo>]');
+    console.error('Usage: node tools/check-openwrt-feed.mjs --packages <packages-repo> [--source <flab-ui-repo>] [--subset] [--stage] [--version <x.y.z>] [--hash <sha256>] [--commits <base..head>] [--strict-test-sync] [--prepare-formalities <tmp-repo>]');
     process.exit(2);
   }
 
@@ -502,7 +611,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   if (checksumsOut && resolvedSource)
     fs.writeFileSync(path.resolve(checksumsOut), buildArtifactChecksums(resolvedSource), 'utf8');
 
-  const feed = checkFeed({ packageDir, sourceRoot: resolvedSource, strictTestSync: strictTestSync || doStage });
+  const feed = checkFeed({ packageDir, sourceRoot: resolvedSource, strictTestSync: strictTestSync || doStage, allowSubset });
   const commits = commitRange && packagesRepo ? checkCommitObjects(readGitCommits(path.resolve(packagesRepo), commitRange)) : { errors: [], warnings: [] };
 
   for (const w of [...feed.warnings, ...commits.warnings]) console.warn(`WARN  ${w}`);

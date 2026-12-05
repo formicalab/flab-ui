@@ -220,8 +220,11 @@ Run `pwsh -File tools/package.ps1 -Action CheckFeed` before submission (every `C
 indentation, absence of `$(PKG_NAME)` in `define`/`call`/`eval`, `./files/` integration files, `test.sh` BusyBox and
 catch-all rules, LF line endings, and commit formalities (`Author`/`Committer` real name and non-`noreply` email,
 `<package>: <lowercase>...` subject without trailing period, line lengths, human `Signed-off-by:` matching `Author`, no
-merge commits, and no `Co-authored-by:` tool trailers or session links per `AI_POLICY.md`). Keep the license notices of
-bundled third-party assets in the distributed package as well as in the source.
+merge commits, and no `Co-authored-by:` tool trailers or session links per `AI_POLICY.md`). For a phased initial PR that
+ships `flab-ui-base` plus a subset of `flab-ui-mod-*` packages on `flab-ui-submit`, `CheckFeed` (and
+`node tools/check-openwrt-feed.mjs --subset`) validates that `files/`, `test.sh`, page directories, plugins, ACLs and
+`ucode-mod-*` dependencies match that exact subset without requiring every module in `www/modules/*.json`. Keep the
+license notices of bundled third-party assets in the distributed package as well as in the source.
 The contribution policy requires disclosure of AI assistance in the pull request description and human review; add your
 `Signed-off-by:` yourself (`git commit --amend -s`), never through a bot. The current workflow stops at
 preparation and updates to this source repository and its packages fork: do not open a PR against the main OpenWrt

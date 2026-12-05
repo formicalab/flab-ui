@@ -28,11 +28,12 @@ function buildValidPackage(dir) {
   fs.writeFileSync(path.join(dir, 'test.sh'), canonicalTestSh.replace(/\r\n/g, '\n'));
 
   const modules = fs.readdirSync(path.join(root, 'www', 'modules')).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).sort();
+  const netDeps = new Set(['traffic', 'wireless']);
   const modDefs = modules.map(m => [
     `define Package/flab-ui-mod-${m}`,
     '  $(Package/flab-ui/Default)',
     `  TITLE:=Flab UI ${m} module`,
-    '  DEPENDS:=+flab-ui-base',
+    `  DEPENDS:=+flab-ui-base${netDeps.has(m) ? ' +flab-ui-mod-network' : ''}`,
     'endef',
   ].join('\n')).join('\n\n');
 
@@ -277,6 +278,124 @@ test('extractReleaseNotes, stageFeed, prepareFormalityRepo, and buildArtifactChe
     assert.ok(sums.some(l => /^[0-9a-f]{64}  \/usr\/share\/rpcd\/ucode\/flab\.system\.uc$/.test(l)));
     assert.ok(sums.some(l => /^[0-9a-f]{64}  \/usr\/share\/ucode\/flab\/util\.uc$/.test(l)));
     assert.ok(sums.some(l => /^[0-9a-f]{64}  \/usr\/share\/rpcd\/acl\.d\/flab-base\.json$/.test(l)));
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('allowSubset (--subset) validates a phased PR package subset and rejects unused ACLs, dead test branches, or incomplete module pages', () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'flab-subset-test-'));
+  try {
+    const aclDir = path.join(work, 'files', 'usr', 'share', 'rpcd', 'acl.d');
+    fs.mkdirSync(aclDir, { recursive: true });
+    const subsetAcls = ['flab-base.json', 'flab-system.json', 'flab-sensors.json', 'flab-settings.json', 'flab-network.json', 'flab-vlan.json'];
+    for (const f of subsetAcls) {
+      const content = fs.readFileSync(path.join(root, 'rpcd', 'acl.d', f), 'utf8').replace(/\r\n/g, '\n');
+      fs.writeFileSync(path.join(aclDir, f), content);
+    }
+    const subsetMakefile = [
+      '#',
+      '# Copyright (C) 2026 Marcello Formica',
+      '#',
+      'include $(TOPDIR)/rules.mk',
+      '',
+      'PKG_NAME:=flab-ui',
+      'PKG_VERSION:=0.2.6',
+      'PKG_RELEASE:=1',
+      'PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz',
+      'PKG_SOURCE_URL:=https://github.com/formicalab/flab-ui/releases/download/v$(PKG_VERSION)',
+      `PKG_HASH:=${'c'.repeat(64)}`,
+      'PKG_MAINTAINER:=Marcello Formica <formicalab@live.it>',
+      'PKG_LICENSE:=MIT',
+      'PKG_LICENSE_FILES:=LICENSE www/LICENSE',
+      '',
+      'include $(INCLUDE_DIR)/package.mk',
+      '',
+      'define Package/flab-ui/Default',
+      '  SECTION:=admin',
+      '  CATEGORY:=Administration',
+      '  PKGARCH:=all',
+      'endef',
+      '',
+      'define Package/flab-ui-base',
+      '  $(Package/flab-ui/Default)',
+      '  TITLE:=Base shell',
+      '  DEPENDS:=+rpcd +rpcd-mod-ucode +ucode +ucode-mod-fs +ucode-mod-log +ucode-mod-ubus +ucode-mod-uci +ucode-mod-uloop +uhttpd +uhttpd-mod-ubus',
+      'endef',
+      '',
+      'define Package/flab-ui-mod-network',
+      '  $(Package/flab-ui/Default)',
+      '  TITLE:=Network module',
+      '  DEPENDS:=+flab-ui-base',
+      'endef',
+      '',
+      'define Build/Compile',
+      'endef',
+      '',
+      'define Package/flab-ui-base/install',
+      '\t$(CP) $(PKG_BUILD_DIR)/www/js/pages/overview/. $(1)/www/flab/js/pages/overview/',
+      '\t$(CP) $(PKG_BUILD_DIR)/www/js/pages/settings/. $(1)/www/flab/js/pages/settings/',
+      '\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/www/css/app.css $(1)/www/flab/css/',
+      '\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/rpcd/ucode/flab.system.uc $(PKG_BUILD_DIR)/rpcd/ucode/flab.sensors.uc $(1)/usr/share/rpcd/ucode/',
+      '\t$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/flab-base.json ./files/usr/share/rpcd/acl.d/flab-system.json ./files/usr/share/rpcd/acl.d/flab-sensors.json ./files/usr/share/rpcd/acl.d/flab-settings.json $(1)/usr/share/rpcd/acl.d/',
+      'endef',
+      '',
+      'define Install/FlabFrontend',
+      '\t$(CP) $(foreach d,$(2),$(PKG_BUILD_DIR)/www/js/pages/$(d)) $(1)/www/flab/js/pages/',
+      '\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/www/modules/$(3).json $(1)/www/flab/modules/',
+      'endef',
+      '',
+      'define Install/FlabBackend',
+      '\t$(INSTALL_DATA) $(foreach p,$(2),$(PKG_BUILD_DIR)/rpcd/ucode/flab.$(p).uc) $(1)/usr/share/rpcd/ucode/',
+      '\t$(INSTALL_DATA) $(foreach a,$(3),./files/usr/share/rpcd/acl.d/flab-$(a).json) $(1)/usr/share/rpcd/acl.d/',
+      'endef',
+      '',
+      'define Package/flab-ui-mod-network/install',
+      '\t$(call Install/FlabFrontend,$(1),network interfaces connected,network)',
+      '\t$(call Install/FlabBackend,$(1),network,network vlan)',
+      'endef',
+      '',
+      '$(eval $(call BuildPackage,flab-ui-base))',
+      '$(eval $(call BuildPackage,flab-ui-mod-network))',
+      '',
+    ].join('\n');
+    const subsetTestSh = [
+      '#!/bin/sh',
+      '# shellcheck shell=busybox',
+      'case "$1" in',
+      'flab-ui-base)',
+      '\t[ -s /www/flab/index.html ] || exit 1',
+      '\t;;',
+      'flab-ui-mod-network)',
+      '\t[ -s /www/flab/modules/network.json ] || exit 1',
+      '\t;;',
+      '*)',
+      '\techo "Untested: $1" >&2',
+      '\texit 1',
+      '\t;;',
+      'esac',
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(work, 'Makefile'), subsetMakefile);
+    fs.writeFileSync(path.join(work, 'test.sh'), subsetTestSh);
+
+    // Without allowSubset, missing modules and metapackage are rejected.
+    const fullRes = checkFeed({ packageDir: work, sourceRoot: root, allowSubset: false });
+    assert.ok(fullRes.errors.some(e => e.includes('metapackage')));
+    assert.ok(fullRes.errors.some(e => e.includes("module package definition 'asterisk'")));
+
+    // With allowSubset, the 2-package subset passes cleanly.
+    const subRes = checkFeed({ packageDir: work, sourceRoot: root, allowSubset: true });
+    assert.deepEqual(subRes, { errors: [], warnings: [] });
+
+    // Unused ACL file in ./files/, missing page dir from network.json, or dead test.sh case branch are caught.
+    fs.writeFileSync(path.join(aclDir, 'flab-asterisk.json'), '{}\n');
+    fs.writeFileSync(path.join(work, 'Makefile'), subsetMakefile.replace('network interfaces connected', 'network interfaces'));
+    fs.writeFileSync(path.join(work, 'test.sh'), subsetTestSh.replace('flab-ui-mod-network)', 'flab-ui-mod-network|flab-ui-mod-asterisk)'));
+    const broken = checkFeed({ packageDir: work, sourceRoot: root, allowSubset: true });
+    assert.ok(broken.errors.some(e => e.includes('flab-asterisk.json')));
+    assert.ok(broken.errors.some(e => e.includes("imports '../connected/', which is not installed")));
+    assert.ok(broken.errors.some(e => e.includes("case branch 'flab-ui-mod-asterisk' is not built")));
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }

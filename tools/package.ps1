@@ -77,7 +77,11 @@ when the tree is not clean.
 Cut only: after publishing, download the release apks, verify their checksums, install them on the router and check it.
 
 .PARAMETER SubmitBranch
-CheckFeed only: branch in -PackagesDir to check commits on against origin/master (default flab-ui-submit; skipped when absent).
+CheckFeed only: branch in -PackagesDir to check commits and tree on against origin/master (default flab-ui-submit; skipped when absent).
+
+.PARAMETER Subset
+CheckFeed only: allow admin/flab-ui in the working tree to package a phased subset of modules rather than every module in www/modules/*.json.
+(-SubmitBranch is always validated with --subset automatically.)
 #>
 [CmdletBinding()]
 param(
@@ -87,6 +91,7 @@ param(
     [string]$PackagesDir = $(if ($env:FLAB_PACKAGES) { $env:FLAB_PACKAGES } else { Join-Path (Split-Path $PSScriptRoot -Parent | Split-Path -Parent) 'packages' }),
     [string]$Remote = 'fork',
     [ValidatePattern('^[A-Za-z0-9._/-]+$')][string]$SubmitBranch = 'flab-ui-submit',
+    [switch]$Subset,
     [switch]$Amend,
     [switch]$Backend,
     [switch]$Draft,
@@ -938,26 +943,51 @@ function Test-FeedSubmission {
     .SYNOPSIS
     Validates the packages checkout and optional upstream submission branch against OpenWrt formality and CI rules.
     .DESCRIPTION
-    Runs tools/check-openwrt-feed.mjs against -PackagesDir (Makefile metadata and indentation, no PKG_NAME reuse,
-    ./files/ integration files, test.sh coverage and BusyBox rules, LF line endings) and, when -SubmitBranch exists
-    locally in -PackagesDir, checks every commit on origin/master..-SubmitBranch against OpenWrt's FormalityCheck and
-    AI_POLICY.md rules.
+    Runs tools/check-openwrt-feed.mjs against -PackagesDir's working tree (requiring all modules unless -Subset is set
+    or the working tree is on -SubmitBranch). When -SubmitBranch exists locally in -PackagesDir on another branch, also
+    extracts -SubmitBranch's admin/flab-ui tree and validates both its phased package subset (--subset) and its commit
+    range (origin/master..-SubmitBranch) against OpenWrt's FormalityCheck and AI_POLICY.md rules.
     #>
     if (-not (Test-Path (Join-Path $PackagesDir 'admin\flab-ui\Makefile'))) {
         throw "No admin/flab-ui/Makefile under $PackagesDir; set -PackagesDir."
     }
     $checker = Join-Path $root 'tools\check-openwrt-feed.mjs'
-    $nodeArgs = @($checker, '--packages', $PackagesDir, '--source', $root)
+    $currentBranch = (Invoke-Native git @('-C', $PackagesDir, 'branch', '--show-current')) -join ''
     $hasSubmit = [bool](git -C $PackagesDir branch --list $SubmitBranch)
     $hasOriginMaster = [bool](git -C $PackagesDir rev-parse --verify --quiet 'origin/master' 2>$null)
-    if ($hasSubmit -and $hasOriginMaster) {
-        Write-Host "Checking feed directory and commit range origin/master..$SubmitBranch in $PackagesDir..."
-        $nodeArgs += @('--commits', "origin/master..$SubmitBranch")
+
+    $workArgs = @($checker, '--packages', $PackagesDir, '--source', $root)
+    if ($Subset -or $currentBranch -eq $SubmitBranch) { $workArgs += '--subset' }
+    if ($currentBranch -eq $SubmitBranch -and $hasOriginMaster) {
+        Write-Host "Checking submission branch $SubmitBranch (subset + commits origin/master..$SubmitBranch) in $PackagesDir..."
+        $workArgs += @('--commits', "origin/master..$SubmitBranch")
     }
     else {
-        Write-Host "Checking feed directory in $PackagesDir..."
+        Write-Host "Checking feed checkout ($currentBranch) in $PackagesDir..."
     }
-    Invoke-Native 'node' $nodeArgs | Write-Host
+    Invoke-Native 'node' $workArgs | Write-Host
+
+    if ($hasSubmit -and $currentBranch -ne $SubmitBranch) {
+        $tmpSubmit = Join-Path ([IO.Path]::GetTempPath()) ("flab-submit-check-" + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory $tmpSubmit | Out-Null
+        try {
+            $tarFile = Join-Path $tmpSubmit 'submit.tar'
+            $null = Invoke-Native git @('-C', $PackagesDir, 'archive', '--format=tar', "--output=$tarFile", $SubmitBranch, 'admin/flab-ui')
+            $null = Invoke-Native tar @('-xf', $tarFile, '-C', $tmpSubmit)
+            $submitPkgDir = Join-Path $tmpSubmit 'admin\flab-ui'
+            if (-not (Test-Path (Join-Path $submitPkgDir 'Makefile'))) {
+                throw "Branch $SubmitBranch has no admin/flab-ui/Makefile."
+            }
+
+            Write-Host "Checking submission branch $SubmitBranch (--subset$(if ($hasOriginMaster) { " + commits origin/master..$SubmitBranch" }))..."
+            $submitArgs = @($checker, '--packages', $PackagesDir, '--package-dir', $submitPkgDir, '--source', $root, '--subset')
+            if ($hasOriginMaster) { $submitArgs += @('--commits', "origin/master..$SubmitBranch") }
+            Invoke-Native 'node' $submitArgs | Write-Host
+        }
+        finally {
+            Remove-Item -LiteralPath $tmpSubmit -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 #endregion
 
