@@ -12,7 +12,7 @@
 //   size             'lg' or 'xl' for Bootstrap's wider dialogs (default: the 500 px one)
 //   staticBackdrop   true to keep a click outside from closing the dialog
 //   onClose          called once, however the dialog was closed (a button, Escape, the backdrop, close())
-import { h } from './dom.js';
+import { h, disposeWidgets } from './dom.js';
 import { closeButton } from './ui.js';
 
 // How many dialogs were opened, to give each title a unique id for aria-labelledby.
@@ -35,13 +35,13 @@ export function openDialog({ title, subtitle, body, footer, size, staticBackdrop
   // The dialog fills the viewport, so a click that lands on the dialog itself (not on its content) is a click on the dimmed area.
   if (!staticBackdrop) dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
   // The browser fires `close` for every way out; the element is removed then, so no dialog is left behind.
-  dialog.addEventListener('close', () => { dialog.remove(); onClose?.(); });
+  dialog.addEventListener('close', () => { disposeWidgets(dialog); dialog.remove(); onClose?.(); });
   document.body.append(dialog);
   dialog.showModal();
   return {
     dialog,
     close: () => dialog.close(),
-    setBody: node => bodyBox.replaceChildren(node),
+    setBody: node => { disposeWidgets(bodyBox); bodyBox.replaceChildren(node); },
     setFooter: node => footBox.replaceChildren(...[node].flat()),
   };
 }

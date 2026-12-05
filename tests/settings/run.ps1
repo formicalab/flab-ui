@@ -100,7 +100,7 @@ if [ -s err.txt ]; then cat err.txt; exit 1; fi
 }
 finally {
     Remove-TestSession -Router $Router -Sid $sid
-    ssh $Router "rm -rf $remote" 2>$null
+    Remove-RemotePath -Router $Router -Paths $remote
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }
 #endregion

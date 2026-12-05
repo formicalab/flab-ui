@@ -378,9 +378,9 @@ const scenarios = {
   // A radio on a PCIe card, whose UCI path has no `platform/` prefix while the phy's device path in sysfs does
   // (like the AVM FRITZ!Repeater 3000): the radio is down, so the phy can only be found from the path.
   'r-pci': fx => {
-    const link = Object.keys(fx.raw).find(k => /readlink.*ieee80211.*phy1.*device.*\.txt$/.test(k));
-    if (!link) throw new Error('no readlink fixture for phy1');
-    fx.raw[link] = '/sys/devices/platform/soc/40000000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0\n';
+    const link = Object.keys(fx.raw).find(k => /sys_class_ieee80211.*readlink.*\.txt$/.test(k));
+    if (!link) throw new Error('no readlink fixture for ieee80211');
+    fx.raw[link] = fx.raw[link].replace(/^phy1\t.*$/m, 'phy1\t/sys/devices/platform/soc/40000000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0');
     fx.uci.radio1.path = 'soc/40000000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0';
     const w = wireless(fx);
     w.radio1 = { up: false, pending: false, retry_setup_failed: false, disabled: false, autostart: true, interfaces: [] };
@@ -409,7 +409,12 @@ const scenarios = {
       .replace(/(tx failed:\s+)\d+/, '$1600').replace(/(tx packets:\s+)\d+/, '$11000');
     return fx;
   },
-  'm-fwdoff': fx => { fx.raw['iw_dev_phy0_mesh0_get_mesh_param_mesh_fwding.txt'] = '0\n'; return fx; },
+  'm-fwdoff': fx => {
+    const k = Object.keys(fx.raw).find(n => n.includes('get_mesh_param') && n.endsWith('.txt'));
+    if (!k) throw new Error('no mesh_param fixture');
+    fx.raw[k] = fx.raw[k].replace(/^mesh_fwding=.*$/m, 'mesh_fwding=0');
+    return fx;
+  },
   'm-nopeer': fx => { fx.raw['iw_dev_phy0_mesh0_station_dump.txt'] = ''; return fx; },
   'm-down': fx => {
     const w = wireless(fx);

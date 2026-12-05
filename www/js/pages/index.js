@@ -41,6 +41,7 @@
 //             to the banner slot and the bell, `cmd-view` (tabsControl) and `cmd-left` beside the title, the others to the right of it
 //   isPaused()  return true to suspend auto-refresh (also while a redraw would rebuild a form or a panel the user is working in)
 //   onRefresh()  called when the user presses the shell's Refresh button, before the page is loaded again (a page that reuses an answer for a while drops it here)
+//   teardown()  called when the user leaves the route or signs out, so page-owned timers stop at once
 let pendingTool = null;
 // Whether the Toolbox module is installed (it is an optional package); set when the installed modules are read.
 let toolboxInstalled = false;

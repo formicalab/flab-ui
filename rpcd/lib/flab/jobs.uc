@@ -4,6 +4,7 @@
 // in the job directory the script is run in, so rpcd never waits for it. `command` goes into a shell script: build it from
 // constants and validated values only (see flab.util). The job writes there:
 //   out         the first MAX_JOB_OUTPUT bytes of stdout and stderr      pid        the command's process id
+//   pstat       /proc/<pid>/stat at launch (guards stop against PID reuse)
 //   rc          its exit status, written when it ends                    timed_out  exists when `seconds` ran out
 //   truncated   exists when the output reached MAX_JOB_OUTPUT (the command is then stopped)
 export const MAX_JOB_OUTPUT = 262144;
@@ -21,6 +22,7 @@ export function launch_job(command, seconds, fsize) {
 		(
 			start=$(date +%s)
 			timeout -k 2 ${seconds} ${command} >stream 2>&1 & p=$!
+			{ read -r s <"/proc/$p/stat" && printf '%s\n' "$s" >pstat; } 2>/dev/null || :
 			echo $p >pid
 			wait $p; code=$?
 			if [ "$(( $(date +%s) - start ))" -ge ${seconds} ] && { [ "$code" = 143 ] || [ "$code" = 137 ] || [ "$code" = 124 ]; }; then

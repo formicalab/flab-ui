@@ -30,16 +30,20 @@ export function record_file(name, data) {
 		writefile(`${RECORD}/${name}`, data);
 };
 
-// Deep copy of recorded ubus/UCI data with key and password-like values (PSKs, passphrases, private keys,
-// 802.11r key-holder secrets) replaced by 'REDACTED'. Matching is on the option name, case-insensitive.
+// Deep copy of recorded ubus/UCI data with key and password-like values (PSKs, passphrases, WEP keys, tokens,
+// private keys, 802.11r key-holder secrets) replaced by 'REDACTED'. Matching is on the option name, case-insensitive;
+// non-secret options that merely mention keys or PSKs (`wpa_psk_file`, `ft_psk_generate_local`, `r1_key_holder`) stay intact.
 function scrub(v) {
 	if (type(v) == 'array')
 		return map(v, scrub);
 	if (type(v) != 'object')
 		return v;
 	let out = {};
-	for (let k, x in v)
-		out[k] = match(k, /^(key|r0kh|r1kh|[a-z_]*(psk|password|passphrase|secret|private_key|preshared_key)[a-z_]*)$/i) ? 'REDACTED' : scrub(x);
+	for (let k, x in v) {
+		let non_secret = match(k, /(_file|_holder|generate_local)$/i) != null;
+		let secret = !non_secret && match(k, /^(key[1-4]?|r0kh|r1kh|[a-z0-9_]*(psk|passw|passphrase|pwd|secret|token|apikey|api_key|private_?key|preshared_?key|auth_?key|priv_?key)[a-z0-9_]*)$/i) != null;
+		out[k] = secret ? 'REDACTED' : scrub(x);
+	}
 	return out;
 }
 

@@ -28,8 +28,7 @@ on:
         default: false
         type: boolean
 
-permissions:
-  contents: write
+permissions: {}
 
 concurrency:
   group: release-${{ inputs.version }}
@@ -38,26 +37,32 @@ concurrency:
 env:
   SDK_URL: https://downloads.openwrt.org/releases/25.12.6/targets/x86/64/openwrt-sdk-25.12.6-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
   SDK_SHA256: 1864152619092e781fa36a401960c8e9ae42d6a364c44ee5f0b197ca5f3c0fcc
+  ROOTFS_IMAGE: openwrt/rootfs:x86-64-25.12.6
   PACKAGE_BRANCH: flab-ui
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  build:
+    name: Build and verify APKs
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      source_hash: ${{ steps.stage.outputs.hash }}
+      apk_count: ${{ steps.compile.outputs.apk_count }}
     steps:
       - name: Checkout source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Checkout package definition
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: formicalab/packages
           ref: ${{ env.PACKAGE_BRANCH }}
           path: packages
-          token: ${{ secrets.PACKAGES_TOKEN || github.token }}
-          # The token is handed to the push step only, so the SDK download and the build never see it.
           persist-credentials: false
           fetch-depth: 0
 
@@ -83,55 +88,46 @@ jobs:
               echo "Repository secret PACKAGES_TOKEN needs contents:write access to formicalab/packages." >&2
               exit 1
             }
-            git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null && {
-              echo "Tag v$VERSION already exists on the source repository." >&2
+            existing=$(git ls-remote --tags origin "refs/tags/v$VERSION^{}" "refs/tags/v$VERSION" | tail -n 1 | awk '{print $1}')
+            if [ -n "$existing" ] && [ "$existing" != "$GITHUB_SHA" ]; then
+              echo "Tag v$VERSION already exists on a different commit ($existing != $GITHUB_SHA)." >&2
               exit 1
-            } || test "$?" -eq 2
+            fi
           fi
         shell: bash
 
-      - name: Tag source and calculate its immutable hash
-        id: source
-        if: ${{ !inputs.dry_run }}
-        env:
-          VERSION: ${{ inputs.version }}
+      - name: Run pure tests and ShellCheck
         run: |
           set -eu
-          tag="v$VERSION"
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git tag -a "$tag" -m "flab-ui $VERSION"
-          git push origin "refs/tags/$tag"
-          curl --fail --location --retry 5 \
-            "https://codeload.github.com/formicalab/flab-ui/tar.gz/$tag" \
-            --output "$RUNNER_TEMP/flab-ui-$VERSION.tar.gz"
-          hash=$(sha256sum "$RUNNER_TEMP/flab-ui-$VERSION.tar.gz" | cut -d' ' -f1)
-          echo "hash=$hash" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          node tests/run-pure.mjs
+          shellcheck tools/package-test.sh
         shell: bash
 
-      - name: Update package definition
-        id: package
-        if: ${{ !inputs.dry_run }}
+      - name: Stage deterministic .tar.xz archive and verify OpenWrt feed rules
+        id: stage
         env:
           VERSION: ${{ inputs.version }}
-          SOURCE_HASH: ${{ steps.source.outputs.hash }}
-          AMEND: ${{ inputs.amend }}
-        working-directory: packages
         run: |
           set -eu
-          baseline=$(git rev-parse HEAD)
-          python3 - "$VERSION" "$SOURCE_HASH" <<'PY'
+          mkdir -p "$RUNNER_TEMP/release"
+          archive="$RUNNER_TEMP/release/flab-ui-$VERSION.tar.xz"
+          LC_ALL=C TZ=UTC git -c tar.umask=0022 archive --format=tar --prefix="flab-ui-$VERSION/" HEAD LICENSE www rpcd \
+            | xz -9e --threads=1 > "$archive"
+          hash=$(sha256sum "$archive" | cut -d' ' -f1)
+
+          python3 - "$VERSION" "$hash" <<'PY'
           from pathlib import Path
           import re
           import sys
 
           version, source_hash = sys.argv[1:]
-          path = Path("admin/flab-ui/Makefile")
-          text = path.read_text()
+          path = Path("packages/admin/flab-ui/Makefile")
+          text = path.read_text(encoding="utf-8")
           values = {
               "PKG_VERSION": version,
               "PKG_RELEASE": "1",
+              "PKG_SOURCE": "$(PKG_NAME)-$(PKG_VERSION).tar.xz",
+              "PKG_SOURCE_URL": "https://github.com/formicalab/flab-ui/releases/download/v$(PKG_VERSION)",
               "PKG_HASH": source_hash,
               "PKG_LICENSE_FILES": "LICENSE www/LICENSE",
           }
@@ -145,63 +141,62 @@ jobs:
               )
               if count != 1:
                   raise SystemExit(f"{name} must be set exactly once")
-          path.write_text(text)
+          path.write_text(text, encoding="utf-8", newline="\n")
           PY
-          find admin/flab-ui/files/usr/share/rpcd/acl.d -maxdepth 1 -type f -name 'flab-*.json' -delete
-          mkdir -p admin/flab-ui/files/usr/share/rpcd/acl.d
-          cp ../rpcd/acl.d/flab-*.json admin/flab-ui/files/usr/share/rpcd/acl.d/
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add admin/flab-ui/Makefile admin/flab-ui/files/usr/share/rpcd/acl.d
-          if [ "$AMEND" = true ]; then
-            git commit --amend --no-edit
-          else
-            git commit --signoff -m "flab-ui: update to $VERSION"
-          fi
-          echo "baseline=$baseline" >> "$GITHUB_OUTPUT"
+
+          find packages/admin/flab-ui/files/usr/share/rpcd/acl.d -maxdepth 1 -type f -name 'flab-*.json' -delete
+          mkdir -p packages/admin/flab-ui/files/usr/share/rpcd/acl.d
+          cp rpcd/acl.d/flab-*.json packages/admin/flab-ui/files/usr/share/rpcd/acl.d/
+          cp tools/package-test.sh packages/admin/flab-ui/test.sh
+          chmod 0755 packages/admin/flab-ui/test.sh
+
+          node tools/check-openwrt-feed.mjs --source . --packages packages --strict-test-sync
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
         shell: bash
 
-      - name: Download and verify SDK
+      - name: Cache OpenWrt SDK archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/openwrt-sdk-cache
+          key: openwrt-sdk-${{ env.SDK_SHA256 }}
+
+      - name: Download (if uncached) and verify SDK
         run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y zstd
-          curl --fail --location --retry 3 "$SDK_URL" --output "$RUNNER_TEMP/openwrt-sdk.tar.zst"
-          echo "$SDK_SHA256  $RUNNER_TEMP/openwrt-sdk.tar.zst" | sha256sum --check
-          tar --zstd -xf "$RUNNER_TEMP/openwrt-sdk.tar.zst" -C "$RUNNER_TEMP"
+          set -eu
+          command -v zstd >/dev/null || {
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y zstd
+          }
+          mkdir -p /tmp/openwrt-sdk-cache
+          sdk_archive=/tmp/openwrt-sdk-cache/openwrt-sdk.tar.zst
+          if [ ! -f "$sdk_archive" ]; then
+            curl --fail --location --retry 3 "$SDK_URL" --output "$sdk_archive"
+          fi
+          echo "$SDK_SHA256  $sdk_archive" | sha256sum --check
+          tar --zstd -xf "$sdk_archive" -C "$RUNNER_TEMP"
           sdk=$(find "$RUNNER_TEMP" -maxdepth 1 -type d -name 'openwrt-sdk-*' -print -quit)
           test -n "$sdk"
           echo "SDK=$sdk" >> "$GITHUB_ENV"
         shell: bash
 
-      - name: Prepare SDK package
+      - name: Compile APK set from verified archive
+        id: compile
         env:
           VERSION: ${{ inputs.version }}
-          DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -eu
-          mkdir -p "$SDK/package"
-          if [ "$DRY_RUN" = true ]; then
-            bash tools/stage-source.sh packages/admin/flab-ui "$SDK/package/flab-ui" "$GITHUB_WORKSPACE" 1
-            sed -i "s/^PKG_VERSION:=.*/PKG_VERSION:=$VERSION/" "$SDK/package/flab-ui/Makefile"
-          else
-            cp -a packages/admin/flab-ui "$SDK/package/flab-ui"
-          fi
+          mkdir -p "$SDK/package" "$SDK/dl"
+          cp -a packages/admin/flab-ui "$SDK/package/flab-ui"
+          cp "$RUNNER_TEMP/release/flab-ui-$VERSION.tar.xz" "$SDK/dl/"
           printf 'CONFIG_PACKAGE_flab-ui=m\n' >> "$SDK/.config"
           make -C "$SDK" defconfig
-        shell: bash
-
-      - name: Build APK set
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          set -eu
           make -C "$SDK" -j"$(nproc)" package/flab-ui/compile
-          mkdir -p "$RUNNER_TEMP/release"
           find "$SDK/bin/packages" -type f -name "flab-ui*-$VERSION-r1.apk" \
             -exec cp {} "$RUNNER_TEMP/release/" \;
           mapfile -t apks < <(find "$RUNNER_TEMP/release" -maxdepth 1 -type f -name '*.apk' | sort)
-          test "${#apks[@]}" -eq 14 || {
-            echo "Expected 14 APKs, found ${#apks[@]}." >&2
+          expected=$((2 + $(find "$GITHUB_WORKSPACE/www/modules" -maxdepth 1 -type f -name '*.json' | wc -l)))
+          test "${#apks[@]}" -eq "$expected" || {
+            echo "Expected $expected APKs, found ${#apks[@]}." >&2
             printf '%s\n' "${apks[@]}" >&2
             exit 1
           }
@@ -210,89 +205,260 @@ jobs:
             cd "$RUNNER_TEMP/release"
             sha256sum *.apk > "flab-ui-$VERSION-r1.apk.sha256"
           )
+          echo "apk_count=$expected" >> "$GITHUB_OUTPUT"
         shell: bash
 
-      - name: Upload APK set
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - name: Smoke-test APKs in OpenWrt rootfs container
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          docker run --rm --platform linux/x86_64 \
+            -v "$RUNNER_TEMP/release:/pkg:ro" \
+            -v "$GITHUB_WORKSPACE/packages/admin/flab-ui/test.sh:/test.sh:ro" \
+            "$ROOTFS_IMAGE" sh -eu -c '
+              apk update
+              apk add --allow-untrusted /pkg/flab-ui*-'"$VERSION"'-r1.apk
+              for f in /pkg/flab-ui*-'"$VERSION"'-r1.apk; do
+                base=${f#/pkg/}
+                name=${base%-'"$VERSION"'-r1.apk}
+                echo "=== testing $name ==="
+                sh /test.sh "$name" "'"$VERSION"'"
+              done
+            '
+        shell: bash
+
+      - name: Upload verified release bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flab-ui-${{ inputs.version }}-apks
           path: ${{ runner.temp }}/release/*
+          retention-days: 30
 
-      - name: Push package definition
-        if: ${{ !inputs.dry_run }}
+      - name: Summarize dry run
+        if: ${{ inputs.dry_run }}
         env:
-          AMEND: ${{ inputs.amend }}
-          BASELINE: ${{ steps.package.outputs.baseline }}
-          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-        working-directory: packages
+          VERSION: ${{ inputs.version }}
+          APK_COUNT: ${{ steps.compile.outputs.apk_count }}
+          SOURCE_HASH: ${{ steps.stage.outputs.hash }}
         run: |
-          set -eu
-          auth=$(printf 'x-access-token:%s' "$PACKAGES_TOKEN" | base64 -w0)
-          echo "::add-mask::$auth"
-          push() { git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push "$@"; }
-          if [ "$AMEND" = true ]; then
-            push origin --force-with-lease="refs/heads/$PACKAGE_BRANCH:$BASELINE" \
-              "HEAD:refs/heads/$PACKAGE_BRANCH"
-          else
-            push origin "HEAD:refs/heads/$PACKAGE_BRANCH"
-          fi
+          {
+            echo "## Hosted release (dry run)"
+            echo
+            echo "- Version: \`$VERSION\`"
+            echo "- Source archive SHA-256: \`$SOURCE_HASH\`"
+            echo "- APK count: $APK_COUNT"
+            echo "- Publish: dry run only (no tag, feed push, or GitHub release)"
+          } >> "$GITHUB_STEP_SUMMARY"
         shell: bash
 
-      - name: Publish GitHub release
-        if: ${{ !inputs.dry_run }}
+  publish:
+    name: Tag, attest, release, and update feed
+    needs: build
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout package definition
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: formicalab/packages
+          ref: ${{ env.PACKAGE_BRANCH }}
+          path: packages
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Download verified release bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: flab-ui-${{ inputs.version }}-apks
+          path: ${{ runner.temp }}/release
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/release/flab-ui*
+
+      - name: Tag source and publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
           NOTES_FILE: ${{ inputs.notes_file }}
-          SOURCE_HASH: ${{ steps.source.outputs.hash }}
+          SOURCE_HASH: ${{ needs.build.outputs.source_hash }}
           DRAFT: ${{ inputs.draft }}
         run: |
           set -eu
+          maintainer=$(sed -n 's/^PKG_MAINTAINER:=//p' packages/admin/flab-ui/Makefile)
+          m_name=${maintainer% <*}
+          m_email=${maintainer#*<}; m_email=${m_email%>}
+          case "$m_email" in
+            *@users.noreply.github.com|"") echo "PKG_MAINTAINER must have a real non-noreply email: $maintainer" >&2; exit 1 ;;
+          esac
+
+          tag="v$VERSION"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            git config user.name "$m_name"
+            git config user.email "$m_email"
+            git tag -a "$tag" -m "flab-ui $VERSION"
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push origin "refs/tags/$tag"
+          fi
+
           metapackage="$RUNNER_TEMP/release/flab-ui-$VERSION-r1.apk"
           apk_hash=$(sha256sum "$metapackage" | cut -d' ' -f1)
+          section=$(python3 - "$NOTES_FILE" "$VERSION" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          path, version = sys.argv[1:]
+          text = Path(path).read_text(encoding="utf-8")
+          match = re.search(
+              rf"^## {re.escape(version)}(?:[ \t][^\n]*)?\n(.*?)(?=^## |\Z)",
+              text,
+              flags=re.MULTILINE | re.DOTALL,
+          )
+          body = match.group(1).strip() if match else text.strip()
+          if not body:
+              raise SystemExit(f"Release notes for {version} in {path} are empty")
+          print(body)
+          PY
+          )
           {
             echo "flab-ui $VERSION"
             echo
-            cat "$NOTES_FILE"
+            printf '%s\n' "$section"
             cat <<EOF
 
           Architecture-independent APKs for apk-based OpenWrt. The \`flab-ui\` APK is the full-install
           metapackage; \`flab-ui-base\` plus selected \`flab-ui-mod-*\` packages can also be installed.
 
           \`\`\`sh
-          scp -O flab-ui*-$VERSION-r1.apk root@<router>:/tmp/
-          ssh root@<router> 'apk add --allow-untrusted /tmp/flab-ui-*.apk'
+          scp -O flab-ui*-$VERSION-r1.apk flab-ui-$VERSION-r1.apk.sha256 root@<router>:/tmp/
+          ssh root@<router> 'cd /tmp && sha256sum -c flab-ui-$VERSION-r1.apk.sha256 && apk add --allow-untrusted ./flab-ui-*.apk'
           \`\`\`
 
           Then open \`https://<router>/flab/\` and sign in as root. APKs are unsigned, so installation requires
-          \`--allow-untrusted\`.
+          \`--allow-untrusted\`; SLSA build provenance can be checked with \`gh attestation verify flab-ui-$VERSION-r1.apk -R formicalab/flab-ui\`.
 
           SHA-256 of the full metapackage: \`$apk_hash\`. The checksum asset covers every APK.
-          Built by the OpenWrt SDK from tag \`v$VERSION\` (source tarball SHA-256 \`$SOURCE_HASH\`).
+          Built by the OpenWrt SDK from \`flab-ui-$VERSION.tar.xz\` (SHA-256 \`$SOURCE_HASH\`, tag \`v$VERSION\`).
           EOF
           } > "$RUNNER_TEMP/release-notes.md"
-          args=(release create "v$VERSION" "$RUNNER_TEMP"/release/* --verify-tag
-            --title "flab-ui $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md")
-          if [ "$DRAFT" = true ]; then
-            args+=(--draft)
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$RUNNER_TEMP"/release/* --clobber
+            gh release edit "$tag" --title "flab-ui $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md"
+          else
+            args=(release create "$tag" "$RUNNER_TEMP"/release/* --verify-tag
+              --title "flab-ui $VERSION" --notes-file "$RUNNER_TEMP/release-notes.md")
+            if [ "$DRAFT" = true ]; then
+              args+=(--draft)
+            fi
+            gh "${args[@]}"
           fi
-          gh "${args[@]}"
+        shell: bash
+
+      - name: Update and push package definition
+        env:
+          VERSION: ${{ inputs.version }}
+          SOURCE_HASH: ${{ needs.build.outputs.source_hash }}
+          AMEND: ${{ inputs.amend }}
+          PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+        working-directory: packages
+        run: |
+          set -eu
+          baseline=$(git rev-parse HEAD)
+          maintainer=$(sed -n 's/^PKG_MAINTAINER:=//p' admin/flab-ui/Makefile)
+          m_name=${maintainer% <*}
+          m_email=${maintainer#*<}; m_email=${m_email%>}
+
+          python3 - "$VERSION" "$SOURCE_HASH" <<'PY'
+          from pathlib import Path
+          import re
+          import sys
+
+          version, source_hash = sys.argv[1:]
+          path = Path("admin/flab-ui/Makefile")
+          text = path.read_text(encoding="utf-8")
+          values = {
+              "PKG_VERSION": version,
+              "PKG_RELEASE": "1",
+              "PKG_SOURCE": "$(PKG_NAME)-$(PKG_VERSION).tar.xz",
+              "PKG_SOURCE_URL": "https://github.com/formicalab/flab-ui/releases/download/v$(PKG_VERSION)",
+              "PKG_HASH": source_hash,
+              "PKG_LICENSE_FILES": "LICENSE www/LICENSE",
+          }
+          for name, value in values.items():
+              text, count = re.subn(
+                  rf"^{re.escape(name)}:=.*$",
+                  f"{name}:={value}",
+                  text,
+                  count=1,
+                  flags=re.MULTILINE,
+              )
+              if count != 1:
+                  raise SystemExit(f"{name} must be set exactly once")
+          path.write_text(text, encoding="utf-8", newline="\n")
+          PY
+
+          find admin/flab-ui/files/usr/share/rpcd/acl.d -maxdepth 1 -type f -name 'flab-*.json' -delete
+          mkdir -p admin/flab-ui/files/usr/share/rpcd/acl.d
+          cp ../rpcd/acl.d/flab-*.json admin/flab-ui/files/usr/share/rpcd/acl.d/
+          cp ../tools/package-test.sh admin/flab-ui/test.sh
+          chmod 0755 admin/flab-ui/test.sh
+
+          node ../tools/check-openwrt-feed.mjs --source .. --packages . --strict-test-sync
+
+          # Use the maintainer's real identity (never github-actions[bot]@users.noreply.github.com), and never forge Signed-off-by from a bot.
+          # Never amend a merge commit (e.g. after syncing fork/flab-ui with openwrt/master).
+          git config user.name "$m_name"
+          git config user.email "$m_email"
+          git add admin/flab-ui/Makefile admin/flab-ui/test.sh admin/flab-ui/files/usr/share/rpcd/acl.d
+          do_amend=false
+          if [ "$AMEND" = true ] && ! git rev-parse --verify --quiet HEAD^2 >/dev/null; then
+            do_amend=true
+          fi
+          if [ "$do_amend" = true ]; then
+            git commit --amend --no-edit
+          else
+            git commit -m "$(printf 'flab-ui: update to %s\n\nUpdate flab-ui to %s.\n' "$VERSION" "$VERSION")"
+          fi
+
+          auth=$(printf 'x-access-token:%s' "$PACKAGES_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          push() { git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" push "$@"; }
+          if [ "$do_amend" = true ]; then
+            push origin --force-with-lease="refs/heads/$PACKAGE_BRANCH:$baseline" \
+              "HEAD:refs/heads/$PACKAGE_BRANCH"
+          else
+            push origin "HEAD:refs/heads/$PACKAGE_BRANCH"
+          fi
         shell: bash
 
       - name: Summarize
         env:
           VERSION: ${{ inputs.version }}
-          DRY_RUN: ${{ inputs.dry_run }}
+          APK_COUNT: ${{ needs.build.outputs.apk_count }}
+          SOURCE_HASH: ${{ needs.build.outputs.source_hash }}
         run: |
           {
             echo "## Hosted release"
             echo
             echo "- Version: \`$VERSION\`"
-            echo "- APK count: 14"
-            if [ "$DRY_RUN" = true ]; then
-              echo "- Publish: dry run only"
-            else
-              echo "- Publish: tag, package feed, and GitHub release"
-            fi
+            echo "- Source archive SHA-256: \`$SOURCE_HASH\`"
+            echo "- APK count: $APK_COUNT"
+            echo "- Publish: tag, SLSA provenance attestation, GitHub release, and package feed"
           } >> "$GITHUB_STEP_SUMMARY"
         shell: bash

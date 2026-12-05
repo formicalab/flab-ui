@@ -223,12 +223,13 @@ function wireless_devices(uci) {
 // wireless devices when known), overridden by the active DHCP lease.
 function ipv4_by_mac(devices, leases) {
 	let cache = {};
+	let restrict = length(keys(devices)) > 0;
 	let arp = split(readfile('/proc/net/arp') ?? '', '\n');
 	// Row 0 is the column header; columns: IP, HW type, flags, MAC, mask, device.
 	for (let i = 1; i < length(arp); i++) {
 		let p = split(arp[i], /\s+/);
 		if (length(p) >= 6 && (+p[2] & 0x2) && p[3] != '00:00:00:00:00:00' &&
-		    (!length(keys(devices)) || devices[p[5]]))
+		    (!restrict || devices[p[5]]))
 			cache[lc(p[3])] = p[0];
 	}
 	// An active DHCP lease is the most authoritative address.
@@ -242,6 +243,7 @@ function ipv4_by_mac(devices, leases) {
 // entries and non-wireless devices, with global addresses ordered before ULA and link-local ones.
 function ipv6_by_mac(devices, assigned) {
 	let cache = {};
+	let restrict = length(keys(devices)) > 0;
 	for (let line in split(run('ip -6 neigh show 2>/dev/null'), '\n')) {
 		let p = split(line, /\s+/);
 		// Lines look like "<addr> dev <if> lladdr <mac> <STATE>"; locate the keyword positions.
@@ -250,7 +252,7 @@ function ipv6_by_mac(devices, assigned) {
 			continue;
 		let state = p[length(p) - 1];
 		if (state == 'FAILED' || state == 'INCOMPLETE' ||
-		    (length(keys(devices)) && !devices[p[dev + 1]]))
+		    (restrict && !devices[p[dev + 1]]))
 			continue;
 		let mac = lc(p[ll + 1]);
 		cache[mac] ??= [];

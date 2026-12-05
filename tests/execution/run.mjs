@@ -109,6 +109,7 @@ chroot ${jail} /sbin/rpcd -s /run/bus -t 30 >rpcd.log 2>&1 & echo $! >rpcd.pid
     command: 'ping -c 3 router.example', command_refuses_line: true,
   }, 'a value with a line break must fail the helper validators, whose ^...$ patterns only see the first line');
   assert.deepEqual(native.job_bad_id, { ok: false, error: 'There is no such job.' });
+  assert.equal(native.job_reused_pid, false, 'a PID whose start time no longer matches pstat is not treated as running');
   assert.equal(native.job_read.text, "first\nsecond\n");
   assert.equal(native.job_read.ok, true);
   assert.equal(native.job.size, native.job.max);
@@ -199,13 +200,15 @@ cat ${remote}/workers/*.json`;
   assert.ok(call('pulse').ticks > during);
   console.log('PASS native rpcd defer/reply, responsiveness, timer progress, failures and worker deadline');
 
-  for (const [suite, scenarios] of [['services', ['ok', 'fail', 'timeout', 'noresult']], ['ddns', ['main', 'fail', 'timeout', 'noresult', 'empty']]]) {
+  for (const [suite, scenarios] of [['services', ['ok', 'fail', 'timeout', 'noresult']], ['ddns', ['main', 'fail', 'timeout', 'noresult', 'empty', 'baddirs', 'dotdirs', 'lookalike', 'symdirs', 'tmpdirs']]]) {
     const output = path.join(work, `${suite}-out`);
     fs.mkdirSync(output, { recursive: true });
+    if (suite === 'ddns') ssh('ln -sfn /etc /tmp/flab-ddns-sym-run; ln -sfn /etc /tmp/flab-ddns-sym-log');
     for (const scenario of scenarios) {
       const json = ssh(`cd ${remote}; FLAB_PLUGIN=${remote}/rpcd/ucode/flab.${suite}.uc FLAB_CASES=${remote}/.execution-work/${suite}/cases.json FLAB_FIXTURES=${remote}/.execution-work/${suite}/${scenario} ucode -L "${remote}/rpcd/lib/*.uc" tests/${suite}/harness.uc`);
       fs.writeFileSync(path.join(output, `${scenario}.json`), json);
     }
+    if (suite === 'ddns') ssh('rm -f /tmp/flab-ddns-sym-run /tmp/flab-ddns-sym-log');
     console.log(run('node', [path.join(root, 'tests', suite, 'assert.mjs'), output]).trim().split('\n').at(-1));
   }
   const firewallWork = path.join(work, 'fwedit');

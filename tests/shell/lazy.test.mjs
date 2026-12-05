@@ -1,6 +1,6 @@
 // node --experimental-vm-modules --test tests/shell/lazy.test.mjs
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 
@@ -36,28 +36,11 @@ test('the shipped shell enforces a same-origin content security policy', async (
   assert.doesNotMatch(policy, /script-src[^;]*'unsafe-inline'/);
 });
 
-const allModules = [
-  { entries: [
-    { id: 'network', label: 'Ethernet ports', icon: 'ethernet', order: 10, module: './network/index.js' },
-    { id: 'interfaces', label: 'Devices and Interfaces', icon: 'diagram-3', order: 60, module: './interfaces/index.js' },
-  ] },
-  { entries: [{ id: 'radios', label: 'Wi-Fi radios', icon: 'wifi', order: 20, module: './radios/index.js' }] },
-  { entries: [{ id: 'firewall', label: 'Firewall', icon: 'brick-wall', order: 30, module: './firewall/index.js' }] },
-  { entries: [
-    { id: 'ipsec', label: 'VPN: IPsec', icon: 'shield-lock', order: 40, module: './ipsec/index.js' },
-    { id: 'wireguard', label: 'VPN: WireGuard', icon: 'shield-lock', order: 50, module: './wireguard/index.js' },
-  ] },
-  { entries: [{ id: 'dhcp', label: 'DHCP', icon: 'hdd-network', order: 70, module: './dhcp/index.js' }] },
-  { entries: [
-    { id: 'dns', label: 'DNS', icon: 'list-ul', order: 80, module: './dns/index.js', tab: 'resolver' },
-    { id: 'ddns', label: 'Dynamic DNS', title: 'DNS', icon: 'cloud', nav: 'hidden', navId: 'dns', order: 81, module: './dns/index.js', tab: 'dynamic' },
-  ] },
-  { entries: [{ id: 'routing', label: 'Routing', icon: 'signpost-split', order: 90, module: './routing/index.js' }] },
-  { entries: [{ id: 'traffic', label: 'Traffic', icon: 'activity', order: 100, module: './traffic/index.js' }] },
-  { entries: [{ id: 'services', label: 'Services', icon: 'hdd-stack', order: 110, module: './services/index.js' }] },
-  { entries: [{ id: 'toolbox', label: 'Toolbox', icon: 'tools', order: 120, module: './toolbox/index.js', activation: 'toolbox' }] },
-  { entries: [{ id: 'logs', label: 'Logs', icon: 'journal-text', order: 130, module: './logs/index.js' }] },
-];
+const modulesDir = new URL('../../www/modules/', import.meta.url);
+const allModules = await Promise.all(
+  (await readdir(modulesDir)).filter(name => name.endsWith('.json')).sort()
+    .map(async name => JSON.parse(await readFile(new URL(name, modulesDir), 'utf8'))),
+);
 
 async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], modules = allModules } = {}) {
   const events = {}, calls = [], styles = [], timers = new Map(), renders = [], controls = {}, paused = { on: false };
@@ -101,6 +84,7 @@ async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], m
         openTab: tab => calls.push(`tab:${tab}`),
         default: {
         id, label: id, interval: id === 'interfaces' ? () => 2000 : 1000, isPaused: () => paused.on,
+        teardown: () => calls.push(`teardown:${id}`),
         load: () => { calls.push(`load:${id}`); return loads[id]?.() ?? Promise.resolve({ value: id }); },
         controls: ctl => { controls[id] = ctl; return { nodes: [] }; },
         view: data => { renders.push(data.value); return [element('p', {}, data.value)]; },
@@ -111,10 +95,10 @@ async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], m
   await registry.evaluate();
   assert.equal(calls.length, 0, 'loading navigation metadata must not import pages');
   const deps = {
-    './dom.js': await synthetic({ h: element, byId: () => app }),
+    './dom.js': await synthetic({ h: element, byId: () => app, disposeWidgets: () => {} }),
     './icons.js': await synthetic({ icon: () => null }),
     './ubus.js': await synthetic({
-      hasSession: () => signedIn, AuthError,
+      hasSession: () => signedIn, can: () => true, sessionUser: () => 'root', AuthError,
       ubus: (object, method) => object === 'flab.system' && method === 'modules'
         ? Promise.resolve(typeof modules === 'function' ? modules() : modules).then(modules => ({ modules }))
         : boards.shift()?.promise ?? Promise.resolve({ hostname: 'test', model: 'image' }),
@@ -153,10 +137,12 @@ test('login imports no page modules; successful sign-in resolves only the select
   await s.signIn();
   assert.deepEqual(s.calls, ['import:overview', 'load:overview']);
   const links = pageLinks(s.app);
-  assert.equal(links.map(n => n.href).join(','), '#overview,#network,#radios,#interfaces,#dhcp,#dns,#routing,#traffic,#firewall,#ipsec,#wireguard,#services,#toolbox,#logs,#settings');
+  assert.equal(links.map(n => n.href).join(','), '#overview,#network,#radios,#interfaces,#dhcp,#dns,#routing,#traffic,#firewall,#ipsec,#wireguard,#asterisk,#services,#toolbox,#logs,#settings');
   assert.deepEqual(links.slice(8, 11).map(n => n.children.at(-1)), ['Firewall', 'VPN: IPsec', 'VPN: WireGuard']);
   assert.equal(links.at(-1).children.at(-1), 'System settings');
   assert.equal(links[0].ariaCurrent, 'page');
+  await s.navigate('#radios');
+  assert.equal(s.calls.includes('teardown:overview'), true, 'leaving a route tears down the previous page');
 });
 
 test('the base package renders without feature modules', async () => {
@@ -305,7 +291,7 @@ test('openTool still retains its target/autorun state across a lazy Toolbox impo
   };
   await module.link(specifier => make(specifier.endsWith('controls.js') ? {} : {
     newDiag: () => (newDiag = { form: {}, job: 'old', formError: 'old error' }),
-    loadDiag: () => ({}), diagView: () => [],
+    loadDiag: () => ({}), diagView: () => [], pauseDiag: () => {},
   }));
   await module.evaluate();
   module.namespace.openTool('ping', '192.0.2.1');

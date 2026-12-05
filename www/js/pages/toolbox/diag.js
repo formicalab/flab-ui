@@ -144,11 +144,20 @@ async function stop(state) {
   try { await ubus('flab.diag', 'stop', { id: job.id }); } catch { /* the next read shows what happened */ }
 }
 
+// Cancels a pending job-poll timer (and suppresses rescheduling from an in-flight read) when leaving the Toolbox route;
+// the running job itself keeps its state and resumes on the next view.
+export function pauseDiag(state) {
+  state.diag.unmounted = true;
+  clearTimeout(state.diag.timer);
+  state.diag.timer = null;
+}
+
 // Reads the job every READ_EVERY ms until it ends, repainting the result each time. It stops by itself when the job
 // ends, and when the page is no longer showing it (the job then keeps its state and resumes on the next view). Exported for the
 // polling tests.
 export function track(state) {
   const d = state.diag;
+  d.unmounted = false;
   if (d.timer || d.polling) return;
   // One poll: appends the new output, repaints, and schedules the next poll while the job runs. `d.polling` covers the read
   // itself, so a redraw during it (which calls track again) cannot start a second chain that would append the same chunk twice.
@@ -187,7 +196,7 @@ export function track(state) {
     // it is running already, takes over.
     if (d.job !== job) return track(state);
     if (!job.running) job.t1 = Date.now();
-    if (job.running) { paint(state); d.timer = setTimeout(tick, READ_EVERY); }
+    if (job.running && !d.unmounted) { paint(state); d.timer = setTimeout(tick, READ_EVERY); }
     else state.rerender();
   };
   d.timer = setTimeout(tick, 250);
@@ -448,8 +457,8 @@ function formCard(state, status) {
     : choices.length ? [hostInput, h('datalist', { id: 'rt-host-list' }, choices.map(([value, label]) => h('option', { value, label })))] : hostInput;
   const serving = f.tool === 'iperf';
   const capturing = f.tool === 'capture';
-  // An explanation or caution line under the form: an icon and small muted text.
-  const note = (iconName, text) => h('div', { className: 'rt-note d-flex align-items-center gap-2 small text-secondary' }, icon(iconName), text);
+  // An explanation or caution line under the form: an icon and muted text.
+  const note = (iconName, text) => h('div', { className: 'rt-note d-flex align-items-center gap-2 text-secondary' }, icon(iconName), text);
   const notes = [
     d.formError ? banner(d.formError) : null,
     !allowed ? banner('This login is not allowed to run diagnostics.') : null,

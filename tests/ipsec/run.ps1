@@ -149,6 +149,6 @@ done
 finally {
     # Always remove the router-side work folder and the local one, even after a failure.
     Remove-TestSession -Router $Router -Sid $sid
-    ssh $Router "rm -rf $remote" 2>$null
+    Remove-RemotePath -Router $Router -Paths $remote
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }

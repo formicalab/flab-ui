@@ -133,12 +133,18 @@ function proxied(ifname) {
 }
 
 // Values of the PARAMS mesh parameters for `ifname` as { name: value string }; unreadable ones are left out.
+// Batched in one shell invocation; `mesh_` is factored out so the recorded fixture file name stays below 255 bytes.
 function params(ifname) {
 	let values = {};
-	for (let p in PARAMS) {
-		let v = trim(run(`iw dev ${ifname} get mesh_param ${p} 2>/dev/null`));
-		if (v != '')
-			values[p] = v;
+	let suffixes = join(' ', map(PARAMS, (p) => replace(p, /^mesh_/, '')));
+	let raw = run(`for p in ${suffixes}; do echo "mesh_$p=$(iw dev ${ifname} get mesh_param mesh_$p)"; done 2>/dev/null`);
+	for (let line in split(raw ?? '', '\n')) {
+		let eq = index(line, '=');
+		if (eq > 0) {
+			let v = trim(substr(line, eq + 1));
+			if (v != '')
+				values[substr(line, 0, eq)] = v;
+		}
 	}
 	return values;
 }

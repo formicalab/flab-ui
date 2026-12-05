@@ -7,7 +7,7 @@ import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { AuthError, can, optional, ubus } from '../../core/ubus.js';
 import { alert, badge, button, cardHead, mono, muted, spinner, statCard, statCards } from '../../core/ui.js';
-import { pauseControl, searchControl } from '../../core/controls.js';
+import { pauseControl, searchControl, tabsControl } from '../../core/controls.js';
 import { fmtNum } from '../../core/format.js';
 import { LABELS, PROGRESS, actionsFor, buildRows, describeOutcome, filterRows, readProcd, riskOf, summarize } from './model.js';
 
@@ -174,20 +174,11 @@ function legend() {
     h('div', { className: 'col-12' }, h('b', {}, 'Listening: '), 'the TCP and UDP ports the service\'s processes have open (UDP ports the kernel picked for outgoing queries are left out); a dimmed port is open on loopback only.')));
 }
 
-// The tabs above the table: how many services each view holds, the open one marked.
-function viewTabs(rows) {
-  return h('div', { className: 'btn-group btn-group-sm', role: 'group', ariaLabel: 'Which services to list' }, VIEWS.map(([key, label, keep]) =>
-    h('button', {
-      type: 'button', className: `btn btn-outline-secondary${state.view === key ? ' active' : ''}`, ariaPressed: String(state.view === key),
-      onclick: () => { state.view = key; shell.rerender(); },
-    }, label, h('span', { className: 'badge bg-secondary-lt ms-2' }, String(rows.filter(keep).length)))));
-}
-
-// The services table in a card of its own: the header with the tabs, the table, and the legend.
+// The services table in a card of its own: the header, the table, and the legend.
 function servicesCard(all, shown, writable) {
   const cols = ['Service', 'State', 'Start at boot', 'PID', 'Listening', writable ? 'Actions' : null].filter(Boolean);
   return h('div', { className: 'card overflow-hidden' },
-    cardHead({ iconName: 'hdd-stack', title: 'Services', subtitle: `${fmtNum(shown.length)} of ${fmtNum(all.length)}`, end: viewTabs(all) }),
+    cardHead({ iconName: 'hdd-stack', title: 'Services', subtitle: `${fmtNum(shown.length)} of ${fmtNum(all.length)}` }),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover svc-table' },
       h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, c)))),
       h('tbody', {}, shown.length
@@ -198,14 +189,21 @@ function servicesCard(all, shown, writable) {
 export default {
   interval: 5000,
   isPaused: () => state.paused,
+  teardown: () => clearTimeout(detachedRefresh),
   load,
 
-  // The filter box and Pause stay in the page header and the top row across redraws (the Refresh button is the shell's).
+  // The view selector, filter box and Pause stay in the page header and the top row across redraws (the Refresh button is the shell's).
   controls({ rerender, reload }) {
     clearTimeout(detachedRefresh);
     shell.rerender = rerender;
     shell.reload = reload;
-    return { nodes: [searchControl(state, 'q', rerender, 'Filter services…'), pauseControl(state)] };
+    const views = tabsControl(state, 'view', rerender);
+    const setViews = rows => views.setOptions(VIEWS.map(([key, label, keep]) => [key, rows ? `${label} (${rows.filter(keep).length})` : label]));
+    setViews(null);
+    return {
+      nodes: [views.node, searchControl(state, 'q', rerender, 'Filter services…'), pauseControl(state)],
+      update(data) { setViews(buildRows(data.list, data.procd)); },
+    };
   },
 
   // The stat cards, the confirmation and outcome notes, then the table. Without the plugin, or without permission to

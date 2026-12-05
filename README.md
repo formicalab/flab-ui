@@ -94,14 +94,15 @@ Details are in the [security model](docs/architecture.md#security-model).
 - [Changelog](CHANGELOG.md) records the changes in each new release.
 - [docs/](docs/README.md) covers the architecture, the frontend and backend, the behavior of every page, how to add a
   page, the test suites and the coding conventions.
-- `tools/package.ps1` (PowerShell 7) is the one script for the package. `-Action Sync` copies the pages to a router
-  in about a second for quick tests; `-Action Build` builds the apk from the working tree with an OpenWrt SDK (on Linux
-  or in WSL on Windows), `-Action Deploy` installs it on a router and `-Action Remove` removes it. `-Action Check`
-  verifies that the Makefile, the tag, the changelog, the GitHub release and the installed apk agree, and
-  `-Action Release` dispatches a GitHub-hosted workflow that tags the source, updates the package Makefile, builds all
-  APKs from the immutable tag tarball and creates the GitHub release. `-Action Cut` does a whole release in one command
-  (commit, push, hosted release, local packages checkout, check). Local release commands do not need WSL or an SDK. See
-  [Package script](docs/package.md#package-script) and [Releasing](docs/package.md#releasing).
+- `tools/package.ps1` (PowerShell 7) is the one script for deploying, syncing, checking and releasing the package.
+  `-Action Sync` copies `www/` to a router in about a second for quick tests (`-Backend` also syncs `rpcd/` and reloads
+  `rpcd`); `-Action Deploy` downloads and installs the CI-built release apks on a router and `-Action Remove` removes
+  them. `-Action Check` verifies that the Makefile, the tag, the changelog, the GitHub release and the installed apk
+  agree; `-Action CheckFeed` checks OpenWrt feed formalities; `-Action Release` dispatches the GitHub-hosted workflow
+  that builds and smoke-tests all APKs, attests provenance, tags the source, publishes the release and updates the
+  package Makefile; and `-Action Cut` runs a whole release in one command. Packages are built in GitHub Actions CI, so
+  local workstations do not need WSL or an OpenWrt SDK. See [Package script](docs/package.md#package-script) and
+  [Releasing](docs/package.md#releasing).
 - Tests live in `tests/` and need Node.js, PowerShell 7 and, for most suites, ssh access to a test router. They use
   fixtures and mocks and do not change the router's configuration; `-Browser` also drives a browser. See
   [Testing](docs/testing.md).

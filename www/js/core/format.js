@@ -1,4 +1,5 @@
 // Number and duration formatting helpers.
+import { parseAddress } from './ip.js';
 
 // Binary size ("1.5 MiB"); whole numbers for plain bytes, one decimal above.
 export const fmtBytes = n => {
@@ -42,5 +43,8 @@ export const fmtLine = bytesPerSec => {
 export const fmtRate = v => v == null ? '–' : Number.isInteger(v) ? String(v) : v.toFixed(1);
 // Integer with locale thousands separators.
 export const fmtNum = n => n == null ? '–' : n.toLocaleString();
-// Dotted IPv4 string to a number for sorting; -1 (sorts first) when the address is missing.
-export const ipNum = ip => ip ? ip.split('.').reduce((a, b) => a * 256 + Number(b), 0) : -1;
+// Dotted IPv4 string to a number for sorting; -1 (sorts first) when the address is missing or not IPv4.
+export const ipNum = ip => {
+  const a = ip ? parseAddress(ip) : null;
+  return a?.family === 4 ? Number(a.value) : -1;
+};

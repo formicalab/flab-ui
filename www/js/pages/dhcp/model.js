@@ -20,6 +20,7 @@
 //     boot6: [{ key, section | null, removed, values: { url, arch } }], next, nextBoot }
 //   A new static lease or boot entry has section null. mac and duid are edited as one text separated by spaces.
 import { MAC, asList, differs, errorsOf, flag, hasBlankRows, normalize, sectionsOf, show, uciBool, valueOf } from '../../core/fields.js';
+import { parseAddress } from '../../core/ip.js';
 import { BOOT6_FIELDS, CONFIG, DAEMON_FIELDS, GLOBAL_CONFIG, GLOBAL_FIELDS, GLOBAL_SECTION, HOST_FIELDS, POOL_FIELDS } from './schema.js';
 
 export { CONFIG };
@@ -28,9 +29,8 @@ export { CONFIG };
 
 // An IPv4 address as a 32-bit number, or null when it is not one.
 export function ipToInt(ip) {
-  const p = String(ip).split('.');
-  if (p.length !== 4 || p.some(x => !/^\d{1,3}$/.test(x) || +x > 255)) return null;
-  return p.reduce((n, x) => n * 256 + +x, 0);
+  const a = parseAddress(ip);
+  return a?.family === 4 ? Number(a.value) : null;
 }
 
 // A 32-bit number as an IPv4 address.

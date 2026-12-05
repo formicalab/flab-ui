@@ -119,6 +119,6 @@ nlbw -c list 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}`$' | tr -d '-' >
 finally {
     # Always remove the router-side work folder, the session and the local folder, even after a failure.
     Remove-TestSession -Router $Router -Sid $sid
-    ssh $Router "rm -rf $remote" 2>$null
+    Remove-RemotePath -Router $Router -Paths $remote
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }

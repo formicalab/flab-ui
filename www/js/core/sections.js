@@ -11,8 +11,6 @@
 //   layout.setError(id, on)           puts or removes the red dot of one section (for an error the page knows without a control to find)
 // `items` are { id, title, iconName, blurb, group? }: a `group` names a heading above the first item of its run. `prefix` names the hooks: the
 // list entries are `<prefix>-tab` with the id `<prefix>-tab-<id>`, the cards `<prefix>-panel` with `<prefix>-panel-<id>`, the dots
-// `items` are { id, title, iconName, blurb, group? }: a `group` names a heading above the first item of its run. `prefix` names the hooks: the
-// list entries are `<prefix>-tab` with the id `<prefix>-tab-<id>`, the cards `<prefix>-panel` with `<prefix>-panel-<id>`, the dots
 // `<prefix>-nav-error`. `footer` is a node under the list, for a button that adds a section. `current` is the id on show when the page is built and `onPick(id)` tells the page which one the user picked, so the
 // choice survives the redraw of the poll. `layout.current` is the id on show and `layout.panels` the panel elements by id, for a page that decorates or scrolls to them.
 import { h } from './dom.js';

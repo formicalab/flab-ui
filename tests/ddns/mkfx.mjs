@@ -9,7 +9,7 @@
 // Usage: node mkfx.mjs <output dir>
 import fs from 'node:fs';
 import path from 'node:path';
-import { CASES, CMD, OUTPUT_CMD, SECRETS, forceCmd, restartCmd, slug } from './cases.mjs';
+import { CASES, CMD, OUTPUT_CMD, SECRETS, restartCmd, slug } from './cases.mjs';
 
 const root = process.argv[2];
 
@@ -110,6 +110,7 @@ const SCENARIOS = {
   baddirs: { code: '0\n', output: 'Restarting ddns\n', config: true, dirs: ['/etc/ddns', '/root'] },
   dotdirs: { code: '0\n', output: 'Restarting ddns\n', config: true, dirs: ['/tmp/../etc', '/var/log/../../root'] },
   lookalike: { code: '0\n', output: 'Restarting ddns\n', config: true, dirs: ['/tmpfoo/ddns', '/var/logs/ddns'] },
+  symdirs: { code: '0\n', output: 'Restarting ddns\n', config: true, dirs: ['/tmp/flab-ddns-sym-run', '/tmp/flab-ddns-sym-log'] },
   tmpdirs: { code: '0\n', output: 'Restarting ddns\n', config: true, dirs: ['/tmp/ddns', '/var/log'], moved: true },
 };
 
@@ -150,7 +151,6 @@ function scenario(name, { code, output, config, dirs, moved }) {
     // A name that makes a file name too long for a file system has no fixture; it is refused before any command anyway.
     if (typeof c.args.section === 'string' && slug(restartCmd(c.args.section)).length < 200) {
       putJson(slug(restartCmd(c.args.section)).replace(/\.txt$/, '.result.json'), { code: code === '' ? null : Number(code), output });
-      put(forceCmd(c.args.section), '');
     }
   }
 }

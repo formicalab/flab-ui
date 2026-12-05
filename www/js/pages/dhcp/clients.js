@@ -144,6 +144,6 @@ export function clientsCard(ctx, filter, { controls }) {
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table dhcp-clients' },
       h('thead', {}, h('tr', {}, ['Client', 'Interface', 'IPv4', 'IPv6', 'State', 'Expires in', ''].map(t => h('th', {}, t)))),
       h('tbody', {}, body))),
-    h('p', { className: 'text-secondary small card-footer mb-0 dhcp-legend' },
+    h('p', { className: 'text-secondary small card-footer mb-0' },
       'Each client is one row: the DHCPv4 and DHCPv6 leases it holds now, joined to its static lease when it has one. Make static keeps a dynamic client\'s name and address; the cogwheel opens every option of a static lease. Changes are applied with the review in the bell at the top.'));
 }

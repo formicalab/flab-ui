@@ -20,8 +20,6 @@ export const CMD = {
   // Likewise for a device named "eth1\nid": the pattern of a plain name matches its first line, so a second line would reach the shell.
   newlineDevice: 'ip -o -4 addr show dev eth1\nid scope global 2>/dev/null',
 };
-// The commands that restart one service's updater, forget its last update, and collect what the init script printed.
-export const forceCmd = name => `rm -f /var/run/ddns/${name}.update`;
 // The command line that restarts the updater of service `name`.
 export const restartCmd = name => `/etc/init.d/ddns stop ${name} </dev/null && /etc/init.d/ddns start ${name} </dev/null`;
 export const OUTPUT_CMD = 'head -c 4096 /tmp/flab-ddns.out 2>/dev/null; rm -f /tmp/flab-ddns.out';

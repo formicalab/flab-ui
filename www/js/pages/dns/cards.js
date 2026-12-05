@@ -105,8 +105,8 @@ export function configPanels(data, edit) {
     return {
       id: a.id, title: a.title, iconName: AREA_ICON[a.id] ?? 'gear', blurb: `${a.count} options`, subtitle: a.summary || `${a.count} options`, end: state(),
       body: h('div', { className: 'vstack gap-4' },
-        // What the area is, then how its options are saved: one block of small text, set apart from the controls by a rule.
-        h('div', { className: 'text-secondary small vstack gap-1 border-bottom pb-3 dns-area-legend' }, h('p', { className: 'mb-0 text-body' }, a.legend), notice().map(p => h('p', { className: 'mb-0' }, p))),
+        // What the area is, then how its options are saved: one block of secondary text, set apart from the controls by a rule.
+        h('div', { className: 'text-secondary vstack gap-1 border-bottom pb-3 dns-area-legend' }, h('p', { className: 'mb-0 text-body' }, a.legend), notice().map(p => h('p', { className: 'mb-0' }, p))),
         sections,
         a.id === 'security' && e === 'unbound' ? privateDomainsBlock(data) : null),
     };

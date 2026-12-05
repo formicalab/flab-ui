@@ -33,12 +33,11 @@ plugin: they unit-test their models and, with `-Browser`, drive the page against
 | Dynamic DNS | `pwsh -File flab-ui\tests\ddns\run.ps1 [-Browser]` | Dynamic DNS model (reading, draft, validation, change plan, check after a save, verdicts, intervals, log parsing); `flab.ddns` against fixtures (nothing is executed; including run and log directories outside `/var/log`, `/var/run` and `/tmp`, which are refused) and a read-only `status` and `log` on the router; the page against the router's own services, then the whole editing and action flow against a mock |
 | Pure/syntax aggregate | `node tests/run-pure.mjs` | All pure regression files (every `*.test.mjs`), JavaScript syntax of `www/` and `tests/`, ACL JSON, the package artifact contract and the backend security contract (`tests/tooling/artifacts.test.mjs`, `security.test.mjs`: every plugin is deferred, every `write` method of an ACL fragment is in the worker's `MUTATING` list, no fragment grants `uci get` together with a read scope on `network` or `wireless`), that every import resolves to an export (`tests/tooling/imports.test.mjs`), that no module imports a name it never uses and no export is unused (`tests/tooling/unused.test.mjs`; it reads source text, so a name counts as used when it appears as a whole word in another file of `www/` or `tests/`), and the application shell (`tests/shell/`): lazy loading, module manifests and the page registry (`modules.test.mjs`), back navigation of in-page views (`backnav.test.mjs`), the command-bar controls (`controls.test.mjs`), keyboard helpers (`keys.test.mjs`), the browser-cache refresh (`freshness.test.mjs`: unchanged build, changed build, first run, failed download, unusable reply) and the session handling (`session.test.mjs`: sign-in, session timing and the expiry notice, sign-out with its retry) |
 | Native execution | `node tests/execution/run.mjs [root@router]` | Disposable chroot/private ubus, not the installed rpcd: deferred workers, timer responsiveness, error statuses, deadlines, saturation, command and diagnostic-output limits, and that `safe_ifname()` / `one_line()` refuse a value with a line break |
-| Hosted release dispatch | `pwsh -File tests/tooling/release.test.ps1` | Validate release-note requirements and the local-to-GitHub Actions dispatch/wait contract without publishing |
+| Hosted release dispatch | `pwsh -File tests/tooling/release.test.ps1` | Validate release-note requirements, latest-release resolution and the local-to-GitHub Actions dispatch/wait contract without publishing |
 | Package removal | `pwsh -File tests/tooling/remove.test.ps1` | Complete metapackage, selective-module and already-removed cleanup, with residual-file rejection |
-| Local source isolation | `wsl -d Ubuntu-26.04 -- bash tests/tooling/source.test.sh` | Verify that a working-tree SDK source override applies only to flab-ui, not its dependencies, and that the working-tree release number replaces only `PKG_RELEASE` in the SDK's copy |
-| Local SDK entry recovery | `pwsh -File tests/tooling/build.test.ps1` | Verify that working-tree build preparation leaves the feed definition intact and restores the SDK package entry after success or failure |
+| OpenWrt feed & workflow checks | `node --test tests/tooling/feed.test.mjs` (part of `run-pure.mjs`) | OpenWrt `Makefile`, `test.sh`, `./files/` ACL parity, commit `FormalityCheck` / `AI_POLICY.md` rules, and GitHub workflow SHA pinning and least-privilege permissions |
 
-`-Browser` needs the UI installed (`tools/package.ps1 -Action Deploy`) and signs in with a temporary rpcd session that
+`-Browser` needs the UI installed (`tools/package.ps1 -Action Deploy` or `-Action Sync -Backend`) and signs in with a temporary rpcd session that
 `tests/TestSession.ps1` creates over ssh, grants what the ACL fragments grant, and destroys afterwards, so no
 password is needed. Every suite removes its local temp folder when it finishes, and the BGP, IPsec, Routing and network
 suites also remove their `/tmp/flab-*-test` folder on the router. Do not run two suites of the same name at once on one router, because they share those folders, and do not run `tools/package.ps1` while a browser suite is running.
@@ -54,9 +53,11 @@ suites also remove their `/tmp/flab-*-test` folder on the router. Do not run two
 - A green test is not a substitute for checking the intended contract. The UCI regressions exercise session-wide
   preflight, transport deadlines, uncertain outcomes and cleanup failures; static-route tests distinguish full FIB
   identity and require installation verification for changed routes on running interfaces.
-- Validation runs locally: `node tests/run-pure.mjs`, the individual hardware/browser suites and the WSL SDK build.
-  There is no repository CI workflow. `-Action Release` builds and checks installation but does not run the application
-  test suites, so run them first.
+- `.github/workflows/ci.yml` (`ubuntu-slim`) and `.github/workflows/release.yml` run `node tests/run-pure.mjs` (pure
+  regressions, syntax, ACL/module/icon manifests, OpenWrt feed/formality rules and static contracts);
+  `.github/workflows/openwrt-feed.yml` additionally runs `shellcheck`, OpenWrt's `check_formalities.sh`, upstream
+  `openwrt/gh-action-sdk@v11` (`x86_64-master`) and OpenWrt's `Dockerfile.feeds` / `test_entrypoint.sh` runtime container.
+  The hardware/browser suites still run locally against a test router, so run them before cutting a release.
 
 ## Common mechanism (BGP, IPsec, Routing and network suites)
 

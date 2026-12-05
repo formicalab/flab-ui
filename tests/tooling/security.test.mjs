@@ -16,7 +16,8 @@ for (const file of plugins) {
 
 const worker = readFileSync(path.join(root, 'rpcd', 'lib', 'flab', 'worker.uc'), 'utf8');
 const mutating = new Set(worker.match(/const MUTATING = \[([^\]]+)\]/)?.[1].match(/'([^']+)'/g)?.map(s => s.slice(1, -1)) ?? []);
-const ignoredWriteMethods = new Set(['download']);
+// Read-only methods placed in `write` ACLs only to restrict access to sensitive captures or backup archives.
+const ignoredWriteMethods = new Set(['download', 'backup_download', 'backup_inspect']);
 for (const file of readdirSync(aclDir).filter(file => file.endsWith('.json'))) {
   const acl = JSON.parse(readFileSync(path.join(aclDir, file), 'utf8'));
   for (const [object, methods] of Object.entries(acl.flab?.write?.ubus ?? {})) {
@@ -28,10 +29,10 @@ for (const file of readdirSync(aclDir).filter(file => file.endsWith('.json'))) {
 }
 
 // A fragment that grants `uci get` must not also grant reading a config that holds secrets: `get` returns the whole config (Wi-Fi keys,
-// PPPoE passwords, WireGuard keys). Those configs are read through their plugins (flab.network config, flab.radio config), which leave
-// the secrets out. Checked per fragment; rpcd merges the groups of a session, so a login that holds every fragment still has `get`
-// from the fragments of the other configs plus the read scope that `uci changes` needs (see "Secrets" in docs/backend.md).
-const secretConfigs = ['network', 'wireless'];
+// PPPoE passwords, WireGuard keys, DDNS tokens). Those configs are read through their plugins (flab.network config, flab.radio config,
+// flab.ddns status), which leave the secrets out. Checked per fragment; rpcd merges the groups of a session, so a login that holds every
+// fragment still has `get` from the fragments of the other configs plus the read scope that `uci changes` needs (see "Secrets" in docs/backend.md).
+const secretConfigs = ['network', 'wireless', 'ddns'];
 const getAllowed = new Map(); // `file:config` -> why it may be read with uci get
 for (const file of readdirSync(aclDir).filter(file => file.endsWith('.json'))) {
   const acl = JSON.parse(readFileSync(path.join(aclDir, file), 'utf8'));

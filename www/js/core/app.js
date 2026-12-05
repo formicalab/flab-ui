@@ -15,9 +15,9 @@
 // (the review banner of core/forms.js) to the banner slot and, with its pending edits, to the bell, `cmd-view` and `cmd-left` beside the title, and the
 // rest to the right of it. The Refresh button is the shell's own (a page's `onRefresh` runs with it).
 
-import { h, byId } from './dom.js';
+import { h, byId, disposeWidgets } from './dom.js';
 import { icon } from './icons.js';
-import { ubus, hasSession, logout, clearSession, sessionStatus, sessionNotice, AuthError } from './ubus.js';
+import { ubus, can, hasSession, sessionUser, logout, clearSession, sessionStatus, sessionNotice, AuthError } from './ubus.js';
 import { showLogin } from './login.js';
 import { ensureCurrent } from './freshness.js';
 import { button, card, spinner } from './ui.js';
@@ -27,12 +27,13 @@ import { setTheme } from './theme.js';
 import { basePages, installedPages, aliases, buildMenu, groupName } from '../pages/index.js';
 
 // Module-level state: the timer that polls the open page; `refresh`, which polls it when the tab becomes visible again (a poll, so it respects
-// Pause); `reloadNow`, the shell's Refresh button (always applied); the number of the current route (a route that was superseded while it
-// awaited the router must not install itself); the last `system board` reply; whether the cache check ran; the stylesheets already added
-// to <head>; the registered pages (the base ones until the installed modules are known) and whether they were read.
+// Pause); `reloadNow`, the shell's Refresh button (always applied); `leavePage`, which tears down page-owned timers when leaving a route;
+// the number of the current route (a route that was superseded while it awaited the router must not install itself); the last `system board` reply;
+// whether the cache check ran; the registered pages (the base ones until the installed modules are known) and whether they were read.
 let timer = null;
 let refresh = null;
 let reloadNow = null;
+let leavePage = null;
 let routeNo = 0;
 let board = null;
 let freshnessChecked = false;
@@ -139,10 +140,12 @@ function buildShell(menu) {
       : 'Nothing is pending.';
   };
 
+  const userName = h('div', {}, 'root');
+  const userRole = h('div', { className: 'mt-1 small text-secondary' }, 'Administrator');
   const user = h('div', { className: 'nav-item dropdown' },
     withAttrs(h('a', { className: 'nav-link d-flex lh-1 text-reset p-0', href: '#' },
       h('span', { className: 'avatar avatar-sm' }, icon('person', 20)),
-      h('div', { className: 'd-none d-xl-block ps-2' }, h('div', {}, 'root'), h('div', { className: 'mt-1 small text-secondary' }, 'Administrator'))),
+      h('div', { className: 'd-none d-xl-block ps-2' }, userName, userRole)),
       { 'data-bs-toggle': 'dropdown', 'aria-label': 'Open user menu' }),
     h('div', { className: 'dropdown-menu dropdown-menu-end dropdown-menu-arrow' },
       h('button', { type: 'button', className: 'dropdown-item', onclick: signOut }, icon('box-arrow-right', 20, 'dropdown-item-icon'), 'Sign out')));
@@ -205,8 +208,9 @@ function buildShell(menu) {
 
   return {
     root, pauseSlot, pretitle, title, actions, views, banner, summary, results, stamp,
-    // Router identity in the brand block.
+    // Router identity in the brand block, and the signed-in account in the user menu.
     setBoard: b => { hostname.textContent = b?.hostname ?? 'OpenWrt'; model.textContent = b?.model ?? ''; },
+    setUser: () => { userName.textContent = sessionUser() ?? 'root'; userRole.textContent = can('uci', 'set') ? 'Administrator' : 'Read-only'; },
     // Uptime and load, and the pending-changes bell.
     setStatus: ({ info, pending }) => {
       if (info && Number.isFinite(info.uptime)) {
@@ -258,6 +262,8 @@ const columns = nodes => nodes.map(node => h('div', { className: 'col-12' }, nod
 // Runs on start and on every hashchange; shows the login form first when there is no session.
 async function route() {
   clearInterval(timer);
+  leavePage?.();
+  leavePage = null;
   refresh = null;
   reloadNow = null;
   const mine = ++routeNo;
@@ -300,10 +306,15 @@ async function route() {
 
   const ui = ensureShell();
   ui.setBoard(board);
+  ui.setUser();
   ui.markActive(entry.navId ?? entry.id);
   // A route without a menu link of its own (the Dynamic DNS tab) is in the group of the page that highlights it.
   ui.pretitle.textContent = groupName(pages, entry.navId ? pages.find(p => p.id === entry.navId) ?? entry : entry) ?? '';
   ui.title.textContent = entry.title ?? entry.label;
+  disposeWidgets(ui.actions);
+  disposeWidgets(ui.views);
+  disposeWidgets(ui.summary);
+  disposeWidgets(ui.results);
   ui.actions.replaceChildren();
   ui.views.replaceChildren();
   ui.setEditors([]);
@@ -327,6 +338,7 @@ async function route() {
   if (!current()) return;
   entry.activate?.(module);
   const page = module.default;
+  leavePage = () => page.teardown?.();
   let data = null;
 
   const ctl = page.controls ? page.controls({ rerender, reload: () => load() }) : { nodes: [] };
@@ -347,7 +359,7 @@ async function route() {
   ui.actions.replaceChildren(...controls.filter(node => !isLeft(node)));
   // The stat cards (statCards() of core/ui.js, marked fl-summary) a page returns from view() are lifted out of the card column into the pinned
   // block, so they stay in sight above the page's other cards.
-  const drawSummaries = (summaries = []) => ui.summary.replaceChildren(...summaries);
+  const drawSummaries = (summaries = []) => { disposeWidgets(ui.summary); ui.summary.replaceChildren(...summaries); };
   // Redraws the page from the last data without polling; controls call it so filter changes apply instantly.
   function rerender() {
     if (!current() || !data) return;
@@ -359,6 +371,7 @@ async function route() {
     const nodes = [page.view(data, rerender)].flat(Infinity).filter(Boolean);
     const summaries = nodes.filter(node => node?.classList?.contains('fl-summary'));
     drawSummaries(summaries);
+    disposeWidgets(results);
     results.replaceChildren(...columns(nodes.filter(node => !node?.classList?.contains('fl-summary'))));
     if (active?.isConnected) {
       active.focus({ preventScroll: true });
@@ -395,6 +408,7 @@ async function route() {
       if (e instanceof AuthError) return expire();
       if (polled && page.isPaused?.()) return;
       drawSummaries();
+      disposeWidgets(results);
       results.replaceChildren(...columns([card(null, h('div', { className: 'card-body text-danger' }, e.message))]));
     } finally {
       if (n === requests) loading = false;
@@ -423,8 +437,11 @@ async function route() {
 function expire() {
   ++routeNo;
   clearInterval(timer);
+  leavePage?.();
+  leavePage = null;
   refresh = null;
   reloadNow = null;
+  disposeWidgets(shell?.root);
   clearSession();
   hideNotice();
   showLogin(route, 'Session expired');
@@ -435,8 +452,11 @@ function expire() {
 async function signOut(message) {
   const mine = ++routeNo;
   clearInterval(timer);
+  leavePage?.();
+  leavePage = null;
   refresh = null;
   reloadNow = null;
+  disposeWidgets(shell?.root);
   hideNotice();
   const { destroyed, idleLeftS } = await logout();
   if (mine !== routeNo) return;

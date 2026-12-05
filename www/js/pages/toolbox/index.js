@@ -5,7 +5,7 @@
 // check, a packet capture, an iperf3 server and Wake-on-LAN. They run through flab.diag (rpcd/ucode/flab.diag.uc) as
 // detached jobs that the page reads every half second.
 // The form and the job live in the page state below, so they survive the page's own redraws and leaving the page.
-import { diagView, loadDiag, newDiag } from './diag.js';
+import { diagView, loadDiag, newDiag, pauseDiag } from './diag.js';
 
 const state = {
   diag: newDiag(),
@@ -30,6 +30,7 @@ export default {
   interval: 60000,
   // A redraw would take the focus away from the form being typed in.
   isPaused: () => Boolean(document.activeElement?.closest?.('.rt-diag')),
+  teardown: () => pauseDiag(state),
 
   load: loadDiag,
 

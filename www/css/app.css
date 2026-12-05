@@ -29,7 +29,7 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
    smaller text does not shrink with it. */
 .small, small, .btn-sm, .form-control-sm, .form-select-sm { font-size: .8125rem; }
 .badge { font-size: .75rem; }
-p.small, .set-hint, .form-text, .card-body.small, .card-footer.small, .alert.small, .rt-note, .pnote, .nb-legend, .log-legend, .dhcp-legend, .dns-area-legend { font-size: .875rem; }
+p.small, .set-hint, .form-text, .card-body.small, .card-footer.small, .alert.small { font-size: .875rem; }
 
 /* The pinned block above the cards (top row, menu, title, summary tiles, review banner). On a roomy screen it sticks as a whole; on a small one it
    dissolves (display: contents), so the top row sticks by itself (Tabler's data-bs-navbar="sticky") and only the review banner stays in sight. */
@@ -60,9 +60,8 @@ p.small, .set-hint, .form-text, .card-body.small, .card-footer.small, .alert.sma
 
 /* A card's controls flow in as many columns as fit; a wide one (a text area) takes a whole row. */
 .set-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: 1rem 2rem; align-items: start; }
-.set-field.wide { grid-column: 1 / -1; }
+.set-field.wide, .set-field.full { grid-column: 1 / -1; }
 .fl-dialog .set-fields { grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
-.fl-dialog .set-field.wide, .fl-dialog .set-field.full { grid-column: 1 / -1; }
 
 textarea.form-control { resize: vertical; }
 /* An empty control shows a default or an example in gray italics, so it is not mistaken for a value; the values are monospace. */

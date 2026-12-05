@@ -1,10 +1,10 @@
-// Combined DNS page: the local resolver and ddns-scripts share one navigation entry and switch with top tabs.
+// Combined DNS page: the local resolver and ddns-scripts share one navigation entry and switch with the view drop-down (#dns / #ddns).
 import { pauseControl, tabsControl } from '../../core/controls.js';
 import resolver from './resolver.js';
 import dynamic from '../ddns/index.js';
 
 const state = { tab: 'resolver' };
-// One Pause for both tabs, so it holds when the tab is switched.
+// One user-toggled Pause button shared across both views, combined in isPaused() with the active view's own editor/action pause check.
 const live = { paused: false };
 const pages = { resolver, dynamic };
 const page = () => pages[state.tab];
@@ -18,6 +18,7 @@ export function openTab(tab) {
 export default {
   interval: 10000,
   isPaused: () => live.paused || (page().isPaused?.() ?? false),
+  teardown: () => Object.values(pages).forEach(p => p.teardown?.()),
 
   async load() {
     const tab = state.tab;

@@ -14,7 +14,7 @@ export const tag = (text, title = '', kind = '') => h('span', { className: `badg
 export const badgeButton = (text, title, onclick, kind = 'info') =>
   h('button', { type: 'button', className: `badge bg-${kind || 'secondary'}-lt border-0 cursor-pointer`, title, onclick }, text);
 
-// A narrow label/value list (Bootstrap's description list in a row): the label at the left, the value at the right; for the columns of a
+// A narrow two-column label/value list: the label at the left, the value at the right; for the columns of a
 // peer card, where a datagrid would stack every fact. `rows` are [label, node | text] (null rows are skipped).
 export const facts = rows => h('dl', { className: 'row g-2 mb-0' }, rows.filter(Boolean).flatMap(([label, value]) =>
   [h('dt', { className: 'col-5 col-sm-4 col-xl-5 fw-normal text-secondary' }, label), h('dd', { className: 'col-7 col-sm-8 col-xl-7 mb-0 text-break' }, value)]));

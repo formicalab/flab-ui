@@ -14,7 +14,7 @@
 //   body             a node (setBody replaces it and keeps the scroll position)
 //   footer           a node or a list of nodes, always visible below the body (setFooter replaces them; empty hides the footer)
 //   onClose          called once, however the drawer was closed (button, Escape, close(), a route change, another drawer replacing it)
-import { h } from './dom.js';
+import { h, disposeWidgets } from './dom.js';
 import { dropEntry, pushEntry, retargetEntry } from './backnav.js';
 import { closeButton } from './ui.js';
 
@@ -92,6 +92,7 @@ export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}
     window.removeEventListener('hashchange', onRoute);
     document.body.classList.remove('fl-drawer-open');
     unfollow();
+    disposeWidgets(el);
     el.remove();
     if (current?.handle === handle) current = null;
     onClose?.();
@@ -108,6 +109,7 @@ export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}
     // Replaces the body; the scroll position stays where it was.
     setBody(node) {
       const top = bodyBox.scrollTop;
+      disposeWidgets(bodyBox);
       bodyBox.replaceChildren(node);
       bodyBox.scrollTop = top;
     },

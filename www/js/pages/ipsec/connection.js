@@ -95,7 +95,7 @@ function scoreCard(conn) {
         h('div', { className: 'text-secondary small' }, p.label),
         levelBar(p.score, p.max, p.level, p.label),
         h('div', { className: 'small fw-semibold' }, `${Math.round(p.score * 10) / 10}/${p.max}`),
-        p.note ? h('div', { className: 'pnote text-secondary small' }, p.note) : null))),
+        p.note ? h('div', { className: 'text-secondary' }, p.note) : null))),
       r.warnings.length ? h('ul', { className: 'warnings list-unstyled vstack gap-2 mt-3 mb-0' }, r.warnings.map(w => h('li', { className: `${w.level} d-flex align-items-center gap-2 ${w.level === 'bad' ? 'text-danger' : 'text-warning'}` },
         h('span', { className: 'flex-shrink-0' }, icon(w.level === 'bad' ? 'shield-exclamation' : 'exclamation-triangle')), w.text))) : h('p', { className: 'text-secondary mt-3 mb-0' }, 'The score has no warnings.')));
 }

@@ -1,8 +1,8 @@
 // ubus JSON-RPC transport over uhttpd's /ubus endpoint, plus session handling.
 //
 // Exports: ubus() (the one call every page makes), optional() and can() (for features a login or an install may lack), the error classes
-// AuthError, AccessError and UnavailableError, and the session functions login, logout, clearSession, hasSession, sessionStatus, sessionNotice and
-// reportSignin (the sign-in screen and the shell use those).
+// AuthError, AccessError and UnavailableError, and the session functions login, logout, clearSession, hasSession, sessionUser, sessionStatus,
+// sessionNotice and reportSignin (the sign-in screen and the shell use those).
 //
 // Session state lives in sessionStorage, scoped to this tab (browser session restoration may preserve it). The ACLs
 // granted at login are cached next to the session id; `can()` answers "may this login call that method?"
@@ -30,17 +30,17 @@ let acls = (() => {
   try { return JSON.parse(globalThis.sessionStorage?.getItem('acls') ?? '{}') ?? {}; } catch { return {}; }
 })();
 
-// Timing of the session, kept next to the id: the idle timeout asked of rpcd, an optional absolute maximum age
-// enforced here, when the session started and when the router last answered it (milliseconds since the epoch).
-// Unreadable or missing data for a stored session counts as a session that was active just now.
+// Timing and identity of the session, kept next to the id: the signed-in user name, the idle timeout asked of rpcd,
+// an optional absolute maximum age enforced here, when the session started and when the router last answered it (milliseconds since the epoch).
+// Unreadable or missing data for a stored session counts as a session that was active just now, keeping SESSION_MAX_AGE_S enforced.
 let meta = (() => {
   if (!sid) return null;
   try {
     const m = JSON.parse(globalThis.sessionStorage?.getItem('sessionMeta') ?? 'null');
-    if (m && Number.isFinite(m.timeoutS) && Number.isFinite(m.startedAt) && Number.isFinite(m.lastAt)) return m;
+    if (m && Number.isFinite(m.timeoutS) && (m.maxAgeS === null || Number.isFinite(m.maxAgeS)) && Number.isFinite(m.startedAt) && Number.isFinite(m.lastAt)) return m;
   } catch { /* fall through */ }
   const now = Date.now();
-  return { timeoutS: SESSION_TIMEOUT_S, maxAgeS: null, startedAt: now, lastAt: now };
+  return { user: null, timeoutS: SESSION_TIMEOUT_S, maxAgeS: SESSION_MAX_AGE_S, startedAt: now, lastAt: now };
 })();
 const saveMeta = () => globalThis.sessionStorage?.setItem('sessionMeta', JSON.stringify(meta));
 
@@ -56,6 +56,9 @@ export class AccessError extends Error {}
 
 // Whether a session id is stored; says nothing about whether the router still accepts it.
 export const hasSession = () => Boolean(sid);
+
+// The user name recorded at sign-in, or null when unknown or signed out.
+export const sessionUser = () => (sid ? meta?.user ?? null : null);
 
 const unavailable = (message, code) => {
   const error = new UnavailableError(message);
@@ -82,6 +85,7 @@ async function rpc(obj, method, args = {}, token = sid || NULL_SID, timeoutMs = 
       try {
         res = await fetch('/ubus', {
           method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'call', params: [token, obj, method, args] }),
           signal: controller.signal,
         });
@@ -166,7 +170,7 @@ export async function login(username, password, { timeoutS = SESSION_TIMEOUT_S, 
   sid = r.ubus_rpc_session;
   acls = r.acls ?? {};
   const now = Date.now();
-  meta = { timeoutS, maxAgeS, startedAt: now, lastAt: now };
+  meta = { user: String(username ?? '').trim() || null, timeoutS, maxAgeS, startedAt: now, lastAt: now };
   storage.setItem('sid', sid);
   storage.setItem('acls', JSON.stringify(acls));
   saveMeta();
@@ -208,20 +212,21 @@ export function sessionNotice(status, warningS = SESSION_WARNING_S) {
   return null;
 }
 
-// Destroys the session on the router, then forgets it locally. A failed attempt is repeated once; a "denied" reply
-// means the session is already gone. Resolves to { destroyed, idleLeftS }: when `destroyed` is false the router
-// could not be told and the session ends by itself after `idleLeftS` seconds of inactivity.
+// Forgets the session locally right away, then destroys it on the router (repeating once if the first attempt fails;
+// a "denied" reply means the session is already gone). Resolves to { destroyed, idleLeftS }: when `destroyed` is false
+// the router could not be told and the session ends by itself after `idleLeftS` seconds of inactivity.
 export async function logout() {
   const idleLeftS = sessionStatus()?.idleLeftS ?? 0;
-  let destroyed = !sid;
+  const token = sid;
+  let destroyed = !token;
+  clearSession();
   for (let attempt = 0; attempt < 2 && !destroyed; attempt++) {
     try {
-      await rpc('session', 'destroy');
+      await rpc('session', 'destroy', {}, token);
       destroyed = true;
     } catch (e) {
       destroyed = Boolean(e.denied);
     }
   }
-  clearSession();
   return { destroyed, idleLeftS };
 }

@@ -11,7 +11,7 @@ assert.equal(retainOutput('x'.repeat(MAX_DIAG_TEXT), '').limited, true);
 console.log('PASS browser output retention budget');
 
 globalThis.sessionStorage = { getItem: () => null };
-const { track } = await import('../../www/js/pages/toolbox/diag.js');
+const { pauseDiag, track } = await import('../../www/js/pages/toolbox/diag.js');
 const original = { fetch: globalThis.fetch, setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout };
 const scheduled = new Map();
 let sequence = 0, reads = 0, stops = 0, finished = false;
@@ -61,6 +61,12 @@ try {
   assert.equal(backlog.diag.job.running, false);
   assert.equal(stops, 0);
   assert.equal(scheduled.size, 0);
+  finished = false;
+  const leaving = stateOf();
+  track(leaving);
+  assert.equal(scheduled.size, 1);
+  pauseDiag(leaving);
+  assert.equal(scheduled.size, 0, 'leaving the route clears the scheduled diagnostic poll');
   console.log('PASS diagnostic polling stops at the total cap and drains completed-job backlogs');
 } finally {
   Object.assign(globalThis, original);

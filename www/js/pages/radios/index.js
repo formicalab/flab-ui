@@ -26,7 +26,7 @@ import { findings as meshFindings, recordMesh } from './mesh.js';
 import { radioBlurb, radioCards } from './section.js';
 import { networkRows, networksTable } from './table.js';
 import { liveOf } from './networks.js';
-import { bindPower, settle } from './power.js';
+import { bindPower, settle, stopPower } from './power.js';
 
 // The paused flag and the section on show live at module level so they survive the redraw on every poll. `panel` is what the side panel shows: a radio (`kind` 'radio', `id` its
 // name) or a network (`kind` 'net', `id` its form id), with the drawer's handle.
@@ -150,6 +150,7 @@ export default {
   },
   // No polling while a panel is open (the form would be rebuilt under the user's hands; Refresh reloads) or a control of a form holds the focus.
   isPaused: () => state.paused || panel.kind != null || editor.paused('.wf-panel'),
+  teardown: stopPower,
 
   controls({ reload }) {
     bindPower(reload);

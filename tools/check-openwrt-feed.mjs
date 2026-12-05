@@ -1,0 +1,360 @@
+#!/usr/bin/env node
+// Validates an OpenWrt packages feed directory (`admin/flab-ui`) and optional PR commits against
+// openwrt/packages' CONTRIBUTING.md, AI_POLICY.md, .github/formalities.json, .github/llm-review-rules.md,
+// and openwrt/actions-shared-workflows' check_formalities.sh + test_entrypoint.sh contracts.
+//
+// Usage:
+//   node tools/check-openwrt-feed.mjs --packages <packages-repo> [--source <flab-ui-repo>] [--commits <base..head>] [--strict-test-sync]
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const MAX_SUBJECT_SOFT = 60;
+const MAX_SUBJECT_HARD = 80;
+const MAX_BODY_LINE = 100;
+const TOOL_TRAILER_RE = /^(Co-authored-by|Assisted-by|Generated-by):.*\b(copilot|claude|gpt|openai|anthropic|cursor|gemini|codex|windsurf|aider|llm|bot)\b/im;
+const SESSION_URL_RE = /https?:\/\/[^\s)]*(claude\.ai\/chat|chatgpt\.com\/share|copilot|session)/i;
+
+function walkFiles(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
+    const full = path.join(dir, e.name);
+    return e.isDirectory() ? walkFiles(full) : [full];
+  });
+}
+
+function makeVar(text, name) {
+  const matches = [...text.matchAll(new RegExp(`^${name}:=(.*)$`, 'gm'))];
+  return matches.length === 1 ? matches[0][1].trim() : null;
+}
+
+// Validates `admin/flab-ui` (Makefile, test.sh, files/, patches/) and optional alignment with `sourceRoot`.
+// Returns { errors: string[], warnings: string[] }.
+export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = false }) {
+  const errors = [];
+  const warnings = [];
+  const makefilePath = path.join(packageDir, 'Makefile');
+  if (!fs.existsSync(makefilePath)) {
+    return { errors: [`Missing Makefile: ${makefilePath}`], warnings };
+  }
+
+  // 1. CRLF check (`formalities.json` check_crlf: true) across every file in the package directory.
+  for (const file of walkFiles(packageDir)) {
+    const rel = path.relative(packageDir, file).replaceAll('\\', '/');
+    const raw = fs.readFileSync(file, 'utf8');
+    if (raw.includes('\r')) errors.push(`${rel}: contains CRLF line endings (OpenWrt check_crlf requires LF only)`);
+  }
+
+  const makefile = fs.readFileSync(makefilePath, 'utf8').replace(/\r\n/g, '\n');
+
+  // 2. OpenWrt Makefile metadata (`CONTRIBUTING.md`, `formalities.json` check_openwrt_meta / check_pkg_version / check_pkg_release).
+  if (/Copyright.*OpenWrt/i.test(makefile.split('\n').slice(0, 12).join('\n')))
+    errors.push('Makefile: copyright header must not assign copyright to OpenWrt');
+
+  const pkgName = makeVar(makefile, 'PKG_NAME');
+  const pkgVersion = makeVar(makefile, 'PKG_VERSION');
+  const pkgRelease = makeVar(makefile, 'PKG_RELEASE');
+  const pkgSource = makeVar(makefile, 'PKG_SOURCE');
+  const pkgSourceUrl = makeVar(makefile, 'PKG_SOURCE_URL');
+  const pkgHash = makeVar(makefile, 'PKG_HASH');
+  const pkgMaintainer = makeVar(makefile, 'PKG_MAINTAINER');
+  const pkgLicense = makeVar(makefile, 'PKG_LICENSE');
+  const pkgLicenseFiles = makeVar(makefile, 'PKG_LICENSE_FILES');
+
+  if (pkgName !== 'flab-ui') errors.push(`Makefile: PKG_NAME must be 'flab-ui', got ${JSON.stringify(pkgName)}`);
+  if (!pkgVersion || !/^\d+\.\d+\.\d+$/.test(pkgVersion)) errors.push(`Makefile: PKG_VERSION must be x.y.z, got ${JSON.stringify(pkgVersion)}`);
+  if (!pkgRelease || !/^[1-9]\d*$/.test(pkgRelease)) errors.push(`Makefile: PKG_RELEASE must be a positive integer, got ${JSON.stringify(pkgRelease)}`);
+  if (!pkgSource || !/\.(tar\.xz|tar\.bz2|tar\.gz|tgz|zip)$/.test(pkgSource)) errors.push(`Makefile: PKG_SOURCE must name a compressed archive, got ${JSON.stringify(pkgSource)}`);
+  if (pkgSource && !pkgSource.endsWith('.tar.xz'))
+    warnings.push(`Makefile: PKG_SOURCE uses ${path.extname(pkgSource)} (${pkgSource}); CONTRIBUTING.md prefers .tar.xz first`);
+  if (!pkgSourceUrl || !/^(https|file):\/\//.test(pkgSourceUrl) || /\blatest\b|\/heads\//i.test(pkgSourceUrl))
+    errors.push(`Makefile: PKG_SOURCE_URL must be an immutable https:// archive URL, got ${JSON.stringify(pkgSourceUrl)}`);
+  if (!pkgHash || !/^[0-9a-f]{64}$/.test(pkgHash))
+    errors.push(`Makefile: PKG_HASH must be a 64-character lowercase SHA-256 hex digest, got ${JSON.stringify(pkgHash)}`);
+  if (!pkgMaintainer || !/^\S+\s+\S+.*<[^@\s>]+@[^@\s>]+>$/.test(pkgMaintainer) || /@users\.noreply\.github\.com>/i.test(pkgMaintainer))
+    errors.push(`Makefile: PKG_MAINTAINER must be 'Real Name <email>' (non-noreply), got ${JSON.stringify(pkgMaintainer)}`);
+  if (pkgLicense !== 'MIT') errors.push(`Makefile: PKG_LICENSE must be SPDX 'MIT', got ${JSON.stringify(pkgLicense)}`);
+  if (pkgLicenseFiles !== 'LICENSE www/LICENSE')
+    errors.push(`Makefile: PKG_LICENSE_FILES must be 'LICENSE www/LICENSE', got ${JSON.stringify(pkgLicenseFiles)}`);
+
+  // 3. Avoid reuse of $(PKG_NAME) in define, call and eval lines (`llm-review-rules.md`).
+  const lines = makefile.split('\n');
+  lines.forEach((line, idx) => {
+    if ((/^define\s/.test(line) || /\$\((?:call|eval)\b/.test(line)) && /\$(?:\(PKG_NAME\)|\{PKG_NAME\})/.test(line))
+      errors.push(`Makefile:${idx + 1}: do not reuse $(PKG_NAME) in define, call or eval lines`);
+  });
+
+  // 4. OpenWrt integration files must come from ./files/, never $(PKG_BUILD_DIR) (`CONTRIBUTING.md`).
+  lines.forEach((line, idx) => {
+    if (/\$\(PKG_BUILD_DIR\).*(?:acl\.d|init\.d|uci-defaults|hotplug\.d|\/etc\/config)/.test(line))
+      errors.push(`Makefile:${idx + 1}: OpenWrt integration files (ACLs, init.d, uci-defaults, hotplug.d, config) must be installed from ./files/, not $(PKG_BUILD_DIR)`);
+  });
+
+  // 5. Makefile block indentation rules (`llm-review-rules.md` "Makefile indentation" + "Configuration Files").
+  // Identify macro defines assigned to preinst/postinst/prerm/postrm so their verbatim bodies are checked for 0 indentation too.
+  const scriptletMacros = new Set(
+    [...makefile.matchAll(/^Package\/[^/]+\/(?:preinst|postinst|prerm|postrm)\s*=\s*\$\(([^)]+)\)/gm)].map(m => m[1].trim()),
+  );
+  for (let i = 0; i < lines.length; i++) {
+    const open = /^define\s+(\S+)\s*$/.exec(lines[i]);
+    if (!open) continue;
+    const blockName = open[1];
+    const startLine = i + 1;
+    const body = [];
+    for (i++; i < lines.length && lines[i] !== 'endef'; i++) body.push({ text: lines[i], lineNo: i + 1 });
+    if (i >= lines.length) {
+      errors.push(`Makefile:${startLine}: unclosed 'define ${blockName}' block`);
+      break;
+    }
+    const isConffiles = /^Package\/[^/]+\/conffiles$/.test(blockName);
+    const isScriptlet = /^Package\/[^/]+\/(?:preinst|postinst|prerm|postrm)$/.test(blockName) || scriptletMacros.has(blockName);
+    const isRecipe = /^Build\//.test(blockName) || /^Install\//.test(blockName) || /^Package\/[^/]+\/install$/.test(blockName);
+    const isMeta = /^Package\/[^/]+$/.test(blockName) || blockName === 'Package/flab-ui/Default';
+
+    if (isConffiles || isScriptlet) {
+      for (const { text, lineNo } of body) {
+        if (!text) continue;
+        if (/^[ \t]/.test(text))
+          errors.push(`Makefile:${lineNo}: '${blockName}' is emitted verbatim into a control script/file and must have no leading indentation`);
+        if (isConffiles && !text.startsWith('/'))
+          errors.push(`Makefile:${lineNo}: conffiles entries must be absolute paths starting with '/'`);
+      }
+    } else if (isRecipe) {
+      for (const { text, lineNo } of body) {
+        if (!text || text.startsWith('#')) continue;
+        if (!text.startsWith('\t'))
+          errors.push(`Makefile:${lineNo}: recipe line inside 'define ${blockName}' must be indented with a tab`);
+      }
+    } else if (isMeta) {
+      for (let j = 0; j < body.length; j++) {
+        const { text, lineNo } = body[j];
+        const prevContinued = j > 0 && body[j - 1].text.endsWith('\\');
+        if (!text || prevContinued) continue;
+        if (!/^  \S/.test(text))
+          errors.push(`Makefile:${lineNo}: metadata line inside 'define ${blockName}' should be indented with two spaces`);
+      }
+    }
+  }
+
+  // 6. Patches check (`CONTRIBUTING.md` "Patches" + `formalities.json` check_patch_headers).
+  const patchesDir = path.join(packageDir, 'patches');
+  for (const patchFile of walkFiles(patchesDir)) {
+    const rel = path.relative(packageDir, patchFile).replaceAll('\\', '/');
+    const patch = fs.readFileSync(patchFile, 'utf8');
+    if (!/^From [0-9a-f]{40} Mon Sep 17 00:00:00 2001\nFrom: .+\nDate: .+\nSubject: /m.test(patch))
+      errors.push(`${rel}: patch lacks required 4-line 'git am' header (From hash / From: / Date: / Subject:)`);
+    if (!/^Signed-off-by: \S+\s+\S+ <[^@\s>]+@[^@\s>]+>/m.test(patch))
+      errors.push(`${rel}: patch lacks a Signed-off-by line`);
+  }
+
+  // 7. Defined & built packages.
+  const definedMods = [...makefile.matchAll(/^define Package\/flab-ui-mod-([a-z0-9-]+)\s*$/gm)].map(m => m[1]).sort();
+  const builtPackages = new Set([...makefile.matchAll(/^\$\(eval \$\(call BuildPackage,([a-z0-9-]+)\)\)\s*$/gm)].map(m => m[1]));
+  const expectedPackages = ['flab-ui-base', 'flab-ui', ...definedMods.map(m => `flab-ui-mod-${m}`)];
+  for (const pkg of expectedPackages) {
+    if (!builtPackages.has(pkg)) errors.push(`Makefile: defined package '${pkg}' has no BuildPackage call`);
+  }
+
+  // 8. `test.sh` checks (`CONTRIBUTING.md`, `llm-review-rules.md`, `test_entrypoint.sh`).
+  const testShPath = path.join(packageDir, 'test.sh');
+  if (!fs.existsSync(testShPath)) {
+    errors.push('Missing test.sh next to Makefile');
+  } else {
+    const testSh = fs.readFileSync(testShPath, 'utf8').replace(/\r\n/g, '\n');
+    if (!testSh.startsWith('#!/bin/sh\n')) errors.push('test.sh: must start with #!/bin/sh');
+    if (!/^#\s*shellcheck\s+shell=busybox$/m.test(testSh))
+      warnings.push('test.sh: add "# shellcheck shell=busybox" so OpenWrt shellcheck validates BusyBox ash syntax');
+    const codeLines = testSh.split('\n').filter(l => !l.trim().startsWith('#'));
+    if (codeLines.some(l => /\bgrep\b[^|;\n]*(?:\s-[A-Za-z]*q|--quiet\b)/.test(l)))
+      errors.push('test.sh: do not use grep -q / --quiet (llm-review-rules.md requires visible match output in CI logs)');
+    for (const pkg of expectedPackages) {
+      const escaped = pkg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (!new RegExp(`(^|\\n|\\|)\\s*${escaped}\\s*\\)`).test(testSh))
+        errors.push(`test.sh: missing case branch for package '${pkg}'`);
+    }
+    if (!/\n\*\)\s*\n[\s\S]*?\bexit\s+1\b/.test(testSh))
+      errors.push('test.sh: missing "*) ... exit 1 ;;" catch-all branch for unknown subpackages (CONTRIBUTING.md)');
+  }
+
+  // 9. ACL JSON validity and source-tree alignment when `sourceRoot` is supplied.
+  const feedAclDir = path.join(packageDir, 'files', 'usr', 'share', 'rpcd', 'acl.d');
+  const feedAcls = fs.existsSync(feedAclDir) ? fs.readdirSync(feedAclDir).filter(f => f.endsWith('.json')).sort() : [];
+  for (const acl of feedAcls) {
+    try { JSON.parse(fs.readFileSync(path.join(feedAclDir, acl), 'utf8')); }
+    catch (e) { errors.push(`files/usr/share/rpcd/acl.d/${acl}: invalid JSON (${e.message})`); }
+  }
+
+  if (sourceRoot) {
+    const srcAclDir = path.join(sourceRoot, 'rpcd', 'acl.d');
+    const srcAcls = fs.readdirSync(srcAclDir).filter(f => /^flab-.*\.json$/.test(f)).sort();
+    for (const acl of srcAcls) {
+      const feedFile = path.join(feedAclDir, acl);
+      if (!fs.existsSync(feedFile)) { errors.push(`ACL file ${acl} is missing from files/usr/share/rpcd/acl.d/`); continue; }
+      const a = fs.readFileSync(path.join(srcAclDir, acl), 'utf8').replace(/\r\n/g, '\n').trimEnd();
+      const b = fs.readFileSync(feedFile, 'utf8').replace(/\r\n/g, '\n').trimEnd();
+      if (a !== b) errors.push(`ACL file ${acl} in files/ differs from rpcd/acl.d/${acl}`);
+    }
+    for (const acl of feedAcls) {
+      if (!srcAcls.includes(acl)) errors.push(`Stale ACL file ${acl} in files/ is not in rpcd/acl.d/`);
+    }
+
+    const words = (matches, group) => matches.flatMap(m => m[group].trim().split(/\s+/)).filter(Boolean);
+    const backendCalls = [...makefile.matchAll(/Install\/FlabBackend,\$\(1\),([^,]*),([^)]*)\)/g)];
+    const frontendCalls = [...makefile.matchAll(/Install\/FlabFrontend,\$\(1\),([^,]*),([^)]*)\)/g)];
+    const installedPlugins = new Set([
+      ...[...makefile.matchAll(/rpcd\/ucode\/flab\.([A-Za-z0-9_-]+)\.uc/g)].map(m => m[1]),
+      ...words(backendCalls, 1),
+    ]);
+    const installedAcls = new Set([
+      ...[...makefile.matchAll(/acl\.d\/flab-([A-Za-z0-9_-]+)\.json/g)].map(m => m[1]),
+      ...words(backendCalls, 2),
+    ]);
+    const installedPages = new Set([
+      ...[...makefile.matchAll(/www\/js\/pages\/([A-Za-z0-9_-]+)\//g)].map(m => m[1]),
+      ...words(frontendCalls, 1),
+    ]);
+    const installedCss = new Set([...makefile.matchAll(/www\/css\/([A-Za-z0-9_-]+\.css)/g)].map(m => m[1]));
+    const installedManifests = new Set(words(frontendCalls, 2));
+    const metaBlock = /define Package\/flab-ui\n([\s\S]*?)\nendef/.exec(makefile)?.[1] ?? '';
+    const metaDeps = new Set([...metaBlock.matchAll(/\+flab-ui-mod-([a-z0-9-]+)/g)].map(m => m[1]));
+
+    const srcPlugins = fs.readdirSync(path.join(sourceRoot, 'rpcd', 'ucode'))
+      .filter(f => /^flab\..+\.uc$/.test(f)).map(f => f.slice(5, -3));
+    const srcAclNames = srcAcls.map(f => f.slice(5, -5));
+    const srcPages = fs.readdirSync(path.join(sourceRoot, 'www', 'js', 'pages'), { withFileTypes: true })
+      .filter(e => e.isDirectory()).map(e => e.name);
+    const srcCss = fs.readdirSync(path.join(sourceRoot, 'www', 'css')).filter(f => f.endsWith('.css'));
+    const srcManifests = fs.readdirSync(path.join(sourceRoot, 'www', 'modules'))
+      .filter(f => f.endsWith('.json')).map(f => f.slice(0, -5));
+
+    const compareSet = (label, have, installed) => {
+      for (const x of have) if (!installed.has(x)) errors.push(`Makefile does not install ${label} '${x}'`);
+      for (const x of installed) if (!have.includes(x)) errors.push(`Makefile references nonexistent ${label} '${x}'`);
+    };
+    compareSet('rpcd plugin', srcPlugins, installedPlugins);
+    compareSet('ACL fragment', srcAclNames, installedAcls);
+    compareSet('page directory', srcPages, installedPages);
+    compareSet('stylesheet', srcCss, installedCss);
+    compareSet('module manifest', srcManifests, installedManifests);
+    compareSet('module package definition', srcManifests, new Set(definedMods));
+    compareSet('metapackage dependency', definedMods, metaDeps);
+
+    const canonicalTestSh = path.join(sourceRoot, 'tools', 'package-test.sh');
+    if (strictTestSync && fs.existsSync(canonicalTestSh) && fs.existsSync(testShPath)) {
+      const a = fs.readFileSync(canonicalTestSh, 'utf8').replace(/\r\n/g, '\n').trimEnd();
+      const b = fs.readFileSync(testShPath, 'utf8').replace(/\r\n/g, '\n').trimEnd();
+      if (a !== b) errors.push('test.sh differs from tools/package-test.sh');
+    }
+  }
+
+  return { errors, warnings };
+}
+
+// Validates parsed commit objects against OpenWrt's `check_formalities.sh` and `AI_POLICY.md`.
+// Each commit is { hash, parents: string[], authorName, authorEmail, committerName, committerEmail, subject, body }.
+export function checkCommitObjects(commits) {
+  const errors = [];
+  const warnings = [];
+  if (!commits.length) {
+    warnings.push('No commits in range to check.');
+    return { errors, warnings };
+  }
+  for (const c of commits) {
+    const tag = c.hash.slice(0, 10);
+    if (c.parents.length > 1) errors.push(`${tag}: merge commits are rejected by OpenWrt FormalityCheck`);
+
+    for (const [role, name, email] of [
+      ['Author', c.authorName, c.authorEmail],
+      ['Committer', c.committerName, c.committerEmail],
+    ]) {
+      if (!name || !/\S+/.test(name)) errors.push(`${tag}: ${role} name is empty`);
+      else if (!/\S+\s+\S+/.test(name)) warnings.push(`${tag}: ${role} name '${name}' looks like a single-word handle/bot instead of 'Firstname Lastname'`);
+      if (/\[bot\]/i.test(name)) errors.push(`${tag}: ${role} '${name}' is a bot account (rejected by OpenWrt FormalityCheck and AI_POLICY.md)`);
+      if (!email || /@users\.noreply\.github\.com$/i.test(email) || /^noreply@/i.test(email))
+        errors.push(`${tag}: ${role} email '<${email}>' is a GitHub/noreply address (rejected by check_noreply_email)`);
+    }
+
+    if (!/^([0-9A-Za-z,+/._-]+: )+[a-z]/.test(c.subject)) {
+      errors.push(`${tag}: subject '${c.subject}' must start with '<package>: ' followed by a lowercase word`);
+    }
+    if (c.subject.endsWith('.')) errors.push(`${tag}: subject must not end with a period`);
+    if (c.subject.length > MAX_SUBJECT_HARD)
+      errors.push(`${tag}: subject length ${c.subject.length} exceeds hard limit of ${MAX_SUBJECT_HARD} characters`);
+    else if (c.subject.length > MAX_SUBJECT_SOFT)
+      warnings.push(`${tag}: subject length ${c.subject.length} exceeds recommended ${MAX_SUBJECT_SOFT} characters`);
+
+    const bodyLines = (c.body ?? '').replace(/\r\n/g, '\n').split('\n');
+    // Git's %b includes a trailing empty string after the final newline; ignore that trailing empty element.
+    if (bodyLines.at(-1) === '') bodyLines.pop();
+    bodyLines.forEach((line, idx) => {
+      if (line.length > MAX_BODY_LINE)
+        warnings.push(`${tag}: commit body line ${idx + 1} is ${line.length} chars (max ${MAX_BODY_LINE})`);
+    });
+
+    const expectedSob = `Signed-off-by: ${c.authorName} <${c.authorEmail}>`;
+    if (!bodyLines.some(l => l.trim() === expectedSob))
+      errors.push(`${tag}: missing matching '${expectedSob}'`);
+    if (bodyLines.some(l => /Signed-off-by:.*@users\.noreply\.github\.com/i.test(l)))
+      errors.push(`${tag}: Signed-off-by cannot use a GitHub noreply email`);
+    const nonSobLines = bodyLines.filter(l => !l.startsWith('Signed-off-by:') && l.trim() !== '');
+    if (!nonSobLines.length)
+      errors.push(`${tag}: commit body is empty (describe what changes and why)`);
+    if (TOOL_TRAILER_RE.test(c.body ?? ''))
+      errors.push(`${tag}: commit body contains a tool/AI trailer (forbidden by openwrt/packages AI_POLICY.md; disclose LLM usage in the PR description instead)`);
+    if (SESSION_URL_RE.test(c.body ?? ''))
+      errors.push(`${tag}: commit body links to a chat/agent session (forbidden by openwrt/packages AI_POLICY.md)`);
+  }
+  return { errors, warnings };
+}
+
+export function readGitCommits(repoDir, range) {
+  const run = args => {
+    const r = spawnSync('git', ['-C', repoDir, ...args], { encoding: 'utf8' });
+    if (r.error || r.status !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.stderr || r.error?.message}`);
+    return r.stdout;
+  };
+  const shas = run(['rev-list', range]).trim().split('\n').filter(Boolean);
+  return shas.map(hash => {
+    const raw = run(['show', '-s', '--format=%H%x00%P%x00%aN%x00%aE%x00%cN%x00%cE%x00%s%x00%b', hash]);
+    const [h, parents, authorName, authorEmail, committerName, committerEmail, subject, body] = raw.split('\0');
+    return {
+      hash: h,
+      parents: parents.trim() ? parents.trim().split(/\s+/) : [],
+      authorName, authorEmail, committerName, committerEmail, subject, body: body ?? '',
+    };
+  });
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const take = flag => {
+    const i = args.indexOf(flag);
+    return i >= 0 ? args[i + 1] : null;
+  };
+  const packagesRepo = take('--packages');
+  const pkgDirArg = take('--package-dir');
+  const sourceRoot = take('--source');
+  const commitRange = take('--commits');
+  const strictTestSync = args.includes('--strict-test-sync');
+
+  const packageDir = pkgDirArg ? path.resolve(pkgDirArg)
+    : packagesRepo ? path.resolve(packagesRepo, 'admin', 'flab-ui')
+    : null;
+  if (!packageDir) {
+    console.error('Usage: node tools/check-openwrt-feed.mjs --packages <packages-repo> [--source <flab-ui-repo>] [--commits <base..head>] [--strict-test-sync]');
+    process.exit(2);
+  }
+
+  const feed = checkFeed({ packageDir, sourceRoot: sourceRoot ? path.resolve(sourceRoot) : null, strictTestSync });
+  const commits = commitRange && packagesRepo ? checkCommitObjects(readGitCommits(path.resolve(packagesRepo), commitRange)) : { errors: [], warnings: [] };
+
+  for (const w of [...feed.warnings, ...commits.warnings]) console.warn(`WARN  ${w}`);
+  for (const e of [...feed.errors, ...commits.errors]) console.error(`FAIL  ${e}`);
+  if (feed.errors.length || commits.errors.length) {
+    console.error(`${feed.errors.length + commits.errors.length} OpenWrt formality check(s) failed.`);
+    process.exit(1);
+  }
+  console.log(`PASS OpenWrt feed and formality checks (${feed.warnings.length + commits.warnings.length} warning(s))`);
+}

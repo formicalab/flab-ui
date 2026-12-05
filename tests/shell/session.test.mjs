@@ -8,7 +8,7 @@ import test from 'node:test';
 const store = new Map();
 globalThis.sessionStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) };
 const {
-  login, logout, clearSession, hasSession, can, ubus, sessionStatus, sessionNotice, SESSION_MAX_AGE_S, SESSION_TIMEOUT_S, SESSION_WARNING_S,
+  login, logout, clearSession, hasSession, sessionUser, can, ubus, sessionStatus, sessionNotice, SESSION_MAX_AGE_S, SESSION_TIMEOUT_S, SESSION_WARNING_S,
 } = await import('../../www/js/core/ubus.js');
 
 const NULL_SID = '0'.repeat(32);
@@ -22,7 +22,7 @@ function router(answer) {
   const calls = [];
   globalThis.fetch = async (url, init) => {
     const [token, obj, method, args] = JSON.parse(init.body).params;
-    const call = { token, obj, method, args };
+    const call = { token, obj, method, args, headers: init.headers };
     calls.push(call);
     const reply = await answer(call);
     return { ok: true, json: async () => reply };
@@ -37,17 +37,23 @@ const signIn = async (options, acls = { ubus: { uci: ['get'] } }) => {
 
 test.beforeEach(() => { clearSession(); store.clear(); });
 
-test('login calls session.login anonymously and keeps the session id, ACLs and timing', async () => {
+test('login calls session.login anonymously and keeps the session id, user, ACLs and timing', async () => {
   const calls = router(() => ok({ ubus_rpc_session: SID, acls: { ubus: { uci: ['get'], 'flab.dns': ['*'] } } }));
   await login('root', 'secret');
-  assert.deepEqual(calls[0], { token: NULL_SID, obj: 'session', method: 'login', args: { username: 'root', password: 'secret', timeout: SESSION_TIMEOUT_S } });
+  assert.deepEqual(calls[0], {
+    token: NULL_SID, obj: 'session', method: 'login',
+    args: { username: 'root', password: 'secret', timeout: SESSION_TIMEOUT_S },
+    headers: { 'Content-Type': 'application/json' },
+  });
   assert.equal(hasSession(), true);
+  assert.equal(sessionUser(), 'root');
   assert.equal(store.get('sid'), SID);
   assert.ok(can('uci', 'get') && !can('uci', 'set') && can('flab.dns', 'status'));
 
   const later = router(() => ok());
   await ubus('system', 'board');
   assert.equal(later[0].token, SID, 'later calls carry the session id');
+  assert.deepEqual(later[0].headers, { 'Content-Type': 'application/json' });
 });
 
 test('a refused login rejects as denied and leaves no session', async () => {
@@ -68,13 +74,16 @@ test('login rejects an invalid timeout or maximum age before calling the router'
   assert.equal(calls.length, 0);
 });
 
-test('logout destroys the session on the router and forgets it', async () => {
+test('logout forgets the session locally before waiting for the router, then destroys it', async () => {
   await signIn();
-  const calls = router(() => ok());
+  let seenLocalDuringCall = null;
+  const calls = router(() => { seenLocalDuringCall = hasSession(); return ok(); });
   const result = await logout();
+  assert.equal(seenLocalDuringCall, false, 'local session storage is cleared before the network call');
   assert.equal(result.destroyed, true);
   assert.deepEqual(calls.map(c => [c.token, c.obj, c.method]), [[SID, 'session', 'destroy']]);
   assert.equal(hasSession(), false);
+  assert.equal(sessionUser(), null);
   assert.ok(!store.has('sid') && !store.has('acls') && !store.has('sessionMeta'));
   assert.equal(can('uci', 'get'), false);
 });
@@ -133,12 +142,16 @@ test('a session has a maximum age unless the caller opts out, and no session has
   assert.equal(sessionStatus().ageLeftS, null, 'null means only the idle time counts');
 });
 
-test('a stored session without timing data is treated as active just now', async (t) => {
+test('a stored session without valid timing data is treated as active just now and keeps the maximum age', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 5_000_000 });
   await signIn();
   store.delete('sessionMeta');
   const { sessionStatus: fresh } = await import(`../../www/js/core/ubus.js?reload=${Math.random()}`);
-  assert.equal(fresh().idleLeftS, SESSION_TIMEOUT_S);
+  assert.deepEqual(fresh(), { idleLeftS: SESSION_TIMEOUT_S, ageLeftS: SESSION_MAX_AGE_S });
+
+  store.set('sessionMeta', JSON.stringify({ timeoutS: 600, maxAgeS: 'corrupt', startedAt: 5_000_000, lastAt: 5_000_000 }));
+  const { sessionStatus: malformed } = await import(`../../www/js/core/ubus.js?reload=${Math.random()}`);
+  assert.equal(malformed().ageLeftS, SESSION_MAX_AGE_S);
 });
 
 test('the session notice warns before the idle limit, and before a maximum age that cannot be extended', () => {

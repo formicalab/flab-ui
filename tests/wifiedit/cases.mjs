@@ -7,13 +7,11 @@ export const slug = cmd => cmd.replace(/ 2>\/dev\/null$/, '').replace(/[^A-Za-z0
 
 // The commands the plugin reads the router with.
 export const CMD = {
-  phys: 'ls /sys/class/ieee80211 2>/dev/null',
-  phyDevice: phy => `readlink -f /sys/class/ieee80211/${phy}/device 2>/dev/null`,
+  phys: 'for d in /sys/class/ieee80211/*; do [ -e "$d" ] && printf "%s\\t%s\\n" "${d##*/}" "$(readlink -f "$d/device" 2>/dev/null)"; done',
   phyInfo: phy => `iw phy ${phy} info 2>/dev/null`,
   htmodes: ifname => `iwinfo ${ifname} htmodelist 2>/dev/null`,
   countries: ifname => `iwinfo ${ifname} countrylist 2>/dev/null`,
-  hostapd: 'hostapd -v 2>&1',
-  feature: f => `hostapd -v${f} >/dev/null 2>&1 && echo yes`,
+  hostapd: 'if hostapd -v 2>&1 | grep -q "hostapd v"; then echo present; for f in eap sae owe 11r wps; do hostapd -v$f >/dev/null 2>&1 && echo $f; done; fi',
 };
 
 // Every secret planted in the fake router's config (one canary per option that holds one): none may appear in any reply, and the

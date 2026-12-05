@@ -59,11 +59,11 @@ branch [`flab-ui`](https://github.com/formicalab/packages/tree/flab-ui) of a for
 git clone --depth 1 -b flab-ui https://github.com/formicalab/packages.git
 ```
 
-It builds an architecture-independent apk, so an SDK or buildroot for any target works. The SDK only runs on Linux; on
-Windows use WSL.
+It builds an architecture-independent apk, so an SDK or buildroot for any target works. All project APK builds and
+container smoke tests run in GitHub Actions CI (`.github/workflows/release.yml` and `.github/workflows/openwrt-feed.yml`);
+local development on Windows or Linux needs neither WSL nor a local OpenWrt SDK.
 
-**With any OpenWrt SDK.** Download an SDK from [downloads.openwrt.org](https://downloads.openwrt.org) (an apk-based
-snapshot), unpack it, and from its top directory:
+**How CI and OpenWrt build it.** From any apk-based OpenWrt SDK unpacked from [downloads.openwrt.org](https://downloads.openwrt.org):
 
 ```sh
 # Make admin/flab-ui visible to the SDK. Either copy the package directory ...
@@ -78,16 +78,7 @@ make package/flab-ui/compile
 ls bin/packages/*/*/flab-ui-*.apk
 ```
 
-This downloads the `v<version>` tag of this repository, as the Makefile says, and checks its hash.
-
-**From a local checkout.** To build the working tree instead of the tag, give the SDK a directory with `www/`, `rpcd/`
-and `LICENSE`. The SDK writes its build stamps into that directory, so use a copy:
-
-```sh
-mkdir /tmp/flab-ui-src && cp -a www rpcd LICENSE /tmp/flab-ui-src/
-make package/flab-ui/clean
-make package/flab-ui/compile USE_SOURCE_DIR=/tmp/flab-ui-src
-```
+This downloads the release archive named by `Makefile` and verifies `PKG_HASH`.
 
 **Install.** The package is unsigned, so apk needs `--allow-untrusted`:
 
@@ -97,60 +88,50 @@ ssh root@<router> 'apk add --allow-untrusted /tmp/flab-ui-*.apk'
 ```
 
 Installing or removing the base and backend feature packages reloads rpcd. apk does not reinstall the version that is
-already installed, so to try a rebuilt package of the same version, remove the installed packages first (`Deploy` and
-`Remove` handle all of them). Removing only `flab-ui` deletes the metapackage, not its dependencies.
+already installed, so to replace an installed package of the same version, remove the installed packages first (`Deploy`
+and `Remove` handle all of them). Removing only `flab-ui` deletes the metapackage, not its dependencies.
 
 ## Package script
 
-`tools/package.ps1` is the one script for building, installing and releasing the package. It needs PowerShell 7 and,
-for `Deploy` and `Remove`, `ssh` and `scp` with key auth to the router (`scp -O` is used because dropbear has no
-sftp-server).
+`tools/package.ps1` is the one script for syncing, deploying, removing, checking and releasing the package. It needs
+PowerShell 7, `git`, `gh` (for `Deploy`, `Check`, `Release` and `Cut`) and, for router actions, `ssh` and `scp` with key
+auth (`scp -O` is used because dropbear has no sftp-server). No local SDK or WSL is used.
 
 ```powershell
-pwsh -File tools/package.ps1 -Action Sync -Router root@192.168.1.1     # fast loop: copy www/ to the router, no apk
-pwsh -File tools/package.ps1 -Action Sync -Backend -Router root@192.168.1.1   # also copy rpcd/ and reload rpcd
-pwsh -File tools/package.ps1 -Action Deploy -Router root@192.168.1.1   # build, replace the installed flab-ui, check
-pwsh -File tools/package.ps1 -Action Build                             # only build the apk (no router needed)
-pwsh -File tools/package.ps1 -Action Remove -Router root@192.168.1.1   # purge every package and verify no files or objects remain
-pwsh -File tools/package.ps1 -Action Check -Router root@192.168.1.1    # do Makefile, tag, hash, changelog, release and router agree?
+pwsh -File tools/package.ps1 -Action Sync -Router root@192.168.1.1          # fast loop: copy www/ to the router, no apk
+pwsh -File tools/package.ps1 -Action Sync -Backend -Router root@192.168.1.1 # also copy rpcd/ and reload rpcd
+pwsh -File tools/package.ps1 -Action Deploy -Router root@192.168.1.1        # install the latest CI-built release apks and check
+pwsh -File tools/package.ps1 -Action Remove -Router root@192.168.1.1        # purge every package and verify no files or objects remain
+pwsh -File tools/package.ps1 -Action Check -Router root@192.168.1.1         # do Makefile, tag, hash, changelog, release and router agree?
+pwsh -File tools/package.ps1 -Action CheckFeed                              # check OpenWrt formalities, Makefile, test.sh and submit branch
+pwsh -File tools/package.ps1 -Action Release -Version <version> -Amend -NotesFile CHANGELOG.md -DryRun  # CI build + smoke test only
 pwsh -File tools/package.ps1 -Action Release -Version <version> -Amend -NotesFile CHANGELOG.md
 ```
 
-`Build` and `Deploy` do the "from a local checkout" build described above.
-
-- **Editing loop.** Use `Sync` while changing pages: it replaces `/www/flab` with a copy of `www/` in about a second
-  and needs no SDK. Reload the browser: the page notices that the router's files changed and downloads them again
-  (see [Browser cache](frontend.md#browser-cache)). `-Backend` also copies `rpcd/` to the places the package installs
-  it and restarts rpcd; do not use it while a configuration apply is waiting for confirmation, because the rollback
-  timer lives in rpcd's memory. `Sync -Backend` and `Deploy` both remove flab plugin, library and ACL files that no longer exist in `rpcd/`. Use `Deploy`
-  before calling a change done: it exercises the real package (files, permissions, dependencies, scripts).
-- **Versions.** The version of a working-tree apk is the Makefile's `PKG_VERSION`, and its release is the UTC build time
-  (for example `flab-ui-<version>-r<UTC timestamp>.apk`), so it is clearly not the published `-r1`, upgrades it, and the
-  next tagged version still sorts above it. `Deploy` verifies that the router reports exactly the version it built.
-  The feed's Makefile is never modified by a working-tree build.
+- **Editing loop.** Use `Sync` while changing pages: it replaces `/www/flab` with a copy of `www/` in about a second.
+  Reload the browser: the page notices that the router's files changed and downloads them again (see
+  [Browser cache](frontend.md#browser-cache)). `-Backend` also copies `rpcd/` to the places the package installs it and
+  restarts rpcd; do not use it while a configuration apply is waiting for confirmation, because the rollback timer lives
+  in rpcd's memory. `Sync -Backend` and `Deploy` both remove flab plugin, library and ACL files that no longer exist in
+  `rpcd/`. Use `Release -DryRun` (or `.github/workflows/openwrt-feed.yml`) to verify SDK packaging and container smoke
+  tests in CI before cutting a release.
 - **Keeping the release in step.** The Makefile (`PKG_VERSION`, `PKG_RELEASE:=1`, `PKG_HASH`), the tag `v<version>`, the
   changelog section and the GitHub release's apk name one version; only `Release` writes them, together. `Check`
   reports each of them and the apk installed on the router, and fails on a mismatch. It also fails when the feed's
   ACL files differ from the tag's `rpcd/acl.d`, or when the feed Makefile does not install a plugin, ACL file, page
   folder, stylesheet or module manifest of the tag, or names one it does not have. It also says how many commits
   the source is past the tag: those are not in the published apk.
-- **Where the SDK is.** On Linux the build runs directly in bash. On Windows it runs in WSL (`-Distro`, default
-  `Ubuntu-26.04`) and reaches the working tree through `/mnt`. `-Sdk` is the SDK directory as that shell sees it
-  (default `$HOME/sdk/openwrt-sdk-*`; a glob is allowed).
-- **SDK setup.** The SDK must already hold `admin/flab-ui` (copied or through a feed, as above) and have
-  `CONFIG_PACKAGE_flab-ui=m` in its `.config`. The script checks that and says what is missing.
 - **Router.** `-Router` defaults to the `FLAB_ROUTER` environment variable, else `root@192.168.1.1`. The router must run
   an apk-based OpenWrt.
-- **Output.** `-OutDir` (default: `artifacts/packages` in the checkout, ignored by Git) receives the apk.
 - **Removal.** `Remove` discovers and purges the metapackage, base package and every independently installed
   `flab-ui-mod-*` package in one apk transaction. It also cleans flab-owned web/backend files left by development
   syncs, removes copied apk files from `/tmp`, restarts rpcd, and verifies that no matching package, ubus object or
   installed artifact remains. It is safe to run when flab-ui is already absent.
-- **What Deploy does.** It builds, copies the apk to the router, removes the installed package and adds the new one,
-  then waits until rpcd serves one `flab.*` object per plugin in `rpcd/ucode/` and the page answers over HTTPS. Open
-  `https://<router>/flab/` and sign in as root with the router's root password.
-- **Building from the tag.** `-UseFeedSource` builds from the source the feed Makefile names (the tag tarball, whose
-  hash the SDK checks) instead of the working tree; `Release` always does.
+- **What Deploy does.** It downloads the CI-built release apks of `-Version` (default: the latest published GitHub
+  release), verifies every apk against the release's `.sha256` file, removes any installed `flab-ui` packages, installs
+  the new set, waits until rpcd serves every `flab.*` object of that release and verifies HTTPS access (plus
+  byte-for-byte installed file hashes when the working tree is clean at that tag). Open `https://<router>/flab/` and
+  sign in as root with the router's root password.
 
 ## Releasing
 
@@ -177,7 +158,7 @@ The steps below are what `Cut` runs through `Release`.
 
 The tag and the package Makefile have to name the same version. The feed definition lives in the packages fork,
 separately from this source: the release tarball is finalized before its hash is recorded in the feed. A GitHub-hosted
-workflow owns that sequence, so releases are reproducible and do not require a local WSL SDK:
+workflow owns that sequence, so releases are reproducible and never use a local SDK:
 
 ```powershell
 pwsh -File tools/package.ps1 -Action Release -Version <version> -Amend -NotesFile CHANGELOG.md
@@ -186,15 +167,22 @@ pwsh -File tools/package.ps1 -Action Release -Version <version> -Amend -NotesFil
 The local command checks that `main` is clean and matches `origin/main`, validates the tracked notes file and unused
 tag, dispatches `.github/workflows/release.yml`, and waits for the hosted workflow.
 
-The workflow:
+The workflow splits unprivileged verification/compilation (`build`, `contents: read`) from publishing (`publish`), so a
+failed test or build never creates an orphan Git tag or partial feed update:
 
-1. Creates and pushes `v<version>`.
-2. Downloads that tag's source tarball and calculates the hash that the feed Makefile will verify.
-3. Updates `PKG_VERSION`, `PKG_RELEASE`, `PKG_HASH`, the license files and copied ACL integration files in the
-   `flab-ui` branch of `formicalab/packages`.
-4. Builds all fourteen APKs with a pinned OpenWrt 25.12.6 SDK from the immutable tag tarball.
-5. Uploads the APK set and a combined SHA-256 file as workflow artifacts.
-6. Pushes the package branch and creates the GitHub release with the APKs and checksums. `-Draft` creates a draft
+1. Runs `node tests/run-pure.mjs` and `shellcheck` on the packaging shell scripts.
+2. Creates a deterministic slim `flab-ui-<version>.tar.xz` (`LICENSE`, `www/` and `rpcd/` only — `.xz` is OpenWrt's top
+   archive preference in `CONTRIBUTING.md`), computes `PKG_HASH`, stages `Makefile`, `tools/package-test.sh` (`0755`) and
+   `rpcd/acl.d/flab-*.json`, and validates everything with `tools/check-openwrt-feed.mjs`.
+3. Restores (or downloads) the pinned OpenWrt 25.12.6 SDK and verifies `SDK_SHA256` with `sha256sum --check`.
+4. Compiles the full APK set (`flab-ui`, `flab-ui-base`, and one `flab-ui-mod-*` per `www/modules/*.json` manifest) from
+   the verified `.tar.xz` archive and smoke-tests every built `.apk` with `test.sh` inside an `openwrt/rootfs:x86-64-25.12.6`
+   container.
+5. Uploads the release bundle (`flab-ui-<version>.tar.xz`, all APKs and `flab-ui-<version>-r1.apk.sha256`) as a workflow
+   artifact (`-DryRun` stops here).
+6. Generates SLSA build provenance attestations (`actions/attest-build-provenance`), creates and pushes `v<version>`,
+   publishes the GitHub release (so `PKG_SOURCE_URL` is live immediately), and updates `formicalab/packages` using the
+   maintainer identity from `PKG_MAINTAINER` (never `github-actions[bot]@users.noreply.github.com` or automated `--signoff`). `-Draft` creates a draft
    release.
 
 `-Amend` folds the feed update into the existing single package commit and force-pushes with an explicit lease, so a local
@@ -204,7 +192,9 @@ Without it, the workflow adds `flab-ui: update to <version>`.
 Use `-DryRun` to run the complete hosted APK build without creating a tag, changing the package branch or publishing a
 release. Choose an unused version; these examples are placeholders.
 
-Pinned actions (`actions/checkout`, `actions/upload-artifact`) are referenced by commit SHA with the version in a comment; update them deliberately.
+Pinned actions (`actions/checkout`, `actions/cache`, `actions/upload-artifact`, `actions/download-artifact`,
+`actions/attest-build-provenance`, `openwrt/gh-action-sdk`) are referenced by commit SHA with the version in a comment;
+update them deliberately.
 
 The repository secret `PACKAGES_TOKEN` must be a fine-grained GitHub token limited to `formicalab/packages` with
 **Contents: Read and write**. The workflow's normal `GITHUB_TOKEN` can tag and release `formicalab/flab-ui`, but it
@@ -223,11 +213,16 @@ definition and smoke test to `master`, not this application's source tree. Keep 
 hash-verified, use a real maintainer identity and matching `Signed-off-by`, and reset `PKG_RELEASE` on a version bump.
 The source is architecture-independent, but fresh-image dependency checks and more than one board remain important.
 
-Run the feed build, its `test.sh` and current upstream formalities before submission. The smoke test handles each
-subpackage, compiles installed plugins, checks every plugin/ACL pair and validates base shared imports; it does not
-exercise the web UI, actual rollback, or optional daemon behavior.
-Keep the license notices of bundled third-party assets in the distributed package as well as in the source.
-The contribution policy requires disclosure of AI assistance and human review. The current workflow stops at
+Run `.github/workflows/openwrt-feed.yml` (which builds with upstream `openwrt/gh-action-sdk@v11` against `x86_64-master`
+and runs OpenWrt's `Dockerfile.feeds` / `test_entrypoint.sh` and `check_formalities.sh`) and
+`pwsh -File tools/package.ps1 -Action CheckFeed` before submission. `CheckFeed` verifies `Makefile` metadata and
+indentation, absence of `$(PKG_NAME)` in `define`/`call`/`eval`, `./files/` integration files, `test.sh` BusyBox and
+catch-all rules, LF line endings, and commit formalities (`Author`/`Committer` real name and non-`noreply` email,
+`<package>: <lowercase>...` subject without trailing period, line lengths, human `Signed-off-by:` matching `Author`, no
+merge commits, and no `Co-authored-by:` tool trailers or session links per `AI_POLICY.md`). Keep the license notices of
+bundled third-party assets in the distributed package as well as in the source.
+The contribution policy requires disclosure of AI assistance in the pull request description and human review; add your
+`Signed-off-by:` yourself (`git commit --amend -s`), never through a bot. The current workflow stops at
 preparation and updates to this source repository and its packages fork: do not open a PR against the main OpenWrt
 repositories.
 

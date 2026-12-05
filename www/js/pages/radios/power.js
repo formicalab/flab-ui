@@ -32,11 +32,16 @@ export function settle(radios) {
     const done = !r || Date.now() - p.since > GIVE_UP_MS || (!p.calling && !p.error && (p.action === 'stop' ? !r.up : r.up && !r.pending));
     if (done) busy.delete(name);
   }
-  if (busy.size && !timer) timer = setInterval(() => (busy.size ? reloadPage() : stopTimer()), 3000);
-  if (!busy.size) stopTimer();
+  if (busy.size && !timer) {
+    timer = setInterval(() => {
+      for (const [name, p] of [...busy]) if (Date.now() - p.since > GIVE_UP_MS) busy.delete(name);
+      if (busy.size) reloadPage(); else stopPower();
+    }, 3000);
+  }
+  if (!busy.size) stopPower();
 }
 
-function stopTimer() {
+export function stopPower() {
   clearInterval(timer);
   timer = null;
 }

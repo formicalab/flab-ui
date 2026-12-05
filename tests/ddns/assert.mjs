@@ -102,7 +102,7 @@ refusals('noresult', noresult);
 
 console.log('\n== the run and log directories come from the config ==');
 // The scenarios that name a directory the plugin must not use: it falls back to the defaults for the status, and refuses the log and a forced update.
-for (const sc of ['baddirs', 'dotdirs', 'lookalike']) {
+for (const sc of ['baddirs', 'dotdirs', 'lookalike', 'symdirs']) {
   const r = load(sc);
   const s = r.status;
   check(s.rundir === '/var/run/ddns' && s.logdir === '/var/log/ddns' && s.services[0].runtime.registered_ip === '203.0.113.7' && !j(r).includes('LEAKED'),

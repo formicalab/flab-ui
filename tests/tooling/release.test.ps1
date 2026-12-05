@@ -43,8 +43,12 @@ function Invoke-Native {
     if ($File -eq 'git') {
         if ($Arguments -contains 'branch') { return 'main' }
         if ($Arguments -contains 'rev-parse') { return '0123456789abcdef' }
+        if ($Arguments -contains 'get-url') { return 'https://github.com/formicalab/flab-ui.git' }
         # Every other Git query (status, tag, ls-remote, fetch) reports nothing.
         return @()
+    }
+    if ($Arguments.Count -ge 2 -and $Arguments[0] -eq 'release' -and $Arguments[1] -eq 'view') {
+        return 'v0.2.3'
     }
     if ($Arguments.Count -ge 2 -and $Arguments[0] -eq 'run' -and $Arguments[1] -eq 'list') {
         $createdAt = [DateTime]::UtcNow.AddMinutes(1).ToString('o')
@@ -86,3 +90,6 @@ try { Start-HostedRelease }
 catch { $caught = $true }
 Assert-HostedRelease $caught 'A release without a notes file was accepted.'
 Write-Host 'PASS hosted release: notes required'
+
+Assert-HostedRelease ((Get-LatestReleaseVersion) -eq '0.2.3') 'Latest release version was not resolved from GitHub Releases.'
+Write-Host 'PASS hosted release: latest release version resolution'

@@ -101,17 +101,14 @@ function scenario(name, { features, radios }) {
   putJson('network_wireless_status.json', radios ? STATUS : {});
   putJson('files.json', { '/sys/class/net/phy0-ap0/phy80211/name': 'phy0\n', '/sys/class/net/phy0-mesh0/phy80211/name': 'phy0\n' });
   if (radios) {
-    put(CMD.phys, 'phy0\nphy1\n');
-    put(CMD.phyDevice('phy0'), '/sys/devices/platform/soc/18000000.wifi\n');
-    put(CMD.phyDevice('phy1'), '/sys/devices/platform/soc/18000000.wifi\n');
+    put(CMD.phys, 'phy0\t/sys/devices/platform/soc/18000000.wifi\nphy1\t/sys/devices/platform/soc/18000000.wifi\n');
     put(CMD.phyInfo('phy0'), PHY0);
     put(CMD.phyInfo('phy1'), PHY1);
     put(CMD.htmodes('phy0-ap0'), 'HT20 HE20 HT40 HE40\n');
     put(CMD.countries('phy0-ap0'), '    00 "World"\n    DE "Germany"\n    IT "Italy"\n    US "United States"\nnot a country line\n');
   }
   if (features) {
-    put(CMD.hostapd, 'hostapd v2.12\nUser space daemon for IEEE 802.11 AP management\n');
-    for (const [f, on] of Object.entries(features)) put(CMD.feature(f), on ? 'yes\n' : '');
+    put(CMD.hostapd, ['present', ...Object.entries(features).filter(([, on]) => on).map(([f]) => f), ''].join('\n'));
   }
 }
 

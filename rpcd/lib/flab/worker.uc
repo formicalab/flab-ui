@@ -40,8 +40,8 @@ function reserve_worker_slot() {
 // time, a second one is refused while the first runs.
 const MUTATING = [
 	'control', 'start', 'stop', 'wake', 'cable_test', 'wps', 'power', 'disconnect', 'steer', 'ntp_sync', 'action',
-	'backup_create', 'backup_download', 'backup_begin', 'backup_upload',
-	'backup_inspect', 'backup_restore', 'backup_cancel', 'reload', 'signin_failed',
+	'backup_create', 'backup_begin', 'backup_upload',
+	'backup_restore', 'backup_cancel', 'reload', 'signin_failed',
 ];
 
 // Wraps the `call` of every method in `objects` ({ object: { method: { args, call } } }) and returns `objects`.

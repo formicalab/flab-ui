@@ -1,70 +1,58 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-Builds, installs, removes and releases the flab-ui OpenWrt package.
+Installs, syncs, removes, validates and releases the flab-ui OpenWrt package.
 
 .DESCRIPTION
-Build     builds the apk from the working tree with an OpenWrt SDK and writes it to -OutDir. The apk is named
-          flab-ui-<version>-r<UTC time>.apk, where the version is the Makefile's, so it is never mistaken for a release.
-Deploy    builds, copies the apk to the router, removes the installed flab-ui and adds the new one (installing and
-          removing restarts rpcd; the package's own scripts do that), then waits until every flab.* ubus object of
-          rpcd/ucode exists, the page answers over HTTPS and the router reports the version that was built.
+Deploy    downloads the CI-built apks of v<Version> (default: the latest published GitHub release), verifies every apk
+          against the release's SHA-256 checksum file, removes any installed flab-ui packages, installs the release set
+          (restarting rpcd), waits until every flab.* ubus object is online and verifies HTTPS access (plus byte-for-byte
+          installed file hashes when the working tree matches the tag).
 Sync      the fast loop for editing: copies www/ to /www/flab on the router without building an apk (with -Backend,
           also rpcd/ and restarts rpcd). Browsers pick the new files up when the page is reloaded.
 Check     reports whether the Makefile version/release, the Git tag, PKG_HASH, CHANGELOG.md, the GitHub release's apk
           and the router's installed apk agree. Fails on any mismatch.
+CheckFeed validates the packages checkout (admin/flab-ui Makefile, test.sh, files/ ACLs) and, when a submission branch
+          exists (-SubmitBranch, default flab-ui-submit), its commits against OpenWrt's CONTRIBUTING.md, AI_POLICY.md,
+          formalities.json and llm-review-rules.md.
 Remove    removes every installed flab-ui package, cleans flab-owned files and checks for package, file and rpcd residue.
 Release   validates the source repository, dispatches the hosted release workflow and waits for it. GitHub Actions
-          tags v<Version>, updates the package-feed source hash, builds all APKs with an OpenWrt SDK, and publishes the
-          release. -DryRun performs the same hosted SDK build without tagging or publishing.
+          builds all APKs with an OpenWrt SDK, smoke-tests them in an OpenWrt rootfs container, attests provenance,
+          tags v<Version>, publishes the release and updates the package-feed source hash. -DryRun performs the same
+          hosted SDK build and container test without tagging or publishing.
 Cut       the whole release in one command: takes the next patch version (or -Version), requires its CHANGELOG.md
           section, commits (-Message), checks that the feed Makefile installs everything the tree contains, pushes,
-          runs the hosted release (amending the feed commit),
-          fast-forwards the local packages checkout to the feed branch the workflow rewrote, and checks that the
-          Makefile, tag, hash, changelog, feed ACL files, GitHub release and local and remote repositories agree.
-          -Install also installs
-          the published apks on the router. Network hiccups are retried; the run is judged by its final status.
+          runs the hosted release (amending the feed commit), fast-forwards the local packages checkout to the feed
+          branch the workflow rewrote, and checks that the Makefile, tag, hash, changelog, feed ACL files, GitHub
+          release and local and remote repositories agree. -Install also deploys the published apks on the router.
+          Network hiccups are retried; the run is judged by its final status.
 
-The OpenWrt SDK only runs on Linux. On Linux the build runs directly in bash; on Windows it runs inside WSL (-Distro)
-and the working tree is reached through /mnt. The SDK must already be set up, with the feed that holds admin/flab-ui
-(a src-link to a checkout of openwrt/packages) installed and CONFIG_PACKAGE_flab-ui=m in its .config; see
-docs/package.md. The router must run an apk-based OpenWrt (a snapshot or a release built with apk).
+Packages are built exclusively in GitHub Actions CI (.github/workflows/release.yml and openwrt-feed.yml), so no local
+OpenWrt SDK is required. The router must run an apk-based OpenWrt (a snapshot or a release built with apk).
 
-A Deploy or Remove replaces the plugins that serve the signed-in pages, so do not run one while a browser test is
-running on the same router.
+A Deploy, Sync -Backend or Remove replaces the plugins that serve the signed-in pages, so do not run one while a browser
+test is running on the same router.
 
 .PARAMETER Action
-Build, Deploy, Sync, Check, Remove, Release or Cut (see the description).
+Deploy, Sync, Check, CheckFeed, Remove, Release or Cut (see the description).
 
 .PARAMETER Backend
 Sync only: also copy rpcd/ and restart rpcd. Never use while a configuration apply awaits confirmation.
 
 .PARAMETER Router
 SSH destination of the router, for example root@192.168.1.1. Defaults to the FLAB_ROUTER environment variable, else
-root@192.168.1.1. Not used by Build.
-
-.PARAMETER Distro
-Name of the WSL distribution that holds the SDK. Used on Windows only.
-
-.PARAMETER Sdk
-Directory of the SDK as the shell that runs the build sees it (a WSL path on Windows); a glob is allowed and the first
-match is used.
-
-.PARAMETER OutDir
-Folder that receives the built apk.
-
-.PARAMETER UseFeedSource
-Build from the source the feed Makefile names (the tag tarball, whose hash the SDK checks) instead of the working tree.
+root@192.168.1.1.
 
 .PARAMETER Version
-Release only: the version without the leading v, for example 0.1.1.
+Deploy, Release or Cut: the version without the leading v, for example 0.2.3. Deploy defaults to the latest published
+GitHub release; Cut defaults to the next patch version; Release requires -Version.
 
 .PARAMETER PackagesDir
-Check only: checkout of the packages repository (the flab-ui branch) that holds admin/flab-ui. Defaults to the
-FLAB_PACKAGES environment variable, else a folder named packages next to this repository.
+Check, CheckFeed, Release and Cut: checkout of the packages repository (the flab-ui branch) that holds admin/flab-ui.
+Defaults to the FLAB_PACKAGES environment variable, else a folder named packages next to this repository.
 
 .PARAMETER Remote
-Check only: remote of the packages checkout to compare with.
+Check, Release and Cut: remote of the packages checkout to compare with.
 
 .PARAMETER Amend
 Hosted release only: fold the package Makefile change into the package commit at the tip of the branch (force-pushing
@@ -79,7 +67,7 @@ asset/source SHA-256 notes are appended automatically. Must be a tracked file of
 validated before any Git state is changed.
 
 .PARAMETER DryRun
-Hosted release only: build all release APKs on GitHub without tagging or publishing.
+Release or Cut: build and smoke-test all release APKs on GitHub without tagging or publishing.
 
 .PARAMETER Message
 Cut only: commit message for the uncommitted changes of the working tree, which Cut commits and pushes first. Required
@@ -87,18 +75,18 @@ when the tree is not clean.
 
 .PARAMETER Install
 Cut only: after publishing, download the release apks, verify their checksums, install them on the router and check it.
+
+.PARAMETER SubmitBranch
+CheckFeed only: branch in -PackagesDir to check commits on against origin/master (default flab-ui-submit; skipped when absent).
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Build', 'Deploy', 'Sync', 'Check', 'Remove', 'Release', 'Cut')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Deploy', 'Sync', 'Check', 'CheckFeed', 'Remove', 'Release', 'Cut')][string]$Action,
     [string]$Router = $(if ($env:FLAB_ROUTER) { $env:FLAB_ROUTER } else { 'root@192.168.1.1' }),
-    [ValidatePattern('^[A-Za-z0-9._-]+$')][string]$Distro = 'Ubuntu-26.04',
-    [ValidatePattern('^[A-Za-z0-9._/$*~-]+$')][string]$Sdk = '$HOME/sdk/openwrt-sdk-*',
-    [string]$OutDir = (Join-Path (Split-Path $PSScriptRoot -Parent) 'artifacts\packages'),
-    [switch]$UseFeedSource,
     [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string]$Version,
     [string]$PackagesDir = $(if ($env:FLAB_PACKAGES) { $env:FLAB_PACKAGES } else { Join-Path (Split-Path $PSScriptRoot -Parent | Split-Path -Parent) 'packages' }),
     [string]$Remote = 'fork',
+    [ValidatePattern('^[A-Za-z0-9._/-]+$')][string]$SubmitBranch = 'flab-ui-submit',
     [switch]$Amend,
     [switch]$Backend,
     [switch]$Draft,
@@ -278,45 +266,6 @@ check_group /usr/share/rpcd/acl.d 'flab-*.json'
     }
 }
 
-function ConvertTo-BuildPath {
-    <#
-    .SYNOPSIS
-    Converts a local path to the path the shell that runs the build uses.
-    .DESCRIPTION
-    On Linux the path is used as is. On Windows the build runs in WSL, where a drive path such as D:\source\repo is
-    /mnt/d/source/repo.
-    .PARAMETER Path
-    An absolute local path.
-    .OUTPUTS
-    String.
-    #>
-    param([Parameter(Mandatory)][string]$Path)
-
-    if (-not $IsWindows) { return $Path }
-    if ($Path -notmatch '^([A-Za-z]):[\\/](.*)$') { throw "Not a drive path: $Path" }
-    return '/mnt/' + $Matches[1].ToLower() + '/' + ($Matches[2] -replace '\\', '/').TrimEnd('/')
-}
-
-function Invoke-Bash {
-    <#
-    .SYNOPSIS
-    Runs a bash script where the SDK is (locally on Linux, in the WSL distribution on Windows) and returns its output.
-    .DESCRIPTION
-    The script goes in on standard input, so no quoting by wsl.exe or PowerShell touches its variables. Line endings are
-    normalized to LF. Throws on a nonzero exit code.
-    .PARAMETER Script
-    Bash script text.
-    .OUTPUTS
-    The output lines of the script.
-    #>
-    param([Parameter(Mandatory)][string]$Script)
-
-    $text = $Script -replace "`r`n", "`n"
-    $out = if ($IsWindows) { $text | wsl -d $Distro -- bash -s } else { $text | bash -s }
-    if ($LASTEXITCODE -ne 0) { throw "The build script failed with exit code $LASTEXITCODE" }
-    return $out
-}
-
 function Invoke-Remote {
     <#
     .SYNOPSIS
@@ -482,152 +431,15 @@ rm -f /tmp/flab-ui-*.apk /tmp/flab-ui-*.apk.sha256
 }
 #endregion
 
-#region Build
-# Stages the shared source tree, because the SDK writes its build stamps into the source directory it is given. The
-# staging folder lives in the SDK's own tmp/ and is recreated on every run. Every apk for this package release is
-# copied; the unprefixed flab-ui apk is the metapackage returned to the caller.
-$buildScript = @'
-set -eu
-SRC='@@SRC@@'
-OUT='@@OUT@@'
-SDK=$(ls -d @@SDK@@ 2>/dev/null | head -n 1 || true)
-[ -n "$SDK" ] || { echo "No OpenWrt SDK found at: @@SDK@@" >&2; exit 1; }
-SDK=$(cd "$SDK" && pwd)
-cd "$SDK"
-exec 9>"$SDK/.flab-ui-build.lock"
-flock -n 9 || { echo "Another flab-ui build is using $SDK." >&2; exit 1; }
-LOG="$SDK/.flab-ui-build.log"
-if [ ! -f .config ] || ! grep '^CONFIG_PACKAGE_flab-ui=m' .config > /dev/null || ! ls -d package/feeds/*/flab-ui > /dev/null 2>&1; then
-  echo "The SDK at $SDK is not set up for flab-ui: install the feed that holds admin/flab-ui and set CONFIG_PACKAGE_flab-ui=m (see docs/package.md)." >&2
-  exit 1
-fi
-STAGE="$SDK/tmp/flab-ui-src"
-OVERRIDE="$SDK/.flab-ui-package"
-ORIGINAL="$SDK/.flab-ui-package-original"
-[ ! -e "$ORIGINAL" ] && [ ! -L "$ORIGINAL" ] || {
-  echo "An interrupted build left $ORIGINAL; restore the SDK package entry before retrying." >&2; exit 1;
-}
-make package/flab-ui/clean > "$LOG" 2>&1 || { tail -40 "$LOG" >&2; exit 1; }
-PACKAGE=$(ls -d package/feeds/*/flab-ui | head -n 1)
-if [ '@@FEED@@' = 1 ]; then
-  make package/flab-ui/compile V=s >> "$LOG" 2>&1 || { tail -40 "$LOG" >&2; exit 1; }
-else
-  rm -rf "$STAGE" "$OVERRIDE"
-  mkdir -p "$STAGE"
-  cp -a "$SRC/www" "$SRC/rpcd" "$SRC/LICENSE" "$STAGE/"
-  # Files read from a Windows drive in WSL are rwxrwxrwx; the package must not install them that way.
-  find "$STAGE" -type d -exec chmod 0755 {} + -o -type f -exec chmod 0644 {} +
-  # Temporarily redirect only the SDK's installed package entry; never edit the feed checkout's Makefile.
-  bash "$SRC/tools/stage-source.sh" "$PACKAGE" "$OVERRIDE" "$STAGE" '@@DEVREL@@'
-  mv "$PACKAGE" "$ORIGINAL"
-  restore_package() {
-    rm -f "$PACKAGE"
-    mv "$ORIGINAL" "$PACKAGE"
-    rm -rf "$OVERRIDE"
-  }
-  trap restore_package EXIT
-  ln -s "$OVERRIDE" "$PACKAGE"
-  make package/flab-ui/compile V=s >> "$LOG" 2>&1 || { tail -40 "$LOG" >&2; exit 1; }
-fi
-mkdir -p "$OUT"
-VERSION=$(sed -n 's/^PKG_VERSION:=//p' "$PACKAGE/Makefile")
-if [ '@@FEED@@' = 1 ]; then
-  RELEASE=$(sed -n 's/^PKG_RELEASE:=//p' "$PACKAGE/Makefile")
-else
-  RELEASE='@@DEVREL@@'
-fi
-APKS=$(find bin/packages -type f -name "flab-ui*-$VERSION-r$RELEASE.apk" | sort)
-[ -n "$APKS" ] || { echo "The build produced no flab-ui apk set (is this an apk-based SDK?). Log: $LOG" >&2; exit 1; }
-APK=$(printf '%s\n' "$APKS" | grep "/flab-ui-$VERSION-r$RELEASE.apk$" | head -n 1 || true)
-[ -n "$APK" ] || { echo "The build produced no full flab-ui metapackage. Log: $LOG" >&2; exit 1; }
-rm -f "$OUT"/flab-ui-*.apk
-cp $APKS "$OUT/"
-basename "$APK"
-'@
-
-function Build-Package {
-    <#
-    .SYNOPSIS
-    Builds the apk with the SDK and returns the path of the apk in -OutDir.
-    .PARAMETER FromFeed
-    Build from the source the feed Makefile names instead of the working tree.
-    .OUTPUTS
-    String.
-    #>
-    param([switch]$FromFeed)
-
-    $null = Test-ArtifactContract
-    New-Item -ItemType Directory $OutDir -Force | Out-Null
-    Write-Host $(if ($FromFeed) { 'Building the package from the source the feed Makefile names...' } else { 'Building the package from the working tree...' })
-    $feed = if ($FromFeed) { '1' } else { '0' }
-    # A working-tree build gets a release number made of the UTC time (for example flab-ui-0.1.4-r202611151530),
-    # which sorts after the published -r1 of the same version and can never be mistaken for it.
-    $devRelease = [DateTime]::UtcNow.ToString('yyyyMMddHHmm')
-    # The paths go into single-quoted bash strings, so an embedded quote must be closed, escaped and reopened.
-    $srcPath = (ConvertTo-BuildPath $root).Replace("'", "'\''")
-    $outPath = (ConvertTo-BuildPath (Resolve-Path $OutDir).Path).Replace("'", "'\''")
-    $script = $buildScript.Replace('@@SRC@@', $srcPath).Replace('@@OUT@@', $outPath).Replace('@@SDK@@', $Sdk).Replace('@@FEED@@', $feed).Replace('@@DEVREL@@', $devRelease)
-    $apk = Join-Path $OutDir @(Invoke-Bash $script)[-1]
-    if (-not (Test-Path $apk)) { throw "The built package is missing: $apk" }
-    Write-Host "Built $apk"
-    return $apk
-}
-#endregion
-
-#region Install
-function Install-Package {
-    <#
-    .SYNOPSIS
-    Installs a built apk on the router, replacing the installed flab-ui, and checks that it works.
-    .DESCRIPTION
-    The installed package is removed first because apk does not reinstall an apk of the version that is already
-    installed. Then it waits until rpcd serves one flab.* object per plugin in rpcd/ucode/ (the plugins are the source
-    of truth) and the page answers over HTTPS.
-    .PARAMETER Apk
-    Path of the apk.
-    .PARAMETER FromFeed
-    Verify package bytes against the immutable Git tag form rather than the local checkout form.
-    #>
-    param([Parameter(Mandatory)][string]$Apk, [switch]$FromFeed)
-
-    $artifacts = @(Test-ArtifactContract)
-    $expected = @(Get-ChildItem (Join-Path (Join-Path $root 'rpcd') 'ucode') -Filter 'flab.*.uc' | ForEach-Object { $_.BaseName })
-    if (-not $expected) { throw 'No rpcd plugin found in rpcd/ucode.' }
-    $apkName = Split-Path $Apk -Leaf
-    $apks = @(Get-ChildItem -LiteralPath $OutDir -Filter 'flab-ui-*.apk' -File)
-    if ($apks.Count -lt 2) { throw 'The modular build did not produce a complete apk set.' }
-
-    Write-Host "Installing $($apks.Count) modular apks on the router..."
-    # Remove first (also cleans files left by Sync, which apk does not own); it deletes /tmp/flab-ui-*.apk, so the
-    # new apks are copied afterwards.
-    Remove-FlabPackages
-    scp -O -q $apks.FullName "${Router}:/tmp/"
-    if ($LASTEXITCODE -ne 0) { throw "scp failed with exit code $LASTEXITCODE" }
-    Invoke-Remote @"
-set -e
-trap 'rm -f /tmp/flab-ui-*.apk' EXIT
-apk add --allow-untrusted /tmp/flab-ui-*.apk
-"@ | Write-Host
-
-    Wait-Objects -Expected $expected
-    Test-InstalledArtifacts -Entries $artifacts -FromFeed:$FromFeed
-    # The installed version must be the one that was built: the apk file name is name-version-release.apk.
-    $installed = (Invoke-Remote 'apk list -I flab-ui 2>/dev/null | head -n 1') -replace '^(\S+).*$', '$1'
-    if ($installed -ne [IO.Path]::GetFileNameWithoutExtension($apkName)) { throw "The router reports '$installed', not $apkName." }
-    $hostName = Test-FlabPage
-    Write-Host "Installed: $($expected.Count) rpcd objects. Open https://$hostName/flab/ and sign in as root."
-}
-#endregion
-
 #region Release
 function Start-HostedRelease {
     <#
     .SYNOPSIS
     Dispatches the hosted build-and-release workflow and waits for it to finish.
     .DESCRIPTION
-    Validates that main is clean and pushed, verifies the release notes and tag, then asks GitHub Actions to tag,
-    update the packages feed, build the APK set, create checksums and publish the GitHub release. Dry runs stop after
-    the hosted APK build. The local workstation needs Git and gh, but not the OpenWrt SDK or WSL.
+    Validates that main is clean and pushed, verifies the release notes and tag, then asks GitHub Actions to build and
+    smoke-test the APK set, attest provenance, tag, publish the GitHub release and update the packages feed. Dry runs
+    stop after the hosted APK build and container smoke test. The local workstation needs Git and gh only.
     #>
     if (-not $Version) { throw '-Version is required for Release.' }
     if (-not $NotesFile) { throw '-NotesFile containing the release changelog is required for Release.' }
@@ -733,21 +545,50 @@ function Get-NextVersion {
     return '{0}.{1}.{2}' -f $latest.Major, $latest.Minor, ($latest.Build + 1)
 }
 
+function Get-LatestReleaseVersion {
+    <#
+    .SYNOPSIS
+    Returns the version (without leading v) of the latest published GitHub release.
+    .DESCRIPTION
+    Queries GitHub Releases through gh so -Action Deploy works without -Version when deploying the latest CI-built set.
+    .OUTPUTS
+    String.
+    #>
+    $slug = ((Invoke-Native git @('-C', $root, 'remote', 'get-url', 'origin')) -replace '^.*github\.com[:/]', '' -replace '\.git$', '')
+    $tag = (Invoke-Retry { Invoke-Native gh @('release', 'view', '--repo', $slug, '--json', 'tagName', '--jq', '.tagName') }) -join ''
+    if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') {
+        throw "Latest GitHub release tag '$tag' is not a v<major>.<minor>.<patch> tag."
+    }
+    return $Matches[1]
+}
+
 function Install-Release {
     <#
     .SYNOPSIS
-    Installs the published apks of v<Version> on the router and checks the result.
+    Installs the published CI-built apks of v<Version> on the router and checks the result.
     .DESCRIPTION
-    Downloads the release assets, verifies them against the release's own SHA-256 file, replaces the installed flab-ui
-    packages like Deploy does, then waits for the rpcd objects and compares every installed file with the tag.
+    Resolves -Version from the latest published GitHub release when omitted, downloads the release assets, verifies
+    every apk against the release's SHA-256 checksum file, replaces the installed flab-ui packages, waits for the
+    tag's rpcd objects, verifies HTTPS access, and compares every installed file hash when the working tree matches
+    v<Version>.
     #>
-    $artifacts = @(Test-ArtifactContract)
-    $expected = @(Get-ChildItem (Join-Path (Join-Path $root 'rpcd') 'ucode') -Filter 'flab.*.uc' | ForEach-Object { $_.BaseName })
+    if (-not $script:Version) { $script:Version = Get-LatestReleaseVersion }
+    $tag = "v$Version"
+    $localTag = [bool](Invoke-Native git @('-C', $root, 'tag', '--list', $tag))
+    $expected = if ($localTag) {
+        @(Invoke-Native git @('-C', $root, 'ls-tree', '-r', '--name-only', $tag, 'rpcd/ucode') |
+            Where-Object { $_ -match '^rpcd/ucode/(flab\.[A-Za-z0-9_-]+)\.uc$' } |
+            ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
+    }
+    else {
+        @(Get-ChildItem (Join-Path (Join-Path $root 'rpcd') 'ucode') -Filter 'flab.*.uc' | ForEach-Object { $_.BaseName })
+    }
+    if (-not $expected) { throw "No rpcd plugins found for $tag." }
     $dir = Join-Path ([IO.Path]::GetTempPath()) "flab-release-$Version"
     Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
     $null = New-Item $dir -ItemType Directory
     try {
-        $null = Invoke-Retry { Invoke-Native gh @('release', 'download', "v$Version", '--dir', $dir, '--clobber') }
+        $null = Invoke-Retry { Invoke-Native gh @('release', 'download', $tag, '--dir', $dir, '--clobber') }
         $sums = Get-ChildItem $dir -Filter '*.sha256' -File | ForEach-Object { Get-Content $_ } | Where-Object { $_ -match '^[0-9a-f]{64}\s+\S+$' }
         $apks = @(Get-ChildItem $dir -Filter '*.apk' -File)
         if ($apks.Count -lt 2) { throw 'The release has no complete apk set.' }
@@ -757,7 +598,7 @@ function Install-Release {
             if (-not $line) { throw "No checksum for $($apk.Name)." }
             if ((Get-FileHash $apk.FullName -Algorithm SHA256).Hash.ToLower() -ne ($line -split '\s+')[0]) { throw "Checksum mismatch for $($apk.Name)." }
         }
-        Write-Host "Installing $($apks.Count) release apks of v$Version on the router..."
+        Write-Host "Installing $($apks.Count) release apks of $tag on the router..."
         Remove-FlabPackages
         scp -O -q $apks.FullName "${Router}:/tmp/"
         if ($LASTEXITCODE -ne 0) { throw "scp failed with exit code $LASTEXITCODE" }
@@ -767,10 +608,19 @@ trap 'rm -f /tmp/flab-ui-*.apk' EXIT
 apk add --allow-untrusted /tmp/flab-ui-*.apk
 "@ | Write-Host
         Wait-Objects -Expected $expected
-        Test-InstalledArtifacts -Entries $artifacts -FromFeed
+        # Compare installed file hashes against the working tree when the checkout is clean at v<Version>.
+        if ($localTag -and -not (Invoke-Native git @('-C', $root, 'status', '--porcelain'))) {
+            $headSha = (Invoke-Native git @('-C', $root, 'rev-parse', 'HEAD')) -join ''
+            $tagSha = (Invoke-Native git @('-C', $root, 'rev-parse', "$tag^{}")) -join ''
+            if ($headSha -eq $tagSha) {
+                $artifacts = @(Test-ArtifactContract)
+                Test-InstalledArtifacts -Entries $artifacts -FromFeed
+            }
+        }
         $installed = (Invoke-Remote 'apk list -I flab-ui 2>/dev/null | head -n 1') -replace '^(\S+).*$', '$1'
         if ($installed -ne "flab-ui-$Version-r1") { throw "The router reports '$installed', not flab-ui-$Version-r1." }
-        Write-Host "Router runs $installed."
+        $hostName = Test-FlabPage
+        Write-Host "Router runs $installed ($($expected.Count) rpcd objects). Open https://$hostName/flab/ and sign in as root."
     }
     finally { Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue }
 }
@@ -993,8 +843,7 @@ function Test-Consistency {
     Checks that the package Makefile, the Git tag, the changelog, the GitHub release and the installed apk name the same version.
     .DESCRIPTION
     Prints one line per check and throws when one fails. The network and the router are queried; a router
-    that cannot be reached is reported as a failure of that check only. A working-tree build installed on the router
-    (a release number made of the time, not 1) is reported, not treated as a failure.
+    that cannot be reached is reported as a failure of that check only.
     .PARAMETER NoRouter
     Skip the check of the router (used by Cut when it did not install anything).
     #>
@@ -1026,13 +875,22 @@ function Test-Consistency {
         if ($unclean) { Write-Host '  --  the working tree has uncommitted changes' }
     }
 
-    $tarball = Join-Path ([IO.Path]::GetTempPath()) "flab-ui-check-$version.tar.gz"
-    try {
-        Invoke-WebRequest -Uri "https://codeload.github.com/$slug/tar.gz/$tag" -OutFile $tarball
-        $actual = (Get-FileHash $tarball -Algorithm SHA256).Hash.ToLower()
-        Report ($actual -eq $hash) "PKG_HASH matches the tarball GitHub serves for $tag"
+    $pkgSource = (Get-MakeVariable $text 'PKG_SOURCE') -replace '\$\(PKG_NAME\)', 'flab-ui' -replace '\$\(PKG_VERSION\)', $version
+    $pkgSourceUrl = (Get-MakeVariable $text 'PKG_SOURCE_URL') -replace '\$\(PKG_NAME\)', 'flab-ui' -replace '\$\(PKG_VERSION\)', $version
+    $archiveUri = if ($pkgSource -and $pkgSourceUrl) {
+        if ($pkgSourceUrl.EndsWith('?')) { "$pkgSourceUrl$pkgSource" }
+        else { "$($pkgSourceUrl.TrimEnd('/'))/$pkgSource" }
     }
-    catch { Report $false "PKG_HASH: cannot download the tarball of ${tag}: $($_.Exception.Message)" }
+    else {
+        "https://codeload.github.com/$slug/tar.gz/$tag"
+    }
+    $tarball = Join-Path ([IO.Path]::GetTempPath()) ("flab-ui-check-$PID-" + ($pkgSource ? $pkgSource : "$version.tar.gz"))
+    try {
+        Invoke-WebRequest -Uri $archiveUri -OutFile $tarball
+        $actual = (Get-FileHash $tarball -Algorithm SHA256).Hash.ToLower()
+        Report ($actual -eq $hash) "PKG_HASH matches the source archive ($archiveUri)"
+    }
+    catch { Report $false "PKG_HASH: cannot download ${archiveUri}: $($_.Exception.Message)" }
     finally { Remove-Item $tarball -ErrorAction SilentlyContinue }
 
     $changelog = [IO.File]::ReadAllText((Join-Path $root 'CHANGELOG.md'))
@@ -1064,7 +922,6 @@ function Test-Consistency {
             $installed = (Invoke-Remote 'apk list -I flab-ui 2>/dev/null | head -n 1') -replace '^(\S+).*$', '$1'
             if (-not $installed) { Report $false 'router: flab-ui is not installed' }
             elseif ($installed -eq [IO.Path]::GetFileNameWithoutExtension($apkName)) { Report $true "router has $installed" }
-            elseif ($installed -match "^flab-ui-$([regex]::Escape($version))-r\d{12}$") { Write-Host "  --  router has the working-tree build $installed" }
             else { Report $false "router has $installed, the Makefile names $([IO.Path]::GetFileNameWithoutExtension($apkName))" }
         }
         catch { Report $false "router: $($_.Exception.Message)" }
@@ -1072,19 +929,43 @@ function Test-Consistency {
 
     if ($state.Failed) { throw "$($state.Failed) consistency check(s) failed." }
 }
+
+function Test-FeedSubmission {
+    <#
+    .SYNOPSIS
+    Validates the packages checkout and optional upstream submission branch against OpenWrt formality and CI rules.
+    .DESCRIPTION
+    Runs tools/check-openwrt-feed.mjs against -PackagesDir (Makefile metadata and indentation, no PKG_NAME reuse,
+    ./files/ integration files, test.sh coverage and BusyBox rules, LF line endings) and, when -SubmitBranch exists
+    locally in -PackagesDir, checks every commit on origin/master..-SubmitBranch against OpenWrt's FormalityCheck and
+    AI_POLICY.md rules.
+    #>
+    if (-not (Test-Path (Join-Path $PackagesDir 'admin\flab-ui\Makefile'))) {
+        throw "No admin/flab-ui/Makefile under $PackagesDir; set -PackagesDir."
+    }
+    $checker = Join-Path $root 'tools\check-openwrt-feed.mjs'
+    $nodeArgs = @($checker, '--packages', $PackagesDir, '--source', $root)
+    $hasSubmit = [bool](git -C $PackagesDir branch --list $SubmitBranch)
+    $hasOriginMaster = [bool](git -C $PackagesDir rev-parse --verify --quiet 'origin/master' 2>$null)
+    if ($hasSubmit -and $hasOriginMaster) {
+        Write-Host "Checking feed directory and commit range origin/master..$SubmitBranch in $PackagesDir..."
+        $nodeArgs += @('--commits', "origin/master..$SubmitBranch")
+    }
+    else {
+        Write-Host "Checking feed directory in $PackagesDir..."
+    }
+    Invoke-Native 'node' $nodeArgs | Write-Host
+}
 #endregion
 
 #region Actions
 if ($MyInvocation.InvocationName -eq '.') { return }
 if ($Action -in 'Deploy', 'Sync', 'Check', 'Remove' -or ($Action -eq 'Cut' -and $Install)) { Assert-RouterName }
 switch ($Action) {
-    'Build' { $null = Build-Package -FromFeed:$UseFeedSource }
-    'Deploy' {
-        $apk = Build-Package -FromFeed:$UseFeedSource
-        Install-Package $apk -FromFeed:$UseFeedSource
-    }
+    'Deploy' { Install-Release }
     'Sync' { Sync-Router }
     'Check' { Test-Consistency }
+    'CheckFeed' { Test-FeedSubmission }
     'Remove' { Remove-FlabPackages }
     'Release' { Start-HostedRelease }
     'Cut' { Invoke-Cut }

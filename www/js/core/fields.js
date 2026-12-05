@@ -11,6 +11,8 @@
 // describe them for the review list, and validate them. A value in a form is a string ('' = not set), a boolean (a
 // checkbox, with the OpenWrt default when the option is absent) or an array of strings (a list).
 
+import { parseAddress, parseCidr } from './ip.js';
+
 //#region Reading UCI
 
 // The options of a section as `uci get` returns it, without its bookkeeping keys (.type, .name, .anonymous).
@@ -75,15 +77,15 @@ export const flag = b => (b ? '1' : '0');
 //#region Validation
 
 // Syntax checks, not full parsers: they catch typos before a daemon rejects the value. HOSTNAME is RFC 1123 (labels of up to 63 letters, digits and
-// inner hyphens, 253 characters in all); IPV6 only needs two colons (so a host name is not taken for one) and hex digits, with an optional dotted tail.
+// inner hyphens, 253 characters in all); IPv4, IPv6 and CIDR checks delegate to core/ip.js.
 const HOSTNAME = /^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 const LABEL = /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
-const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
-const IPV6 = /^(?=.*:.*:)[0-9A-Fa-f:]+(\.[0-9]{1,3}){0,3}$/;
 export const MAC = /^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$/;
+const isIp4 = s => parseAddress(s)?.family === 4;
+const isIp6 = s => parseAddress(s)?.family === 6;
 
 // Whether `s` can be given to a daemon as a server: a host name, an IPv4 address or an IPv6 address (an IPv4 address is also a valid HOSTNAME).
-export const validServer = s => HOSTNAME.test(s) || IPV6.test(s);
+export const validServer = s => HOSTNAME.test(s) || isIp6(s);
 
 // The checks a field's `check` names: each returns an error message, or null when the value is fine.
 // They run on non-empty values only (an empty value means "not set").
@@ -91,11 +93,11 @@ export const CHECKS = {
   label: v => (LABEL.test(v) ? null : 'must be one name of letters, digits and hyphens, without dots or spaces'),
   host: v => (validServer(v) ? null : 'is not a valid host name or IP address'),
   domain: v => (HOSTNAME.test(v) ? null : 'is not a valid domain name'),
-  ip: v => (IPV4.test(v) || IPV6.test(v) ? null : 'is not an IP address'),
-  ip4: v => (IPV4.test(v) ? null : 'is not an IPv4 address'),
-  ip6: v => (IPV6.test(v) ? null : 'is not an IPv6 address'),
-  ip4ignore: v => (v === 'ignore' || IPV4.test(v) ? null : 'must be an IPv4 address, or "ignore"'),
-  prefix6: v => (/^[0-9A-Fa-f:.]+\/\d{1,3}$/.test(v) && +v.split('/')[1] <= 128 ? null : 'must be an IPv6 prefix such as 2001:db8::/32'),
+  ip: v => (parseAddress(v) ? null : 'is not an IP address'),
+  ip4: v => (isIp4(v) ? null : 'is not an IPv4 address'),
+  ip6: v => (isIp6(v) ? null : 'is not an IPv6 address'),
+  ip4ignore: v => (v === 'ignore' || isIp4(v) ? null : 'must be an IPv4 address, or "ignore"'),
+  prefix6: v => (parseCidr(v, { family: 6, bare: 'refuse' }) ? null : 'must be an IPv6 prefix such as 2001:db8::/32'),
   mac: v => (MAC.test(v) ? null : 'is not a MAC address such as 00:11:22:33:44:55'),
   duid: v => (/^([0-9A-Fa-f]{2})+(%[0-9A-Fa-f]+)?$/.test(v) ? null : 'must be hexadecimal digits in pairs, optionally followed by %IAID'),
   hostid: v => (v === 'ignore' || /^[0-9A-Fa-f]{1,16}$/.test(v) ? null : 'must be up to 16 hexadecimal digits, or "ignore"'),

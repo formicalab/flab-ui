@@ -48,7 +48,7 @@ $plugin = Join-Path $root 'rpcd\ucode\flab.ddns.uc'
 $libs = Join-Path $root 'rpcd\lib\flab'
 $work = Join-Path ([IO.Path]::GetTempPath()) 'flab-ddns-test'
 $remote = '/tmp/flab-ddns-test'
-$scenarios = 'main', 'fail', 'timeout', 'noresult', 'empty', 'baddirs', 'dotdirs', 'lookalike', 'tmpdirs'
+$scenarios = 'main', 'fail', 'timeout', 'noresult', 'empty', 'baddirs', 'dotdirs', 'lookalike', 'symdirs', 'tmpdirs'
 
 #region Helpers
 function Invoke-Remote {
@@ -81,6 +81,9 @@ try {
     Invoke-Remote (@'
 set -e
 cd @REMOTE@
+trap 'rm -f /tmp/flab-ddns-sym-run /tmp/flab-ddns-sym-log' EXIT
+ln -sfn /etc /tmp/flab-ddns-sym-run
+ln -sfn /etc /tmp/flab-ddns-sym-log
 # The plugin as a Windows checkout deploys it: with CRLF line endings.
 tr -d '\r' < flab.ddns.uc > p.uc; tr -d '\r' < harness.uc > h.uc
 for f in flab/*.uc; do tr -d '\r' < $f > $f.l && mv $f.l $f; done
@@ -132,6 +135,6 @@ echo $leaks > real-leaks.txt
 finally {
     # Always remove the router-side work folder, the session and the local folder, even after a failure.
     Remove-TestSession -Router $Router -Sid $sid
-    ssh $Router "rm -rf $remote" 2>$null
+    Remove-RemotePath -Router $Router -Paths $remote
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }

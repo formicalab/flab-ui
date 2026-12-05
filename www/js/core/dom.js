@@ -29,3 +29,12 @@ export const onActivate = fn => e => {
   e.preventDefault();
   fn(e);
 };
+
+// Disposes Tabler/Bootstrap component instances inside `root` before its children are replaced or removed, because Tabler's
+// internal Data Map keeps strong references to elements until dispose() runs.
+export function disposeWidgets(root) {
+  const t = globalThis.tabler;
+  if (!t || typeof root?.querySelectorAll !== 'function') return;
+  for (const el of root.querySelectorAll('[data-bs-toggle], .collapse'))
+    for (const Kind of [t.Sparkline, t.Collapse, t.Dropdown]) Kind?.getInstance?.(el)?.dispose?.();
+}

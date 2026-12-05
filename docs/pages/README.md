@@ -1,8 +1,10 @@
 # Pages
 
-Navigation order: Overview · Ethernet ports · Wi-Fi radios · IPsec VPN · WireGuard · Firewall · DHCP · DNS · Dynamic DNS ·
-Devices and Interfaces · Routing · Asterisk · Traffic · Services · Toolbox · Logs, then Settings at the bottom, next to Sign out. The network
-pages run from the physical layer up; DHCP and DNS, the services the clients of those networks use, come next; Devices and Interfaces recaps how they fit together, followed by routing
+Pages are grouped in the horizontal menu bar (`www/js/pages/index.js`): **Overview** · **Network** (Ethernet ports,
+Wi-Fi radios, Devices and Interfaces, DHCP, DNS, Routing, Traffic) · **Security** (Firewall, VPN: IPsec, VPN: WireGuard) ·
+**Apps** (Asterisk, when installed) · **System** (Services, Toolbox, Logs, System settings); Sign out sits in the user menu of the top bar.
+Dynamic DNS (`#ddns`) is a view inside DNS (`#dns`), and Connected devices is a view inside Devices and Interfaces (`#interfaces`).
+The network pages run from the physical layer up; DHCP and DNS, the services the clients of those networks use, come next; Devices and Interfaces recaps how they fit together, followed by routing
 (the kernel's routes, static-route editing and BGP), the optional telephony page (Asterisk), traffic (where the bandwidth goes), the procd services, the toolbox
 (diagnostic tools) and the logs.
 

@@ -123,4 +123,24 @@ function Remove-TestSession {
 
     if ($Sid) { ssh $Router "ubus call session destroy '{`"ubus_rpc_session`":`"$Sid`"}'" 2>$null | Out-Null }
 }
+
+function Remove-RemotePath {
+    <#
+    .SYNOPSIS
+    Removes temporary /tmp paths on the router and warns if SSH cleanup fails.
+    .DESCRIPTION
+    Intended for finally blocks so remote cleanup failures are visible without masking an earlier test exception.
+    .PARAMETER Router
+    SSH destination of the router.
+    .PARAMETER Paths
+    One or more /tmp paths to remove.
+    #>
+    param(
+        [Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9][A-Za-z0-9._@:%\[\]-]*$')][string]$Router,
+        [Parameter(Mandatory)][ValidatePattern('^/tmp/[A-Za-z0-9._-]+$')][string[]]$Paths
+    )
+
+    $err = ssh $Router ("rm -rf " + ($Paths -join ' ')) 2>&1
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Remote cleanup on $Router failed (exit $LASTEXITCODE): $err" }
+}
 #endregion

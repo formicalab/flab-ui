@@ -136,7 +136,7 @@ export const button = (label, iconName, onclick, cls = 'btn-outline-secondary', 
 export const closeButton = (onclick, label = 'Close', props = {}) =>
   h('button', { type: 'button', className: 'btn-close', ariaLabel: label, title: label, ...props, onclick });
 
-// A button that reads as a link: a jump to another place, inside a table cell or a line of text. `cls` adds classes (`mono`).
+// A button that reads as a link: a jump to another place, inside a table cell or a line of text. `cls` adds classes (`font-monospace`).
 export const linkButton = (label, onclick, props = {}, cls = '') =>
   h('button', { type: 'button', className: `btn btn-link btn-sm p-0 ${cls}`.trim(), ...props, onclick }, label);
 

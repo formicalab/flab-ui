@@ -29,7 +29,7 @@ rpcd ---- built-in objects:  session, system, network.interface, service, uci (c
                 |                    flab.network, flab.ipsec, flab.bgp, flab.routing, flab.asterisk, flab.diag, flab.traffic, flab.dns, flab.ddns, flab.sensors, flab.system, flab.logs, flab.services
                 |  import
                 v
-        shared ucode modules: flab.util, flab.vici, flab.exec, flab.jobs, flab.worker
+        shared ucode modules: flab.util, flab.vici, flab.exec, flab.jobs, flab.worker, flab.diag-jobs, flab.diag-validation
                 |
                 v
    swanctl --raw (VICI) · birdc · asterisk -rx · nft · wg · ip xfrm/route · hostapd_cli · iw · logread · dmesg · netifd · uci · sysfs
@@ -63,11 +63,16 @@ flab-ui/
   README.md                  What flab-ui is, how to install it
   LICENSE                    MIT license
   docs/                      The documentation (start at docs/README.md); one file per page under docs/pages/
+  tools/gen-icons.mjs        Regenerates www/vendor/tabler-icons.svg from tools/icons.json and @tabler/icons
+  tools/icons.json           Maps the icon names pages use to Tabler Icons outline names
   tools/gen-zones.py         Regenerates pages/settings/zones.js from the IANA time zone database
-  tools/package.ps1          Builds the OpenWrt package with an SDK (Linux, or WSL on Windows), copies the pages to a router (Sync), installs or removes the package with apk, verifies release consistency (Check) and publishes releases (Action Sync, Build, Deploy, Remove, Check, Release or Cut, which does a whole release)
-  tools/stage-source.sh      Stages the source tree for an SDK build (shared by the package script and the release workflow)
+  tools/package.ps1          Copies working-tree files to a router (Sync), deploys published CI-built apks or removes installed packages (Deploy, Remove), verifies release consistency (Check), checks OpenWrt feed formalities (CheckFeed) and publishes releases (Release or Cut) — no local SDK or WSL needed
+  tools/package-test.sh      Canonical OpenWrt package test.sh synced into admin/flab-ui/test.sh on release
+  tools/check-openwrt-feed.mjs  Validates admin/flab-ui (Makefile, test.sh, files/ ACLs) and PR commits against OpenWrt's CONTRIBUTING.md, AI_POLICY.md, formalities.json and llm-review-rules.md
   tools/artifact-manifest.json  The source-to-install contract the build and the install check against
-  .github/workflows/release.yml  The hosted release workflow (tag, feed update, APK build, GitHub release)
+  .github/workflows/ci.yml   Runs pure tests and static checks on push and pull request (ubuntu-slim)
+  .github/workflows/openwrt-feed.yml  Validates OpenWrt formalities, ShellCheck, upstream snapshot SDK build (openwrt/gh-action-sdk@v11) and Docker rootfs runtime tests
+  .github/workflows/release.yml  The hosted release workflow (build, rootfs smoke test, SLSA attestation, tag, GitHub release, feed update)
   tests/                     asterisk/, bgp/, ddns/, dhcp/, dns/, execution/, fwedit/, ifedit/, ipsec/, netboard/, netpanels/, network/ (network, Wi-Fi radios with their mesh points, WireGuard, firewall, logs, helpers), nlbwedit/, routeedit/, routing/, services/, settings/, shell/ (the application shell), toolbox/, tooling/ (package and release scripts), traffic/, vlanedit/, wgedit/, wifi/, wifiedit/, run-pure.mjs (the pure-test aggregate),
                              TestSession.ps1 (the temporary rpcd session the browser tests sign in with, and the Invoke-Native helper every run.ps1 uses)
   www/                       Static site, installed to /www/flab
@@ -79,10 +84,10 @@ flab-ui/
     css/
       app.css                The one stylesheet: the few rules Tabler has no class for (the pinned block, native dialogs, reading sizes, the side panel, the form-field layout of core/forms.js)
     js/
-      main.js                Entry point: theme + start the app
+      main.js                Entry point: start() and watchSession()
       core/                  Framework-level modules shared by all pages
-        app.js               Shell: nav pane, command bar, hash routing, refresh loop
-        ubus.js              ubus JSON-RPC transport, session, AuthError, optional(), can()
+        app.js               Shell: top bar, horizontal menu, page header, hash routing, refresh loop
+        ubus.js              ubus JSON-RPC transport, session, AuthError, AccessError, optional(), can()
         uci.js               The one wrapper for rpcd's `uci` object (staged edits, order(), apply with rollback, applyChange())
         netconfig.js         The network config without its secrets, for the pages that edit a part of it (routes, VLANs, the DHCP DUID): reads `flab.network config` and gives the sections back in the shape of a `uci get`
         ops.js               stageOps(): turns a change plan (set / add / delete / order operations) into staged uci calls
@@ -91,28 +96,28 @@ flab-ui/
         editpage.js          createEditor(): the draft, banner, save/discard and notes every editing page shares; optional `timeoutS`, `settleMs` and `confirmSave` (a question before a risky change is applied)
         sections.js          createSections() (Tabler's settings layout: the sections listed on the left, one panel on show; Settings, DNS, DDNS, DHCP, Routing, BGP, Traffic)
         login.js             Sign-in screen (a centered Tabler card, Tabler classes only)
-        dom.js               h() element builder (XSS-safe), byId(), sleep(ms)
+        dom.js               h() element builder (XSS-safe), byId(), sleep(ms), onEnter(), onActivate(), disposeWidgets()
         download.js          saveFile(name, data, type): the browser's own download of generated text or bytes
         qr.js                qrMatrix(), qrSvg(), qrBox(): a QR code as inline SVG (the WireGuard client configuration)
-        ui.js                Components: card, accordion / accordionItem, alert, stat cards, table, badge, button, trend,
-                             emptyState, healthBanner, muted, mono, GRADE_KIND
-        controls.js          Command-bar controls: search, select, tabs, pause, toggle, refresh
+        ui.js                Components: card, cardHead, accordion / accordionItem, alert, stat cards, table, datagrid, extraOptions,
+                             badge, button, closeButton, linkButton, trend, ring, spinner, emptyState, healthBanner, muted, mono, GRADE_KIND, SECURITY_KIND
+        controls.js          Command-bar controls: search, select, tabs, pause, toggle
         format.js            Bytes, line rates, durations, numbers, ipNum()
         clipboard.js         copyButton(): copy text with a button that confirms (Toolbox, certificates)
-        modal.js             openDialog(): a Bootstrap-style modal (.modal, .modal-dialog, .modal-content, .modal-header with .btn-close, .modal-body, .modal-footer) on a native <dialog>; used by the DNS zone form, the cable test and the New network wizard
+        modal.js             openDialog(): a Bootstrap-style modal (.modal, .modal-dialog, .modal-content, .modal-header with .btn-close, .modal-body, .modal-footer) on a native <dialog>; used for confirmations and on-demand dialogs (such as the cable test and radio power actions)
         backnav.js           History entries for the views a page opens without changing the route (a side panel, a jump to a context): Back returns to the previous view instead of leaving the page
-        drawer.js            openDrawer(): a side panel on the right edge (Bootstrap's offcanvas markup, not modal: the page stays visible and usable beside it; sticky header and footer, a scrolling body, Escape, a close button, the browser's Back button, closes when the route changes); used by Devices and Interfaces
-        ip.js                parseAddress(): IPv4 and IPv6 addresses as BigInt values (Routing and BGP)
+        drawer.js            openDrawer(): a side panel on the right edge (Bootstrap's offcanvas markup, not modal: the page stays visible and usable beside it; sticky header and footer, a scrolling body, Escape, a close button, the browser's Back button, closes when the route changes); used across pages for editing and detail panels
+        ip.js                parseAddress(), parseCidr(), maskPrefix(), formatAddress(): IPv4 and IPv6 addresses and subnets as BigInt values
         rates.js             Rate tracker: turns cumulative counters into rates/ratios between polls
         freshness.js         Browser-cache refresh after an upgrade (ensureCurrent(), see Frontend)
         icons.js             icon(name, px): draws an icon from the Tabler Icons sprite
         theme.js             The light/dark switch (Tabler's data-bs-theme)
       pages/
         index.js             Page registry and the page contract (read this first)
-        overview/            index.js (page: stat cards that open the section explaining them, the sections), system.js, network.js (Internet and IPv6 delegation), memory.js, storage.js, cpu.js, temperatures.js, parts.js
+        overview/            index.js (page: stat cards that open the section explaining them, the sections), model.js, system.js, network.js (Internet and IPv6 delegation), memory.js, storage.js, cpu.js, temperatures.js, parts.js
         network/             The Ethernet ports page: index.js (page: stat cards, findings, ports table; a port's settings open in a side panel), shared.js, ports.js, diagnostics.js, cable.js (the cable test), parts.js, util.js. The VLAN tables and their editor are in interfaces/: vlans.js (VLAN matrices), vlanpage.js (the VLAN editor's wiring), vlanedit.js (the editable VLAN cards), vlanmodel.js (pure: the VLAN sections, tables, draft, validation, UCI operations, check after a save)
         connected/           The Connected devices view of Devices and Interfaces (hosted by interfaces/index.js): index.js (the table of connected devices and its side panel)
-        radios/              The Wi-Fi radios page: index.js (page: stat cards, the sections, the side panel, the editor wiring, the flab.radio, flab.mesh and flab.network loads), section.js (a radio's section: status, its networks, hardware), table.js (the networks table and its Add menu), networks.js (the live part of a network: badges, interface facts), mesh.js (the live part of a mesh point: peers, paths, parameters, findings, rate recorder), parts.js (the rate tracker, findings, state, key figures, utilization, channel strip), wps.js (the WPS push button of an access point)
+        radios/              The Wi-Fi radios page: index.js (page: stat cards, the sections, the side panel, the editor wiring, the flab.radio, flab.mesh and flab.network loads), section.js (a radio's section: status, its networks, hardware), table.js (the networks table and its Add menu), networks.js (the live part of a network: badges, interface facts), mesh.js (the live part of a mesh point: peers, paths, parameters, findings, rate recorder), parts.js (the rate tracker, findings, state, key figures, utilization, channel strip), power.js (start, stop and restart a radio), wps.js (the WPS push button of an access point)
         wifi/                The editing of the wireless configuration, used by the radios page: editor.js (the editor), editors.js (the radio settings and the network forms), schema.js (the option tables), model.js (pure: draft, validation, UCI operations,
                              check after a save), channels.js (pure model of the channel change), picker.js (the channel picker)
         ipsec/               index.js (page, stat cards, the sections), overview.js (the connections table), connection.js (a connection's section), daemon.js, parts.js, names.js, rates.js

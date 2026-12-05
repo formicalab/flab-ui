@@ -27,19 +27,26 @@ X-Frame-Options: DENY
 `frame-ancestors` is valid only in an HTTP response header, so the equivalent meta policy cannot enforce it. The router's own web server sends none of these headers, so
 until a proxy or the server configuration does, another site can frame the sign-in page and the policy exists only as the meta tag.
 The package deliberately does not modify an existing uhttpd listener; apply these headers in its site configuration
-or on the trusted reverse proxy that fronts it.
+or on the trusted reverse proxy that fronts it. Every RPC request also sends `Content-Type: application/json`, so a fronting
+reverse proxy can reject `POST /ubus` requests with any other content type to block cross-origin simple-POST requests.
 
 ## Boot and routing (`js/core/app.js`)
 
-- `main.js` calls `initTheme()` then `start()`.
+- `vendor/tabler-theme.min.js` sets the initial color mode in `index.html` before the first paint; `main.js` then calls `start()` and `watchSession()`.
 - Routing is hash based (`#overview`, `#radios`, ...). The first entry in `pages/index.js` is the default.
   The merged DNS page uses `#dns` for the resolver and `#ddns` for Dynamic DNS, so refresh and browser navigation
-  preserve the selected tab.
-- On every route change the shell rebuilds: navigation pane, command bar and a `<main>` results area. The command
-  bar's topmost line is the same on every page: the title at the left; at the right the page's Pause and Refresh
-  buttons (Pause where the page has it, recognised by the `cmd-pause` class of `pauseControl`; Refresh is the shell's own, and a page's
-  `onRefresh` hook runs with it) and, last, the "Updated hh:mm:ss" stamp. The stat cards, tabs, filters and the page's other
-  controls follow on the lines below.
+  preserve the selected view.
+- The shell (`ensureShell()`) builds its horizontal Tabler frame once and fills its slots on each route change:
+  - `header.navbar` (the top row): router hostname and model at the left; at the right the uptime, load average and
+    `Updated hh:mm:ss` timestamp, followed by the page's Pause button (`cmd-pause` from `pauseControl`, where present) and
+    the shell's own Refresh button (`page.onRefresh()` runs with it), the light/dark switch, the pending-changes bell and
+    the user menu (showing the signed-in account and role, plus Sign out).
+  - `header.fl-menu`: the horizontal menu bar of page groups (`Overview`, `Network`, `Security`, `Apps`, `System`), kept on
+    one line by Tabler's `nav-overflow` and collapsing behind the navbar toggle on narrow screens.
+  - `.page-header`: the group pretitle and page title at the left, the view selector (`cmd-view`) and `cmd-left` controls
+    beside it, and the page's other controls (`actions`) at the right.
+  - `.pinned`: the sticky review-banner slot (`.fl-banner`, errors/warnings/save outcome) and the stat-card row (`.fl-summary`).
+  - `main#content`: `#page-content`, redrawn on each poll while disposing replaced Tabler widget instances (`disposeWidgets()`).
 - `page.load()` fetches data, `page.view(data, rerender)` returns nodes. A `setInterval` repeats
   `load()` every `page.interval` ms (a page that gives `interval` as a function gets a chained `setTimeout` instead,
   re-reading the period before each poll) unless `page.isPaused()` is true. A poll is also skipped while the previous
@@ -47,11 +54,10 @@ or on the trusted reverse proxy that fronts it.
   Only the newest request counts: a late reply that was overtaken, or one for a page that was left, is dropped. A
   poll's reply is also dropped when the page became paused while it was on its way (the user clicked into a form or
   started an edit), so a slow router cannot rebuild a form under the user; an explicit reload (a save, Refresh) is
-  always applied.
+  always applied. Leaving a route or signing out calls `page.teardown?.()` so page-owned timers stop immediately.
 - The registry contains the rendered navigation metadata and dynamic imports. The shell uses its label, title and icon
   as the single source of truth, loads the selected page only after sign-in, caches successful imports and rejects
-  stale navigation results. There is one stylesheet for every page (`css/app.css`). On narrow screens the navigation becomes a wrapping
-  top bar.
+  stale navigation results. There is one stylesheet for every page (`css/app.css`).
 - An `AuthError` from the shell's load path returns the user to the sign-in screen ("Session expired"); action
   handlers must explicitly trigger that path or display their own session error.
 
@@ -87,7 +93,8 @@ entry in `pages/index.js` (Overview and System settings) or in the feature packa
 | `view(data, rerender)` | yes | Returns an array of DOM nodes |
 | `controls({ rerender, reload })` | no | Returns `{ nodes, update?(data) }`; controls persist across refreshes |
 | `isPaused()` | no | Return true to suspend auto-refresh |
-| onRefresh() | no | Called when the user presses the shell's Refresh button, before the page is loaded again (a page that reuses an answer for a while drops it here) |
+| `onRefresh()` | no | Called when the user presses the shell's Refresh button, before the page is loaded again (a page that reuses an answer for a while drops it here) |
+| `teardown()` | no | Called when the user leaves the route or signs out, so page-owned timers stop immediately |
 
 `aliases` (exported next to `basePages`) maps a route name to the page that serves it (`bridges` → `interfaces`, `wifi` and `mesh` → `radios`); `core/app.js` replaces the hash, so a bookmark keeps working. A manifest entry may carry `tab` (opens that tab of its page module) or `activation: 'toolbox'` (hands over a pending `openTool` request); the shell calls the resulting `activate(module)` once the page module is imported. A manifest's `module` must be `./<folder>/index.js` with a lower-case folder name; anything else is ignored.
 
@@ -98,21 +105,22 @@ once per route; only `<main>` is redrawn on refresh, so typing in a filter box i
 ## Core building blocks
 
 - **`h(tag, props, ...children)`** builds elements from properties and text nodes only. Router data is
-  therefore never parsed as HTML. Never use `innerHTML` with data (the only `innerHTML` is static markup:
-  the icon path data in `icons.js` and the sign-in logo). `dom.js` also has `onEnter(fn)` and `onActivate(fn)`, keydown
-  listeners for Enter (and Space) that act only when the element itself has focus: use them instead of testing `e.key` by hand.
+  therefore never parsed as HTML. Never use `innerHTML` with data (`core/` uses no `innerHTML` at all; icons and QR codes
+  are built with `document.createElementNS`). `dom.js` also has `onEnter(fn)` and `onActivate(fn)`, keydown
+  listeners for Enter (and Space) that act only when the element itself has focus: use them instead of testing `e.key` by hand,
+  and `disposeWidgets(root)` to dispose Tabler component instances before replacing DOM subtrees.
 - **`sections.js`**: `createSections()`, Tabler's settings layout for a page with several sections (System settings, the Overview, the DNS resolver, DDNS, DHCP, Routing, BGP, Traffic, Asterisk, Wi-Fi radios, Firewall, IPsec, WireGuard): the sections listed on the left, the one picked shown on the right, every panel kept in the page so that its controls can be checked, and a red dot on a section that holds an error. A section is a card with a body (`panel`) or a stack of ready-made cards (`panelOf`).
 - **`ui.js`** components: `card`, `cardHead` (a card header with an avatar, title, subtitle and actions), `statCard`/`statCards` (Tabler's stat cards: an avatar, a label, a value and a line of context), `table`, `datagrid` / `datagridItem` (Tabler's datagrid of labelled facts: `[label, content, wide]` rows, `width`, `padding` and `cls`; an item takes `tooltip`, `note` and `wide`), `extraOptions` (the read-only list of the options of a section that a page has no control for), `badge` (soft pill: `success`,
-  `warning`, `danger`, `info`), `alert`, `accordion` / `accordionItem` (collapsible sections), `trend` (Tabler sparkline), `emptyState`, `button`, `closeButton` (the x of a dialog, drawer or alert), `linkButton` (a button that reads as a
+  `warning`, `danger`, `info`), `alert`, `accordion` / `accordionItem` (collapsible sections), `trend` and `ring` (Tabler sparklines), `spinner`, `emptyState`, `button`, `closeButton` (the x of a dialog, drawer or alert), `linkButton` (a button that reads as a
   link), `healthBanner` (findings list or all-clear), `muted` and `mono`
-  (inline text), `GRADE_KIND` (badge kind of the A+ to D security grades). See
+  (inline text), `GRADE_KIND` and `SECURITY_KIND` (badge kinds of the A+ to D security grades and wireless security labels). See
   [UI conventions](#ui-conventions) for `button` and the other shared looks.
 - **`controls.js`**: `searchControl`, `selectControl`, `tabsControl`, `pauseControl`, `toggleControl`
   bind to a page's `state` object. A page with several views offers them as a **drop-down** (`tabsControl`, the same control as the filters; every page does it this way, never a
   strip of buttons). The shell puts the first such drop-down, and a control that switches what the page shows (class `cmd-view`, the Logs source), beside the title, so
   they do not move from view to view; the controls that change with the view (filters, selectors, a second drop-down of views) are at the right.
 - **`format.js`**: `fmtBytes`, `fmtBps`, `fmtLine` (bytes per second as Mbit/s), `fmtDur`, `fmtSpan`,
-  `fmtNum`, `fmtRate`, `ipNum`. `ip.js` (`parseAddress()`, IPv4 and IPv6 as BigInt) is for comparing addresses.
+  `fmtNum`, `fmtRate`, `ipNum`. `ip.js` (`parseAddress()`, `parseCidr()`, `maskPrefix()`, `formatAddress()`: IPv4 and IPv6 as BigInt) is for parsing, validating and comparing addresses and subnets.
 - **`forms.js`, `fields.js`, `ops.js`, `editpage.js`**: what the editing pages share (field rows, option
   checks, the review banner, the draft/save/discard logic); see
   [Configuration changes](architecture.md#configuration-changes).
@@ -126,7 +134,7 @@ once per route; only `<main>` is redrawn on refresh, so typing in a filter box i
   live traffic uses it; `pages/ipsec/rates.js` only chooses which IPsec counters to feed it.
 - **`ubus.js`**: `ubus(object, method, args)`. A JSON-RPC error `-32002` is ambiguous (expired session
   or ACL denial), so it asks `session.access` to tell them apart: an expired session raises
-  `AuthError`; an ACL denial raises a normal error naming the object and method. `optional(promise)`
+  `AuthError`; an ACL denial raises `AccessError` naming the object and method. `optional(promise)`
   resolves to `null` for data a page can do without (a missing plugin or ACL) but still raises
   `AuthError`. `can(object, method)` answers from the ACLs returned at sign-in (root's `*` allows everything),
   so a page can disable controls the login may not use.
@@ -145,8 +153,8 @@ once per route; only `<main>` is redrawn on refresh, so typing in a filter box i
   notice (`sessionNotice()`) a minute before the end, with a "Stay signed in" button that makes a cheap call. A paused page, such
   as an open editor, does not poll. `login()` also accepts `maxAgeS`, an absolute session age (8 hours, `SESSION_MAX_AGE_S`, unless the
   caller passes another or `null`) that the shell enforces by signing out and destroying the session on the router; no call extends it.
-  The page enforces it, so it bounds a browser that was left signed in, not a copied session id. Sign out destroys the router-side session (repeated once if the first
-  attempt fails; a "denied" answer means it is already gone) and clears local storage; when the router cannot be told, the login
+  The page enforces it, so it bounds a browser that was left signed in, not a copied session id. Sign out clears local storage immediately and destroys the router-side session (repeated once if the first
+  attempt fails; a "denied" answer means it is already gone); when the router cannot be told, the login
   screen says the session ends by itself after the idle time. Tests: `tests/shell/session.test.mjs`.
 
 ## Styling

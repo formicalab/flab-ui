@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.2.4 - 2026-12-05
+
+### User interface
+
+- **Accessibility and cleanup:** text-scaling overrides in `css/app.css` now use `rem` rather than fixed pixel sizes,
+  drawer and modal cleanup cancels pending animation timers on early teardown, `disposeWidgets` releases `ResizeObserver`
+  instances attached to sparklines, and navigating away from **Routing** or **Toolbox** clears pending timers and active
+  diagnostic polling immediately.
+- **Session storage:** an unreadable or blocked `sessionStorage` falls back cleanly instead of throwing during startup or
+  sign-out, and sign-in hides any previous error alert before submitting a new attempt.
+- **Services and shared helpers:** **Services** remembers the chosen view when re-rendering and exposes one action handler,
+  and shared IPv4/IPv6 formatting helpers live in `core/` and `dhcp/model.js` without duplicate copies across pages.
+
+### Backend
+
+- **Security hardening:** `flab.ddns` resolves `realpath()` and verifies regular-file `lstat()` before reading or deleting
+  a service log (refusing symlinks and paths outside `/var/log`, `/var/run` and `/tmp`); `jobs.uc` and `diag-jobs.uc`
+  record `/proc/<pid>/stat` start ticks and verify them before signaling a PID or treating it as running; `util.uc`
+  redacts bearer tokens, URL userinfo credentials and additional secret key names in log lines; and read-only
+  `backup_download` / `backup_inspect` calls no longer take the per-object mutation lock.
+- **Radio and mesh status:** `flab.radio`, `flab.wifi` and `flab.mesh` combine sysfs and `iw` station/path queries per
+  interface instead of spawning separate shell processes per file or per call.
+
+### Packaging and CI
+
+- **CI-only builds, no WSL:** removed local SDK/WSL build scripts (`-Action Build`, `tools/stage-source.sh`) and wired
+  `tools/package.ps1 -Action Deploy` directly to verified CI release artifacts.
+- **Modernized GitHub Actions and OpenWrt feed validation:** added `.github/workflows/ci.yml` (`ubuntu-slim`) and
+  `.github/workflows/openwrt-feed.yml` (ShellCheck, `tools/check-openwrt-feed.mjs`, upstream `check_formalities.sh`,
+  `openwrt/gh-action-sdk@v11` against `x86_64-master` and `Dockerfile.feeds` runtime checks), and split
+  `.github/workflows/release.yml` into `build` and `publish` jobs with SDK caching and SHA-256 verification,
+  deterministic `.tar.xz` source archives, `openwrt/rootfs` container smoke tests (`tools/package-test.sh`), SLSA build
+  provenance attestations and OpenWrt-compliant maintainer commit metadata.
+
 ## 0.2.3 - 2026-12-04
 
 ### User interface

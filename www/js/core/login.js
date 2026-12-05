@@ -9,7 +9,7 @@ import { alert } from './ui.js';
 // shows the screen again with `message` (also used for "Session expired"); `name` is the user name to keep in the box, so a wrong password can be retyped at once.
 export function showLogin(onSuccess, message, name = '') {
   const user = h('input', { className: 'form-control', id: 'signin-user', name: 'username', value: name, autocomplete: 'off', autocapitalize: 'none', spellcheck: false, placeholder: 'User name', required: true });
-  const pass = h('input', { className: 'form-control', id: 'signin-password', name: 'password', type: 'password', autocomplete: 'new-password', placeholder: 'password', required: true });
+  const pass = h('input', { className: 'form-control', id: 'signin-password', name: 'password', type: 'password', autocomplete: 'new-password', placeholder: 'Password', required: true });
   // Browsers ignore autocomplete=off on a password field, so it says new-password (nothing saved to fill in); the data attributes are the opt-outs of the common password managers.
   for (const input of [user, pass]) for (const a of ['data-lpignore', 'data-1p-ignore', 'data-bwignore', 'data-form-type']) input.setAttribute(a, a === 'data-form-type' ? 'other' : 'true');
 

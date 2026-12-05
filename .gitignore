@@ -1,5 +1,5 @@
 node_modules/
-/artifacts/packages/
+/.execution-work/
 *.log
 *.orig
 Thumbs.db

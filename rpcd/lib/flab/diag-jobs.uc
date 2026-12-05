@@ -6,6 +6,26 @@ import { access, lsdir, mkdir, open, readfile, stat } from 'fs';
 import { run } from 'flab.util';
 import { int_in, valid_job_id } from 'flab.diag-validation';
 
+// Field 22 of /proc/<pid>/stat (clock ticks since boot when the process started), counted after the last ")" so spaces in
+// comm cannot shift fields; null when the stat line is absent or unreadable.
+function proc_starttime(raw) {
+	if (!raw)
+		return null;
+	let end = rindex(raw, ')');
+	if (end < 0)
+		return null;
+	let rest = split(trim(substr(raw, end + 1)), /[[:space:]]+/);
+	return length(rest) >= 20 && match(rest[19], /^[0-9]+$/) ? rest[19] : null;
+}
+
+// True when `pid` is alive and, if a launch stat snapshot was recorded, still has the same start time (not a recycled PID).
+function same_process(dir, pid) {
+	if (access(`/proc/${pid}`) != true)
+		return false;
+	let expected = proc_starttime(readfile(`${dir}/pstat`));
+	return expected == null || proc_starttime(readfile(`/proc/${pid}/stat`)) == expected;
+}
+
 // The state of a job from its files: `rc` (written when the command ends) means finished; otherwise the job runs while its
 // `pid` is alive. Before `pid` exists a job counts as running for its first 3 seconds. `mtime` is that of `out` (the job
 // directory before `out` exists).
@@ -20,7 +40,7 @@ function job_state(root, id) {
 		return { running: false, exit: +rc, pid, mtime: st?.mtime };
 	if (pid == null)
 		return { running: age < 3, exit: null, pid, mtime: st?.mtime };
-	return { running: access(`/proc/${pid}`) == true, exit: null, pid, mtime: st?.mtime };
+	return { running: same_process(dir, pid), exit: null, pid, mtime: st?.mtime };
 }
 
 // Removes finished jobs older than `keep` seconds, then the oldest finished ones until fewer than `max_jobs` directories are
@@ -107,7 +127,8 @@ export function download_job(root, id, from, chunk_size) {
 };
 
 export function stop_job(root, id, allowed_processes) {
-	if (!valid_job_id(id) || stat(`${root}/${id}`) == null)
+	let dir = `${root}/${id}`;
+	if (!valid_job_id(id) || stat(dir) == null)
 		return { ok: false, error: 'There is no such job.' };
 	let state = job_state(root, id);
 	if (!state.running)
@@ -115,7 +136,7 @@ export function stop_job(root, id, allowed_processes) {
 	if (state.pid != null) {
 		let comm = trim(readfile(`/proc/${state.pid}/comm`) ?? '');
 		let cmdline = readfile(`/proc/${state.pid}/cmdline`) ?? '';
-		if (index(allowed_processes, comm) >= 0 || (comm == 'sh' && index(cmdline, 'job.sh') >= 0))
+		if ((index(allowed_processes, comm) >= 0 || (comm == 'sh' && index(cmdline, 'job.sh') >= 0)) && same_process(dir, state.pid))
 			run(`kill ${state.pid} 2>/dev/null`);
 	}
 	return { ok: true, id, running: false };

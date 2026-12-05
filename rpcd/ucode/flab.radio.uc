@@ -68,13 +68,18 @@ function sections_of(all, kind) {
 
 //#region Kernel and driver data
 
-// Radios and the sysfs device path of each phy, e.g. phy1 -> "platform/soc/18000000.wifi".
+// Radios and the sysfs device path of each phy, e.g. phy1 -> "platform/soc/18000000.wifi", read in one shell pass.
 function phy_paths() {
 	let out = {};
-	for (let phy in split(run('ls /sys/class/ieee80211 2>/dev/null'), '\n')) {
+	let raw = run('for d in /sys/class/ieee80211/*; do [ -e "$d" ] && printf "%s\\t%s\\n" "${d##*/}" "$(readlink -f "$d/device" 2>/dev/null)"; done');
+	for (let line in split(raw ?? '', '\n')) {
+		let tab = index(line, '\t');
+		if (tab < 1)
+			continue;
+		let phy = substr(line, 0, tab);
 		if (!safe_ifname(phy))
 			continue;
-		let m = match(trim(run('readlink -f /sys/class/ieee80211/' + phy + '/device 2>/dev/null')), /\/sys\/devices\/(.*)$/);
+		let m = match(trim(substr(line, tab + 1)), /\/sys\/devices\/(.*)$/);
 		out[phy] = m ? m[1] : null;
 	}
 	return out;
@@ -512,12 +517,20 @@ function country_list(ifname) {
 }
 
 // What the installed hostapd was built with, as { eap, sae, owe, ft, wps } booleans, from `hostapd -v<feature>` (exit status 0
-// when supported); every value is null when hostapd is not installed, so the page does not restrict anything it cannot know.
+// when supported) probed in a single shell invocation; every value is null when hostapd is not installed, so the page does not
+// restrict anything it cannot know.
 function hostapd_features() {
-	let known = match(run('hostapd -v 2>&1'), /hostapd v/) != null;
+	let raw = run('if hostapd -v 2>&1 | grep -q "hostapd v"; then echo present; for f in eap sae owe 11r wps; do hostapd -v$f >/dev/null 2>&1 && echo $f; done; fi');
+	let supported = {};
+	for (let line in split(raw ?? '', '\n')) {
+		let k = trim(line);
+		if (k != '')
+			supported[k] = true;
+	}
+	let known = supported.present == true;
 	let out = {};
 	for (let f in [['eap', 'eap'], ['sae', 'sae'], ['owe', 'owe'], ['ft', '11r'], ['wps', 'wps']])
-		out[f[0]] = known ? run('hostapd -v' + f[1] + ' >/dev/null 2>&1 && echo yes') != '' : null;
+		out[f[0]] = known ? supported[f[1]] == true : null;
 	return out;
 }
 

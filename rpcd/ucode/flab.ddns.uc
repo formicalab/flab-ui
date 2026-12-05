@@ -31,6 +31,7 @@
 import { deferred } from 'flab.worker';
 
 import { connect } from 'ubus';
+import { lstat, realpath, unlink } from 'fs';
 import { run, command_result, sysfs, sysfs_raw, ubus_call, uci_all, safe_ifname } from 'flab.util';
 
 // The uci config of the ddns client.
@@ -89,14 +90,34 @@ function allowed_dir(p) {
 	return false;
 }
 
+// Whether `p`'s deepest existing path prefix resolves (after symlinks, such as OpenWrt's /var -> /tmp) inside DIR_ROOTS.
+function resolved_allowed_dir(p) {
+	let cur = p;
+	while (cur != '' && cur != '/') {
+		if (lstat(cur) != null) {
+			let real = realpath(cur);
+			return real != null && allowed_dir(real);
+		}
+		let slash = rindex(cur, '/');
+		cur = slash > 0 ? substr(cur, 0, slash) : '/';
+	}
+	return false;
+}
+
+// True when `path` is absent or a regular file (never a symbolic link, device or FIFO; ucode's lstat reports 'file').
+function regular_or_absent(path) {
+	let st = lstat(path);
+	return st == null || st.type == 'file';
+}
+
 // The directory the option `key` of the global section names, as { dir, error }. `dir` is the option when it is set to a plain path
-// in an allowed place, and `fallback` when it is unset; `error` (and `dir` null) when it is set to anything else. Whoever may write
-// the ddns config can set these options, and the plugin reads files from them and removes one with `rm -f`.
+// whose resolved location lies in an allowed place, and `fallback` when it is unset; `error` (and `dir` null) when it is set to
+// anything else. Whoever may write the ddns config can set these options, and the plugin reads files from them and unlinks `.update`.
 function config_dir(glob, key, fallback) {
 	let value = glob.values[key];
 	if (value == null || value == '')
 		return { dir: fallback, error: null };
-	if (valid_dir(value) && allowed_dir(value))
+	if (valid_dir(value) && allowed_dir(value) && resolved_allowed_dir(value))
 		return { dir: value, error: null };
 	return { dir: null, error: `The ${key} option of the ddns config is not a path below /var/log, /var/run or /tmp, so it is not used.` };
 }
@@ -270,8 +291,12 @@ function runtime(sec, ctx) {
 	let name = sec['.name'];
 	let secrets = secret_strings(sec);
 	let inst = ctx.instances?.[name];
-	let file = (ext) => sysfs(`${ctx.rundir}/${name}.${ext}`);
-	let raw_log = sysfs_raw(`${ctx.logdir}/${name}.log`);
+	let file = (ext) => {
+		let p = `${ctx.rundir}/${name}.${ext}`;
+		return regular_or_absent(p) ? sysfs(p) : null;
+	};
+	let log_path = `${ctx.logdir}/${name}.log`;
+	let raw_log = regular_or_absent(log_path) ? sysfs_raw(log_path) : null;
 	let facts = log_facts(parse_log(raw_log));
 	let ip = trim(file('ip') ?? '');
 	let err = trim(redact(file('err') ?? '', secrets));
@@ -433,7 +458,10 @@ function read_log(request) {
 	let logdir = config_dir(global_section(), 'ddns_logdir', DEFAULT_LOGDIR);
 	if (logdir.error)
 		return { ok: false, error: logdir.error };
-	let raw = sysfs_raw(`${logdir.dir}/${name}.log`);
+	let log_path = `${logdir.dir}/${name}.log`;
+	if (!regular_or_absent(log_path))
+		return { ok: false, error: 'The log file is a symbolic link or special file, so it is not read.' };
+	let raw = sysfs_raw(log_path);
 	if (raw == null)
 		return { ok: true, section: name, exists: false, text: '' };
 	let cut = length(raw) > MAX_LOG;
@@ -466,8 +494,13 @@ function control(request) {
 	let rundir = config_dir(global_section(), 'ddns_rundir', DEFAULT_RUNDIR);
 	if (action == 'force' && rundir.error)
 		return refuse(name, action, rundir.error);
-	if (action == 'force')
-		run(`rm -f ${rundir.dir}/${name}.update`);
+	if (action == 'force') {
+		let stamp = `${rundir.dir}/${name}.update`;
+		if (!regular_or_absent(stamp))
+			return refuse(name, action, 'The update stamp is a symbolic link or special file, so it is not removed.');
+		if (!getenv('FLAB_FIXTURES'))
+			unlink(stamp);
+	}
 	let result = command_result(`/etc/init.d/ddns stop ${name} </dev/null && /etc/init.d/ddns start ${name} </dev/null`, { timeout: RUN_TIMEOUT, max_output: MAX_OUTPUT });
 	let code = result.code, output = trim(result.output);
 	if (code == null)

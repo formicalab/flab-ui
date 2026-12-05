@@ -121,6 +121,6 @@ ls -1 /etc/rc.d > real-rc.txt
 finally {
     # Always remove the router-side work folder, the session and the local folder, even after a failure.
     Remove-TestSession -Router $Router -Sid $sid
-    ssh $Router "rm -rf $remote" 2>$null
+    Remove-RemotePath -Router $Router -Paths $remote
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
 }

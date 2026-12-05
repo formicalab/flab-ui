@@ -164,7 +164,7 @@ run endpoint '{"name":"Vodafone"}'
 finally {
     if ($sid) { Remove-TestSession -Router $Router -Sid $sid }
     if (-not $Keep) {
-        ssh $Router "rm -rf $remote" 2>$null
+        Remove-RemotePath -Router $Router -Paths $remote
         Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
