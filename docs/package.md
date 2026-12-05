@@ -60,7 +60,8 @@ git clone --depth 1 -b flab-ui https://github.com/formicalab/packages.git
 ```
 
 It builds an architecture-independent apk, so an SDK or buildroot for any target works. All project APK builds and
-container smoke tests run in GitHub Actions CI (`.github/workflows/ci.yml` and `.github/workflows/release.yml`);
+container smoke tests run in GitHub Actions CI when cutting or dry-running a release (`.github/workflows/release.yml`),
+while `.github/workflows/ci.yml` runs fast (~15 s) pure and OpenWrt formality checks on every push and pull request;
 local development on Windows or Linux needs neither WSL nor a local OpenWrt SDK.
 
 **How CI and OpenWrt build it.** From any apk-based OpenWrt SDK unpacked from [downloads.openwrt.org](https://downloads.openwrt.org):
@@ -113,8 +114,8 @@ pwsh -File tools/package.ps1 -Action Release -Version <version> -Amend -NotesFil
   [Browser cache](frontend.md#browser-cache)). `-Backend` also copies `rpcd/` to the places the package installs it and
   restarts rpcd; do not use it while a configuration apply is waiting for confirmation, because the rollback timer lives
   in rpcd's memory. `Sync -Backend` and `Deploy` both remove flab plugin, library and ACL files that no longer exist in
-  `rpcd/`. Use `Release -DryRun` (or `.github/workflows/ci.yml` via `workflow_dispatch`) to verify SDK packaging and
-  container smoke tests in CI before cutting a release.
+  `rpcd/`. Use `Release -DryRun` to verify full SDK packaging and isolated OpenWrt rootfs container tests in CI without
+  tagging or publishing.
 - **Keeping the release in step.** The Makefile (`PKG_VERSION`, `PKG_RELEASE:=1`, `PKG_HASH`), the tag `v<version>`, the
   changelog section and the GitHub release's apk name one version; only `Release` writes them, together. `Check`
   reports each of them and the apk installed on the router, and fails on a mismatch. It also fails when the feed's
@@ -167,8 +168,9 @@ pwsh -File tools/package.ps1 -Action Release -Version <version> -Amend -NotesFil
 The local command checks that `main` is clean and matches `origin/main`, validates the tracked notes file and unused
 tag, dispatches `.github/workflows/release.yml`, and waits for the hosted workflow.
 
-The workflow splits unprivileged verification/compilation (`build`, `contents: read`) from publishing (`publish`), so a
-failed test or build never creates an orphan Git tag or partial feed update:
+The workflow runs two unprivileged verification jobs (`build` and `openwrt-upstream`, both `contents: read`) in parallel
+before `publish`, so a failed test, SDK build, or upstream OpenWrt runtime check never creates an orphan Git tag or
+partial feed update:
 
 1. Runs `node tests/run-pure.mjs` and `shellcheck` on the packaging shell scripts.
 2. Creates a deterministic slim `flab-ui-<version>.tar.xz` (`LICENSE`, `www/` and `rpcd/` only — `.xz` is OpenWrt's top
@@ -213,9 +215,9 @@ definition and smoke test to `master`, not this application's source tree. Keep 
 hash-verified, use a real maintainer identity and matching `Signed-off-by`, and reset `PKG_RELEASE` on a version bump.
 The source is architecture-independent, but fresh-image dependency checks and more than one board remain important.
 
-Run `.github/workflows/ci.yml` (whose `openwrt-feed` job builds with upstream `openwrt/gh-action-sdk@v11` against
-`x86_64-master` and runs OpenWrt's `Dockerfile.feeds` / `test_entrypoint.sh` and `check_formalities.sh`) and
-`pwsh -File tools/package.ps1 -Action CheckFeed` before submission. `CheckFeed` verifies `Makefile` metadata and
+Run `pwsh -File tools/package.ps1 -Action CheckFeed` before submission (every `Cut` / `Release` also runs upstream
+`openwrt/gh-action-sdk@v11` against `x86_64-master` plus `Dockerfile.feeds` / `test_entrypoint.sh` and
+`check_formalities.sh` inside `.github/workflows/release.yml`). `CheckFeed` verifies `Makefile` metadata and
 indentation, absence of `$(PKG_NAME)` in `define`/`call`/`eval`, `./files/` integration files, `test.sh` BusyBox and
 catch-all rules, LF line endings, and commit formalities (`Author`/`Committer` real name and non-`noreply` email,
 `<package>: <lowercase>...` subject without trailing period, line lengths, human `Signed-off-by:` matching `Author`, no

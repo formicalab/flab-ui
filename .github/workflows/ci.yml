@@ -4,15 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    - cron: '17 4 * * 1'
   workflow_dispatch:
-    inputs:
-      run_feed:
-        description: Also run OpenWrt snapshot SDK build and rootfs runtime checks
-        required: false
-        default: true
-        type: boolean
 
 permissions: {}
 
@@ -21,80 +13,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  pure:
-    name: Pure checks
+  checks:
+    name: Pure tests and OpenWrt formalities
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: read
-    outputs:
-      run_feed: ${{ steps.changes.outputs.run_feed }}
     steps:
       - name: Checkout source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Run pure tests and static checks
-        run: node tests/run-pure.mjs
-
-      - name: Check whether package-relevant paths changed
-        id: changes
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          DISPATCH_RUN_FEED: ${{ inputs.run_feed }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          BEFORE_SHA: ${{ github.event.before }}
-        run: |
-          set -eu
-          run_feed=false
-          case "$EVENT_NAME" in
-            schedule)
-              run_feed=true
-              ;;
-            workflow_dispatch)
-              run_feed=${DISPATCH_RUN_FEED:-true}
-              ;;
-            pull_request)
-              changed=$(git diff --name-only "$PR_BASE_SHA...HEAD")
-              ;;
-            push)
-              if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null; then
-                run_feed=true
-                changed=""
-              else
-                changed=$(git diff --name-only "$BEFORE_SHA" HEAD)
-              fi
-              ;;
-          esac
-          if [ "$run_feed" != true ]; then
-            while IFS= read -r file; do
-              case "$file" in
-                www/*|rpcd/*|tools/*|LICENSE|.github/workflows/ci.yml)
-                  run_feed=true
-                  break
-                  ;;
-              esac
-            done <<< "${changed:-}"
-          fi
-          echo "run_feed=$run_feed"
-          echo "run_feed=$run_feed" >> "$GITHUB_OUTPUT"
-        shell: bash
-
-  openwrt-feed:
-    name: OpenWrt feed, SDK build, and rootfs test
-    needs: pure
-    if: ${{ needs.pure.outputs.run_feed == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
           persist-credentials: false
 
       - name: Checkout package definition
@@ -105,7 +33,7 @@ jobs:
           path: packages
           persist-credentials: false
 
-      - name: Checkout OpenWrt shared CI scripts
+      - name: Checkout OpenWrt formality script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: openwrt/actions-shared-workflows
@@ -113,44 +41,36 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/check_formalities.sh
-            .github/scripts/ci_helpers.sh
-            .github/dockerfiles/Dockerfile.feeds
-            .github/scripts/test_entrypoint.sh
-            .github/scripts/sysctl.init
           sparse-checkout-cone-mode: false
 
-      - name: Stage candidate feed and run ShellCheck + FormalityCheck
+      - name: Run pure tests
+        run: node tests/run-pure.mjs
+
+      - name: Run ShellCheck (BusyBox) and OpenWrt FormalityCheck
         run: |
           set -eu
-          version=$(sed -n 's/^PKG_VERSION:=//p' packages/admin/flab-ui/Makefile)
-          mkdir -p packages/.ci-sources
-          archive="packages/.ci-sources/flab-ui-$version.tar.xz"
-          LC_ALL=C TZ=UTC git -c tar.umask=0022 archive --format=tar --prefix="flab-ui-$version/" HEAD LICENSE www rpcd \
-            | xz -9e --threads=1 > "$archive"
-          hash=$(sha256sum "$archive" | cut -d' ' -f1)
-
-          python3 - "$version" "$hash" <<'PY'
-          from pathlib import Path
-          import re
-          import sys
-
-          version, source_hash = sys.argv[1:]
-          path = Path("packages/admin/flab-ui/Makefile")
-          text = path.read_text(encoding="utf-8")
-          updates = {
-              "PKG_VERSION": version,
-              "PKG_RELEASE": "1",
-              "PKG_SOURCE": "$(PKG_NAME)-$(PKG_VERSION).tar.xz",
-              "PKG_SOURCE_URL": "file:///feed/.ci-sources",
-              "PKG_HASH": source_hash,
-              "PKG_LICENSE_FILES": "LICENSE www/LICENSE",
+          command -v xz >/dev/null || {
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y xz-utils
           }
-          for name, value in updates.items():
-              text, count = re.subn(rf"^{re.escape(name)}:=.*$", f"{name}:={value}", text, count=1, flags=re.MULTILINE)
-              if count != 1:
-                  raise SystemExit(f"{name} must be set exactly once")
-          path.write_text(text, encoding="utf-8", newline="\n")
-          PY
+
+          node - <<'JS'
+          const fs = require('node:fs');
+          const path = 'packages/admin/flab-ui/Makefile';
+          let text = fs.readFileSync(path, 'utf8');
+          const updates = {
+            PKG_RELEASE: '1',
+            PKG_SOURCE: '$(PKG_NAME)-$(PKG_VERSION).tar.xz',
+            PKG_SOURCE_URL: 'https://github.com/formicalab/flab-ui/releases/download/v$(PKG_VERSION)',
+            PKG_LICENSE_FILES: 'LICENSE www/LICENSE',
+          };
+          for (const [k, v] of Object.entries(updates)) {
+            const re = new RegExp(`^${k}:=.*$`, 'm');
+            if (!re.test(text)) throw new Error(`${k} must be set in ${path}`);
+            text = text.replace(re, `${k}:=${v}`);
+          }
+          fs.writeFileSync(path, text.replace(/\r\n/g, '\n'));
+          JS
 
           find packages/admin/flab-ui/files/usr/share/rpcd/acl.d -maxdepth 1 -type f -name 'flab-*.json' -delete
           mkdir -p packages/admin/flab-ui/files/usr/share/rpcd/acl.d
@@ -165,9 +85,9 @@ jobs:
           echo "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198  $sc_tar" | sha256sum --check
           tar -xf "$sc_tar" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/shellcheck-v0.11.0/shellcheck" tools/package-test.sh packages/admin/flab-ui/test.sh
+
           node tools/check-openwrt-feed.mjs --source . --packages packages --strict-test-sync
 
-          # Verify commit format against OpenWrt's upstream check_formalities.sh using PKG_MAINTAINER.
           maintainer=$(sed -n 's/^PKG_MAINTAINER:=//p' packages/admin/flab-ui/Makefile)
           m_name=${maintainer% <*}
           m_email=${maintainer#*<}; m_email=${m_email%>}
@@ -184,52 +104,5 @@ jobs:
           node tools/check-openwrt-feed.mjs --packages "$tmp_repo" --commits "$base_sha..$head_sha"
           BRANCH=master BASE_SHA="$base_sha" HEAD_SHA="$head_sha" EXCLUDE_DEPENDABOT=false EXCLUDE_WEBLATE=false \
             bash workflow_context/.github/scripts/check_formalities.sh "$tmp_repo"
-          mkdir -p "$GITHUB_WORKSPACE/sdk-out"
-        shell: bash
-
-      - name: Compile APKs with upstream OpenWrt snapshot SDK
-        uses: openwrt/gh-action-sdk@7fc2640243284ecc44f4a9c3f749a61746ee02cb # v11
-        env:
-          ARCH: x86_64-master
-          FEED_DIR: ${{ github.workspace }}/packages
-          ARTIFACTS_DIR: ${{ github.workspace }}/sdk-out
-          FEEDNAME: packages_ci
-          PACKAGES: flab-ui
-          INDEX: 1
-          V: s
-
-      - name: Stage built APKs for OpenWrt rootfs container test
-        run: |
-          set -eu
-          rm -rf packages/.ci-sources
-          cp -v sdk-out/bin/packages/x86_64/packages_ci/* packages/
-          expected=$((2 + $(find www/modules -maxdepth 1 -type f -name '*.json' | wc -l)))
-          built=$(find packages -maxdepth 1 -type f -name 'flab-ui*.apk' | wc -l)
-          test "$built" -eq "$expected" || {
-            echo "Expected $expected APKs, found $built." >&2
-            exit 1
-          }
-        shell: bash
-
-      - name: Build OpenWrt test container
-        run: |
-          docker build \
-            --build-arg ARCH=x86_64-master \
-            --file workflow_context/.github/dockerfiles/Dockerfile.feeds \
-            --platform linux/x86_64 \
-            --tag flab-openwrt-test \
-            workflow_context/.github
-        shell: bash
-
-      - name: Run OpenWrt generic + test.sh runtime checks
-        run: |
-          docker run \
-            -e ENABLE_GENERIC_TESTS=true \
-            -e FORCE_GENERIC_TESTS=true \
-            -e PKG_MANAGER=apk \
-            --platform linux/x86_64 \
-            --rm \
-            --volume "$GITHUB_WORKSPACE/packages:/ci" \
-            flab-openwrt-test
         shell: bash
 

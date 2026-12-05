@@ -70,8 +70,8 @@ flab-ui/
   tools/package-test.sh      Canonical OpenWrt package test.sh synced into admin/flab-ui/test.sh on release
   tools/check-openwrt-feed.mjs  Validates admin/flab-ui (Makefile, test.sh, files/ ACLs) and PR commits against OpenWrt's CONTRIBUTING.md, AI_POLICY.md, formalities.json and llm-review-rules.md
   tools/artifact-manifest.json  The source-to-install contract the build and the install check against
-  .github/workflows/ci.yml   Runs pure tests and static checks on push and pull request (ubuntu-slim), gating OpenWrt feed formalities, ShellCheck, upstream snapshot SDK compilation (openwrt/gh-action-sdk@v11) and Docker rootfs runtime tests when package-relevant files change
-  .github/workflows/release.yml  The hosted release workflow (build, rootfs smoke test, SLSA attestation, tag, GitHub release, feed update)
+  .github/workflows/ci.yml   Fast (~15 s) push/PR checks on ubuntu-slim: pure tests, ShellCheck (BusyBox), check-openwrt-feed.mjs and OpenWrt's check_formalities.sh (no SDK build)
+  .github/workflows/release.yml  The hosted release workflow: parallel release SDK build + full upstream OpenWrt snapshot SDK & Dockerfile.feeds rootfs check, gating SLSA attestation, tag, GitHub release and feed update
   tests/                     asterisk/, bgp/, ddns/, dhcp/, dns/, execution/, fwedit/, ifedit/, ipsec/, netboard/, netpanels/, network/ (network, Wi-Fi radios with their mesh points, WireGuard, firewall, logs, helpers), nlbwedit/, routeedit/, routing/, services/, settings/, shell/ (the application shell), toolbox/, tooling/ (package and release scripts), traffic/, vlanedit/, wgedit/, wifi/, wifiedit/, run-pure.mjs (the pure-test aggregate),
                              TestSession.ps1 (the temporary rpcd session the browser tests sign in with, and the Invoke-Native helper every run.ps1 uses)
   www/                       Static site, installed to /www/flab

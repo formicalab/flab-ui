@@ -53,11 +53,11 @@ suites also remove their `/tmp/flab-*-test` folder on the router. Do not run two
 - A green test is not a substitute for checking the intended contract. The UCI regressions exercise session-wide
   preflight, transport deadlines, uncertain outcomes and cleanup failures; static-route tests distinguish full FIB
   identity and require installation verification for changed routes on running interfaces.
-- `.github/workflows/ci.yml` (`pure` job on `ubuntu-slim`) and `.github/workflows/release.yml` run
-  `node tests/run-pure.mjs` (pure regressions, syntax, ACL/module/icon manifests, OpenWrt feed/formality rules and static
-  contracts); when package-relevant files change (or on schedule / manual dispatch), `ci.yml`'s `openwrt-feed` job
-  additionally runs `shellcheck` (BusyBox), OpenWrt's `check_formalities.sh`, upstream `openwrt/gh-action-sdk@v11`
-  (`x86_64-master`) and OpenWrt's `Dockerfile.feeds` / `test_entrypoint.sh` runtime container.
+- `.github/workflows/ci.yml` (`ubuntu-slim`, ~15 s) runs `node tests/run-pure.mjs`, BusyBox `shellcheck`,
+  `tools/check-openwrt-feed.mjs` and OpenWrt's `check_formalities.sh` on every push and pull request without compiling
+  APKs; `.github/workflows/release.yml` (used by `Cut` and `Release [-DryRun]`) additionally runs both the release SDK
+  build and upstream `openwrt/gh-action-sdk@v11` (`x86_64-master`) + `Dockerfile.feeds` / `test_entrypoint.sh` isolated
+  runtime checks before publishing.
   The hardware/browser suites still run locally against a test router, so run them before cutting a release.
 
 ## Common mechanism (BGP, IPsec, Routing and network suites)
