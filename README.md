@@ -36,8 +36,9 @@ Use a current Chrome, Edge, Firefox or Safari: the frontend needs native ES modu
 
 ## Install
 
-flab-ui is an architecture-independent apk package that depends only on `rpcd`, `rpcd-mod-ucode`, `ucode`
-(`ucode-mod-fs`, `ucode-mod-log`, `ucode-mod-ubus`, `ucode-mod-uci`, `ucode-mod-uloop`), `uhttpd` and `uhttpd-mod-ubus`. It is not in an OpenWrt feed yet.
+flab-ui is an architecture-independent apk package that depends only on `rpcd` (`rpcd-mod-ucode`, plus `rpcd-mod-file`
+for the DHCP module), `ucode` (`ucode-mod-fs`, `ucode-mod-log`, `ucode-mod-ubus`, `ucode-mod-uci`, `ucode-mod-uloop`),
+`uhttpd` and `uhttpd-mod-ubus`. It is not in an OpenWrt feed yet.
 Download the apk (and its `.sha256`) from the [latest release](https://github.com/formicalab/flab-ui/releases/latest),
 copy both to the router, verify the checksum and install it. The package is unsigned, so apk needs `--allow-untrusted`:
 

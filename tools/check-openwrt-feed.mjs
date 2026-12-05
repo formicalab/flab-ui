@@ -306,41 +306,84 @@ export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = fals
         compareSet('metapackage dependency', definedMods, metaDeps);
     }
 
-    // Per-package cross-page ES import reachability: every `../<otherPage>/` import inside a package's installed
-    // page directories must be installed by that package itself or one of its transitive `+flab-ui-*` DEPENDS.
+    // Per-package cross-page ES import and ACL ubus-object reachability:
+    // - Every `../<otherPage>/` import inside a package's installed page directories must be installed by that package
+    //   or one of its transitive `+flab-ui-*` DEPENDS.
+    // - Every `flab.<plugin>` or `rpcd-mod-*` ubus object granted by a package's ACL fragments must be provided by that
+    //   package or its transitive DEPENDS.
+    const RPCD_OBJECT_PACKAGES = {
+      file: 'rpcd-mod-file',
+      iwinfo: 'rpcd-mod-iwinfo',
+      luci: 'rpcd-mod-luci',
+      rpcsys: 'rpcd-mod-rpcsys',
+    };
     const pagesByPkg = new Map();
-    const depsByPkg = new Map();
+    const pluginsByPkg = new Map();
+    const aclsByPkg = new Map();
+    const flabDepsByPkg = new Map();
+    const extDepsByPkg = new Map();
     for (const pkg of ['flab-ui-base', ...definedMods.map(m => `flab-ui-mod-${m}`)]) {
       const defBody = new RegExp(`define Package/${pkg}\\n([\\s\\S]*?)\\nendef`).exec(makefile)?.[1] ?? '';
-      depsByPkg.set(pkg, [...defBody.matchAll(/\+(flab-ui(?:-[a-z0-9-]+)?)/g)].map(m => m[1]));
+      const allDeps = [...defBody.matchAll(/\+([a-z0-9-]+)/g)].map(m => m[1]);
+      flabDepsByPkg.set(pkg, allDeps.filter(d => d.startsWith('flab-ui')));
+      extDepsByPkg.set(pkg, new Set(allDeps));
       const instBody = new RegExp(`define Package/${pkg}/install\\n([\\s\\S]*?)\\nendef`).exec(makefile)?.[1] ?? '';
-      const pkgPages = new Set([
+      const feCalls = [...instBody.matchAll(/Install\/FlabFrontend,\$\(1\),([^,]*),([^)]*)\)/g)];
+      const beCalls = [...instBody.matchAll(/Install\/FlabBackend,\$\(1\),([^,]*),([^)]*)\)/g)];
+      pagesByPkg.set(pkg, new Set([
         ...[...instBody.matchAll(/www\/js\/pages\/([A-Za-z0-9_-]+)\//g)].map(m => m[1]),
-        ...words([...instBody.matchAll(/Install\/FlabFrontend,\$\(1\),([^,]*),([^)]*)\)/g)], 1),
-      ]);
-      pagesByPkg.set(pkg, pkgPages);
+        ...words(feCalls, 1),
+      ]));
+      pluginsByPkg.set(pkg, new Set([
+        ...[...instBody.matchAll(/rpcd\/ucode\/flab\.([A-Za-z0-9_-]+)\.uc/g)].map(m => m[1]),
+        ...words(beCalls, 1),
+      ]));
+      aclsByPkg.set(pkg, new Set([
+        ...[...instBody.matchAll(/acl\.d\/flab-([A-Za-z0-9_-]+)\.json/g)].map(m => m[1]),
+        ...words(beCalls, 2),
+      ]));
     }
-    const reachablePages = pkg => {
+    const walkPkgDeps = pkg => {
       const seen = new Set();
-      const pages = new Set();
       const visit = cur => {
         if (seen.has(cur)) return;
         seen.add(cur);
-        for (const pg of pagesByPkg.get(cur) ?? []) pages.add(pg);
-        for (const dep of depsByPkg.get(cur) ?? []) visit(dep);
+        for (const dep of flabDepsByPkg.get(cur) ?? []) visit(dep);
       };
       visit(pkg);
-      return pages;
+      return seen;
     };
     for (const [pkg, pkgPages] of pagesByPkg.entries()) {
-      const avail = reachablePages(pkg);
+      const closure = walkPkgDeps(pkg);
+      const availPages = new Set([...closure].flatMap(q => [...(pagesByPkg.get(q) ?? [])]));
+      const availPlugins = new Set([...closure].flatMap(q => [...(pluginsByPkg.get(q) ?? [])]));
+      const availExtDeps = new Set([...closure].flatMap(q => [...(extDepsByPkg.get(q) ?? [])]));
       for (const pg of pkgPages) {
         const pgDir = path.join(sourceRoot, 'www', 'js', 'pages', pg);
         for (const jsFile of walkFiles(pgDir).filter(f => f.endsWith('.js'))) {
           const jsText = fs.readFileSync(jsFile, 'utf8');
           for (const im of jsText.matchAll(/\bfrom\s+['"]\.\.\/([a-z0-9-]+)\//g)) {
-            if (!avail.has(im[1]))
+            if (!availPages.has(im[1]))
               errors.push(`Makefile: '${pkg}' page '${pg}' imports '../${im[1]}/', which is not installed by '${pkg}' or its DEPENDS`);
+          }
+        }
+      }
+      for (const aclName of aclsByPkg.get(pkg) ?? []) {
+        const aclFile = path.join(srcAclDir, `flab-${aclName}.json`);
+        if (!fs.existsSync(aclFile)) continue;
+        const aclObj = JSON.parse(fs.readFileSync(aclFile, 'utf8'));
+        const ubusObjects = new Set();
+        for (const group of Object.values(aclObj)) {
+          for (const obj of Object.keys(group.read?.ubus ?? {})) ubusObjects.add(obj);
+          for (const obj of Object.keys(group.write?.ubus ?? {})) ubusObjects.add(obj);
+        }
+        for (const obj of ubusObjects) {
+          if (obj.startsWith('flab.')) {
+            const pName = obj.slice(5);
+            if (!availPlugins.has(pName))
+              errors.push(`Makefile: '${pkg}' ACL 'flab-${aclName}.json' grants '${obj}', which is not installed by '${pkg}' or its DEPENDS`);
+          } else if (RPCD_OBJECT_PACKAGES[obj] && !availExtDeps.has(RPCD_OBJECT_PACKAGES[obj])) {
+            errors.push(`Makefile: '${pkg}' ACL 'flab-${aclName}.json' grants ubus '${obj}', so DEPENDS needs '+${RPCD_OBJECT_PACKAGES[obj]}'`);
           }
         }
       }

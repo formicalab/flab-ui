@@ -28,12 +28,17 @@ function buildValidPackage(dir) {
   fs.writeFileSync(path.join(dir, 'test.sh'), canonicalTestSh.replace(/\r\n/g, '\n'));
 
   const modules = fs.readdirSync(path.join(root, 'www', 'modules')).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).sort();
-  const netDeps = new Set(['traffic', 'wireless']);
+  const extraDeps = {
+    dhcp: ' +flab-ui-mod-network +rpcd-mod-file',
+    routing: ' +flab-ui-mod-network',
+    traffic: ' +flab-ui-mod-network',
+    wireless: ' +flab-ui-mod-network',
+  };
   const modDefs = modules.map(m => [
     `define Package/flab-ui-mod-${m}`,
     '  $(Package/flab-ui/Default)',
     `  TITLE:=Flab UI ${m} module`,
-    `  DEPENDS:=+flab-ui-base${netDeps.has(m) ? ' +flab-ui-mod-network' : ''}`,
+    `  DEPENDS:=+flab-ui-base${extraDeps[m] ?? ''}`,
     'endef',
   ].join('\n')).join('\n\n');
 
@@ -165,6 +170,7 @@ test('OpenWrt Makefile and test.sh stoppers are caught (CRLF, PKG_NAME reuse, in
     let mk = fs.readFileSync(path.join(work, 'Makefile'), 'utf8');
     mk = mk
       .replace(' +ucode-mod-log', '')
+      .replace(' +rpcd-mod-file', '')
       .replace('$(eval $(call BuildPackage,flab-ui))', '$(eval $(call BuildPackage,$(PKG_NAME)))')
       .replace('#!/bin/sh', '  #!/bin/sh')
       .replace('\t$(INSTALL_DIR) $(1)/usr/share/flab-ui', '  $(INSTALL_DIR) $(1)/usr/share/flab-ui\n\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/rpcd/acl.d/flab-base.json $(1)/usr/share/rpcd/acl.d/');
@@ -183,6 +189,7 @@ test('OpenWrt Makefile and test.sh stoppers are caught (CRLF, PKG_NAME reuse, in
     assert.ok(errors.some(e => e.includes('grep -q')));
     assert.ok(errors.some(e => e.includes('catch-all')));
     assert.ok(errors.some(e => e.includes('+ucode-mod-log')));
+    assert.ok(errors.some(e => e.includes('+rpcd-mod-file')));
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
