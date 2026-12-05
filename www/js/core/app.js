@@ -107,7 +107,7 @@ function buildShell(menu) {
     icon('arrow-clockwise', 16), h('span', { className: 'd-none d-lg-inline ms-1' }, 'Refresh'));
   refreshBtn.setAttribute('aria-label', 'Refresh');
   const hostname = h('div', { className: 'fw-semibold' }, 'OpenWrt');
-  const model = h('div', { className: 'text-secondary small' });
+  const model = h('div', { className: 'text-secondary fs-5' });
 
   // The bell: the configuration changes that are waiting. Its badge counts the unsaved edits of the page (red when one has an error) and blinks, and the menu
   // holds them with the buttons to discard or save them (the editors' review, core/forms.js reviewBanner); a dot alone says changes are staged in the
@@ -141,7 +141,7 @@ function buildShell(menu) {
   };
 
   const userName = h('div', {}, 'root');
-  const userRole = h('div', { className: 'mt-1 small text-secondary' }, 'Administrator');
+  const userRole = h('div', { className: 'mt-1 fs-5 text-secondary' }, 'Administrator');
   const user = h('div', { className: 'nav-item dropdown' },
     withAttrs(h('a', { className: 'nav-link d-flex lh-1 text-reset p-0', href: '#' },
       h('span', { className: 'avatar avatar-sm' }, icon('person', 20)),
@@ -154,7 +154,7 @@ function buildShell(menu) {
     h('div', { className: 'container-fluid' },
       withAttrs(h('button', { type: 'button', className: 'navbar-toggler' }, h('span', { className: 'navbar-toggler-icon' })),
         { 'data-bs-toggle': 'collapse', 'data-bs-target': '#navbar-menu', 'aria-controls': 'navbar-menu', 'aria-expanded': 'false', 'aria-label': 'Toggle primary navigation' }),
-      h('div', { className: 'navbar-brand navbar-brand-autodark pe-0 pe-md-3' },
+      h('div', { className: 'navbar-brand navbar-brand-autodark fs-4 pe-0 pe-md-3' },
         h('a', { href: `#${defaultPageId}`, className: 'd-flex align-items-center gap-2', ariaLabel: 'Overview' },
           h('span', { className: 'avatar avatar-sm bg-primary text-white' }, icon('router', 20)),
           h('div', { className: 'lh-sm' }, hostname, model))),

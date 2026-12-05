@@ -32,7 +32,7 @@ export function openRouteDrawer({ data, getDraft, family, key, canEdit, choices,
   const inputs = {};
   let touchedOnce = false;
 
-  const errorsBox = h('div', { className: 'set-notes' });
+  const errorsBox = h('div', { className: 'set-notes vstack gap-1' });
   const save = button(isNew ? 'Add to the changes' : 'Update the changes', 'check2', () => { onSave(form); shown.close(); }, 'btn-primary');
   const cancel = button('Cancel', null, () => shown.close());
 

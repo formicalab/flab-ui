@@ -34,7 +34,7 @@ export function openZoneDrawer({ data, getDraft, key, onSave, onClose }) {
   const inputs = {};
   let touchedOnce = false;
 
-  const errorsBox = h('div', { className: 'set-notes' });
+  const errorsBox = h('div', { className: 'set-notes vstack gap-1' });
   const save = button(isNew ? 'Add to the changes' : 'Update the changes', 'check2', () => { onSave(form); shown.close(); }, 'btn-primary');
   const cancel = button('Cancel', null, () => shown.close());
 
@@ -72,7 +72,7 @@ export function openZoneDrawer({ data, getDraft, key, onSave, onClose }) {
     if (!unbound) {
       return [
         h('p', { className: 'text-secondary small mb-3 dns-area-legend' }, 'An entry of the server list of dnsmasq in /etc/config/dhcp: it sends the queries for its domains to one server, answers them locally, or leaves them to the default servers.'),
-        h('div', { className: 'set-fields' },
+        h('div', { className: 'vstack gap-3' },
           control(DNSMASQ_FIELDS.zones),
           choice('What dnsmasq does', 'Forward the queries to the server below, answer them from local data only (never forward), or use the default servers for them. A default forwarder (the domain ".") always forwards.', MODES, form.mode, v => { form.mode = v; touched(); render(); }),
           form.mode === 'forward' ? control(DNSMASQ_FIELDS.server) : null),
@@ -84,7 +84,7 @@ export function openZoneDrawer({ data, getDraft, key, onSave, onClose }) {
     return [
       h('p', { className: 'text-secondary small mb-3 dns-area-legend' }, isNew ? 'A block of /etc/config/unbound that holds the servers and settings for any number of domains.' : `The block ${key} of /etc/config/unbound. ${kind?.words ?? ''}`),
       !isNew && form.zone_name.length > 1 ? note('info', `This zone applies to ${form.zone_name.length} domains: a change to its servers or settings applies to all of them.`) : null,
-      h('div', { className: 'set-fields' },
+      h('div', { className: 'vstack gap-3' },
         isNew
           ? choice('Type', kind?.words, Object.fromEntries(Object.entries(ZONE_TYPES).map(([k, t]) => [k, `${t.label} zone`])), type, v => { form.zone_type = v; touched(); render(); }, { full: true })
           : h('div', { className: 'set-field full' }, h('div', { className: 'form-label' }, 'Type'), h('div', {}, `${typeLabel(type)} zone`)),

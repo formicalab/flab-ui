@@ -26,7 +26,7 @@ export function openServiceDrawer({ data, getDraft, id, canEdit, onSave, onClose
   const inputs = {};
   let touchedOnce = false;
 
-  const errorsBox = h('div', { className: 'set-notes' });
+  const errorsBox = h('div', { className: 'set-notes vstack gap-1' });
   const save = button(isNew ? 'Add to the changes' : 'Update the changes', 'check2', () => { onSave({ name: form.name.trim(), values: form.values }); shown.close(); }, 'btn-primary');
   const cancel = button('Cancel', null, () => shown.close());
 

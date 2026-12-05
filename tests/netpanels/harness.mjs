@@ -37,7 +37,7 @@ function renderReview() {
   review.replaceChildren(
     h('div', { className: 'set-bar-summary' }, changes.length ? `${changes.length} unsaved change${changes.length > 1 ? 's' : ''}` : 'No unsaved changes'),
     h('ul', { className: 'set-changes' }, changes.map(c => h('li', {}, h('b', {}, c.label), ': ', mono(c.from), ' → ', mono(c.to)))),
-    h('div', { className: 'set-notes' }, errors.map(e => note('bad', e.text)), warnings.map(t => note('warn', t))));
+    h('div', { className: 'set-notes vstack gap-1' }, errors.map(e => note('bad', e.text)), warnings.map(t => note('warn', t))));
   document.getElementById('save').disabled = !changes.length || errors.length > 0 || !S.canEdit;
 }
 

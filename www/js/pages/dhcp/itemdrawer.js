@@ -20,7 +20,7 @@ export function openItemDrawer({ data, getDraft, canEdit, title, subtitle, isNew
   const inputs = {};
   let touchedOnce = false;
 
-  const errorsBox = h('div', { className: 'set-notes' });
+  const errorsBox = h('div', { className: 'set-notes vstack gap-1' });
   const save = button(isNew ? 'Add to the changes' : 'Update the changes', 'check2', () => { onSave(); shown.close(); }, 'btn-primary');
   const cancel = button('Cancel', null, () => shown.close());
 

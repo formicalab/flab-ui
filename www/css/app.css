@@ -1,51 +1,38 @@
-/* The few rules Tabler has no class for, in one stylesheet for every page: the shell, the side panel (drawer) and the settings-style forms. Everything else on every page is Tabler's own components and utility classes: see docs/frontend.md. */
+/* The few rules Tabler/Bootstrap has no class or widget behavior for: native <dialog> modals, custom picker validation,
+   tabular figures, flex truncation, responsive section tabs, non-scaling sparklines, the height-aware sticky header block
+   and the side panel (drawer). Everything else uses Tabler's own components and utility classes: see docs/frontend.md. */
 
-/* Dialogs (core/modal.js): a native <dialog> holding Tabler's modal markup. */
+/* Dialogs (core/modal.js): a native <dialog> holding Tabler's .modal markup without Bootstrap's JS modal plugin. */
 dialog.fl-dialog { padding: 0; border: 0; max-width: none; max-height: none; background: transparent; color: inherit; }
 dialog.fl-dialog[open] { display: block; }
 dialog.fl-dialog::backdrop { background: rgba(0, 0, 0, .45); }
 
-/* An error on a group of check boxes (a plain div, which Tabler's .is-invalid does not style). */
+/* Red outline on custom <div> pickers marked .is-invalid by core/editpage.js (Tabler only styles form-control/form-select). */
 div.is-invalid { outline: 1px solid var(--tblr-danger); }
 
-/* Figures in a table column keep their digits aligned. */
+/* Aligned proportional digits for ticking table counters (Tabler has no tabular-nums utility). */
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-/* A flex child with this class can shrink below the width of its text (and so truncate it): Bootstrap has no min-width utility. */
+/* Allows a flex child to shrink below its intrinsic text width for .text-truncate (Bootstrap has no min-w-0 utility). */
 .min-width-0 { min-width: 0; }
 
-/* The section list of core/sections.js is a wrapping row below the lg breakpoint (Bootstrap utilities in sections.js): its entries take their own width there, not the 100% of a list-group action; Bootstrap has no responsive width utility. */
+/* Section tabs (core/sections.js) wrap horizontally below lg instead of taking list-group-item-action's 100% width. */
 @media (max-width: 991.98px) { .list-group-item-action[role="tab"] { width: auto; } }
 
-/* A trend stretched to the width of its card keeps a thin line. */
+/* Stretched Tabler sparklines (--tblr-sparkline-width: 100%): tabler.min.js omits vector-effect on <polyline>. */
 .sparkline polyline { vector-effect: non-scaling-stroke; }
 
-/* The top row reads in one size, 14px, with 12px for its secondary lines (the router model, the refresh time, the role): one family, two sizes. */
-.fl-pin .navbar, .fl-pin .navbar .navbar-brand, .fl-pin .navbar .btn { font-size: .875rem; }
-.fl-pin .navbar .small { font-size: .75rem; }
-
-/* Reading size. Tabler sets .small at .875em, 12.25px next to a 14px body, which is too small for text that is read, so small text is 13px and the text that
-   explains (hints under a control, the legend of a card, a note) is the size of the page's own, 14px. Badges keep 12px: they are rem-based, so a badge inside a
-   smaller text does not shrink with it. */
-.small, small, .btn-sm, .form-control-sm, .form-select-sm { font-size: .8125rem; }
-.badge { font-size: .75rem; }
-p.small, .set-hint, .form-text, .card-body.small, .card-footer.small, .alert.small { font-size: .875rem; }
-
-/* The pinned block above the cards (top row, menu, title, summary tiles, review banner). On a roomy screen it sticks as a whole; on a small one it
-   dissolves (display: contents), so the top row sticks by itself (Tabler's data-bs-navbar="sticky") and only the review banner stays in sight. */
+/* Sticky shell block: sticks as one unit on roomy viewports; dissolves (display: contents) on short/narrow screens so only
+   the navbar and review banner stick. */
 .fl-pin { display: contents; }
 .fl-banner { position: sticky; top: 3.75rem; z-index: 1020; background: var(--tblr-body-bg); }
 @media (min-width: 768px) and (min-height: 700px) {
   .fl-pin { display: block; position: sticky; top: 0; z-index: 1030; background: var(--tblr-body-bg); }
   .fl-banner { position: static; }
 }
-/* A part with nothing visible takes no room. */
 .pinned > div:not(:has(*:not([hidden]))) { display: none; }
 
-/* The side panel of core/drawer.js: Tabler's offcanvas on the right edge, full height. Tabler's classes (set in drawer.js) do the look of the header, body and footer;
-   this is only where it sits. It does not dim the page and starts below the top row and the menu, which keep their full width (core/drawer.js sets
-   --fl-drawer-top). On wide screens the title, the cards and the content make room for it with a right padding so they stay visible and usable beside it; on narrower
-   ones it overlays them. */
+/* Side panel (core/drawer.js): starts below the pinned navigation (--fl-drawer-top) and pushes wide-screen content aside. */
 .offcanvas.fl-drawer { --tblr-offcanvas-width: min(34rem, 100vw); top: var(--fl-drawer-top, 0); bottom: 0; height: auto; min-width: 0; z-index: 999; }
 .fl-drawer:focus { outline: none; }
 
@@ -54,22 +41,3 @@ p.small, .set-hint, .form-text, .card-body.small, .card-footer.small, .alert.sma
   body.fl-drawer-open .fl-pin > .page-header,
   body.fl-drawer-open .fl-pin > .pinned { padding-right: 34rem; }
 }
-
-/* The controls built by core/forms.js (a settings-style form: the `set-` prefix). Tabler's form classes do the look; this is only the layout of a group of fields and
-   three details Tabler has no class for. */
-
-/* A card's controls flow in as many columns as fit; a wide one (a text area) takes a whole row. */
-.set-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: 1rem 2rem; align-items: start; }
-.set-field.wide, .set-field.full { grid-column: 1 / -1; }
-.fl-dialog .set-fields { grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
-
-textarea.form-control { resize: vertical; }
-/* An empty control shows a default or an example in gray italics, so it is not mistaken for a value; the values are monospace. */
-.set-fields ::placeholder { font-style: italic; opacity: .65; }
-.set-fields .form-control { font-family: var(--tblr-font-monospace); }
-
-/* The review banner is hidden while there is nothing to report (a flex stack would override the hidden attribute). */
-.set-bar[hidden], .set-bar [hidden] { display: none; }
-
-/* Notes under a form in a grid (set-notes). */
-.set-notes { display: grid; gap: .4rem; }
