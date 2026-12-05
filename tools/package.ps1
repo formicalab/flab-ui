@@ -27,7 +27,7 @@ Cut       the whole release in one command: takes the next patch version (or -Ve
           release and local and remote repositories agree. -Install also deploys the published apks on the router.
           Network hiccups are retried; the run is judged by its final status.
 
-Packages are built exclusively in GitHub Actions CI (.github/workflows/release.yml and openwrt-feed.yml), so no local
+Packages are built exclusively in GitHub Actions CI (.github/workflows/ci.yml and release.yml), so no local
 OpenWrt SDK is required. The router must run an apk-based OpenWrt (a snapshot or a release built with apk).
 
 A Deploy, Sync -Backend or Remove replaces the plugins that serve the signed-in pages, so do not run one while a browser

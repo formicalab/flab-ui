@@ -212,8 +212,8 @@ test('OpenWrt commit formalities and AI_POLICY checks pass valid commits and rej
 
 test('GitHub workflows pin every action to a commit SHA, enforce least privilege, and avoid bot noreply/signoff', () => {
   const wfDir = path.join(root, '.github', 'workflows');
-  const files = fs.readdirSync(wfDir).filter(f => f.endsWith('.yml') || f.endsWith('.yaml'));
-  assert.ok(files.length >= 3);
+  const files = fs.readdirSync(wfDir).filter(f => f.endsWith('.yml') || f.endsWith('.yaml')).sort();
+  assert.deepEqual(files, ['ci.yml', 'release.yml']);
   for (const file of files) {
     const src = fs.readFileSync(path.join(wfDir, file), 'utf8').replace(/\r\n/g, '\n');
     assert.match(src, /^permissions:\s*\{\s*\}\s*$/m, `${file} sets top-level permissions: {}`);

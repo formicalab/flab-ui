@@ -60,7 +60,7 @@ git clone --depth 1 -b flab-ui https://github.com/formicalab/packages.git
 ```
 
 It builds an architecture-independent apk, so an SDK or buildroot for any target works. All project APK builds and
-container smoke tests run in GitHub Actions CI (`.github/workflows/release.yml` and `.github/workflows/openwrt-feed.yml`);
+container smoke tests run in GitHub Actions CI (`.github/workflows/ci.yml` and `.github/workflows/release.yml`);
 local development on Windows or Linux needs neither WSL nor a local OpenWrt SDK.
 
 **How CI and OpenWrt build it.** From any apk-based OpenWrt SDK unpacked from [downloads.openwrt.org](https://downloads.openwrt.org):
@@ -113,8 +113,8 @@ pwsh -File tools/package.ps1 -Action Release -Version <version> -Amend -NotesFil
   [Browser cache](frontend.md#browser-cache)). `-Backend` also copies `rpcd/` to the places the package installs it and
   restarts rpcd; do not use it while a configuration apply is waiting for confirmation, because the rollback timer lives
   in rpcd's memory. `Sync -Backend` and `Deploy` both remove flab plugin, library and ACL files that no longer exist in
-  `rpcd/`. Use `Release -DryRun` (or `.github/workflows/openwrt-feed.yml`) to verify SDK packaging and container smoke
-  tests in CI before cutting a release.
+  `rpcd/`. Use `Release -DryRun` (or `.github/workflows/ci.yml` via `workflow_dispatch`) to verify SDK packaging and
+  container smoke tests in CI before cutting a release.
 - **Keeping the release in step.** The Makefile (`PKG_VERSION`, `PKG_RELEASE:=1`, `PKG_HASH`), the tag `v<version>`, the
   changelog section and the GitHub release's apk name one version; only `Release` writes them, together. `Check`
   reports each of them and the apk installed on the router, and fails on a mismatch. It also fails when the feed's
@@ -213,8 +213,8 @@ definition and smoke test to `master`, not this application's source tree. Keep 
 hash-verified, use a real maintainer identity and matching `Signed-off-by`, and reset `PKG_RELEASE` on a version bump.
 The source is architecture-independent, but fresh-image dependency checks and more than one board remain important.
 
-Run `.github/workflows/openwrt-feed.yml` (which builds with upstream `openwrt/gh-action-sdk@v11` against `x86_64-master`
-and runs OpenWrt's `Dockerfile.feeds` / `test_entrypoint.sh` and `check_formalities.sh`) and
+Run `.github/workflows/ci.yml` (whose `openwrt-feed` job builds with upstream `openwrt/gh-action-sdk@v11` against
+`x86_64-master` and runs OpenWrt's `Dockerfile.feeds` / `test_entrypoint.sh` and `check_formalities.sh`) and
 `pwsh -File tools/package.ps1 -Action CheckFeed` before submission. `CheckFeed` verifies `Makefile` metadata and
 indentation, absence of `$(PKG_NAME)` in `define`/`call`/`eval`, `./files/` integration files, `test.sh` BusyBox and
 catch-all rules, LF line endings, and commit formalities (`Author`/`Committer` real name and non-`noreply` email,
