@@ -4,11 +4,11 @@
 
 ### Packaging and CI
 
-- **Two-workflow CI and release pipeline:** consolidated routine CI into `.github/workflows/ci.yml` (`ubuntu-slim`, ~25 s:
-  pure tests, BusyBox `ShellCheck`, `tools/check-openwrt-feed.mjs` and OpenWrt's `check_formalities.sh` with `ci_helpers.sh`,
-  without SDK compilation), and moved the full upstream `openwrt/gh-action-sdk@v11` (`x86_64-master`) and isolated
-  `Dockerfile.feeds` / `test_entrypoint.sh` runtime checks into `.github/workflows/release.yml` in parallel with `build` to
-  gate `publish`.
+- **Streamlined two-workflow CI and release pipeline:** `.github/workflows/ci.yml` (`ubuntu-slim`, ~25 s) runs pure tests,
+  BusyBox `ShellCheck`, `tools/check-openwrt-feed.mjs` and OpenWrt's `check_formalities.sh` on every push and pull request
+  without SDK compilation; `.github/workflows/release.yml` runs a single `build` → `publish` pipeline (~2 min) using the
+  cached prebuilt OpenWrt 25.12.6 SDK and OpenWrt's `Dockerfile.feeds` / `test_entrypoint.sh` isolated per-package runtime
+  checks before tagging and publishing.
 
 ## 0.2.5 - 2026-12-05
 

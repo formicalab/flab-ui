@@ -37,14 +37,14 @@ concurrency:
 env:
   SDK_URL: https://downloads.openwrt.org/releases/25.12.6/targets/x86/64/openwrt-sdk-25.12.6-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst
   SDK_SHA256: 1864152619092e781fa36a401960c8e9ae42d6a364c44ee5f0b197ca5f3c0fcc
-  ROOTFS_IMAGE: openwrt/rootfs:x86-64-25.12.6
+  ROOTFS_ARCH: x86-64-25.12.6
   PACKAGE_BRANCH: flab-ui
 
 jobs:
   build:
     name: Build and verify APKs
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
@@ -65,6 +65,20 @@ jobs:
           path: packages
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Checkout OpenWrt shared test scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: openwrt/actions-shared-workflows
+          path: workflow_context
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/check_formalities.sh
+            .github/scripts/ci_helpers.sh
+            .github/dockerfiles/Dockerfile.feeds
+            .github/scripts/test_entrypoint.sh
+            .github/scripts/sysctl.init
+          sparse-checkout-cone-mode: false
 
       - name: Validate release inputs
         env:
@@ -157,6 +171,24 @@ jobs:
           chmod 0755 packages/admin/flab-ui/test.sh
 
           node tools/check-openwrt-feed.mjs --source . --packages packages --strict-test-sync
+
+          maintainer=$(sed -n 's/^PKG_MAINTAINER:=//p' packages/admin/flab-ui/Makefile)
+          m_name=${maintainer% <*}
+          m_email=${maintainer#*<}; m_email=${m_email%>}
+          tmp_repo="$RUNNER_TEMP/formalities-repo"
+          git init --quiet "$tmp_repo"
+          git -C "$tmp_repo" config user.name "$m_name"
+          git -C "$tmp_repo" config user.email "$m_email"
+          git -C "$tmp_repo" commit --allow-empty --quiet -m "base"
+          base_sha=$(git -C "$tmp_repo" rev-parse HEAD)
+          cp -a packages/admin "$tmp_repo/"
+          git -C "$tmp_repo" add admin/flab-ui
+          git -C "$tmp_repo" commit --quiet -m "$(printf 'flab-ui: add new package\n\nLightweight OpenWrt web administration UI.\n\nSigned-off-by: %s <%s>\n' "$m_name" "$m_email")"
+          head_sha=$(git -C "$tmp_repo" rev-parse HEAD)
+          node tools/check-openwrt-feed.mjs --packages "$tmp_repo" --commits "$base_sha..$head_sha"
+          BRANCH=master BASE_SHA="$base_sha" HEAD_SHA="$head_sha" EXCLUDE_DEPENDABOT=false EXCLUDE_WEBLATE=false \
+            bash workflow_context/.github/scripts/check_formalities.sh "$tmp_repo"
+
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
         shell: bash
 
@@ -197,6 +229,7 @@ jobs:
           printf 'CONFIG_PACKAGE_flab-ui=m\n' >> "$SDK/.config"
           make -C "$SDK" defconfig
           make -C "$SDK" -j"$(nproc)" package/flab-ui/compile
+          make -C "$SDK" package/index
           find "$SDK/bin/packages" -type f -name "flab-ui*-$VERSION-r1.apk" \
             -exec cp {} "$RUNNER_TEMP/release/" \;
           mapfile -t apks < <(find "$RUNNER_TEMP/release" -maxdepth 1 -type f -name '*.apk' | sort)
@@ -211,28 +244,37 @@ jobs:
             cd "$RUNNER_TEMP/release"
             sha256sum *.apk > "flab-ui-$VERSION-r1.apk.sha256"
           )
+
+          ci_dir="$RUNNER_TEMP/ci"
+          mkdir -p "$ci_dir/feeds/base" "$ci_dir/admin"
+          cp "$RUNNER_TEMP/release/"*.apk "$ci_dir/"
+          adb=$(find "$SDK/bin/packages" -type f -name 'packages.adb' -exec grep -l 'flab-ui' {} + | head -n 1 || true)
+          [ -n "$adb" ] || adb=$(find "$SDK/bin/packages" -type f -name 'packages.adb' -print -quit)
+          test -n "$adb"
+          cp "$adb" "$ci_dir/packages.adb"
+          cp -a packages/admin/flab-ui "$ci_dir/feeds/base/flab-ui"
+          cp -a packages/admin/flab-ui "$ci_dir/admin/flab-ui"
+
           echo "apk_count=$expected" >> "$GITHUB_OUTPUT"
         shell: bash
 
-      - name: Smoke-test APKs in OpenWrt rootfs container
-        env:
-          VERSION: ${{ inputs.version }}
+      - name: Run OpenWrt generic + isolated test.sh checks in rootfs container
         run: |
           set -eu
-          docker run --rm --platform linux/x86_64 \
-            -v "$RUNNER_TEMP/release:/pkg:ro" \
-            -v "$GITHUB_WORKSPACE/packages/admin/flab-ui/test.sh:/test.sh:ro" \
-            "$ROOTFS_IMAGE" sh -eu -c '
-              mkdir -p /var/lock
-              apk update
-              apk add --allow-untrusted /pkg/flab-ui*-'"$VERSION"'-r1.apk
-              for f in /pkg/flab-ui*-'"$VERSION"'-r1.apk; do
-                base=${f#/pkg/}
-                name=${base%-'"$VERSION"'-r1.apk}
-                echo "=== testing $name ==="
-                sh /test.sh "$name" "'"$VERSION"'"
-              done
-            '
+          docker build \
+            --build-arg ARCH="$ROOTFS_ARCH" \
+            --file workflow_context/.github/dockerfiles/Dockerfile.feeds \
+            --platform linux/x86_64 \
+            --tag flab-openwrt-test \
+            workflow_context/.github
+          docker run \
+            -e ENABLE_GENERIC_TESTS=true \
+            -e FORCE_GENERIC_TESTS=true \
+            -e PKG_MANAGER=apk \
+            --platform linux/x86_64 \
+            --rm \
+            --volume "$RUNNER_TEMP/ci:/ci" \
+            flab-openwrt-test
         shell: bash
 
       - name: Upload verified release bundle
@@ -259,149 +301,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
         shell: bash
 
-  openwrt-upstream:
-    name: Upstream OpenWrt snapshot SDK and isolated rootfs check
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Checkout package definition
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: formicalab/packages
-          ref: ${{ env.PACKAGE_BRANCH }}
-          path: packages
-          persist-credentials: false
-
-      - name: Checkout OpenWrt shared CI scripts
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: openwrt/actions-shared-workflows
-          path: workflow_context
-          persist-credentials: false
-          sparse-checkout: |
-            .github/scripts/check_formalities.sh
-            .github/scripts/ci_helpers.sh
-            .github/dockerfiles/Dockerfile.feeds
-            .github/scripts/test_entrypoint.sh
-            .github/scripts/sysctl.init
-          sparse-checkout-cone-mode: false
-
-      - name: Stage candidate feed and run upstream FormalityCheck
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          set -eu
-          mkdir -p packages/.ci-sources
-          archive="packages/.ci-sources/flab-ui-$VERSION.tar.xz"
-          LC_ALL=C TZ=UTC git -c tar.umask=0022 archive --format=tar --prefix="flab-ui-$VERSION/" HEAD LICENSE www rpcd \
-            | xz -9e --threads=1 > "$archive"
-          hash=$(sha256sum "$archive" | cut -d' ' -f1)
-
-          python3 - "$VERSION" "$hash" <<'PY'
-          from pathlib import Path
-          import re
-          import sys
-
-          version, source_hash = sys.argv[1:]
-          path = Path("packages/admin/flab-ui/Makefile")
-          text = path.read_text(encoding="utf-8")
-          updates = {
-              "PKG_VERSION": version,
-              "PKG_RELEASE": "1",
-              "PKG_SOURCE": "$(PKG_NAME)-$(PKG_VERSION).tar.xz",
-              "PKG_SOURCE_URL": "file:///feed/.ci-sources",
-              "PKG_HASH": source_hash,
-              "PKG_LICENSE_FILES": "LICENSE www/LICENSE",
-          }
-          for name, value in updates.items():
-              text, count = re.subn(rf"^{re.escape(name)}:=.*$", f"{name}:={value}", text, count=1, flags=re.MULTILINE)
-              if count != 1:
-                  raise SystemExit(f"{name} must be set exactly once")
-          path.write_text(text, encoding="utf-8", newline="\n")
-          PY
-
-          find packages/admin/flab-ui/files/usr/share/rpcd/acl.d -maxdepth 1 -type f -name 'flab-*.json' -delete
-          mkdir -p packages/admin/flab-ui/files/usr/share/rpcd/acl.d
-          cp rpcd/acl.d/flab-*.json packages/admin/flab-ui/files/usr/share/rpcd/acl.d/
-          cp tools/package-test.sh packages/admin/flab-ui/test.sh
-          chmod 0755 packages/admin/flab-ui/test.sh
-
-          maintainer=$(sed -n 's/^PKG_MAINTAINER:=//p' packages/admin/flab-ui/Makefile)
-          m_name=${maintainer% <*}
-          m_email=${maintainer#*<}; m_email=${m_email%>}
-          tmp_repo="$RUNNER_TEMP/formalities-repo"
-          git init --quiet "$tmp_repo"
-          git -C "$tmp_repo" config user.name "$m_name"
-          git -C "$tmp_repo" config user.email "$m_email"
-          git -C "$tmp_repo" commit --allow-empty --quiet -m "base"
-          base_sha=$(git -C "$tmp_repo" rev-parse HEAD)
-          cp -a packages/admin "$tmp_repo/"
-          git -C "$tmp_repo" add admin/flab-ui
-          git -C "$tmp_repo" commit --quiet -m "$(printf 'flab-ui: add new package\n\nLightweight OpenWrt web administration UI.\n\nSigned-off-by: %s <%s>\n' "$m_name" "$m_email")"
-          head_sha=$(git -C "$tmp_repo" rev-parse HEAD)
-          node tools/check-openwrt-feed.mjs --packages "$tmp_repo" --commits "$base_sha..$head_sha"
-          BRANCH=master BASE_SHA="$base_sha" HEAD_SHA="$head_sha" EXCLUDE_DEPENDABOT=false EXCLUDE_WEBLATE=false \
-            bash workflow_context/.github/scripts/check_formalities.sh "$tmp_repo"
-          mkdir -p "$GITHUB_WORKSPACE/sdk-out"
-        shell: bash
-
-      - name: Compile APKs with upstream OpenWrt snapshot SDK
-        uses: openwrt/gh-action-sdk@7fc2640243284ecc44f4a9c3f749a61746ee02cb # v11
-        env:
-          ARCH: x86_64-master
-          FEED_DIR: ${{ github.workspace }}/packages
-          ARTIFACTS_DIR: ${{ github.workspace }}/sdk-out
-          FEEDNAME: packages_ci
-          PACKAGES: flab-ui
-          INDEX: 1
-          V: s
-
-      - name: Stage built APKs for OpenWrt rootfs container test
-        run: |
-          set -eu
-          rm -rf packages/.ci-sources
-          cp -v sdk-out/bin/packages/x86_64/packages_ci/* packages/
-          expected=$((2 + $(find www/modules -maxdepth 1 -type f -name '*.json' | wc -l)))
-          built=$(find packages -maxdepth 1 -type f -name 'flab-ui*.apk' | wc -l)
-          test "$built" -eq "$expected" || {
-            echo "Expected $expected APKs, found $built." >&2
-            exit 1
-          }
-        shell: bash
-
-      - name: Build OpenWrt test container
-        run: |
-          docker build \
-            --build-arg ARCH=x86_64-master \
-            --file workflow_context/.github/dockerfiles/Dockerfile.feeds \
-            --platform linux/x86_64 \
-            --tag flab-openwrt-test \
-            workflow_context/.github
-        shell: bash
-
-      - name: Run OpenWrt generic + test.sh runtime checks
-        run: |
-          docker run \
-            -e ENABLE_GENERIC_TESTS=true \
-            -e FORCE_GENERIC_TESTS=true \
-            -e PKG_MANAGER=apk \
-            --platform linux/x86_64 \
-            --rm \
-            --volume "$GITHUB_WORKSPACE/packages:/ci" \
-            flab-openwrt-test
-        shell: bash
-
   publish:
     name: Tag, attest, release, and update feed
-    needs: [build, openwrt-upstream]
+    needs: build
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

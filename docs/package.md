@@ -168,9 +168,8 @@ pwsh -File tools/package.ps1 -Action Release -Version <version> -Amend -NotesFil
 The local command checks that `main` is clean and matches `origin/main`, validates the tracked notes file and unused
 tag, dispatches `.github/workflows/release.yml`, and waits for the hosted workflow.
 
-The workflow runs two unprivileged verification jobs (`build` and `openwrt-upstream`, both `contents: read`) in parallel
-before `publish`, so a failed test, SDK build, or upstream OpenWrt runtime check never creates an orphan Git tag or
-partial feed update:
+The workflow splits unprivileged verification/compilation (`build`, `contents: read`) from publishing (`publish`), so a
+failed test, SDK build, or isolated OpenWrt rootfs check never creates an orphan Git tag or partial feed update:
 
 1. Runs `node tests/run-pure.mjs` and `shellcheck` on the packaging shell scripts.
 2. Creates a deterministic slim `flab-ui-<version>.tar.xz` (`LICENSE`, `www/` and `rpcd/` only — `.xz` is OpenWrt's top
@@ -195,7 +194,7 @@ Use `-DryRun` to run the complete hosted APK build without creating a tag, chang
 release. Choose an unused version; these examples are placeholders.
 
 Pinned actions (`actions/checkout`, `actions/cache`, `actions/upload-artifact`, `actions/download-artifact`,
-`actions/attest-build-provenance`, `openwrt/gh-action-sdk`) are referenced by commit SHA with the version in a comment;
+`actions/attest-build-provenance`) are referenced by commit SHA with the version in a comment;
 update them deliberately.
 
 The repository secret `PACKAGES_TOKEN` must be a fine-grained GitHub token limited to `formicalab/packages` with
@@ -215,9 +214,9 @@ definition and smoke test to `master`, not this application's source tree. Keep 
 hash-verified, use a real maintainer identity and matching `Signed-off-by`, and reset `PKG_RELEASE` on a version bump.
 The source is architecture-independent, but fresh-image dependency checks and more than one board remain important.
 
-Run `pwsh -File tools/package.ps1 -Action CheckFeed` before submission (every `Cut` / `Release` also runs upstream
-`openwrt/gh-action-sdk@v11` against `x86_64-master` plus `Dockerfile.feeds` / `test_entrypoint.sh` and
-`check_formalities.sh` inside `.github/workflows/release.yml`). `CheckFeed` verifies `Makefile` metadata and
+Run `pwsh -File tools/package.ps1 -Action CheckFeed` before submission (every `Cut` / `Release` also runs OpenWrt's
+`Dockerfile.feeds` / `test_entrypoint.sh` isolated per-package runtime checks and `check_formalities.sh` inside
+`.github/workflows/release.yml`). `CheckFeed` verifies `Makefile` metadata and
 indentation, absence of `$(PKG_NAME)` in `define`/`call`/`eval`, `./files/` integration files, `test.sh` BusyBox and
 catch-all rules, LF line endings, and commit formalities (`Author`/`Committer` real name and non-`noreply` email,
 `<package>: <lowercase>...` subject without trailing period, line lengths, human `Signed-off-by:` matching `Author`, no
