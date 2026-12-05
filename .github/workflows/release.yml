@@ -223,6 +223,7 @@ jobs:
             -v "$RUNNER_TEMP/release:/pkg:ro" \
             -v "$GITHUB_WORKSPACE/packages/admin/flab-ui/test.sh:/test.sh:ro" \
             "$ROOTFS_IMAGE" sh -eu -c '
+              mkdir -p /var/lock
               apk update
               apk add --allow-untrusted /pkg/flab-ui*-'"$VERSION"'-r1.apk
               for f in /pkg/flab-ui*-'"$VERSION"'-r1.apk; do

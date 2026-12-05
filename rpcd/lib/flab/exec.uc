@@ -34,7 +34,7 @@ export function begin_budget(seconds) {
 // The file-name stem of a command for fixtures (see flab.util): non-alphanumerics become "_", a trailing "2>/dev/null" is dropped.
 export function stem(cmd) {
 	return replace(replace(cmd, / 2>\/dev\/null$/, ''), /[^A-Za-z0-9]+/g, '_');
-}
+};
 
 // A string as one single-quoted shell word.
 function quote(s) {

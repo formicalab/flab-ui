@@ -46,4 +46,17 @@ for (const file of readdirSync(aclDir).filter(file => file.endsWith('.json'))) {
 
 const diag = readFileSync(path.join(pluginsDir, 'flab.diag.uc'), 'utf8');
 assert.doesNotMatch(diag, /join\(' ', built\.argv\)/, 'simple diagnostic commands use the shared quoting helper');
+
+// OpenWrt 25.12 ucode requires a trailing semicolon after top-level `export function ... { ... };` declarations.
+const libDir = path.join(root, 'rpcd', 'lib', 'flab');
+for (const file of readdirSync(libDir).filter(f => f.endsWith('.uc'))) {
+  const lines = readFileSync(path.join(libDir, file), 'utf8').replace(/\r\n/g, '\n').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].startsWith('export function ')) continue;
+    let close = i;
+    while (close < lines.length && !/^\}/.test(lines[close])) close++;
+    assert.equal(lines[close], '};', `${file}:${close + 1}: export function must end with '};' for OpenWrt 25.12 ucode`);
+  }
+}
+
 console.log('PASS production plugins are deferred and sensitive write methods are serialized');

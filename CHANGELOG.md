@@ -20,8 +20,9 @@
   record `/proc/<pid>/stat` start ticks and verify them before signaling a PID or treating it as running; `util.uc`
   redacts bearer tokens, URL userinfo credentials and additional secret key names in log lines; and read-only
   `backup_download` / `backup_inspect` calls no longer take the per-object mutation lock.
-- **Radio and mesh status:** `flab.radio`, `flab.wifi` and `flab.mesh` combine sysfs and `iw` station/path queries per
-  interface instead of spawning separate shell processes per file or per call.
+- **Radio, mesh and OpenWrt 25.12 compatibility:** `flab.radio`, `flab.wifi` and `flab.mesh` combine sysfs and `iw`
+  station/path queries per interface instead of spawning separate shell processes per file or per call, and `flab.exec`
+  restores the trailing semicolon on `export function stem()` required by OpenWrt 25.12's `ucode`.
 
 ### Packaging and CI
 
