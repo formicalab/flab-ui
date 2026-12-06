@@ -105,6 +105,10 @@ flab-ui-mod-asterisk)
 	compile /usr/share/rpcd/ucode/flab.asterisk.uc
 	acl_pair /usr/share/rpcd/ucode/flab.asterisk.uc
 	;;
+flab-ui-i18n-it)
+	[ -s /www/flab/i18n/it-IT.json ] || { echo "missing /www/flab/i18n/it-IT.json" >&2; exit 1; }
+	ucode -e 'import { readfile } from "fs"; let d = json(readfile("/www/flab/i18n/it-IT.json")); exit(type(d) == "object" && type(d._meta?.label) == "string" ? 0 : 1);' || exit 1
+	;;
 flab-ui)
 	# The metapackage's dependencies provide every module.
 	ucode -e 'import { num } from "flab.util"; print("flab.util ", num("7"), "\n");' |

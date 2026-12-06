@@ -5,13 +5,18 @@
 // light background colors, and a Tabler legend under the header.
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { button, cardHead, mono } from '../../core/ui.js';
+import { badge, button, cardHead, mono } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
 import { buildMatrix, ROUTER } from './model.js';
 import { trafficMap } from './diagram.js';
+import { simulatePacket } from './simulate.js';
 
 const VERDICTS = ['ACCEPT', 'REJECT', 'DROP'];
 const VERDICT_BTN = { ACCEPT: 'btn-success', REJECT: 'btn-danger', DROP: 'btn-dark' };
+const VERDICT_BADGE = { ACCEPT: 'success', REJECT: 'danger', DROP: '', DNAT: 'info' };
+
+// Persistent state for the 1-row "Test a packet" simulator so values survive 10 s polls.
+const simState = { src: 'wan', dest: ROUTER, proto: 'tcp', port: '443' };
 
 // Label of a matrix end: the router pseudo-zone reads "Router" (with its icon in headers); zone names are clickable links to open zone settings.
 const label = end => end === ROUTER ? t('Router') : end;
@@ -44,7 +49,7 @@ const STATE_CLASS = { open: 'bg-success-lt text-success-emphasis', partial: 'bg-
 // One matrix cell: always shows the default policy (ACCEPT, REJECT, DROP) on the first line — with "(def)" when inherited
 // from global `defaults.*` — plus any overriding rules ("except N rules") or unsaved forwarding change on the second line.
 // Clicking any cell opens the unified Path Inspector drawer for that path.
-function cell(c, ctx, pending, zoneByName) {
+function cell(c, ctx, pending, zoneByName, onHover) {
   if (!c) return h('td', { className: 'text-center text-secondary' }, '–');
   const isCrossZone = c.src !== ROUTER && c.dest !== ROUTER && c.src !== c.dest;
   const fromDef = isFromDefault(c.src, c.dest, zoneByName);
@@ -68,9 +73,15 @@ function cell(c, ctx, pending, zoneByName) {
   if (actionLabel) detail.push(`${t('Click:')} ${actionLabel}`);
   const closedCls = c.policy === 'DROP' ? 'bg-dark-lt text-body' : STATE_CLASS.closed;
   const cellCls = c.state === 'closed' ? closedCls : STATE_CLASS[c.state];
+  const pathKey = `${c.src}>${c.dest}`;
   const td = h('td', { className: `fwm-cell fwm-${c.state} text-center ${cellCls}${clickable ? ' fwm-click cursor-pointer' : ''}${changed ? ' fwm-changed border border-2 border-warning' : ''}`, title: detail.join('\n') },
     h('div', { className: 'fw-bold' }, c.policy, fromDef ? h('span', { className: 'fw-normal opacity-75 ms-1' }, '(def)') : null),
     sub ? h('div', { className: 'small' }, sub) : null);
+  td.setAttribute('data-fw-path', pathKey);
+  if (onHover) {
+    td.addEventListener('mouseenter', () => onHover(pathKey));
+    td.addEventListener('mouseleave', () => onHover(null));
+  }
   if (clickable) {
     const act = () => ctx.inspectPath(c.src, c.dest);
     td.setAttribute('role', 'button');
@@ -157,18 +168,76 @@ function focusedZonePanel(fw, focus, ctx) {
       forwardChecks('May receive from', 'Hosts in these zones may start connections to this zone.', o => o.forwards.includes(zone.name), o => ctx.toggleForwarding(o.name, zone.name))));
 }
 
+// Compact 1-row "Test a packet" simulator bar right below the matrix: evaluates the live ruleset client-side.
+function packetSimulator(fw, ends) {
+  if (!ends.length) return null;
+  if (!ends.includes(simState.src)) simState.src = ends.find(e => e !== ROUTER) ?? ends[0];
+  if (!ends.includes(simState.dest)) simState.dest = ROUTER;
+  const resultHost = h('span', { className: 'd-inline-flex align-items-center flex-wrap gap-2' });
+
+  const renderResult = () => {
+    const res = simulatePacket(fw, { src: simState.src, dest: simState.dest, proto: simState.proto, port: simState.proto === 'icmp' || simState.proto === 'icmpv6' ? null : simState.port });
+    let reason;
+    if (res.source === 'redirect') reason = t('matched port forward "{name}" → {target}', { name: res.name, target: [res.destIp, res.destPort].filter(Boolean).join(':') || 'DNAT' });
+    else if (res.source === 'rule') reason = t('matched traffic rule "{name}"', { name: res.name });
+    else if (res.source === 'forwarding') reason = t('allowed by inter-zone forwarding {name}', { name: res.name });
+    else if (res.source === 'zone') reason = t('governed by zone "{zone}" {dir} policy', { zone: res.name, dir: res.field });
+    else reason = t('governed by global default ({name})', { name: res.name });
+    resultHost.replaceChildren(badge(res.verdict, VERDICT_BADGE[res.verdict] ?? ''), h('span', { className: 'text-secondary small' }, reason));
+  };
+
+  const endSelect = (key, title) => {
+    const sel = h('select', { className: 'form-select form-select-sm w-auto', ariaLabel: t(title), title: t(title), onchange: e => { simState[key] = e.target.value; renderResult(); } },
+      ends.map(e => h('option', { value: e }, label(e))));
+    sel.value = simState[key];
+    return sel;
+  };
+  const protoSel = h('select', { className: 'form-select form-select-sm w-auto', ariaLabel: t('Protocol'), title: t('Protocol'), onchange: e => { simState.proto = e.target.value; portInput.disabled = e.target.value === 'icmp' || e.target.value === 'icmpv6'; renderResult(); } },
+    ['tcp', 'udp', 'icmp', 'icmpv6'].map(p => h('option', { value: p }, p.toUpperCase())));
+  protoSel.value = simState.proto;
+  const portInput = h('input', {
+    className: 'form-control form-control-sm', style: 'width: 5.5rem', type: 'text', inputMode: 'numeric',
+    placeholder: t('Port'), ariaLabel: t('Destination port'), value: simState.port,
+    disabled: simState.proto === 'icmp' || simState.proto === 'icmpv6',
+    oninput: e => { simState.port = e.target.value.trim(); renderResult(); },
+  });
+  renderResult();
+
+  return h('div', { className: 'card-footer d-flex flex-wrap align-items-center gap-2 fw-defaults' },
+    h('span', { className: 'subheader mb-0 me-1' }, t('Test a packet')),
+    h('span', { className: 'text-secondary small' }, t('From')), endSelect('src', 'Source'),
+    h('span', { className: 'text-secondary small' }, t('To')), endSelect('dest', 'Destination'),
+    protoSel, portInput,
+    h('span', { className: 'text-secondary mx-1' }, '→'),
+    resultHost);
+}
+
 // The unified "Who can reach whom" card: one header + formal verdict legend, then the interactive Router-in-the-Middle
 // traffic map, optional inline focused-zone policies & forwardings, and the zone matrix table underneath. `ctx` (null: read only) carries the edit actions.
 export function matrixCard(fw, ctx = null, { focus = null, onFocus = () => {} } = {}) {
   const m = buildMatrix(fw);
   const pending = fw.forwardPending ?? {};
   const zoneByName = new Map((fw.zones ?? []).map(z => [z.name, z]));
-  const map = trafficMap(fw, { focus, onFocus, onInspect: ctx?.inspectPath ? (s, d) => ctx.inspectPath(s, d) : null });
+  let tableEl = null;
+  const highlightCell = pathKey => {
+    if (!tableEl) return;
+    for (const td of tableEl.querySelectorAll('td[data-fw-path]')) {
+      const on = Boolean(pathKey && td.getAttribute('data-fw-path') === pathKey);
+      td.style.outline = on ? '2px solid var(--tblr-primary)' : '';
+      td.style.outlineOffset = on ? '-2px' : '';
+    }
+  };
+  const map = trafficMap(fw, {
+    focus, onFocus,
+    onInspect: ctx?.inspectPath ? (s, d) => ctx.inspectPath(s, d) : null,
+    onEditZone: ctx?.canEdit && ctx.edit ? id => ctx.edit('zones', id) : null,
+    onHover: highlightCell,
+  });
   const headStyle = 'text-transform: none; font-size: inherit';
   const head = end => h('th', { className: 'text-center fw-bold text-body', style: headStyle }, endHeading(end, zoneByName, ctx));
-  const table = h('table', { className: 'table table-bordered table-vcenter fwm mb-0' },
+  tableEl = h('table', { className: 'table table-bordered table-vcenter fwm mb-0' },
     h('thead', {}, h('tr', {}, h('th', { className: 'fw-bold text-secondary', style: headStyle }, t('from ↓  to →')), m.ends.map(head))),
-    h('tbody', {}, m.rows.map(r => h('tr', {}, h('th', { className: 'fw-bold text-body' }, endHeading(r.src, zoneByName, ctx)), r.cells.map(c => cell(c, ctx, pending, zoneByName))))));
+    h('tbody', {}, m.rows.map(r => h('tr', {}, h('th', { className: 'fw-bold text-body' }, endHeading(r.src, zoneByName, ctx)), r.cells.map(c => cell(c, ctx, pending, zoneByName, key => map?.highlight(key)))))));
   return h('div', { className: 'card' },
     cardHead({
       iconName: 'shield-check',
@@ -190,5 +259,6 @@ export function matrixCard(fw, ctx = null, { focus = null, onFocus = () => {} } 
     h('div', { className: 'card-body border-bottom py-2' },
       h('div', { className: 'subheader mb-0' }, t('Final verdict matrix')),
       h('div', { className: 'text-secondary small' }, t('Effective fw4 verdict for each path, combining specific rules, zone policies, inter-zone forwardings and global defaults.'))),
-    h('div', { className: 'table-responsive' }, table));
+    h('div', { className: 'table-responsive' }, tableEl),
+    packetSimulator(fw, m.ends));
 }

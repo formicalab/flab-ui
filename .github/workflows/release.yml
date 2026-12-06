@@ -191,14 +191,15 @@ jobs:
           mkdir -p "$SDK/package" "$SDK/dl"
           cp -a packages/admin/flab-ui "$SDK/package/flab-ui"
           cp "$RUNNER_TEMP/release/flab-ui-$VERSION.tar.xz" "$SDK/dl/"
-          printf 'CONFIG_PACKAGE_flab-ui=m\n' >> "$SDK/.config"
+          sed -n 's/^\$(eval \$(call BuildPackage,\([^)]*\))).*/CONFIG_PACKAGE_\1=m/p' packages/admin/flab-ui/Makefile >> "$SDK/.config"
           make -C "$SDK" defconfig
           make -C "$SDK" -j"$(nproc)" package/flab-ui/compile
           make -C "$SDK" package/index
           find "$SDK/bin/packages" -type f -name "flab-ui*-$VERSION-r1.apk" \
             -exec cp {} "$RUNNER_TEMP/release/" \;
           mapfile -t apks < <(find "$RUNNER_TEMP/release" -maxdepth 1 -type f -name '*.apk' | sort)
-          expected=$((2 + $(find "$GITHUB_WORKSPACE/www/modules" -maxdepth 1 -type f -name '*.json' | wc -l)))
+          i18n_count=$(find "$GITHUB_WORKSPACE/www/i18n" -maxdepth 1 -type f -name '*.json' 2>/dev/null | wc -l)
+          expected=$((2 + $(find "$GITHUB_WORKSPACE/www/modules" -maxdepth 1 -type f -name '*.json' | wc -l) + i18n_count))
           test "${#apks[@]}" -eq "$expected" || {
             echo "Expected $expected APKs, found ${#apks[@]}." >&2
             printf '%s\n' "${apks[@]}" >&2

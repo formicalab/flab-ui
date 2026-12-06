@@ -6,6 +6,7 @@ import path from 'node:path';
 // Imports one module of the firewall page by file name.
 const page = f => import(pathToFileURL(path.resolve(import.meta.dirname, '../../www/js/pages/firewall', f)).href);
 const { buildMatrix, ROUTER } = await page('model.js');
+const { simulatePacket } = await page('simulate.js');
 const { findings, describeMatch } = await page('util.js');
 
 let failed = 0;
@@ -51,6 +52,15 @@ check(cell('vpn', 'wan').state === 'closed' && cell('vpn', 'wan').policy === 'RE
   const mDrop = buildMatrix(fwDrop);
   const cDrop = (s, d) => mDrop.rows.find(r => r.src === s).cells[mDrop.ends.indexOf(d)];
   check(cDrop('vpn', 'wan').state === 'closed' && cDrop('vpn', 'wan').policy === 'DROP' && cDrop('wan', 'lan').policy === 'DROP', 'defaults.forward = DROP sets DROP on unforwarded cross-zone cells');
+
+  const simRule = simulatePacket(fwDrop, { src: 'wan', dest: ROUTER, proto: 'udp', port: 51820 });
+  check(simRule.verdict === 'ACCEPT' && simRule.source === 'rule' && simRule.name === 'Allow-WG', 'simulator matches traffic rule by port and protocol', JSON.stringify(simRule));
+  const simZone = simulatePacket(fwDrop, { src: 'wan', dest: ROUTER, proto: 'tcp', port: 443 });
+  check(simZone.verdict === 'REJECT' && simZone.source === 'zone' && simZone.name === 'wan', 'simulator falls through to zone input policy', JSON.stringify(simZone));
+  const simFwd = simulatePacket(fwDrop, { src: 'lan', dest: 'wan', proto: 'tcp', port: 443 });
+  check(simFwd.verdict === 'ACCEPT' && simFwd.source === 'forwarding', 'simulator matches inter-zone forwarding', JSON.stringify(simFwd));
+  const simDef = simulatePacket(fwDrop, { src: 'vpn', dest: 'wan', proto: 'tcp', port: 443 });
+  check(simDef.verdict === 'DROP' && simDef.source === 'default', 'simulator falls back to defaults.forward when no forwarding exists', JSON.stringify(simDef));
 }
 check(cell('lan', 'lan').state === 'open' && cell('wan', 'wan').policy === 'REJECT', "the zone's forward policy governs traffic within the zone");
 check(cell('lan', ROUTER).state === 'open' && cell(ROUTER, 'wan').state === 'open', 'input and output policies: zone to router, router to zone');

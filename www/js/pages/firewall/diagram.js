@@ -6,6 +6,7 @@
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { saveFile } from '../../core/download.js';
+import { fmtNum } from '../../core/format.js';
 import { t } from '../../core/i18n.js';
 import { buildMatrix, ROUTER } from './model.js';
 
@@ -58,7 +59,8 @@ function standaloneSvg(svg, W, H) {
   const toRemove = [];
   for (let i = 1; i < origNodes.length; i++) {
     const o = origNodes[i], c = cloneNodes[i];
-    if (c.getAttribute('stroke') === 'transparent') { toRemove.push(c); continue; }
+    if (c.getAttribute('stroke') === 'transparent' || c.classList?.contains('fw-packet-dot') || o.tagName.toLowerCase() === 'filter') { toRemove.push(c); continue; }
+    c.removeAttribute('filter');
     const tag = o.tagName.toLowerCase();
     const cs = getComputedStyle(o);
     if (['path', 'rect', 'circle', 'polygon', 'line', 'text'].includes(tag)) {
@@ -266,7 +268,7 @@ function pickCurve(x1, y1, x2, y2, obstacles, preferSign = 1) {
 
 // Builds the interactive Router-in-the-Middle SVG diagram and its zone-focus pills (`{ svg, pills }`) so the
 // unified "Who can reach whom" card in matrix.js shares one header and legend with the matrix table.
-export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = null } = {}) {
+export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = null, onEditZone = null, onHover = null } = {}) {
   const m = buildMatrix(fw);
   const zones = fw.zones.filter(z => z.enabled);
   if (!zones.length) return null;
@@ -296,6 +298,8 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
     role: 'img',
     'aria-label': t('Firewall traffic map'),
   });
+  // Clicking empty background space clears any zone focus back to "All zones".
+  svg.addEventListener('click', e => { if (e.target === svg && focused) onFocus(null); });
   const syncResetBtn = () => { resetBtn.disabled = draggedPos.size === 0 && zoomLevel === 1; };
   const applyZoom = () => {
     const pct = Math.round(zoomLevel * 100);
@@ -314,6 +318,16 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
         id: `fw-arr-${tone}`, viewBox: '0 0 10 10', refX: 8, refY: 5,
         markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse', class: `text-${tone}`,
       }, svgEl('path', { d: 'M0 1 L9 5 L0 9 z', fill: 'currentColor' }))));
+
+  const animate = !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+  let edgeSeq = 0;
+  // Appends a smooth GPU-composited packet dot traveling along `pathId` for open (ACCEPT) paths.
+  const packetDot = (pathId, dur = 2.6) => {
+    const delay = -((edgeSeq % 6) * 0.45);
+    const motion = svgEl('animateMotion', { dur: `${dur}s`, begin: `${delay.toFixed(2)}s`, repeatCount: 'indefinite' },
+      svgEl('mpath', { href: `#${pathId}` }));
+    return svgEl('circle', { class: 'fw-packet-dot', r: 2.8, fill: 'currentColor', opacity: 0.9 }, motion);
+  };
 
   const edgesLayer = svgEl('g', {});
   const nodesLayer = svgEl('g', {});
@@ -347,10 +361,16 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
       const p2 = clipToBox(x2 + nx, y2 + ny, x1 + nx, y1 + ny, b2.hw, b2.hh);
       // Line pattern: dashed for rule-overridden (partial), dotted for global defaults fallback, solid for explicit zone/forwarding.
       const dash = c.state === 'partial' ? '6 4' : fromDef ? '2 4' : null;
+      const pathKey = `${src}>${dest}`;
       const g = svgEl('g', {
         class: `${cls}${onInspect ? ' cursor-pointer' : ''}`,
+        'data-fw-path': pathKey,
         ...(onInspect ? { role: 'button', tabindex: 0 } : {}),
       });
+      if (onHover) {
+        g.addEventListener('mouseenter', () => onHover(pathKey));
+        g.addEventListener('mouseleave', () => onHover(null));
+      }
       const origin = fromDef ? t('global default') : t('zone / forwarding');
       g.append(svgEl('title', {}, `${src === ROUTER ? t('Router') : src} → ${dest === ROUTER ? t('Router') : dest}: ${c.policy} (${origin})`));
 
@@ -365,12 +385,14 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
         pathD = `M${p1.x.toFixed(1)} ${p1.y.toFixed(1)} L${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
       }
 
+      const edgeId = animate && c.state === 'open' ? `fw-edge-${++edgeSeq}` : null;
       g.append(svgEl('path', { d: pathD, fill: 'none', stroke: 'transparent', 'stroke-width': 14 }));
       g.append(svgEl('path', {
-        d: pathD, fill: 'none', stroke: 'currentColor', 'stroke-width': showLabel ? 2.2 : 1.7,
+        id: edgeId, d: pathD, fill: 'none', stroke: 'currentColor', 'stroke-width': showLabel ? 2.2 : 1.7,
         'stroke-dasharray': dash, 'stroke-linecap': fromDef && c.state !== 'partial' ? 'round' : null,
         'marker-end': markerFor(cls), opacity: showLabel ? 0.95 : 0.72,
       }));
+      if (edgeId) g.append(packetDot(edgeId, curved ? 3.0 : 2.4));
 
       if (showLabel) {
         const txt = c.policy + (c.state === 'partial' ? '*' : '') + (fromDef ? ' (def)' : '');
@@ -409,19 +431,27 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
       const lx = 0.125 * (x1 + x2) + 0.375 * (c1x + c2x);
       const ly = 0.125 * (y1 + y2) + 0.375 * (c1y + c2y);
       const dash = c.state === 'partial' ? '6 4' : fromDef ? '2 4' : null;
+      const pathKey = `${p.zone.name}>${p.zone.name}`;
       const g = svgEl('g', {
         class: `${cls}${onInspect ? ' cursor-pointer' : ''}`,
+        'data-fw-path': pathKey,
         ...(onInspect ? { role: 'button', tabindex: 0 } : {}),
       });
+      if (onHover) {
+        g.addEventListener('mouseenter', () => onHover(pathKey));
+        g.addEventListener('mouseleave', () => onHover(null));
+      }
+      const edgeId = animate && c.state === 'open' ? `fw-edge-${++edgeSeq}` : null;
       const origin = fromDef ? t('global default') : t('zone / forwarding');
       g.append(
         svgEl('title', {}, `${t('Intra-zone forward ({zone} → {zone}): {policy}', { zone: p.zone.name, policy: c.policy })} (${origin})`),
         svgEl('path', { d: pathD, fill: 'none', stroke: 'transparent', 'stroke-width': 14 }),
         svgEl('path', {
-          d: pathD, fill: 'none', stroke: 'currentColor', 'stroke-width': showLabel ? 2.2 : 1.7,
+          id: edgeId, d: pathD, fill: 'none', stroke: 'currentColor', 'stroke-width': showLabel ? 2.2 : 1.7,
           'stroke-dasharray': dash, 'stroke-linecap': fromDef && c.state !== 'partial' ? 'round' : null,
           'marker-end': markerFor(cls), opacity: showLabel ? 0.95 : 0.72,
         }));
+      if (edgeId) g.append(packetDot(edgeId, 2.8));
       if (showLabel) {
         const txt = c.policy + (c.state === 'partial' ? '*' : '') + (fromDef ? ' (def)' : '');
         const w = txt.length * 6.2 + 12;
@@ -468,7 +498,7 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
     // Enables dragging any node box cleanly inside the SVG viewBox; short clicks (< 5px) still run `onClick`.
     const makeDraggable = (node, id, curX, curY, box, onClick) => {
       node.addEventListener('pointerdown', e => {
-        if (e.button !== 0 || e.target.closest?.('.fw-intra-pill')) return;
+        if (e.button !== 0 || e.target.closest?.('.fw-zone-badge')) return;
         const rect = svg.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
         const scaleX = W / rect.width, scaleY = H / rect.height;
@@ -505,7 +535,7 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
       svgEl('title', {}, t('Drag to move')),
       svgEl('rect', {
         x: cx - routerBox.hw, y: cy - routerBox.hh, width: routerBox.hw * 2, height: routerBox.hh * 2, rx: 12,
-        style: 'fill: var(--tblr-primary-lt); stroke: var(--tblr-primary)', 'stroke-width': 2,
+        style: 'fill: var(--tblr-primary-lt); stroke: var(--tblr-primary); filter: drop-shadow(0 0 10px var(--tblr-primary))', 'stroke-width': 2,
       }),
       routerIcon,
       svgEl('text', { x: cx - 12, y: cy - 3, 'text-anchor': 'start', 'font-size': 13, 'font-weight': 700, style: 'fill: var(--tblr-primary)' }, t('Router')),
@@ -530,6 +560,50 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
         }),
         svgEl('text', { x: p.x, y: p.y - 3, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, fill: 'currentColor' }, z.name),
         svgEl('text', { x: p.x, y: p.y + 13, 'text-anchor': 'middle', 'font-size': 10, class: 'text-secondary', fill: 'currentColor' }, nets.length > 18 ? `${nets.slice(0, 17)}…` : nets));
+      // Subtle NAT pill on masqueraded (Internet-facing) zones — clickable to open zone settings (NAT / masquerading).
+      if (z.masq) {
+        const nx = p.x + zoneBox.hw - 34, ny = p.y - zoneBox.hh - 8;
+        const canOpenNat = Boolean(onEditZone && z.id != null);
+        const natPill = svgEl('g', {
+          class: `fw-zone-badge${canOpenNat ? ' cursor-pointer' : ''}`,
+          ...(canOpenNat ? { role: 'button', tabindex: 0 } : {}),
+        },
+        svgEl('title', {}, canOpenNat
+          ? t('NAT (masquerading) enabled on zone "{zone}" — click to edit zone settings', { zone: z.name })
+          : t('NAT (masquerading) enabled on zone "{zone}"', { zone: z.name })),
+        svgEl('rect', { x: nx, y: ny, width: 32, height: 16, rx: 8, style: 'fill: var(--tblr-bg-surface)' }),
+        svgEl('rect', { x: nx, y: ny, width: 32, height: 16, rx: 8, style: 'fill: var(--tblr-info-lt); stroke: var(--tblr-info)', 'stroke-width': 1 }),
+        svgEl('text', { x: nx + 16, y: ny + 11, 'text-anchor': 'middle', 'font-size': 8.5, 'font-weight': 700, class: 'text-info', fill: 'currentColor' }, 'NAT'));
+        if (canOpenNat) {
+          const openNat = e => { e.stopPropagation(); onEditZone(z.id); };
+          natPill.addEventListener('click', openNat);
+          natPill.addEventListener('keydown', onActivate(openNat));
+        }
+        g.append(natPill);
+      }
+      // Subtle blocked-packets counter badge — clickable to inspect `zone -> Router` in the Path Inspector.
+      if (z.blocked_from?.packets > 0) {
+        const bTxt = `${fmtNum(z.blocked_from.packets)} ✕`;
+        const bw = Math.max(36, bTxt.length * 5.6 + 14);
+        const bx = p.x + zoneBox.hw - bw + 2, by = p.y + zoneBox.hh - 8;
+        const canInspect = Boolean(onInspect);
+        const blkPill = svgEl('g', {
+          class: `fw-zone-badge${canInspect ? ' cursor-pointer' : ''}`,
+          ...(canInspect ? { role: 'button', tabindex: 0 } : {}),
+        },
+        svgEl('title', {}, canInspect
+          ? t('{n} packets refused from zone "{zone}" to Router — click to inspect {zone} → Router', { n: fmtNum(z.blocked_from.packets), zone: z.name })
+          : t('{n} packets refused from zone "{zone}" to Router', { n: fmtNum(z.blocked_from.packets), zone: z.name })),
+        svgEl('rect', { x: bx, y: by, width: bw, height: 16, rx: 8, style: 'fill: var(--tblr-bg-surface)' }),
+        svgEl('rect', { x: bx, y: by, width: bw, height: 16, rx: 8, style: 'fill: var(--tblr-danger-lt); stroke: var(--tblr-danger)', 'stroke-width': 1 }),
+        svgEl('text', { x: bx + bw / 2, y: by + 11, 'text-anchor': 'middle', 'font-size': 8.5, 'font-weight': 700, class: 'text-danger', fill: 'currentColor' }, bTxt));
+        if (canInspect) {
+          const openBlk = e => { e.stopPropagation(); onInspect(z.name, ROUTER); };
+          blkPill.addEventListener('click', openBlk);
+          blkPill.addEventListener('keydown', onActivate(openBlk));
+        }
+        g.append(blkPill);
+      }
       const pick = () => onFocus(isSel ? null : z.name);
       makeDraggable(g, z.name, p.x, p.y, zoneBox, pick);
       g.addEventListener('keydown', onActivate(pick));
@@ -587,5 +661,15 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
     resetBtn,
     exportDrop);
 
-  return { svg, pills };
+  // Highlights the SVG arrow(s) matching `pathKey` ("src>dest") when hovering a matrix cell, dimming others slightly.
+  const highlight = pathKey => {
+    for (const g of edgesLayer.querySelectorAll('[data-fw-path]')) {
+      const match = pathKey && g.getAttribute('data-fw-path') === pathKey;
+      g.style.opacity = !pathKey ? '' : match ? '1' : '0.22';
+      const line = g.querySelectorAll('path')[1];
+      if (line) line.setAttribute('stroke-width', match ? '3.2' : (focused ? '2.2' : '1.7'));
+    }
+  };
+
+  return { svg, pills, highlight };
 }

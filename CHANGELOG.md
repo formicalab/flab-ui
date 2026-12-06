@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.2.9 - 2026-12-06
+
+### Internationalization (`en-US` and `flab-ui-i18n-it`)
+
+- **Lightweight runtime-discovered i18n (`core/i18n.js`):** English (`en-US`) is built in with zero extra fetches;
+  optional language packs install `/www/flab/i18n/<locale>.json` (starting with `flab-ui-i18n-it` for `it-IT`, ~2,980
+  translated entries covering the shell, login, Overview, System settings, Asterisk, Firewall, and all feature modules).
+  `flab.system modules` discovers installed catalogs at runtime from `_meta.label`, and the user menu (now with a
+  chevron-down visual cue) offers the language switcher whenever more than one language is installed.
+- **Automated coverage test:** `tests/shell/i18n.test.mjs` verifies locale detection, interpolation, pluralization, and
+  that every literal `t()`/`tn()` call in `www/js/` is translated in `www/i18n/it-IT.json`.
+
+### Firewall visual redesign and zone-deletion fix
+
+- **Interactive Router-in-the-Middle Traffic Map & unified Matrix:** merged the visual traffic map and Final Verdict
+  Matrix under **Who can reach whom**, with automatic circular crossing minimization, draggable boxes + **Reset layout**,
+  **`−` / `100%` / `+`** zoom, **Download PNG** (2× retina, CSP-compliant) and **Download SVG** (SVG 1.1 compatible
+  with PowerPoint), animated packet dots along `ACCEPT` paths, soft Router glow, live hover cross-highlighting with the
+  matrix, clickable **`NAT`** and refused-packets pills, and click-background to return to **All zones**.
+- **Rigorous `fw4` verdict semantics & inline editing:** replaced synthetic `BLOCKED` with real `fw4` verdicts
+  (`ACCEPT`, `REJECT`, `DROP` — never translated), added `(def)` and dotted lines for global `defaults.*` fallbacks,
+  moved **Default policies** above the diagram with color-coded segmented buttons, added an inline focused-zone policies
+  & forwardings editor, a read-only **Path Inspector** drawer showing Step 1 (matching rules) + Step 2 (governing
+  policy), a 1-row client-side **Test a packet** simulator, zone-filter + search on **Traffic rules**, color-coded
+  `Default (VERDICT)` badges and inline direction sublabels on **Zones**, and changed Firewall's refresh cadence to 10 s.
+- **Fixed zone deletion rollback (`rpcd/ucode/flab.firewall.uc`):** `loaded_zones` now checks for rules inside
+  `input_<zone>` rather than chain existence alone, ignoring empty ghost chains left behind by `fw4 reload`'s
+  `flush table inet fw4` after a zone is deleted.
+- **Shell polish:** disabling **Pause** when auto-refresh is set to **Off** (keeping the `Off ▾` dropdown full contrast),
+  fixing `alert-dismissible` `×` placement on save outcome banners (`core/forms.js`), and protecting raw user-defined
+  section titles (`raw: true` in `core/sections.js`) so Asterisk contexts like `unavailable` are never translated.
+
 ## 0.2.8 - 2026-12-06
 
 ### Shell and navigation

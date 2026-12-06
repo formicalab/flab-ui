@@ -114,7 +114,32 @@ export function openItemDrawer({ key, id, data, getDraft, onSave, onClose }) {
       }[f.zone];
       g = { ...f, options: [...(any ? ['*'] : []), ...names], labels: { '*': t('Any zone') }, blank };
     } else if (key === 'zones' && ['input', 'output', 'forward'].includes(f.key)) {
-      g = { ...f, blank: t('Default ({verdict}, from the global settings)', { verdict: d.defaults[f.key] || 'DROP' }) };
+      const defVal = (d.defaults[f.key] || 'DROP').toUpperCase();
+      const raw = (values[f.key] || '').toUpperCase();
+      const btnColor = { ACCEPT: 'btn-success', REJECT: 'btn-danger', DROP: 'btn-dark' };
+      const pick = val => {
+        if (raw === val) return;
+        values[f.key] = val;
+        touched();
+        render();
+      };
+      const group = h('div', { className: 'btn-group w-100', role: 'group', ariaLabel: t(f.label) },
+        h('button', {
+          type: 'button',
+          className: `btn btn-sm ${raw === '' ? 'btn-secondary fw-bold' : 'btn-outline-secondary'}`,
+          title: t('Default ({verdict}, from the global settings)', { verdict: defVal }),
+          onclick: () => pick(''),
+        }, t('Default')),
+        ...['ACCEPT', 'REJECT', 'DROP'].map(v => h('button', {
+          type: 'button',
+          className: `btn btn-sm fw-bold ${raw === v ? btnColor[v] : 'btn-outline-secondary'}`,
+          onclick: () => pick(v),
+        }, v)));
+      inputs[f.key] = group;
+      return h('div', { className: 'set-field' },
+        h('label', { className: 'form-label' }, t(f.label)),
+        group,
+        f.hint ? h('div', { className: 'text-secondary small mt-1 set-hint' }, t(f.hint)) : null);
     }
     const node = fieldRow(g, c);
     if (f.fallback != null && f.type === 'enum') {

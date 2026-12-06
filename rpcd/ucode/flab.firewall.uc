@@ -73,10 +73,6 @@ function nft_state(text) {
 			st.chains++;
 			if (item.chain.policy)
 				st.policy[item.chain.name] = item.chain.policy;
-			// firewall4 makes an input_<zone> chain for every zone it loaded.
-			let z = match(item.chain.name, /^input_(.+)$/);
-			if (z)
-				st.zones[z[1]] = true;
 		}
 		else if (item.flowtable?.table == 'fw4') {
 			st.flowtable = { devices: item.flowtable.dev ?? [] };
@@ -84,6 +80,11 @@ function nft_state(text) {
 		else if (item.rule?.table == 'fw4' && item.rule.family == 'inet') {
 			let rule = item.rule;
 			st.rules++;
+			// firewall4 puts at least the zone's default verdict rule in input_<zone>. Checking rules (not just chain
+			// existence) ignores empty ghost chains left behind when `fw4 reload` runs `flush table inet fw4` after a zone is deleted.
+			let z = match(rule.chain ?? '', /^input_(.+)$/);
+			if (z)
+				st.zones[z[1]] = true;
 			let c = counter_of(rule);
 			if (c) {
 				let comment = rule.comment;

@@ -10,10 +10,13 @@ import { t, tn } from '../../core/i18n.js';
 import { describeMatch, packetsPerSec, fmtPps, ruleKey } from './util.js';
 import { addButton, clickableRow, enableSwitch, iconButton, pendingBadge, rowClass, settingsButton } from './parts.js';
 
-// Badge color per rule target: accepts are green, reject/drop amber, anything else (DNAT, MASQUERADE...) neutral.
-const ACTION = { ACCEPT: 'success', REJECT: 'warning', DROP: 'warning' };
-// Rule target as a colored badge, lowercased (verdicts are never translated).
-const actionBadge = target => badge(target.toLowerCase(), ACTION[target] ?? 'info');
+// Badge color per rule target, matching the diagram and matrix: ACCEPT green, REJECT red, DROP dark, others (DNAT/SNAT/MARK) info.
+const ACTION = { ACCEPT: 'success', REJECT: 'danger', DROP: '' };
+// Rule target as a colored uppercase badge (fw4 verdicts are never translated).
+const actionBadge = target => badge(String(target).toUpperCase(), Object.hasOwn(ACTION, target) ? ACTION[target] : 'info');
+
+// Persistent filter for the Traffic rules table (survives 10 s polls).
+const ruleFilter = { zone: '', q: '' };
 
 // Zone name as a badge: "*" reads "any", and a missing side is the router itself (or `fallback`), drawn as an outline.
 const zoneChip = (z, fallback) => z
@@ -71,15 +74,19 @@ function ruleRow(r, rows, ctx) {
       h('td', {}, hitsCell(r))]);
 }
 
-// Row of the port-forward table: "PROTO ports on address → target:port"; `kind` 'nat' marks a NAT (not DNAT) rule.
+// Row of the port-forward table: clear monospace flow chips ("TCP/UDP 8080 → 192.168.1.10:80"); `kind` 'nat' marks a NAT rule.
 function redirectRow(r, rows, ctx) {
   const to = [].concat(r.dest_ip ?? []).join(', ');
+  const ext = [r.src_dport.length ? `:${r.src_dport.join(', ')}` : '', r.src_dip.length ? ` ${t('on {addr}', { addr: r.src_dip.join(', ') })}` : ''].join('');
+  const dst = to ? `${to}${r.dest_port.length ? `:${r.dest_port.join(', ')}` : ''}` : '';
   return itemRow('redirects', r, ctx && { ...ctx, rows },
     [h('td', { className: 'num text-secondary' }, r.removed ? '–' : rows.filter(x => !x.removed).indexOf(r) + 1),
       h('td', {}, nameCell(r), r.kind === 'nat' ? h('div', { className: 'text-secondary small' }, t('NAT rule')) : null),
       h('td', {}, fromTo(r.src, r.dest, 'any', 'router')),
-      h('td', {}, [r.proto.map(p => p.toUpperCase()).join('/'), r.src_dport.length ? ` ${r.src_dport.join(', ')}` : '', r.src_dip.length ? ` ${t('on {addr}', { addr: r.src_dip.join(', ') })}` : '',
-        to ? ` → ${to}${r.dest_port.length ? `:${r.dest_port.join(', ')}` : ''}` : ''].join('')),
+      h('td', {}, h('div', { className: 'd-flex flex-wrap align-items-center gap-1' },
+        r.proto.length ? h('span', { className: 'badge bg-secondary-lt text-body font-monospace' }, r.proto.map(p => p.toUpperCase()).join('/')) : null,
+        ext ? h('span', { className: 'font-monospace' }, ext) : null,
+        dst ? [icon('arrow-right', 14, 'text-secondary'), h('span', { className: 'font-monospace fw-medium' }, dst)] : null)),
       h('td', {}, actionBadge(r.target), r.enabled ? null : [' ', badge(t('disabled'))]),
       h('td', {}, hitsCell(r))]);
 }
@@ -91,14 +98,66 @@ const table = (cols, rows, empty) => h('div', { className: 'table-responsive' },
   h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, empty)))));
 
 // All traffic rules in configuration order (nftables evaluates them in this order); a rule with no
-// destination is about the router itself.
+// destination is about the router itself. Includes a quick zone filter + search bar.
 export function rulesCard(fw, ctx = null) {
   const cols = ['#', t('Name'), t('From › to'), t('Match'), t('Action'), t('Hits'), ...(ctx ? [''] : [])];
-  const rows = fw.rows?.rules ?? fw.rules;
+  const allRows = fw.rows?.rules ?? fw.rules;
+  const zoneNames = (fw.zones ?? []).filter(z => z.enabled).map(z => z.name);
+  if (ruleFilter.zone && ruleFilter.zone !== '__router__' && !zoneNames.includes(ruleFilter.zone)) ruleFilter.zone = '';
+
+  const tbodyHost = h('div', {});
+  const renderTable = () => {
+    const q = ruleFilter.q.trim().toLowerCase();
+    const z = ruleFilter.zone;
+    const shown = allRows.filter(r => {
+      if (z === '__router__' && r.src && r.dest) return false;
+      if (z && z !== '__router__' && r.src !== z && r.dest !== z && r.src !== '*' && r.dest !== '*') return false;
+      if (q) {
+        const hay = [r.name, r.key, r.src, r.dest, r.target, r.words, ...(r.proto ?? []), ...(r.dest_port ?? []), ...(r.src_port ?? [])].filter(Boolean).join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const empty = allRows.length
+      ? t('No traffic rule matches the current filter.')
+      : t('No traffic rules are configured. Add a rule to allow or refuse traffic that a zone policy does not decide.');
+    tbodyHost.replaceChildren(table(cols, shown.map(r => ruleRow(r, allRows, ctx)), empty));
+  };
+  renderTable();
+
+  const zoneSel = h('select', {
+    className: 'form-select form-select-sm w-auto',
+    ariaLabel: t('Filter by zone'),
+    title: t('Filter by zone'),
+    onchange: e => { ruleFilter.zone = e.target.value; renderTable(); },
+  },
+  h('option', { value: '' }, t('All zones')),
+  h('option', { value: '__router__' }, t('Router')),
+  ...zoneNames.map(name => h('option', { value: name }, name)));
+  zoneSel.value = ruleFilter.zone;
+
+  const searchInput = h('input', {
+    type: 'search',
+    className: 'form-control form-control-sm',
+    style: 'width: 12rem',
+    placeholder: t('Filter rules…'),
+    ariaLabel: t('Filter rules…'),
+    value: ruleFilter.q,
+    oninput: e => { ruleFilter.q = e.target.value; renderTable(); },
+  });
+
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'list-ul', title: 'Traffic rules', subtitle: tn('{n} rule in the order the firewall evaluates them · a rule with no destination is about the router itself', '{n} rules in the order the firewall evaluates them · a rule with no destination is about the router itself', fw.rules.length),
-      end: ctx ? addButton(t('Add rule'), () => ctx.edit('rules', null), ctx.canEdit) : null }),
-    table(cols, rows.map(r => ruleRow(r, rows, ctx)), t('No traffic rules are configured. Add a rule to allow or refuse traffic that a zone policy does not decide.')),
+    cardHead({
+      iconName: 'list-ul',
+      title: 'Traffic rules',
+      subtitle: tn('{n} rule in the order the firewall evaluates them · a rule with no destination is about the router itself', '{n} rules in the order the firewall evaluates them · a rule with no destination is about the router itself', fw.rules.length),
+      end: [
+        allRows.length ? zoneSel : null,
+        allRows.length ? searchInput : null,
+        ctx ? addButton(t('Add rule'), () => ctx.edit('rules', null), ctx.canEdit) : null,
+      ],
+    }),
+    tbodyHost,
     ctx ? h('div', { className: 'card-footer text-secondary small' }, t('Click a rule, or its cogwheel, for every option. The arrows move it: rules are evaluated from the top.')) : null);
 }
 

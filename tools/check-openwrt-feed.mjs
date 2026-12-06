@@ -161,11 +161,13 @@ export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = fals
   if (!allowSubset && !hasMetaDef) errors.push("Makefile: missing 'define Package/flab-ui' metapackage");
 
   const definedMods = [...makefile.matchAll(/^define Package\/flab-ui-mod-([a-z0-9-]+)\s*$/gm)].map(m => m[1]).sort();
+  const definedI18n = [...makefile.matchAll(/^define Package\/flab-ui-i18n-([a-z0-9-]+)\s*$/gm)].map(m => m[1]).sort();
   const builtPackages = new Set([...makefile.matchAll(/^\$\(eval \$\(call BuildPackage,([a-z0-9-]+)\)\)\s*$/gm)].map(m => m[1]));
   const expectedPackages = [
     ...(hasBaseDef ? ['flab-ui-base'] : []),
     ...(hasMetaDef ? ['flab-ui'] : []),
     ...definedMods.map(m => `flab-ui-mod-${m}`),
+    ...definedI18n.map(l => `flab-ui-i18n-${l}`),
   ];
   for (const pkg of expectedPackages) {
     if (!builtPackages.has(pkg)) errors.push(`Makefile: defined package '${pkg}' has no BuildPackage call`);
