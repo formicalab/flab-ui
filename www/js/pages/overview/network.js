@@ -55,7 +55,7 @@ function protocol(label, wan, unknown) {
   return datagridItem(label, unknown ? 'Not reported'
     : wan ? [
       h('div', {}, h('span', { className: 'font-monospace' }, wan.address ? `${wan.address}${wan.mask != null ? `/${wan.mask}` : ''}` : 'no address'), ' ', badge(...state)),
-      h('div', { className: 'text-secondary small' }, `${wan.name} · ${wan.proto}${wan.private ? ' · private address' : ''}${wan.gateway ? ` · via ${wan.gateway}` : ''}`),
+      h('div', { className: 'text-secondary small' }, `${wan.name} · ${wan.proto}${wan.private ? ' · private address' : ''}${wan.gateway ? ` · via ${wan.gateway}` : ''}${wan.uptime != null ? ` · up ${fmtDur(wan.uptime)}` : ''}`),
     ] : `No ${label} default route`);
 }
 

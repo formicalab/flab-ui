@@ -149,14 +149,14 @@ check(await page.locator('#ov-panel-temperatures .sparkline').count() >= 1 && /t
 // Overview WAN states, driven through a mocked netifd dump. Each one must render a clear statement, never an error.
 {
   const lan = { interface: 'lan', up: true, proto: 'static' };
-  const wan = { interface: 'wan', up: true, proto: 'pppoe', l3_device: 'pppoe-wan', 'ipv4-address': [{ address: '203.0.113.8', mask: 32 }],
+  const wan = { interface: 'wan', up: true, proto: 'pppoe', l3_device: 'pppoe-wan', uptime: 7500, 'ipv4-address': [{ address: '203.0.113.8', mask: 32 }],
     route: [{ target: '0.0.0.0', mask: 0, nexthop: '203.0.113.1', metric: 10 }], 'dns-server': ['9.9.9.9'] };
   const wan6 = { interface: 'wan6', up: true, proto: 'dhcpv6', l3_device: 'pppoe-wan', 'ipv6-address': [{ address: '2a01:100::1', mask: 64 }],
     route: [{ target: '::', mask: 0, nexthop: 'fe80::1', metric: 512 }], 'dns-server': ['2001:4860:4860::8888'] };
   const withPrefix = assigned => ({ ...wan6, 'ipv6-prefix': [{ address: '2a01:200::', mask: 56, valid: 3600, assigned }] });
   const scenarios = [
     ['no Internet at all', { interface: [lan] }, /Offline/, /No WAN default route is installed/, /no IPv4 connection/, /no IPv6 connection/, /No IPv6 prefix is delegated/],
-    ['IPv4 only, no IPv6', { interface: [lan, wan] }, /Connected/, /No IPv6 default route/, /9\.9\.9\.9/, /no IPv6 connection/, /No IPv6 prefix is delegated/],
+    ['IPv4 only, no IPv6', { interface: [lan, wan] }, /Connected/, /up 2h 5m/, /No IPv6 default route/, /9\.9\.9\.9/, /no IPv6 connection/, /No IPv6 prefix is delegated/],
     ['IPv6 without a delegated prefix', { interface: [lan, wan, wan6] }, /Connected/, /2a01:100::1\/64/, /No IPv6 prefix is delegated/],
     ['a repeater behind the main router', { interface: [{ interface: 'loopback', up: true }, { interface: 'lan', up: true, proto: 'static', l3_device: 'br-lan', 'ipv4-address': [{ address: '192.168.1.127', mask: 24 }],
       route: [{ target: '0.0.0.0', mask: 0, nexthop: '192.168.1.1' }], 'dns-server': ['192.168.1.1'], 'ipv6-address': [], 'ipv6-prefix': [] }] },

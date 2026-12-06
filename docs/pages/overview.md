@@ -19,7 +19,7 @@ A click on a card opens the section that explains it (Internet, CPU and memory, 
 - **Storage** (group Resources): one card per physical disk and a *Mount points* card.
 
 The Internet connectivity card reads `network.interface dump`. It reports IPv4 and IPv6 independently from active default routes:
-the primary WAN name, protocol, address, gateway and DNS servers. "Connected" means an active global WAN address and
+the primary WAN name, protocol, address, gateway, interface uptime and DNS servers. "Connected" means an active global WAN address and
 default route; it is a routing-state verdict, not an external probe. The IPv6 delegation card shows a global delegated
 prefix and every prefix assignment reported for LAN interfaces. Inactive, loopback and unique-local prefixes are
 not presented as provider connectivity; behind an upstream router there is nothing to delegate and the card is left out.
