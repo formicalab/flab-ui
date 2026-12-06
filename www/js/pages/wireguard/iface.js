@@ -6,6 +6,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, button, cardHead, datagrid, muted, mono } from '../../core/ui.js';
+import { copyValue } from '../../core/clipboard.js';
 import { legend, note } from '../../core/forms.js';
 import { createTracker, latest } from '../../core/rates.js';
 import { fmtBytes, fmtLine, fmtSpan } from '../../core/format.js';
@@ -128,9 +129,9 @@ function interfaceCard(ctx, item) {
   ].filter(Boolean);
   const body = i
     ? datagrid([
-      ['Addresses', i.addresses.length ? h('div', {}, i.addresses.map(a => h('div', {}, mono(a)))) : muted('none')],
+      ['Addresses', i.addresses.length ? h('div', {}, i.addresses.map(a => h('div', {}, copyValue(a)))) : muted('none')],
       ['Listen port', i.listen_port != null ? `UDP ${i.listen_port}` : muted('random')],
-      ['Public key', i.public_key ? h('span', { className: 'font-monospace wg-key', title: 'Share this with peers; it is not secret' }, i.public_key) : muted('not running')],
+      ['Public key', i.public_key ? h('span', { className: 'wg-key', title: 'Share this with peers; it is not secret' }, copyValue(i.public_key)) : muted('not running')],
       ['MTU', i.mtu ?? '–'],
       i.fwmark && i.fwmark !== 'off' ? ['Firewall mark', mono(i.fwmark)] : null,
       i.rx_bytes != null ? ['Traffic since it came up', `↓ ${fmtBytes(i.rx_bytes)} · ↑ ${fmtBytes(i.tx_bytes)}`] : null,
@@ -204,9 +205,9 @@ function peerRow(ctx, item, pe) {
   return h('tr', { id: `wg-${mark.replace(/[^A-Za-z0-9_-]/g, '-')}`, className: [p.enabled && !pe.removed ? '' : 'wg-off opacity-50', tint, ctx.active === mark ? 'table-active' : '', click.onclick ? 'cursor-pointer' : ''].filter(Boolean).join(' '), ...click },
     h('td', { style: 'min-width: 13rem' }, p.name ? h('strong', {}, p.name) : muted('unnamed'), ' ', badge(roleText, 'info', roleTitle),
       pe.isNew ? [' ', badge('new', 'info', 'Not saved yet')] : null, pe.removed ? [' ', badge('to be removed', 'danger')] : null,
-      h('div', {}, p.public_key ? h('span', { className: 'font-monospace small text-secondary', title: p.public_key }, shortKey(p.public_key)) : h('span', { className: 'small text-secondary' }, 'no valid public key')),
+      h('div', {}, p.public_key ? h('span', { className: 'small text-secondary', title: p.public_key }, copyValue(shortKey(p.public_key), p.public_key)) : h('span', { className: 'small text-secondary' }, 'no valid public key')),
       pe.isNew || p.configured ? null : h('div', { className: 'text-secondary small' }, 'not in the configuration (added at run time)')),
-    h('td', { className: 'text-nowrap' }, p.endpoint ? mono(p.endpoint) : muted('none yet (roaming peer)'),
+    h('td', { className: 'text-nowrap' }, p.endpoint ? copyValue(p.endpoint) : muted('none yet (roaming peer)'),
       p.keepalive ? h('div', { className: 'text-secondary small' }, `keepalive ${p.keepalive}s`) : null),
     h('td', {}, h('div', { className: 'badge-list' }, p.allowed_ips.map(a => h('span', { className: `badge font-monospace ${isNetwork(a) ? 'bg-primary-lt' : 'badge-outline'}` }, a))),
       p.allowed_ips.some(isNetwork) ? h('div', { className: 'text-secondary small mt-1' }, p.route_allowed_ips ? 'routes installed' : 'routes not installed') : null),

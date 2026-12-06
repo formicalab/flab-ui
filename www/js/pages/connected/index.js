@@ -9,6 +9,7 @@ import { AuthError, can, ubus, optional } from '../../core/ubus.js';
 import { openDialog } from '../../core/modal.js';
 import { openDrawer } from '../../core/drawer.js';
 import { alert, badge, button, card, datagrid, datagridItem, emptyState, muted, statCard, statCards, GRADE_KIND, SECURITY_KIND } from '../../core/ui.js';
+import { copyValue } from '../../core/clipboard.js';
 import { searchControl, selectControl } from '../../core/controls.js';
 import { fmtBytes, fmtDur, fmtRate, ipNum } from '../../core/format.js';
 import { openTool, toolboxAvailable } from '../index.js';
@@ -264,9 +265,9 @@ function toolboxActions(d) {
 
 // The panel of one device: where it is, what the link is like, what its security means, and the actions (the footer).
 function deviceDetail(d, all) {
-  const addresses = part('Addresses', grid([['MAC address', h('span', { className: 'font-monospace' }, d.mac)], ['IPv4', d.ipv4 ?? 'none learned'],
-    ['IPv6', d.ipv6.length ? h('div', { className: 'font-monospace small' }, d.ipv6.map(a => h('div', {}, a))) : 'none learned', 'from the neighbor table and the DHCPv6 leases'],
-    ['Delegated prefixes', d.ipv6_prefixes.length ? h('div', { className: 'font-monospace small' }, d.ipv6_prefixes.map(a => h('div', {}, a))) : null, 'DHCPv6 prefix delegation: the device hands these out to its own network']]));
+  const addresses = part('Addresses', grid([['MAC address', copyValue(d.mac)], ['IPv4', d.ipv4 ? copyValue(d.ipv4) : 'none learned'],
+    ['IPv6', d.ipv6.length ? h('div', { className: 'small' }, d.ipv6.map(a => h('div', {}, copyValue(a)))) : 'none learned', 'from the neighbor table and the DHCPv6 leases'],
+    ['Delegated prefixes', d.ipv6_prefixes.length ? h('div', { className: 'small' }, d.ipv6_prefixes.map(a => h('div', {}, copyValue(a)))) : null, 'DHCPv6 prefix delegation: the device hands these out to its own network']]));
   if (d.kind === 'wired') {
     return { body: h('div', { className: 'vstack gap-4' }, addresses,
       part('Connection', grid([['Through port', h('span', { className: 'text-uppercase' }, d.port), 'Learned from the bridge forwarding table: the device may be behind a switch attached to this port.'],

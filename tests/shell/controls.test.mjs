@@ -33,6 +33,7 @@ class Element {
 globalThis.document = { createElement: tag => new Element(tag) };
 const { tabsControl } = await import('../../www/js/core/controls.js');
 const { fmtInterval } = await import('../../www/js/core/format.js');
+const { effectiveInterval, getRefreshOverride, setRefreshOverride } = await import('../../www/js/core/prefs.js');
 const { routeForTab } = await import('../../www/js/pages/dns/index.js');
 
 test('DNS tabs have stable navigation routes', () => {
@@ -81,4 +82,24 @@ test('fmtInterval formats polling periods compactly and drops non-positive or in
   assert.equal(fmtInterval(0), '');
   assert.equal(fmtInterval(null), '');
   assert.equal(fmtInterval(NaN), '');
+});
+
+test('refresh-interval override persists in storage and preserves unpolled views', () => {
+  const map = new Map();
+  const storage = { getItem: k => map.get(k) ?? null, setItem: (k, v) => map.set(k, v), removeItem: k => map.delete(k) };
+  assert.equal(getRefreshOverride(storage), null);
+  assert.equal(effectiveInterval(5000, getRefreshOverride(storage)), 5000);
+  assert.equal(effectiveInterval(null, 3000), null, 'unpolled views stay unpolled even with an override');
+
+  setRefreshOverride(10000, storage);
+  assert.equal(getRefreshOverride(storage), 10000);
+  assert.equal(effectiveInterval(3000, getRefreshOverride(storage)), 10000);
+
+  setRefreshOverride(0, storage);
+  assert.equal(getRefreshOverride(storage), 0);
+  assert.equal(effectiveInterval(5000, getRefreshOverride(storage)), 0);
+
+  setRefreshOverride(null, storage);
+  assert.equal(getRefreshOverride(storage), null);
+  assert.equal(effectiveInterval(5000, getRefreshOverride(storage)), 5000);
 });

@@ -7,15 +7,18 @@
 import { h } from '../../core/dom.js';
 import { badge, cardHead, trend } from '../../core/ui.js';
 import { fmtNum, fmtSpan } from '../../core/format.js';
+import { effectiveInterval } from '../../core/prefs.js';
 
 // Cpu-line fields of /proc/stat that make up the total, in the order the backend reports them.
 const FIELDS = ['user', 'nice', 'system', 'idle', 'iowait', 'irq', 'softirq', 'steal'];
 // History depth, and the largest uptime gap (seconds) between samples that still counts as continuous.
-// The Overview polls every 5 s, so a longer gap means polling was paused or the page was closed.
+// Scales with the active refresh override so slower intervals do not reset the chart on every poll.
 const MAX_SAMPLES = 60;
-const GAP_SECONDS = 20;
-// The seconds between two samples (the page's refresh period), to say how far back the history reaches.
-const SAMPLE_SECONDS = 5;
+const sampleSeconds = () => {
+  const ms = effectiveInterval(5000);
+  return ms > 0 ? Math.max(1, Math.round(ms / 1000)) : 5;
+};
+const gapSeconds = () => Math.max(20, sampleSeconds() * 4);
 
 // Module-level so it survives the redraw on every poll: { uptime, cpus: { id: counters } } samples, oldest first.
 let history = [];
@@ -24,7 +27,7 @@ let history = [];
 // Stores one flab.system cpu reply as a sample, restarting the history after a gap or an uptime reset (reboot).
 export function record(data) {
   const last = history.at(-1);
-  if (last && (data.uptime == null || data.uptime < last.uptime || data.uptime - last.uptime > GAP_SECONDS)) history = [];
+  if (last && (data.uptime == null || data.uptime < last.uptime || data.uptime - last.uptime > gapSeconds())) history = [];
   history.push({ uptime: data.uptime, cpus: Object.fromEntries(data.cpus.map(c => [c.id, c])) });
   if (history.length > MAX_SAMPLES) history.shift();
 }
@@ -132,7 +135,7 @@ export function cpuCard(data) {
   const history = busyHistory();
   const body = total
     ? h('div', { className: 'card-body vstack gap-4' },
-      history.length >= 3 ? h('div', {}, h('div', { className: 'subheader mb-1' }, `Busy share, last ${fmtSpan(history.length * SAMPLE_SECONDS)}`),
+      history.length >= 3 ? h('div', {}, h('div', { className: 'subheader mb-1' }, `Busy share, last ${fmtSpan(history.length * sampleSeconds())}`),
         trend(history, { min: 0, max: 100, height: '3rem', label: 'Busy share of the CPU over time', cls: levelText[level(total.busy)] })) : null,
       breakdown(total, data))
     : h('div', { className: 'card-body text-secondary' }, 'Measuring… (utilization needs two samples)');

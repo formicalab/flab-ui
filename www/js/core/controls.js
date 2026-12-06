@@ -39,7 +39,7 @@ export function pauseControl(state) {
     state.paused = !state.paused;
     btn.replaceChildren(icon(state.paused ? 'play-fill' : 'pause-fill'), state.paused ? 'Resume' : 'Pause');
     btn.dispatchEvent?.(new CustomEvent('flab:pause', { bubbles: true }));
-  });
+  }, 'btn-outline-secondary', { title: 'Pause or resume auto-refresh (p)' });
   btn.classList.add('cmd-pause');
   return btn;
 }

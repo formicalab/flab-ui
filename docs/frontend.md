@@ -39,15 +39,16 @@ reverse proxy can reject `POST /ubus` requests with any other content type to bl
 - The shell (`ensureShell()`) builds its horizontal Tabler frame once and fills its slots on each route change:
   - `header.navbar` (the top row): router hostname and model at the left; at the right the uptime, load average and
     `Updated hh:mm:ss` timestamp, followed by the shell's own Refresh button (`page.onRefresh()` runs with it), the
-    page's Pause button (`cmd-pause` from `pauseControl`, where present) and a separate badge showing the active page's
-    auto-refresh interval (`cmd-interval`, updated as dynamic-interval pages switch views), the light/dark switch, the
-    pending-changes bell and the user menu (showing the signed-in account and role, plus Sign out).
+    page's Pause button (`cmd-pause` from `pauseControl`) and a separate auto-refresh interval dropdown (`cmd-interval`,
+    showing the active page's period and offering browser-local overrides via `core/prefs.js`), the light/dark switch,
+    the pending-changes bell and the user menu (showing the signed-in account and role, plus Sign out).
   - `header.fl-menu`: the horizontal menu bar of page groups (`Overview`, `Network`, `Security`, `Apps`, `System`), kept on
     one line by Tabler's `nav-overflow` and collapsing behind the navbar toggle on narrow screens.
   - `.page-header`: the group pretitle and page title at the left, the view selector (`cmd-view`) and `cmd-left` controls
     beside it, and the page's other controls (`actions`) at the right.
   - `.pinned`: the sticky review-banner slot (`.fl-banner`, errors/warnings/save outcome) and the stat-card row (`.fl-summary`).
   - `main#content`: `#page-content`, redrawn on each poll while disposing replaced Tabler widget instances (`disposeWidgets()`).
+- Keyboard shortcuts (when not typing in a field or inside an open dialog): `r` refreshes, `p` toggles Pause/Resume, and `/` focuses the visible page filter.
 - `page.load()` fetches data, `page.view(data, rerender)` returns nodes. A `setInterval` repeats
   `load()` every `page.interval` ms (a page that gives `interval` as a function gets a chained `setTimeout` instead,
   re-reading the period before each poll) unless `page.isPaused()` is true. A poll is also skipped while the previous

@@ -22,6 +22,7 @@ import { showLogin } from './login.js';
 import { ensureCurrent } from './freshness.js';
 import { button, card, spinner } from './ui.js';
 import { fmtDur, fmtInterval } from './format.js';
+import { REFRESH_CHOICES, effectiveInterval, getRefreshOverride, setRefreshOverride } from './prefs.js';
 import { uci } from './uci.js';
 import { setTheme } from './theme.js';
 import { basePages, installedPages, aliases, buildMenu, groupName } from '../pages/index.js';
@@ -33,6 +34,7 @@ import { basePages, installedPages, aliases, buildMenu, groupName } from '../pag
 let timer = null;
 let refresh = null;
 let reloadNow = null;
+let reschedule = null;
 let leavePage = null;
 let routeNo = 0;
 let board = null;
@@ -104,11 +106,34 @@ function buildShell(menu) {
   const pauseSlot = h('div', { hidden: true });
   // The class is the hook the browser tests use for the refresh button; the shell owns the one button for every page.
   const refreshIcon = icon('arrow-clockwise', 16);
-  const refreshBtn = h('button', { type: 'button', className: 'btn btn-primary btn-sm cmd-refresh', onclick: () => reloadNow?.() },
+  const refreshBtn = h('button', { type: 'button', className: 'btn btn-primary btn-sm cmd-refresh', title: 'Refresh now (r)', onclick: () => reloadNow?.() },
     refreshIcon, h('span', { className: 'd-none d-lg-inline ms-1' }, 'Refresh'));
   refreshBtn.setAttribute('aria-label', 'Refresh');
-  // Separate readout of the active page's auto-refresh period, kept beside Pause so it can later offer an override.
-  const intervalBadge = h('span', { className: 'badge bg-secondary-lt text-secondary d-none d-md-inline-flex align-items-center cmd-interval', hidden: true });
+  // Separate dropdown for the active page's auto-refresh period, kept beside Pause so users can inspect or override it.
+  const intervalLabel = h('span', {});
+  const intervalBtn = withAttrs(
+    h('button', { type: 'button', className: 'btn btn-sm btn-ghost-secondary dropdown-toggle px-2' }, intervalLabel),
+    { 'data-bs-toggle': 'dropdown', 'aria-expanded': 'false', 'aria-label': 'Auto-refresh interval' });
+  const intervalMenu = h('div', { className: 'dropdown-menu dropdown-menu-end' });
+  const intervalWrap = h('div', { className: 'dropdown d-none d-md-inline-flex align-items-center cmd-interval', hidden: true }, intervalBtn, intervalMenu);
+  const pickInterval = value => {
+    setRefreshOverride(value);
+    reschedule?.();
+  };
+  const renderIntervalMenu = (pageMs, override) => {
+    const item = (label, value, active) => h('button', {
+      type: 'button',
+      className: `dropdown-item d-flex align-items-center justify-content-between gap-3${active ? ' active' : ''}`,
+      onclick: () => pickInterval(value),
+    }, label, active ? icon('check2', 14, 'icon-inline') : null);
+    const defLabel = pageMs ? `Default (${fmtInterval(pageMs)})` : 'Default';
+    intervalMenu.replaceChildren(
+      item(defLabel, null, override === null),
+      h('div', { className: 'dropdown-divider' }),
+      ...REFRESH_CHOICES.map(ms => item(`Every ${fmtInterval(ms)}`, ms, override === ms)),
+      h('div', { className: 'dropdown-divider' }),
+      item('Manual only (off)', 0, override === 0));
+  };
   const hostname = h('div', { className: 'fw-semibold' }, 'OpenWrt');
   const model = h('div', { className: 'text-secondary fs-5' });
 
@@ -166,7 +191,7 @@ function buildShell(menu) {
           readout('clock', uptime, 'How long the router has been running', 'd-none d-lg-inline-flex'),
           readout('activity', load, 'Load average over the last minute', 'd-none d-lg-inline-flex'),
           readout('clock-history', stamp, 'When this page last read the router')),
-        h('div', { className: 'd-flex align-items-center gap-2 me-3' }, refreshBtn, pauseSlot, intervalBadge),
+        h('div', { className: 'd-flex align-items-center gap-2 me-3' }, refreshBtn, pauseSlot, intervalWrap),
         h('div', { className: 'd-none d-md-flex' },
           h('div', { className: 'nav-item' },
             themeLink('dark', 'Enable dark mode', 'moon', 'hide-theme-dark'),
@@ -216,16 +241,29 @@ function buildShell(menu) {
       refreshBtn.disabled = Boolean(busy);
       refreshIcon?.classList?.toggle('fl-spin', Boolean(busy));
     },
-    // The active page's auto-refresh period, shown beside Pause (dimmed when polling is paused).
-    setRefreshInterval: (ms, paused = false) => {
-      const label = ms ? fmtInterval(ms) : '';
-      intervalBadge.hidden = !label;
-      intervalBadge.textContent = label;
-      intervalBadge.classList.toggle('opacity-50', Boolean(paused));
-      intervalBadge.classList.toggle('text-decoration-line-through', Boolean(paused));
-      intervalBadge.title = label
-        ? (paused ? `Auto-refresh paused (normally every ${label})` : `Auto-refresh interval for this page: every ${label}`)
-        : '';
+    // The active page's auto-refresh period, shown beside Pause (dimmed when paused or off; highlighted when overridden).
+    setRefreshInterval: (pageMs, paused = false) => {
+      const override = getRefreshOverride();
+      const eff = effectiveInterval(pageMs, override);
+      if (eff == null) {
+        intervalWrap.hidden = true;
+        return;
+      }
+      intervalWrap.hidden = false;
+      const off = eff === 0;
+      const label = off ? 'Off' : fmtInterval(eff);
+      intervalLabel.textContent = label;
+      intervalBtn.classList.toggle('opacity-50', Boolean(paused) || off);
+      intervalLabel.classList.toggle('text-decoration-line-through', Boolean(paused) && !off);
+      intervalBtn.classList.toggle('text-primary', override !== null && !off);
+      intervalBtn.title = off
+        ? `Auto-refresh off (page default: ${fmtInterval(pageMs)})`
+        : paused
+          ? `Auto-refresh paused (normally every ${label})`
+          : override !== null
+            ? `Auto-refresh override: every ${label} (page default: ${fmtInterval(pageMs)})`
+            : `Auto-refresh interval for this page: every ${label}`;
+      renderIntervalMenu(pageMs, override);
     },
     // Router identity in the brand block, and the signed-in account in the user menu.
     setBoard: b => { hostname.textContent = b?.hostname ?? 'OpenWrt'; model.textContent = b?.model ?? ''; },
@@ -285,6 +323,7 @@ async function route() {
   leavePage = null;
   refresh = null;
   reloadNow = null;
+  reschedule = null;
   const mine = ++routeNo;
   // Invalidate pending imports and requests even when this navigation opens login or redirects an alias.
   const current = () => mine === routeNo;
@@ -402,26 +441,29 @@ async function route() {
   const drawSummaries = (summaries = []) => { disposeWidgets(ui.summary); ui.summary.replaceChildren(...summaries); };
   let started = false;
   let scheduledMs = null;
-  // Starts or updates the polling timer to match the page's current interval (re-read when a dynamic-interval page switches views).
+  // Starts or updates the polling timer to match the page's effective interval (page default or browser override).
   const schedule = () => {
-    const ms = pageInterval();
-    ui.setRefreshInterval(ms, Boolean(page.isPaused?.()));
-    if (!started || ms === scheduledMs) return;
+    const baseMs = pageInterval();
+    const eff = effectiveInterval(baseMs);
+    ui.setRefreshInterval(baseMs, Boolean(page.isPaused?.()));
+    if (!started || eff === scheduledMs) return;
     clearInterval(timer);
-    scheduledMs = ms;
-    if (!ms) return;
+    scheduledMs = eff;
+    if (!eff) return;
     if (typeof page.interval === 'function') {
       const next = () => {
-        const cur = pageInterval();
-        ui.setRefreshInterval(cur, Boolean(page.isPaused?.()));
-        scheduledMs = cur;
-        if (cur) timer = setTimeout(() => { if (due()) load(true); next(); }, cur);
+        const curBase = pageInterval();
+        const curEff = effectiveInterval(curBase);
+        ui.setRefreshInterval(curBase, Boolean(page.isPaused?.()));
+        scheduledMs = curEff;
+        if (curEff) timer = setTimeout(() => { if (due()) load(true); next(); }, curEff);
       };
-      timer = setTimeout(() => { if (due()) load(true); next(); }, ms);
+      timer = setTimeout(() => { if (due()) load(true); next(); }, eff);
     } else {
-      timer = setInterval(() => { if (due()) load(true); }, ms);
+      timer = setInterval(() => { if (due()) load(true); }, eff);
     }
   };
+  reschedule = schedule;
   // Redraws the page from the last data without polling; controls call it so filter changes apply instantly.
   function rerender() {
     if (!current() || !data) return;
@@ -490,8 +532,8 @@ async function route() {
   const due = () => !loading && !document.hidden && !page.isPaused?.();
   started = true;
   schedule();
-  // The tab came back to the foreground (see start()): poll at once rather than wait for the next tick, unless a poll is running or the page is paused.
-  refresh = () => { if (!loading && !page.isPaused?.()) load(true); };
+  // The tab came back to the foreground (see start()): poll at once rather than wait for the next tick, unless auto-refresh is off, a poll is running or the page is paused.
+  refresh = () => { if (effectiveInterval(pageInterval()) && !loading && !page.isPaused?.()) load(true); };
 }
 
 // Stops polling, drops the stored session and returns to the login form with an explanation. Bumping routeNo makes every route and
@@ -503,6 +545,7 @@ function expire() {
   leavePage = null;
   refresh = null;
   reloadNow = null;
+  reschedule = null;
   disposeWidgets(shell?.root);
   clearSession();
   hideNotice();
@@ -518,6 +561,7 @@ async function signOut(message) {
   leavePage = null;
   refresh = null;
   reloadNow = null;
+  reschedule = null;
   disposeWidgets(shell?.root);
   hideNotice();
   const { destroyed, idleLeftS } = await logout();
@@ -560,12 +604,32 @@ function checkSession() {
   if (info) showNotice(info); else hideNotice();
 }
 
+// Shell keyboard shortcuts when not typing in an input or inside an open dialog: `r` refreshes, `p` toggles Pause, `/` focuses the page filter.
+function onShortcut(e) {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || !hasSession()) return;
+  const tag = e.target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
+  if (document.querySelector?.('dialog[open]')) return;
+  if (e.key === 'r') {
+    e.preventDefault();
+    reloadNow?.();
+  } else if (e.key === 'p') {
+    const btn = shell?.pauseSlot?.querySelector?.('.cmd-pause');
+    if (btn && !shell.pauseSlot.hidden) { e.preventDefault(); btn.click(); }
+  } else if (e.key === '/') {
+    const input = [...(document.querySelectorAll?.('input[type="search"]') ?? [])]
+      .find(el => !el.disabled && !el.hidden && el.offsetParent !== null);
+    if (input) { e.preventDefault(); input.focus(); input.select?.(); }
+  }
+}
+
 // Entry point: picks the default page, routes on hash changes, refreshes the open page when the tab comes back to
 // the foreground, and renders the current page.
 export function start() {
   if (!location.hash) location.hash = defaultPageId;
   addEventListener('hashchange', route);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh?.(); checkSession(); } });
+  document.addEventListener('keydown', onShortcut);
   route();
 }
 

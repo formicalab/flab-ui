@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.2.8 - 2026-12-06
+
+### Shell and navigation
+
+- **Auto-refresh interval dropdown and override:** added a separate `cmd-interval` dropdown beside **Pause** in the top
+  header showing the active page's polling cadence and offering browser-local overrides (`Default`, `3s`, `5s`, `10s`,
+  `30s`, `1m`, `Manual only`) persisted in `localStorage` via `core/prefs.js`; the badge dims with a strikethrough when
+  polling is paused or off, and **Refresh** spins its icon while a manual reload is in flight.
+- **Consistent Pause button and top-bar order:** added `pauseControl` to **Overview** and **Toolbox** so every page has
+  **Pause**, reordered the top bar to `Refresh`, `Pause`, interval so auto-refresh controls sit together, and added
+  keyboard shortcuts (`r` to refresh, `p` to pause/resume, `/` to focus the page filter).
+- **CSS and laptop layout:** trimmed `www/css/app.css` to non-replaceable rules using Tabler utilities and raised the
+  sticky `.fl-pin` height threshold to `900px` so laptops get more scrollable content area.
+
+### Overview, Asterisk and copy ergonomics
+
+- **WAN interface uptime and stat-card alignment:** **Overview → Internet connectivity** now shows `netifd` interface
+  uptime (`up <duration>`) for IPv4 and IPv6; Overview stat cards now match the sidebar section order (`Uptime`,
+  `Internet`, `CPU load`, `Memory`, `Temperature`, `Free storage`), highlight the active section, and use consistent
+  green healthy tones across thresholded metrics.
+- **Inline one-click copy (`copyValue`):** added hover-revealed copy buttons (always visible on touch devices) for WAN
+  addresses, DNS servers and IPv6 prefixes on **Overview**, keys/addresses/endpoints on **WireGuard**, MACs/IPs/prefixes
+  on **Connected devices**, and Remote IDs/traffic selectors/SPIs on **IPsec**.
+- **Asterisk polling cadence:** **Calls in progress** now polls every `3s` while other polled Asterisk views use `10s`
+  (**Configuration files** remains unpolled), with immediate timer rescheduling when switching views.
+
 ## 0.2.7 - 2026-12-05
 
 ### Toolbox and diagnostics

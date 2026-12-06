@@ -5,6 +5,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, button, cardHead, datagrid, trend, muted, mono, GRADE_KIND } from '../../core/ui.js';
+import { copyValue } from '../../core/clipboard.js';
 import { fmtBytes, fmtBps, fmtSpan, fmtNum } from '../../core/format.js';
 import { encName, hashName, keName, authName, isAead, stateKind } from './names.js';
 import { series, latest } from './rates.js';
@@ -129,7 +130,7 @@ function ikeCard(conn) {
       ['State', badge('DOWN', 'danger')],
       ['Configured proposals', h('div', { className: 'vstack gap-1' }, proposals)],
       ['Authentication', chip(authName(authClass), lvl(conn, 'ike_auth'), authClass)],
-      ['Remote ID', remoteId ? mono(remoteId) : muted('any')],
+      ['Remote ID', remoteId ? copyValue(remoteId) : muted('any')],
       ['Rekey interval', fmtSpan(cfg.rekey_time)],
       ['Liveness (DPD)', cfg.dpd_delay ? `every ${cfg.dpd_delay}s` : 'disabled'],
     ]);
@@ -169,7 +170,7 @@ function tunnelCard(conn, child) {
   if (!sa) {
     return card('Not installed: the values below are the configured ones', [
       ['State', badge('NOT INSTALLED', 'danger')],
-      ['Traffic selectors', mono(selectors)],
+      ['Traffic selectors', copyValue(selectors)],
       ['Child rekey', child.rekey_time ? `every ${fmtSpan(child.rekey_time)}` : '–'],
       ...closing,
     ]);
@@ -193,9 +194,9 @@ function tunnelCard(conn, child) {
       failed ? badge(`${failed} failed`, 'danger') : badge('0 failed', 'success'))],
     ['Encapsulation', kin?.encap ? `UDP ${kin.encap.sport} → ${kin.encap.dport} (NAT-T)` : 'None (native ESP, IP protocol 50)'],
     ['Crypto offload', kin?.offload ? badge(`Hardware · ${kin.offload}`, 'success') : badge('Software', '')],
-    ['SPI in / out', mono(`${sa.spi_in} / ${sa.spi_out}`)],
+    ['SPI in / out', copyValue(`${sa.spi_in} / ${sa.spi_out}`)],
     ['XFRM if_id', mono(hex(sa.if_id))],
-    ['Traffic selectors', mono(selectors)],
+    ['Traffic selectors', copyValue(selectors)],
     ['Installed', `${fmtSpan(sa.install_time)} ago`],
     ['Lifetime', h('div', {}, lifetime({ elapsed: sa.install_time, rekeyIn: sa.rekey_time, expiresIn: sa.life_time }),
       h('div', { className: 'text-secondary small mt-1' }, `rekey in ${fmtSpan(sa.rekey_time)} · hard expiry in ${fmtSpan(sa.life_time)}`))],
