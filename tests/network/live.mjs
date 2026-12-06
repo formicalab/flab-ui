@@ -128,7 +128,7 @@ const statCard = label => page.locator(`.tile:has(.label:text-is("${label}"))`);
 const statText = async label => (await statCard(label).innerText()).replace(/\s+/g, ' ').trim();
 // Whether the section panel of the Overview is on show.
 const shown = id => page.locator(`#ov-panel-${id}`).isVisible();
-check((await page.locator('.tile .label').allTextContents()).join() === 'Internet,CPU load,Memory,Free storage,Temperature,Uptime', 'Overview opens with the stat cards: the Internet, CPU, memory, free storage, temperature and uptime', (await page.locator('.tile .label').allTextContents()).join());
+check((await page.locator('.tile .label').allTextContents()).join() === 'Uptime,Internet,CPU load,Memory,Temperature,Free storage', 'Overview opens with the stat cards in section order: uptime, Internet, CPU, memory, temperature and free storage', (await page.locator('.tile .label').allTextContents()).join());
 check(await before('.fl-summary', '.ov-tab') && await page.locator('.ov-hero, .card-gradient').count() === 0, 'the stat cards come first, under the title, and no card is a gradient any more');
 check(/Connected/.test(await statCard('Internet').textContent()) && /Via /.test(await statText('Internet')), 'the Internet card says Connected and which interface carries it', await statText('Internet'));
 check(/\d+% busy/.test(await statText('CPU load')) && /\d+% used/.test(await statText('Memory')) && /[\d.]+ (GiB|MiB) of/i.test(await statText('Free storage')) && /\d+\.\d °C/.test(await statText('Temperature')) && /\d+h \d+m/.test(await statText('Uptime')), 'the cards hold the live figures', (await page.locator('.tile').allInnerTexts()).join(' | '));

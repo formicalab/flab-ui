@@ -1,4 +1,4 @@
-// Overview page (default): the figures worth a glance as Tabler's stat cards (the Internet, the CPU, memory, free storage, the hottest sensor and the uptime), and under
+// Overview page (default): the figures worth a glance as Tabler's stat cards (the uptime, the Internet, the CPU, memory, the hottest sensor and free storage, in the order of the sections below), and under
 // them Tabler's settings layout with the parts of the router: the system, the Internet connection, the CPU and memory, the temperatures and the storage. A stat card
 // jumps to the part that explains it (and Back returns to the part that was open); nothing is shown twice.
 // System data comes from the standard system board/info calls. CPU counters come from the flab.system plugin and temperatures from flab.sensors;
@@ -21,8 +21,8 @@ import { readOverviewNetwork } from './model.js';
 // The section on show and pause flag, kept here so they survive the redraw on every poll.
 const state = { section: 'system', paused: false };
 
-// The color of a share that fills up (memory, storage): amber from 75 %, red from 90 %.
-const fillTone = pct => pct >= 90 ? 'danger' : pct >= 75 ? 'warning' : 'primary';
+// The color of a share that fills up (memory, storage): green when healthy, amber from 75 %, red from 90 %.
+const fillTone = pct => pct >= 90 ? 'danger' : pct >= 75 ? 'warning' : 'success';
 
 // The stat cards, each with the id of the section that explains it (`go`), and the cards of the parts that are there.
 function stats(d, go) {
@@ -56,14 +56,14 @@ function stats(d, go) {
     }
   };
   const row = statCards(...[
+    jump(statCard('Uptime', fmtDur(info.uptime), `since ${new Date(Date.now() - info.uptime * 1000).toLocaleDateString()}`, { iconName: 'clock' }), 'system', 'the system'),
     jump(statCard('Internet', net.text, net.note, { iconName: 'globe2', tone: net.tone, valueClass: colored(net.tone) }), 'network', 'the Internet connection'),
     cpu ? jump(statCard('CPU load', busy ? `${busy.busy.toFixed(0)}% busy` : 'measuring…', `${cpu.cores} core${cpu.cores === 1 ? '' : 's'}${busy ? '' : ' · utilization needs two samples'}`,
       { iconName: 'cpu', tone: busy?.tone ?? 'secondary', valueClass: busy ? colored(busy.tone) : '' }), 'performance', 'the CPU load') : null,
     jump(statCard('Memory', `${memPct}% used`, `${fmtBytes(used)} of ${fmtBytes(mem.total)}`, { iconName: 'memory', tone: fillTone(memPct), valueClass: colored(fillTone(memPct)) }), 'performance', 'the memory'),
+    temp ? jump(statCard('Temperature', temp.text, temp.note, { iconName: 'thermometer-half', tone: temp.tone, valueClass: colored(temp.tone) }), 'temperatures', 'the temperatures') : null,
     rootfs ? jump(statCard('Free storage', fmtBytes(rootfs.available), `of ${fmtBytes(rootfs.total)} · ${rootfs.percent}% used on ${rootfs.mount}`,
       { iconName: 'hdd-stack', tone: fillTone(rootfs.percent), valueClass: colored(fillTone(rootfs.percent)) }), 'storage', 'the storage') : null,
-    temp ? jump(statCard('Temperature', temp.text, temp.note, { iconName: 'thermometer-half', tone: temp.tone, valueClass: colored(temp.tone) }), 'temperatures', 'the temperatures') : null,
-    jump(statCard('Uptime', fmtDur(info.uptime), `since ${new Date(Date.now() - info.uptime * 1000).toLocaleDateString()}`, { iconName: 'clock' }), 'system', 'the system'),
   ].filter(Boolean));
   syncActive(state.section);
   return { row, syncActive };

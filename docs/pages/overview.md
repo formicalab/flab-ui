@@ -1,15 +1,15 @@
 # Overview (default)
 The page the UI opens with, refreshed every 5 s. It has two parts: **stat cards** with the figures worth a glance, and under them Tabler's **settings layout** (`core/sections.js`) with the parts of the router: the sections are listed at the left in two groups, the one picked is shown at the right (above the panel on a narrow screen, where the list becomes one wrapping row). Nothing is shown twice on the page: a figure that is a stat card is not repeated in the card that explains it.
 
-**Stat cards** (six, in a row on a wide screen, two across on a narrow one; each is a link card):
+**Stat cards** (six, in a row on a wide screen, two across on a narrow one; each is a link card, in the same order as the sections below):
+- **Uptime**: how long the router has run and since when.
 - **Internet**: Connected, Offline, Upstream router (a repeater or access point behind another router) or Unknown (the router refused the data), with the interface that carries the traffic or why there is none. It is green, red, blue or gray.
 - **CPU load**: the busy share of all cores and the number of cores (it says *measuring…* until two samples exist), colored green, amber from 60 % and red from 85 %. Shown when `flab.system cpu` answers.
-- **Memory**: the share in use (without buffers and cache, like `free`) and the amount, amber from 75 % and red from 90 %.
-- **Free storage**: the free space of the writable root file system (`/` or `/overlay`; a read-only root has none, so no card), its size and the share used.
+- **Memory**: the share in use (without buffers and cache, like `free`) and the amount, green below 75 %, amber from 75 % and red from 90 %.
 - **Temperature**: the hottest sensor with its name and level (Normal, Warm, Hot or Throttling). Shown when `flab.sensors` answers and a sensor reports a reading.
-- **Uptime**: how long the router has run and since when.
+- **Free storage**: the free space of the writable root file system (`/` or `/overlay`; a read-only root has none, so no card), its size and the share used, green below 75 %, amber from 75 % and red from 90 %.
 
-A click on a card opens the section that explains it (Internet, CPU and memory, Storage, Temperatures, System); the move takes a history entry, so Back returns to the section that was open.
+A click on a card opens the section that explains it (System, Internet, CPU and memory, Temperatures, Storage); the move takes a history entry, so Back returns to the section that was open.
 
 **Sections** (the one on show is kept across the refresh):
 - **System** (group Router): the model, host name and release in the card header, then the build (the revision; the tooltip has the description and the build time), kernel, processor, target, board name, build date, when the router started and its load average (1, 5 and 15 minutes).
