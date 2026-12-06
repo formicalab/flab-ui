@@ -367,11 +367,11 @@ function Get-InstalledFlabPackages {
     .OUTPUTS
     Installed flab-ui package names without versions.
     #>
-    $names = @(Invoke-Remote "apk info 2>/dev/null | grep -E '^flab-ui($|-(base|mod-[A-Za-z0-9-]+)$)' || true" |
+    $names = @(Invoke-Remote "apk info 2>/dev/null | grep -E '^flab-ui($|-(base|(mod|i18n)-[A-Za-z0-9-]+)$)' || true" |
         Where-Object { $_ } |
         Sort-Object -Unique)
     foreach ($name in $names) {
-        if ($name -notmatch '^flab-ui(?:-base|-mod-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)?$') {
+        if ($name -notmatch '^flab-ui(?:-base|-(?:mod|i18n)-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)?$') {
             throw "Router returned an invalid installed package name: '$name'."
         }
     }
