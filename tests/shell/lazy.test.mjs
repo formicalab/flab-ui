@@ -107,7 +107,7 @@ async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], m
     }),
     './login.js': await synthetic({ showLogin: callback => { onLogin = callback; app.replaceChildren('LOGIN'); } }),
     './freshness.js': await synthetic({ ensureCurrent: async () => false }),
-    './format.js': await synthetic({ fmtDur: () => '' }),
+    './format.js': await synthetic({ fmtDur: () => '', fmtInterval: ms => (ms > 0 ? `${Math.round(ms / 1000)}s` : '') }),
     './uci.js': await synthetic({ uci: { pending: async () => 0 } }),
     './theme.js': await synthetic({ setTheme: () => {} }),
     './ui.js': await synthetic({
@@ -289,7 +289,7 @@ test('openTool still retains its target/autorun state across a lazy Toolbox impo
     await m.evaluate();
     return m;
   };
-  await module.link(specifier => make(specifier.endsWith('controls.js') ? {} : {
+  await module.link(specifier => make(specifier.endsWith('controls.js') ? { pauseControl: () => ({}) } : {
     newDiag: () => (newDiag = { form: {}, job: 'old', formError: 'old error' }),
     loadDiag: () => ({}), diagView: () => [], pauseDiag: () => {},
   }));

@@ -3,7 +3,7 @@
 //   Dialplan       the loaded dialplan, as one entry of the menu, with the routing map, all the extensions, the contexts, the global variables and the number tester as its sections                                        (flab.asterisk dialplan, resolve)
 //   Configuration  the configuration files, secrets hidden                                                          (flab.asterisk config)
 // The only change the page makes to the PBX is the Reload buttons in the page header (flab.asterisk reload).
-// Only the open tab is polled: the Overview every 5 s (every 10 s while the calls are on show), the Dialplan every 30 s, the Configuration not at all (Refresh reads it again).
+// Only the open tab is polled: Calls in progress every 3 s, the rest of Overview and Dialplan every 10 s, Configuration not at all (Refresh reads it again).
 // The view state lives in state.js so it survives the redraw on every poll.
 import { ubus, optional } from '../../core/ubus.js';
 import { emptyState } from '../../core/ui.js';
@@ -62,7 +62,7 @@ function dialplanTab(data) {
 
 // Page object registered in pages/index.js (contract documented there).
 export default {
-  interval: () => state.tab === 'overview' ? (CALL_SECTIONS.includes(state.sec.overview) ? 10000 : 5000) : 30000,
+  interval: () => state.tab === 'config' ? null : state.tab === 'overview' && state.sec.overview === 'live' ? 3000 : 10000,
   // The Configuration files tab is not polled; the number tester must not lose what is being typed.
   isPaused: () => state.paused || state.tab === 'config' || Boolean(document.activeElement?.closest?.('.ast-tester, .ast-filter')),
 

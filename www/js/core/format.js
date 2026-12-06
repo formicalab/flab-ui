@@ -29,6 +29,15 @@ export const fmtSpan = s => {
   return `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h`;
 };
 
+// Compact auto-refresh interval from milliseconds: "3s", "5s", "10s", "1m", "1m 30s".
+export const fmtInterval = ms => {
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const s = Math.max(1, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60), rem = s % 60;
+  return rem ? `${m}m ${rem}s` : `${m}m`;
+};
+
 // Bytes per second as a line rate, the way network gear reports it ("12.3 Mbit/s").
 export const fmtLine = bytesPerSec => {
   if (bytesPerSec == null) return '–';

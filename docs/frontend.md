@@ -38,9 +38,10 @@ reverse proxy can reject `POST /ubus` requests with any other content type to bl
   preserve the selected view.
 - The shell (`ensureShell()`) builds its horizontal Tabler frame once and fills its slots on each route change:
   - `header.navbar` (the top row): router hostname and model at the left; at the right the uptime, load average and
-    `Updated hh:mm:ss` timestamp, followed by the page's Pause button (`cmd-pause` from `pauseControl`, where present) and
-    the shell's own Refresh button (`page.onRefresh()` runs with it), the light/dark switch, the pending-changes bell and
-    the user menu (showing the signed-in account and role, plus Sign out).
+    `Updated hh:mm:ss` timestamp, followed by the shell's own Refresh button (`page.onRefresh()` runs with it), the
+    page's Pause button (`cmd-pause` from `pauseControl`, where present) and a separate badge showing the active page's
+    auto-refresh interval (`cmd-interval`, updated as dynamic-interval pages switch views), the light/dark switch, the
+    pending-changes bell and the user menu (showing the signed-in account and role, plus Sign out).
   - `header.fl-menu`: the horizontal menu bar of page groups (`Overview`, `Network`, `Security`, `Apps`, `System`), kept on
     one line by Tabler's `nav-overflow` and collapsing behind the navbar toggle on narrow screens.
   - `.page-header`: the group pretitle and page title at the left, the view selector (`cmd-view`) and `cmd-left` controls

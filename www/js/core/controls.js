@@ -34,10 +34,11 @@ export function selectControl(state, key, onchange, title) {
 
 // Pause/resume toggle bound to state.paused.
 export function pauseControl(state) {
-  // The button re-labels itself in place, so no page redraw is needed.
+  // The button re-labels itself in place, so no page redraw is needed; `flab:pause` lets the shell dim the interval badge.
   const btn = button('Pause', 'pause-fill', () => {
     state.paused = !state.paused;
     btn.replaceChildren(icon(state.paused ? 'play-fill' : 'pause-fill'), state.paused ? 'Resume' : 'Pause');
+    btn.dispatchEvent?.(new CustomEvent('flab:pause', { bubbles: true }));
   });
   btn.classList.add('cmd-pause');
   return btn;

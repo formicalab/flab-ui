@@ -5,9 +5,11 @@
 // check, a packet capture, an iperf3 server and Wake-on-LAN. They run through flab.diag (rpcd/ucode/flab.diag.uc) as
 // detached jobs that the page reads every half second.
 // The form and the job live in the page state below, so they survive the page's own redraws and leaving the page.
+import { pauseControl } from '../../core/controls.js';
 import { diagView, loadDiag, newDiag, pauseDiag } from './diag.js';
 
 const state = {
+  paused: false,
   diag: newDiag(),
   // Redraws from the cached data; set by the page on every view.
   rerender: () => {},
@@ -31,7 +33,8 @@ export default {
   // The tools the router has hardly ever change; the page only needs to read them again now and then.
   interval: 60000,
   // A redraw would take the focus away from the form being typed in.
-  isPaused: () => Boolean(document.activeElement?.closest?.('.rt-diag')),
+  isPaused: () => state.paused || Boolean(document.activeElement?.closest?.('.rt-diag')),
+  controls: () => ({ nodes: [pauseControl(state)] }),
   teardown: () => pauseDiag(state),
 
   load: loadDiag,

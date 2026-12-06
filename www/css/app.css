@@ -22,15 +22,24 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
 /* Stretched Tabler sparklines (--tblr-sparkline-width: 100%): tabler.min.js omits vector-effect on <polyline>. */
 .sparkline polyline { vector-effect: non-scaling-stroke; }
 
-/* Sticky shell block: sticks as one unit on roomy viewports; dissolves (display: contents) on short/narrow screens so only
+/* Sticky shell block: sticks as one unit on tall viewports; dissolves (display: contents) on laptops and narrow screens so only
    the navbar and review banner stick. */
 .fl-pin { display: contents; }
 .fl-banner { position: sticky; top: 3.75rem; z-index: 1020; background: var(--tblr-body-bg); }
-@media (min-width: 768px) and (min-height: 700px) {
+@media (min-width: 768px) and (min-height: 900px) {
   .fl-pin { display: block; position: sticky; top: 0; z-index: 1030; background: var(--tblr-body-bg); }
   .fl-banner { position: static; }
 }
 .pinned > div:not(:has(*:not([hidden]))) { display: none; }
+
+/* Refresh icon spin while a manual reload is in flight. */
+@keyframes fl-spin { to { transform: rotate(360deg); } }
+.fl-spin { animation: fl-spin .8s linear infinite; }
+
+/* Inline copy button (core/clipboard.js copyValue): revealed on hover/focus, always visible on touch screens. */
+.fl-copy { opacity: 0; transition: opacity .15s; line-height: 1; }
+.fl-copy-wrap:hover .fl-copy, .fl-copy:focus-visible, .fl-copy.is-copied { opacity: 1; }
+@media (hover: none) { .fl-copy { opacity: .65; } }
 
 /* Side panel (core/drawer.js): starts below the pinned navigation (--fl-drawer-top) and pushes wide-screen content aside. */
 .offcanvas.fl-drawer { --tblr-offcanvas-width: min(34rem, 100vw); top: var(--fl-drawer-top, 0); bottom: 0; height: auto; min-width: 0; z-index: 999; }

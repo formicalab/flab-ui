@@ -7,7 +7,7 @@
 //          > .page-header        the page title (with its group above it), the view selector beside it and the page's other controls at the right
 //          > .pinned             the review banner (.fl-banner) of an editing page, then the stat cards of the page (.fl-summary)
 //        > .page-wrapper > main#content > .page-body > #page-content   the page's cards, one full-width column each
-// Why .fl-pin: on a roomy screen (md and up, at least 700px high) the whole block sticks, so the title, the controls and the errors of a form stay in
+// Why .fl-pin: on a tall screen (md and up, at least 900px high) the whole block sticks, so the title, the controls and the errors of a form stay in
 // sight. On a smaller screen it would cover too much of the page: .fl-pin then dissolves, only the top row sticks (data-bs-navbar="sticky" on <html>)
 // and the review banner sticks by itself right under it. A pinned part with nothing visible in it takes no room (css/app.css).
 // Pages are plain modules registered in js/pages/index.js, which documents the page contract (interval, load, view, controls, isPaused, onRefresh).
@@ -21,7 +21,7 @@ import { ubus, can, hasSession, sessionUser, logout, clearSession, sessionStatus
 import { showLogin } from './login.js';
 import { ensureCurrent } from './freshness.js';
 import { button, card, spinner } from './ui.js';
-import { fmtDur } from './format.js';
+import { fmtDur, fmtInterval } from './format.js';
 import { uci } from './uci.js';
 import { setTheme } from './theme.js';
 import { basePages, installedPages, aliases, buildMenu, groupName } from '../pages/index.js';
@@ -101,11 +101,14 @@ function buildShell(menu) {
   const stamp = h('span', {});
   // One readout of the top row: an icon and its value, all in the same size and color; the row spaces them apart.
   const readout = (iconName, value, title, cls = 'd-inline-flex') => h('span', { className: `${cls} align-items-center gap-2 text-nowrap`, title }, icon(iconName, 16, 'icon-inline text-secondary'), value);
-  const pauseSlot = h('div', {});
+  const pauseSlot = h('div', { hidden: true });
   // The class is the hook the browser tests use for the refresh button; the shell owns the one button for every page.
+  const refreshIcon = icon('arrow-clockwise', 16);
   const refreshBtn = h('button', { type: 'button', className: 'btn btn-primary btn-sm cmd-refresh', onclick: () => reloadNow?.() },
-    icon('arrow-clockwise', 16), h('span', { className: 'd-none d-lg-inline ms-1' }, 'Refresh'));
+    refreshIcon, h('span', { className: 'd-none d-lg-inline ms-1' }, 'Refresh'));
   refreshBtn.setAttribute('aria-label', 'Refresh');
+  // Separate readout of the active page's auto-refresh period, kept beside Pause so it can later offer an override.
+  const intervalBadge = h('span', { className: 'badge bg-secondary-lt text-secondary d-none d-md-inline-flex align-items-center cmd-interval', hidden: true });
   const hostname = h('div', { className: 'fw-semibold' }, 'OpenWrt');
   const model = h('div', { className: 'text-secondary fs-5' });
 
@@ -163,7 +166,7 @@ function buildShell(menu) {
           readout('clock', uptime, 'How long the router has been running', 'd-none d-lg-inline-flex'),
           readout('activity', load, 'Load average over the last minute', 'd-none d-lg-inline-flex'),
           readout('clock-history', stamp, 'When this page last read the router')),
-        h('div', { className: 'd-flex align-items-center gap-2 me-3' }, pauseSlot, refreshBtn),
+        h('div', { className: 'd-flex align-items-center gap-2 me-3' }, refreshBtn, pauseSlot, intervalBadge),
         h('div', { className: 'd-none d-md-flex' },
           h('div', { className: 'nav-item' },
             themeLink('dark', 'Enable dark mode', 'moon', 'hide-theme-dark'),
@@ -208,6 +211,22 @@ function buildShell(menu) {
 
   return {
     root, pauseSlot, pretitle, title, actions, views, banner, summary, results, stamp,
+    // Spins the Refresh icon and prevents double-clicks while a manual reload is in flight.
+    setRefreshing: busy => {
+      refreshBtn.disabled = Boolean(busy);
+      refreshIcon?.classList?.toggle('fl-spin', Boolean(busy));
+    },
+    // The active page's auto-refresh period, shown beside Pause (dimmed when polling is paused).
+    setRefreshInterval: (ms, paused = false) => {
+      const label = ms ? fmtInterval(ms) : '';
+      intervalBadge.hidden = !label;
+      intervalBadge.textContent = label;
+      intervalBadge.classList.toggle('opacity-50', Boolean(paused));
+      intervalBadge.classList.toggle('text-decoration-line-through', Boolean(paused));
+      intervalBadge.title = label
+        ? (paused ? `Auto-refresh paused (normally every ${label})` : `Auto-refresh interval for this page: every ${label}`)
+        : '';
+    },
     // Router identity in the brand block, and the signed-in account in the user menu.
     setBoard: b => { hostname.textContent = b?.hostname ?? 'OpenWrt'; model.textContent = b?.model ?? ''; },
     setUser: () => { userName.textContent = sessionUser() ?? 'root'; userRole.textContent = can('uci', 'set') ? 'Administrator' : 'Read-only'; },
@@ -319,6 +338,9 @@ async function route() {
   ui.views.replaceChildren();
   ui.setEditors([]);
   ui.pauseSlot.replaceChildren();
+  ui.pauseSlot.hidden = true;
+  ui.setRefreshing(false);
+  ui.setRefreshInterval(null);
   ui.banner.replaceChildren();
   ui.summary.replaceChildren();
   ui.results.replaceChildren(...columns([h('div', { className: 'text-center text-secondary p-5' }, spinner('Loading page…'))]));
@@ -338,15 +360,33 @@ async function route() {
   if (!current()) return;
   entry.activate?.(module);
   const page = module.default;
-  leavePage = () => page.teardown?.();
+  const pageInterval = () => {
+    const ms = typeof page.interval === 'function' ? page.interval() : page.interval;
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  };
+  const syncIntervalBadge = () => ui.setRefreshInterval(pageInterval(), Boolean(page.isPaused?.()));
   let data = null;
 
   const ctl = page.controls ? page.controls({ rerender, reload: () => load() }) : { nodes: [] };
+  syncIntervalBadge();
+  // Reflect manual Pause clicks and form-focus pauses immediately on the interval badge.
+  ui.pauseSlot.addEventListener?.('flab:pause', syncIntervalBadge);
+  results.addEventListener?.('focusin', syncIntervalBadge);
+  results.addEventListener?.('focusout', syncIntervalBadge);
+  leavePage = () => {
+    ui.pauseSlot.removeEventListener?.('flab:pause', syncIntervalBadge);
+    results.removeEventListener?.('focusin', syncIntervalBadge);
+    results.removeEventListener?.('focusout', syncIntervalBadge);
+    ui.setRefreshing(false);
+    page.teardown?.();
+  };
   // Pause belongs to the top row (the Refresh there is the shell's own, and a page's `onRefresh` hook runs with it). The review
   // banner of an editing page (set-bar) is not a control: its errors and outcome go to their own sticky slot above the page, and its pending edits to the bell.
   const isPause = node => node?.classList?.contains('cmd-pause');
   const isBanner = node => node?.classList?.contains('set-bar');
-  ui.pauseSlot.replaceChildren(...ctl.nodes.filter(isPause));
+  const pauses = ctl.nodes.filter(isPause);
+  ui.pauseSlot.replaceChildren(...pauses);
+  ui.pauseSlot.hidden = !pauses.length;
   ui.banner.replaceChildren(...ctl.nodes.filter(isBanner));
   ui.setEditors(ctl.nodes.filter(isBanner));
   // The page's views (its first tabsControl) and a control that switches what the page shows (cmd-view) sit beside the title and stay there from tab to tab; the controls
@@ -360,9 +400,32 @@ async function route() {
   // The stat cards (statCards() of core/ui.js, marked fl-summary) a page returns from view() are lifted out of the card column into the pinned
   // block, so they stay in sight above the page's other cards.
   const drawSummaries = (summaries = []) => { disposeWidgets(ui.summary); ui.summary.replaceChildren(...summaries); };
+  let started = false;
+  let scheduledMs = null;
+  // Starts or updates the polling timer to match the page's current interval (re-read when a dynamic-interval page switches views).
+  const schedule = () => {
+    const ms = pageInterval();
+    ui.setRefreshInterval(ms, Boolean(page.isPaused?.()));
+    if (!started || ms === scheduledMs) return;
+    clearInterval(timer);
+    scheduledMs = ms;
+    if (!ms) return;
+    if (typeof page.interval === 'function') {
+      const next = () => {
+        const cur = pageInterval();
+        ui.setRefreshInterval(cur, Boolean(page.isPaused?.()));
+        scheduledMs = cur;
+        if (cur) timer = setTimeout(() => { if (due()) load(true); next(); }, cur);
+      };
+      timer = setTimeout(() => { if (due()) load(true); next(); }, ms);
+    } else {
+      timer = setInterval(() => { if (due()) load(true); }, ms);
+    }
+  };
   // Redraws the page from the last data without polling; controls call it so filter changes apply instantly.
   function rerender() {
     if (!current() || !data) return;
+    schedule();
     // The redraw replaces every node, so the focused field (and the caret in it) is put back afterwards: a filter box keeps working while typing.
     const active = document.activeElement;
     const selection = active && typeof active.selectionStart === 'number'
@@ -394,6 +457,7 @@ async function route() {
     if (!current()) return;
     const n = ++requests;
     loading = true;
+    if (!polled) ui.setRefreshing(true);
     try {
       const fresh = await page.load();
       if (!current() || n !== requests) return;
@@ -411,7 +475,10 @@ async function route() {
       disposeWidgets(results);
       results.replaceChildren(...columns([card(null, h('div', { className: 'card-body text-danger' }, e.message))]));
     } finally {
-      if (n === requests) loading = false;
+      if (n === requests) {
+        loading = false;
+        if (!polled) ui.setRefreshing(false);
+      }
     }
   }
   reloadNow = () => { page.onRefresh?.(); return load(); };
@@ -421,13 +488,8 @@ async function route() {
   // Pages may suspend polling (Pause button) without stopping the timer. A poll is also skipped while the previous
   // one is still running and while the tab is in the background; the tab refreshes as soon as it is shown again.
   const due = () => !loading && !document.hidden && !page.isPaused?.();
-  // A page may give its period as a function (re-read before each poll): a chain of timeouts, the newest in `timer`, which `clearInterval` ends too.
-  if (typeof page.interval === 'function') {
-    const next = () => { timer = setTimeout(() => { if (due()) load(true); next(); }, page.interval()); };
-    next();
-  } else {
-    timer = setInterval(() => { if (due()) load(true); }, page.interval);
-  }
+  started = true;
+  schedule();
   // The tab came back to the foreground (see start()): poll at once rather than wait for the next tick, unless a poll is running or the page is paused.
   refresh = () => { if (!loading && !page.isPaused?.()) load(true); };
 }

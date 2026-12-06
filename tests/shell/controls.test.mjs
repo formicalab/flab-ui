@@ -32,6 +32,7 @@ class Element {
 
 globalThis.document = { createElement: tag => new Element(tag) };
 const { tabsControl } = await import('../../www/js/core/controls.js');
+const { fmtInterval } = await import('../../www/js/core/format.js');
 const { routeForTab } = await import('../../www/js/pages/dns/index.js');
 
 test('DNS tabs have stable navigation routes', () => {
@@ -68,4 +69,16 @@ test('a choice changes the state and tells the page; a view that is gone falls b
   assert.equal(views.go('resolver'), true);
   assert.deepEqual([state.tab, changed.at(-1), views.node.value], ['resolver', 'resolver', 'resolver']);
   assert.equal(views.go('nope'), false);
+});
+
+test('fmtInterval formats polling periods compactly and drops non-positive or invalid values', () => {
+  assert.equal(fmtInterval(3000), '3s');
+  assert.equal(fmtInterval(5000), '5s');
+  assert.equal(fmtInterval(10000), '10s');
+  assert.equal(fmtInterval(60000), '1m');
+  assert.equal(fmtInterval(90000), '1m 30s');
+  assert.equal(fmtInterval(500), '1s');
+  assert.equal(fmtInterval(0), '');
+  assert.equal(fmtInterval(null), '');
+  assert.equal(fmtInterval(NaN), '');
 });

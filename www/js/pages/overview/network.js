@@ -2,6 +2,7 @@
 // The overall state (connected, offline, behind another router) is the Internet stat card at the top of the page, built from `connectionSummary`.
 import { h } from '../../core/dom.js';
 import { badge, cardHead, datagridItem } from '../../core/ui.js';
+import { copyValue } from '../../core/clipboard.js';
 import { fmtDur } from '../../core/format.js';
 
 // The overall state for the Internet stat card: { text, tone, note } (which WAN carries the traffic, or why there is none).
@@ -17,9 +18,9 @@ const grid = (items, col = 'col-md-6') => h('div', { className: 'row g-4' }, ite
 
 // What a provider delegated by one prefix: the prefix with its source, and the part handed to each of the router's networks, four to a row.
 const prefixBlock = p => grid([
-  datagridItem('Provider prefix', [h('span', { className: 'font-monospace' }, `${p.address}/${p.mask}`), ' ', badge('received', 'success')]),
+  datagridItem('Provider prefix', [copyValue(`${p.address}/${p.mask}`), ' ', badge('received', 'success')]),
   datagridItem('Source', `${p.source}${p.valid ? ` · valid ${fmtDur(p.valid)}` : ''}`),
-  ...p.assigned.map(a => datagridItem(`Delegated to ${a.name}`, h('span', { className: 'font-monospace' }, `${a.address}/${a.mask}`))),
+  ...p.assigned.map(a => datagridItem(`Delegated to ${a.name}`, copyValue(`${a.address}/${a.mask}`))),
   p.assigned.length ? null : datagridItem('Delegated', 'None: no part of this prefix is delegated to the router\'s networks.')], 'col-md-6 col-xl-3');
 
 // The IPv6 delegation card: every prefix the provider delegated and what the router handed on. Behind another router (an upstream uplink) there is
@@ -54,7 +55,7 @@ function protocol(label, wan, unknown) {
     : wan.static ? ['static', 'info'] : ['received', 'success'];
   return datagridItem(label, unknown ? 'Not reported'
     : wan ? [
-      h('div', {}, h('span', { className: 'font-monospace' }, wan.address ? `${wan.address}${wan.mask != null ? `/${wan.mask}` : ''}` : 'no address'), ' ', badge(...state)),
+      h('div', {}, wan.address ? copyValue(`${wan.address}${wan.mask != null ? `/${wan.mask}` : ''}`, wan.address) : h('span', { className: 'font-monospace' }, 'no address'), ' ', badge(...state)),
       h('div', { className: 'text-secondary small' }, `${wan.name} · ${wan.proto}${wan.private ? ' · private address' : ''}${wan.gateway ? ` · via ${wan.gateway}` : ''}${wan.uptime != null ? ` · up ${fmtDur(wan.uptime)}` : ''}`),
     ] : `No ${label} default route`);
 }
@@ -64,7 +65,7 @@ function dnsContent(network, family) {
   const wan = family === 4 ? network.ipv4 : network.ipv6;
   const active = family === 4 ? network.dns4 : network.dns6;
   const inactive = family === 4 ? network.inactiveDns4 : network.inactiveDns6;
-  const lines = list => list.map(s => h('div', { className: 'font-monospace' }, s));
+  const lines = list => list.map(s => h('div', {}, copyValue(s)));
   if (network.unavailable) return h('span', { className: 'text-secondary' }, 'unknown');
   if (active.length) return lines(active);
   if (inactive.length) return [h('div', { className: 'text-secondary' }, lines(inactive)),

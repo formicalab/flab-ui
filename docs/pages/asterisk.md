@@ -1,6 +1,5 @@
 # Asterisk (route `#asterisk`, optional `flab-ui-mod-asterisk`)
-The PBX of the router, read only apart from three reload buttons. One menu beside the page title: Overview (which holds the daemon, SIP and the calls), then, after a separator line, the Dialplan and, after another, Configuration files; only the open view is polled (the Overview every 5 s, every 10 s while the calls are on show, Dialplan every
-30 s, Configuration not at all: Refresh reads it again). Data comes from the `flab.asterisk` plugin, which talks to
+The PBX of the router, read only apart from three reload buttons. One menu beside the page title: Overview (which holds the daemon, SIP and the calls), then, after a separator line, the Dialplan and, after another, Configuration files; only the open view is polled (Calls in progress every 3 s, the rest of Overview and Dialplan every 10 s, Configuration not at all: Refresh reads it again). Data comes from the `flab.asterisk` plugin, which talks to
 Asterisk through its CLI (`asterisk -rx '<command>'`, over the control socket). The only change the page can make is a
 reload (see Reload below): there is no originate and no edit. The page is built for Asterisk 23, the version in the
 OpenWrt telephony feed; the parsers skip lines they do not know, so another version loses fields instead of breaking.
@@ -41,7 +40,7 @@ Overview banner about a configuration file changed after the last load points he
 
 ## Calls (sections of the Overview)
 The Overview lists them as the group *Calls*; their data (`calls`, `pjsip`, `active`) is read only while one of them is on show, and the filter by kind and text appears beside the menu only on Recent calls.
-**Calls in progress** and **Recent calls** are two sections (polled every 10 s while on show):
+**Calls in progress** (polled every 3 s while on show) and **Recent calls** (every 10 s):
 - **Stat cards** over all calls: how many (by direction), how many channels Asterisk converts (and of those how many sit in a bridge, which is the
   one that matters), the worst loss, the worst jitter, and how many calls are on hold. Loss and jitter are coloured green, amber or red.
 - **One block per call**, longest running first (the channels that share a bridge are the two sides of one call; a channel still ringing is a call of

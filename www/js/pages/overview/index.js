@@ -6,6 +6,7 @@
 import { sleep } from '../../core/dom.js';
 import { ubus, optional } from '../../core/ubus.js';
 import { statCard, statCards } from '../../core/ui.js';
+import { pauseControl } from '../../core/controls.js';
 import { createSections } from '../../core/sections.js';
 import { pushEntry } from '../../core/backnav.js';
 import { fmtBytes, fmtDur } from '../../core/format.js';
@@ -17,8 +18,8 @@ import { connectionSummary, internetCards } from './network.js';
 import { storageCards } from './storage.js';
 import { readOverviewNetwork } from './model.js';
 
-// The section on show, kept here so it survives the redraw on every poll.
-const state = { section: 'system' };
+// The section on show and pause flag, kept here so they survive the redraw on every poll.
+const state = { section: 'system', paused: false };
 
 // The color of a share that fills up (memory, storage): amber from 75 %, red from 90 %.
 const fillTone = pct => pct >= 90 ? 'danger' : pct >= 75 ? 'warning' : 'primary';
@@ -37,14 +38,24 @@ function stats(d, go) {
   const temp = sensors ? temperatureSummary(sensors) : null;
   // The card colors its value when the tone says something (a problem, a state worth noting), else it keeps the default.
   const colored = tone => ['success', 'warning', 'danger'].includes(tone) ? `text-${tone}` : '';
+  const cardsBySection = [];
   const jump = (card, id, what) => {
     const el = card.querySelector('.card');
     el.classList.add('card-link', 'card-link-pop');
     Object.assign(el, { tabIndex: 0, role: 'button', title: `Show ${what}`, onclick: () => go(id), onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(id); } } });
     el.style.cursor = 'pointer';
+    cardsBySection.push([id, el]);
     return card;
   };
-  return statCards(...[
+  const syncActive = active => {
+    for (const [id, el] of cardsBySection) {
+      const on = id === active;
+      el.classList.toggle('border-primary', on);
+      if (on) el.setAttribute('aria-current', 'true');
+      else el.removeAttribute('aria-current');
+    }
+  };
+  const row = statCards(...[
     jump(statCard('Internet', net.text, net.note, { iconName: 'globe2', tone: net.tone, valueClass: colored(net.tone) }), 'network', 'the Internet connection'),
     cpu ? jump(statCard('CPU load', busy ? `${busy.busy.toFixed(0)}% busy` : 'measuring…', `${cpu.cores} core${cpu.cores === 1 ? '' : 's'}${busy ? '' : ' · utilization needs two samples'}`,
       { iconName: 'cpu', tone: busy?.tone ?? 'secondary', valueClass: busy ? colored(busy.tone) : '' }), 'performance', 'the CPU load') : null,
@@ -54,10 +65,14 @@ function stats(d, go) {
     temp ? jump(statCard('Temperature', temp.text, temp.note, { iconName: 'thermometer-half', tone: temp.tone, valueClass: colored(temp.tone) }), 'temperatures', 'the temperatures') : null,
     jump(statCard('Uptime', fmtDur(info.uptime), `since ${new Date(Date.now() - info.uptime * 1000).toLocaleDateString()}`, { iconName: 'clock' }), 'system', 'the system'),
   ].filter(Boolean));
+  syncActive(state.section);
+  return { row, syncActive };
 }
 
 export default {
   interval: 5000,
+  isPaused: () => state.paused,
+  controls: () => ({ nodes: [pauseControl(state)] }),
 
   // One round of calls. The flab.* calls are optional so the standard system data still renders without them.
   load: async () => {
@@ -92,7 +107,8 @@ export default {
       sensors ? { id: 'temperatures', title: 'Temperatures', iconName: 'thermometer-half', blurb: 'Sensors and throttling', group: 'Resources' } : null,
       { id: 'storage', title: 'Storage', iconName: 'hdd-stack', blurb: 'Disks and mount points', group: 'Resources' },
     ].filter(Boolean);
-    const layout = createSections({ prefix: 'ov', label: 'Overview sections', items, current: state.section, onPick: id => { state.section = id; } });
+    let syncActive = () => {};
+    const layout = createSections({ prefix: 'ov', label: 'Overview sections', items, current: state.section, onPick: id => { state.section = id; syncActive(id); } });
     // A stat card opens the part that explains it; Back returns to the part that was open.
     const go = id => {
       if (layout.current === id) return;
@@ -101,11 +117,13 @@ export default {
       layout.show(id);
       layout.panels[id]?.scrollIntoView({ block: 'nearest' });
     };
+    const statRow = stats(data, go);
+    syncActive = statRow.syncActive;
     layout.panelOf('system', systemCard(board, info));
     layout.panelOf('network', internetCards(network));
     layout.panelOf('performance', cpu ? cpuCard(cpu) : null, memoryCard(mem, used, info.swap));
     if (sensors) layout.panelOf('temperatures', temperatureCard(sensors));
     layout.panelOf('storage', storageCards(storage));
-    return [stats(data, go), layout.build()];
+    return [statRow.row, layout.build()];
   },
 };
