@@ -5,16 +5,17 @@ import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, cardHead, datagrid } from '../../core/ui.js';
 import { createSections } from '../../core/sections.js';
+import { t } from '../../core/i18n.js';
 import { DIRECTION_TEXT } from './callsmodel.js';
 import { state } from './state.js';
 
 const DOT = { success: 'status-green', warning: 'status-yellow', danger: 'status-red', info: 'status-azure' };
 
 // A colored dot for a badge kind (success | warning | danger | info, anything else is grey), with the text as its tooltip.
-export const dot = (kind, title = '') => h('span', { className: `status-dot ${DOT[kind] ?? 'status-secondary'} me-1`, title });
+export const dot = (kind, title = '') => h('span', { className: `status-dot ${DOT[kind] ?? 'status-secondary'} me-1`, title: title ? t(title) : '' });
 
 // A chip: a tinted badge for a kind, an outline badge for a plain value.
-export const chip = (text, kind = '', title = '') => kind ? badge(text, kind, title) : h('span', { className: 'badge badge-outline', title }, text);
+export const chip = (text, kind = '', title = '') => kind ? badge(text, kind, title) : h('span', { className: 'badge badge-outline', title: title ? t(title) : '' }, typeof text === 'string' ? t(text) : text);
 
 // A wrapping row of chips.
 export const chips = (nodes, cls = '') => h('div', { className: `badge-list ${cls}`.trim() }, nodes);
@@ -23,11 +24,11 @@ export const chips = (nodes, cls = '') => h('div', { className: `badge-list ${cl
 export const facts = (rows, width = '12rem') => datagrid(rows, { width, padding: '1rem' });
 
 // A titled block of a side panel.
-export const block = (title, ...body) => h('div', { className: 'mb-4' }, h('div', { className: 'subheader mb-2' }, title), ...body);
+export const block = (title, ...body) => h('div', { className: 'mb-4' }, h('div', { className: 'subheader mb-2' }, t(title)), ...body);
 
 // A table that scrolls sideways inside its card. `heads` are labels or [label, tooltip]; `body` is the tbody (or several), `cls` adds table classes.
 export const dataTable = (heads, body, cls = '') => h('div', { className: 'table-responsive' }, h('table', { className: `table table-vcenter card-table ast-table ${cls}`.trim() },
-  h('thead', {}, h('tr', {}, heads.map(c => [c].flat()).map(([text, tip]) => h('th', { title: tip ?? '' }, text)))), body));
+  h('thead', {}, h('tr', {}, heads.map(c => [c].flat()).map(([text, tip]) => h('th', { title: tip ? t(tip) : '' }, typeof text === 'string' ? t(text) : text)))), body));
 
 // A card the way Tabler's cards do it: a header (an icon, the title, a line under it, buttons at the right), then the body nodes.
 export const acard = (iconName, title, body, { subtitle = null, end = null, cls = '' } = {}) => h('div', { className: `card ${cls}`.trim() },
@@ -46,7 +47,7 @@ const DIRECTION_ICON = { in: 'arrow-down', out: 'arrow-up', internal: 'arrow-lef
 const DIRECTION_CLASS = { in: 'text-success', out: 'text-azure', internal: 'text-secondary' };
 
 // The direction of a call: an arrow and the word, colored.
-export const directionTag = dir => h('span', { className: `ast-dir ${dir} ${DIRECTION_CLASS[dir]} text-nowrap` }, icon(DIRECTION_ICON[dir]), ' ', DIRECTION_TEXT[dir]);
+export const directionTag = dir => h('span', { className: `ast-dir ${dir} ${DIRECTION_CLASS[dir]} text-nowrap` }, icon(DIRECTION_ICON[dir]), ' ', t(DIRECTION_TEXT[dir]));
 
 // A line between two nodes of a diagram: a Tabler progress bar. `live` animates it (media flows), `held` shows a striped amber bar (on hold), else it is empty.
 export const wire = (kind = '') => h('div', { className: `ast-wire progress progress-sm w-100 ${kind}`.trim() },

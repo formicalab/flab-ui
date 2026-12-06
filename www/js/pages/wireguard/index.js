@@ -197,7 +197,7 @@ export default {
       list.length ? summary(list) : null,
       ...editor.notes(data),
       data.protoInstalled ? null : note('bad', 'The WireGuard protocol handler of netifd (the wireguard-tools package) is not installed on the router, so WireGuard interfaces cannot start. Install it (apk add wireguard-tools) before adding one.'),
-      list.length ? healthBanner(list.flatMap(findings), 'All WireGuard interfaces and peers look healthy.') : null,
+      list.length ? healthBanner(list.flatMap(findings), 'All WireGuard interfaces and peers are healthy.') : null,
       h('div', { className: 'wg-form' }, body),
     ];
     ctx.sync();

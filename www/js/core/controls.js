@@ -5,27 +5,29 @@
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { button } from './ui.js';
+import { t } from './i18n.js';
 
 // Text filter bound to state[key]; calls onchange after every edit. Tabler's input with an icon (https://docs.tabler.io/ui/forms/elements).
 export function searchControl(state, key, onchange, placeholder = 'Filter…') {
+  const ph = t(placeholder);
   const input = h('input', {
-    className: 'form-control', type: 'search', placeholder, value: state[key],
+    className: 'form-control', type: 'search', placeholder: ph, value: state[key],
     oninput: e => { state[key] = e.target.value; onchange(); },
   });
-  input.setAttribute('aria-label', placeholder);
+  input.setAttribute('aria-label', ph);
   return h('div', { className: 'input-icon search' }, input, h('span', { className: 'input-icon-addon' }, icon('search', 20)));
 }
 
 // Drop-down bound to state[key]. Returns { node, setOptions(options) } where options are [value, label] pairs.
 export function selectControl(state, key, onchange, title) {
   const select = h('select', {
-    className: 'form-select w-auto', title,
+    className: 'form-select w-auto', title: title ? t(title) : title,
     onchange: e => { state[key] = e.target.value; onchange(); },
   });
   return {
     node: select,
     setOptions(options) {
-      select.replaceChildren(...options.map(([value, label]) => h('option', { value }, label)));
+      select.replaceChildren(...options.map(([value, label]) => h('option', { value }, t(label))));
       if (!options.some(([value]) => value === state[key])) state[key] = options[0][0];
       select.value = state[key];
     },
@@ -35,11 +37,11 @@ export function selectControl(state, key, onchange, title) {
 // Pause/resume toggle bound to state.paused.
 export function pauseControl(state) {
   // The button re-labels itself in place, so no page redraw is needed; `flab:pause` lets the shell dim the interval badge.
-  const btn = button('Pause', 'pause-fill', () => {
+  const btn = button(t('Pause'), 'pause-fill', () => {
     state.paused = !state.paused;
-    btn.replaceChildren(icon(state.paused ? 'play-fill' : 'pause-fill'), state.paused ? 'Resume' : 'Pause');
+    btn.replaceChildren(icon(state.paused ? 'play-fill' : 'pause-fill'), state.paused ? t('Resume') : t('Pause'));
     btn.dispatchEvent?.(new CustomEvent('flab:pause', { bubbles: true }));
-  }, 'btn-outline-secondary', { title: 'Pause or resume auto-refresh (p)' });
+  }, 'btn-outline-secondary', { title: t('Pause or resume auto-refresh (p)') });
   btn.classList.add('cmd-pause');
   return btn;
 }
@@ -63,7 +65,7 @@ export function tabsControl(state, key, onchange) {
   // Rebuilds the choices from the current options and selects the current view.
   const draw = () => {
     node.hidden = options.filter(Boolean).length < 2;
-    node.replaceChildren(...options.map(option => (option ? h('option', { value: option[0] }, option[1]) : h('hr'))));
+    node.replaceChildren(...options.map(option => (option ? h('option', { value: option[0] }, t(option[1])) : h('hr'))));
     node.value = state[key];
   };
   return {

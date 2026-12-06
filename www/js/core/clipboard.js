@@ -2,6 +2,7 @@
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { button } from './ui.js';
+import { t } from './i18n.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -47,11 +48,11 @@ async function copyText(text) {
 }
 
 // A button that copies `text` and says so on itself for a moment. `label` is what it normally reads.
-export function copyButton(text, label = 'Copy') {
+export function copyButton(text, label = t('Copy')) {
   return button(label, null, async e => {
     const btn = e.currentTarget;
     const ok = await copyText(text);
-    btn.textContent = ok ? 'Copied' : 'Copy failed';
+    btn.textContent = ok ? t('Copied') : t('Copy failed');
     setTimeout(() => { btn.textContent = label; }, 1500);
   });
 }
@@ -59,10 +60,11 @@ export function copyButton(text, label = 'Copy') {
 // A monospace value paired with a subtle hover-revealed copy icon (copies `value`, which defaults to `text`).
 export function copyValue(text, value = text) {
   let reset;
+  const copyTip = t('Copy {value}', { value });
   const btn = h('button', {
     type: 'button',
     className: 'btn btn-link btn-sm p-0 text-secondary fl-copy',
-    title: `Copy ${value}`,
+    title: copyTip,
     onclick: async e => {
       e.stopPropagation();
       const ok = await copyText(value);
@@ -70,17 +72,17 @@ export function copyValue(text, value = text) {
       btn.classList.toggle('text-success', ok);
       btn.classList.toggle('text-secondary', !ok);
       btn.classList.add('is-copied');
-      btn.title = ok ? 'Copied' : 'Copy failed';
+      btn.title = ok ? t('Copied') : t('Copy failed');
       btn.replaceChildren(ok ? icon('check2', 14, 'icon-inline') : copyIcon());
       reset = setTimeout(() => {
         btn.classList.remove('text-success', 'is-copied');
         btn.classList.add('text-secondary');
-        btn.title = `Copy ${value}`;
+        btn.title = copyTip;
         btn.replaceChildren(copyIcon());
       }, 1500);
     },
   }, copyIcon());
-  btn.setAttribute('aria-label', `Copy ${value}`);
+  btn.setAttribute('aria-label', copyTip);
   return h('span', { className: 'd-inline-flex align-items-center gap-1 fl-copy-wrap' },
     h('span', { className: 'font-monospace' }, text), btn);
 }

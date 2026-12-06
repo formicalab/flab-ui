@@ -9,6 +9,7 @@ import { AuthError, can, optional, ubus } from '../../core/ubus.js';
 import { alert, badge, button, cardHead, mono, muted, spinner, statCard, statCards } from '../../core/ui.js';
 import { pauseControl, searchControl, tabsControl } from '../../core/controls.js';
 import { fmtNum } from '../../core/format.js';
+import { t } from '../../core/i18n.js';
 import { LABELS, PROGRESS, actionsFor, buildRows, describeOutcome, filterRows, readProcd, riskOf, summarize } from './model.js';
 
 // What survives the redraw on every poll: the filter text, the call in progress ({ name, action }), the action
@@ -178,9 +179,9 @@ function legend() {
 function servicesCard(all, shown, writable) {
   const cols = ['Service', 'State', 'Start at boot', 'PID', 'Listening', writable ? 'Actions' : null].filter(Boolean);
   return h('div', { className: 'card overflow-hidden' },
-    cardHead({ iconName: 'hdd-stack', title: 'Services', subtitle: `${fmtNum(shown.length)} of ${fmtNum(all.length)}` }),
+    cardHead({ iconName: 'hdd-stack', title: 'Services', subtitle: t('{used} of {total}', { used: fmtNum(shown.length), total: fmtNum(all.length) }) }),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover svc-table' },
-      h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, c)))),
+      h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, t(c))))),
       h('tbody', {}, shown.length
         ? shown.map(r => row(r, writable))
         : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, 'Nothing to show'))))),
@@ -198,7 +199,7 @@ export default {
     shell.rerender = rerender;
     shell.reload = reload;
     const views = tabsControl(state, 'view', rerender);
-    const setViews = rows => views.setOptions(VIEWS.map(([key, label, keep]) => [key, rows ? `${label} (${rows.filter(keep).length})` : label]));
+    const setViews = rows => views.setOptions(VIEWS.map(([key, label, keep]) => [key, rows ? `${t(label)} (${rows.filter(keep).length})` : t(label)]));
     setViews(null);
     return {
       nodes: [views.node, searchControl(state, 'q', rerender, 'Filter services…'), pauseControl(state)],

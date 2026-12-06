@@ -15,6 +15,7 @@
 // choice survives the redraw of the poll. `layout.current` is the id on show and `layout.panels` the panel elements by id, for a page that decorates or scrolls to them.
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { t } from './i18n.js';
 
 export function createSections({ prefix, label, items, current, onPick = () => {}, footer = null }) {
   let on = items.some(i => i.id === current) ? current : items[0].id;
@@ -42,8 +43,8 @@ export function createSections({ prefix, label, items, current, onPick = () => {
       className: `${prefix}-tab list-group-item list-group-item-action d-flex align-items-center gap-3 flex-fill flex-lg-grow-0${item.id === on ? ' active' : ''}`,
       onclick: () => show(item.id),
     }, avatar(item.id === on, item.iconName),
-    h('span', { className: 'd-flex flex-column text-start min-width-0' }, h('span', { className: 'fw-medium' }, item.title), item.blurb ? h('span', { className: 'small text-secondary text-truncate d-none d-xl-block' }, item.blurb) : null),
-    h('span', { className: `${prefix}-nav-error status-dot status-red ms-auto flex-shrink-0`, hidden: true, title: 'A value in this section must be fixed' }));
+    h('span', { className: 'd-flex flex-column text-start min-width-0' }, h('span', { className: 'fw-medium' }, !item.raw && typeof item.title === 'string' ? t(item.title) : item.title), item.blurb ? h('span', { className: 'small text-secondary text-truncate d-none d-xl-block' }, typeof item.blurb === 'string' ? t(item.blurb) : item.blurb) : null),
+    h('span', { className: `${prefix}-nav-error status-dot status-red ms-auto flex-shrink-0`, hidden: true, title: t('A value in this section must be fixed') }));
     tabs[item.id] = el;
     return el;
   };
@@ -60,7 +61,7 @@ export function createSections({ prefix, label, items, current, onPick = () => {
       const list = [];
       let group = null;
       for (const item of items) {
-        if (item.group && item.group !== group) list.push(h('div', { className: 'list-group-header d-none d-lg-block' }, item.group));
+        if (item.group && item.group !== group) list.push(h('div', { className: 'list-group-header d-none d-lg-block' }, t(item.group)));
         group = item.group ?? null;
         list.push(tab(item));
       }

@@ -23,10 +23,12 @@ import { createSections } from '../../core/sections.js';
 import { openDialog } from '../../core/modal.js';
 import { note } from '../../core/forms.js';
 import { uci } from '../../core/uci.js';
+import { t, tn } from '../../core/i18n.js';
 import { matrixCard } from './matrix.js';
+import { openPathDrawer } from './pathdrawer.js';
 import { zonesCard } from './zones.js';
 import { rulesCard, redirectsCard } from './rules.js';
-import { defaultsBody, defaultsHead } from './defaults.js';
+import { defaultPoliciesCard, defaultsBody, defaultsHead } from './defaults.js';
 import { openItemDrawer } from './itemdrawer.js';
 import { findings, recordFirewall, packetsPerSec, fmtPps, wanZones } from './util.js';
 import { CONFIG, adminNetworks, commitItem, draftFrom, findItem, moveItem, readFirewall, removeItem, removeZone, restoreItem, restoreZone, setForwardLinks, toggleForwarding, zoneName, live } from './edit.js';
@@ -37,8 +39,8 @@ import { consistent, effectiveView } from './view.js';
 // What has to survive the redraw on every poll besides the draft: the paused flag.
 const state = { paused: false };
 
-// The section on show, the side panel that is open and the row it belongs to (`<kind>:<id>`), and the page on screen (for the review's Show buttons).
-const ui = { section: null, drawer: null, active: null };
+// The section on show, the focused zone in the diagram, the side panel that is open and the row it belongs to (`<kind>:<id>`).
+const ui = { section: null, focusZone: null, drawer: null, active: null };
 let shown = null;
 
 // The section of the page that lists each kind of draft item.
@@ -75,11 +77,11 @@ function confirmRisks(risks) {
     let answer = false;
     const apply = button('Apply anyway', 'check2', () => { answer = true; shown.close(); }, 'btn-primary');
     const shown = openDialog({
-      title: 'This change may cut you off',
-      subtitle: 'Review the warnings before the router applies it',
-      body: h('div', {}, h('p', {}, 'The change you are about to save may stop this page from reaching the router:'),
+      title: t('This change may cut you off'),
+      subtitle: t('Review the warnings before the router applies it'),
+      body: h('div', {}, h('p', {}, t('The change you are about to save may stop this page from reaching the router:')),
         h('ul', {}, risks.map(r => h('li', {}, r))),
-        h('p', { className: 'text-secondary' }, 'If this page cannot confirm the change within 30 seconds the router puts the previous configuration back by itself. Cancel to go on editing.')),
+        h('p', { className: 'text-secondary' }, t('If this page cannot confirm the change within 30 seconds the router puts the previous configuration back by itself. Cancel to go on editing.'))),
       footer: [button('Cancel', 'x-lg', () => shown.close()), apply],
       staticBackdrop: true,
       onClose: () => resolve(answer),
@@ -103,7 +105,11 @@ const editor = createEditor({
   jump: key => {
     const parts = key.split(':');
     const kind = parts[0];
-    if (kind === 'defaults') { shown?.layout.show('defaults'); shown?.ctx.inputs[key]?.focus?.(); return; }
+    if (kind === 'defaults') {
+      shown?.layout.show(['input', 'output', 'forward'].includes(parts[1]) ? 'matrix' : 'defaults');
+      shown?.ctx.inputs[key]?.focus?.();
+      return;
+    }
     shown?.layout.show(SECTION_OF[kind] ?? 'matrix');
     const id = parts[1] === 'new' ? `new:${parts[2]}` : parts[1];
     const field = parts.slice(parts[1] === 'new' ? 3 : 2).join(':');
@@ -112,7 +118,7 @@ const editor = createEditor({
 });
 
 // Flow-offloading mode from the firewall defaults: software flowtable, or hardware when it is also enabled.
-const offloadLabel = fw => !fw.defaults.flow_offloading ? 'Off' : fw.defaults.flow_offloading_hw ? 'Hardware' : 'Software';
+const offloadLabel = fw => !fw.defaults.flow_offloading ? t('Off') : fw.defaults.flow_offloading_hw ? t('Hardware') : t('Software');
 
 // Summary cards. "Turned away from outside" sums the packets that the reject/drop chains of Internet-facing
 // zones (those with NAT) refused from the zone; conntrack turns amber above 80 % of the table limit.
@@ -124,23 +130,22 @@ function summary(fw) {
   const { count, max } = fw.conntrack;
   const crowded = max && count / max > 0.8;
   return statCards(
-    statCard('Zones', fw.zones.length, fw.zones.map(z => z.name).join(', ') || 'none', { iconName: 'shield-check' }),
-    statCard('Traffic rules', `${on.length} / ${rules.length}`, on.length === rules.length ? 'all enabled' : `${rules.length - on.length} disabled`, { iconName: 'list-ul' }),
-    statCard('Port forwards', fw.redirects.filter(r => r.enabled).length, fw.redirects.length ? 'configured' : 'none configured', { iconName: 'arrow-left-right' }),
-    statCard('Turned away from outside', fmtNum(blocked), wan.length ? (fmtPps(pps) ?? 'packets rejected from the Internet') : 'no zone faces the Internet', { iconName: 'shield-lock' }),
-    statCard('Connections', count != null ? fmtNum(count) : '–', max ? `${Math.round(count / max * 100)} % of ${fmtNum(max)} tracked` : '', { iconName: 'activity', tone: crowded ? 'warning' : 'primary', valueClass: crowded ? 'text-warning' : '' }),
-    statCard('Flow offloading', offloadLabel(fw), fw.flowtable ? `${fw.flowtable.devices.length} devices` : 'no flowtable loaded', { iconName: 'speedometer2', tone: fw.defaults.flow_offloading ? 'success' : 'primary', valueClass: fw.defaults.flow_offloading ? 'text-success' : '' }));
+    statCard('Zones', fw.zones.length, fw.zones.map(z => z.name).join(', ') || t('none'), { iconName: 'shield-check' }),
+    statCard('Traffic rules', `${on.length} / ${rules.length}`, on.length === rules.length ? t('all enabled') : t('{n} disabled', { n: rules.length - on.length }), { iconName: 'list-ul' }),
+    statCard('Port forwards', fw.redirects.filter(r => r.enabled).length, fw.redirects.length ? t('configured') : t('none configured'), { iconName: 'arrow-left-right' }),
+    statCard('Turned away from outside', fmtNum(blocked), wan.length ? (fmtPps(pps) ?? t('packets rejected from the Internet')) : t('no zone faces the Internet'), { iconName: 'shield-lock' }),
+    statCard('Connections', count != null ? fmtNum(count) : '–', max ? t('{pct} % of {max} tracked', { pct: Math.round(count / max * 100), max: fmtNum(max) }) : '', { iconName: 'activity', tone: crowded ? 'warning' : 'primary', valueClass: crowded ? 'text-warning' : '' }),
+    statCard('Flow offloading', offloadLabel(fw), fw.flowtable ? tn('{n} device', '{n} devices', fw.flowtable.devices.length) : t('no flowtable loaded'), { iconName: 'speedometer2', tone: fw.defaults.flow_offloading ? 'success' : 'primary', valueClass: fw.defaults.flow_offloading ? 'text-success' : '' }));
 }
 
 // The sections listed on the left: what each holds, in a line.
 function sectionItems(fw, withDefaults) {
   const on = fw.rules.filter(r => r.enabled).length;
-  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const items = [
-    { id: 'matrix', title: 'Who can reach whom', iconName: 'grid-3x3-gap', blurb: `${plural(fw.zones.length, 'zone')} and the router`, group: 'Zones' },
-    { id: 'zones', title: 'Zones', iconName: 'shield-check', blurb: fw.zones.map(z => z.name).join(', ') || 'none', group: 'Zones' },
-    { id: 'rules', title: 'Traffic rules', iconName: 'list-ul', blurb: `${on} of ${plural(fw.rules.length, 'rule')} enabled`, group: 'Traffic' },
-    { id: 'redirects', title: 'Port forwards and NAT', iconName: 'arrow-left-right', blurb: `${fw.redirects.length} configured`, group: 'Traffic' },
+    { id: 'zones', title: 'Zones', iconName: 'shield-check', blurb: fw.zones.map(z => z.name).join(', ') || t('none'), group: 'Zones' },
+    { id: 'matrix', title: 'Who can reach whom', iconName: 'grid-3x3-gap', blurb: tn('{n} zone and the router', '{n} zones and the router', fw.zones.length), group: 'Zones' },
+    { id: 'rules', title: 'Traffic rules', iconName: 'list-ul', blurb: tn('{on} of {n} rule enabled', '{on} of {n} rules enabled', fw.rules.length, { on }), group: 'Traffic' },
+    { id: 'redirects', title: 'Port forwards and NAT', iconName: 'arrow-left-right', blurb: t('{n} configured', { n: fw.redirects.length }), group: 'Traffic' },
   ];
   if (withDefaults) items.push({ id: 'defaults', title: 'Global settings', iconName: 'gear', blurb: `input ${fw.defaults.input.toLowerCase()} · forward ${fw.defaults.forward.toLowerCase()}`, group: 'Settings' });
   return items;
@@ -194,13 +199,31 @@ function actionsFor(canEdit) {
     setEnabled(kind, id, on) { findItem(draft, kind, id).values.enabled = on; changed(); },
     // Switches the forwarding from one zone to another.
     toggleForwarding(src, dest) { toggleForwarding(draft, src, dest); changed(); },
+    // Sets a zone's own input / output / forward policy ('' falls back to global defaults).
+    setZonePolicy(id, field, verdict) {
+      const item = findItem(draft, 'zones', id);
+      if (!item || item.removed) return;
+      item.values[field] = verdict;
+      changed();
+    },
+    // Opens the unified Path Inspector drawer for any src -> dest path from the diagram or matrix.
+    inspectPath(src, dest) {
+      ui.drawer = openPathDrawer({
+        src, dest,
+        getFw: () => effectiveView(editor.state.base, editor.state.draft),
+        ctx: this,
+        onClose: () => { ui.drawer = null; },
+      });
+    },
   };
 }
 
 // The sections of the page for the firewall `fw`: `ctx` carries the edit actions (null: read only), `defaults` the controls of the global settings.
 function sectionsOf(fw, ctx, defaults) {
-  const layout = createSections({ prefix: 'fw', label: 'Firewall sections', items: sectionItems(fw, Boolean(defaults)), current: ui.section, onPick: id => { ui.section = id; } });
-  layout.panelOf('matrix', matrixCard(fw, ctx));
+  const layout = createSections({ prefix: 'fw', label: t('Firewall sections'), items: sectionItems(fw, Boolean(defaults)), current: ui.section, onPick: id => { ui.section = id; } });
+  layout.panelOf('matrix',
+    defaults ? defaultPoliciesCard(defaults) : null,
+    matrixCard(fw, ctx, { focus: ui.focusZone, onFocus: z => { ui.focusZone = z; editor.redraw(); } }));
   layout.panelOf('zones', zonesCard(fw, ctx));
   layout.panelOf('rules', rulesCard(fw, ctx));
   layout.panelOf('redirects', redirectsCard(fw, ctx));
@@ -212,14 +235,14 @@ function sectionsOf(fw, ctx, defaults) {
 function readOnlyView(fw) {
   return [
     summary(fw),
-    healthBanner(findings(fw), 'The firewall is running and nothing needs attention.'),
+    healthBanner(findings(fw), 'The firewall is running.'),
     sectionsOf(fw, null, null).build(),
   ];
 }
 
 // Page object registered in pages/index.js (contract documented there).
 export default {
-  interval: 5000,
+  interval: 10000,
   // A redraw would take the focus from a control of the global settings, or rebuild the page under an open side panel.
   isPaused: () => state.paused || Boolean(ui.drawer?.isOpen()) || editor.paused('.fw-defaults'),
 
@@ -237,7 +260,7 @@ export default {
   // When there is no firewall configuration at all, only the findings and an explanation are shown.
   view(data, rerender) {
     const status = data.status;
-    if (!status.zones.length && !status.running) return [healthBanner(findings(status), ''), emptyState('No firewall configuration was found.')];
+    if (!status.zones.length && !status.running) return [healthBanner(findings(status), ''), emptyState(t('No firewall configuration was found.'))];
     if (!data.editable || !consistent(data)) return readOnlyView(status);
 
     const canEdit = editor.begin(data, rerender);
@@ -264,8 +287,8 @@ export default {
     const page = [
       summary(fw),
       ...editor.notes(data),
-      status.running ? null : note('warn', 'The firewall is not loaded, so changes saved here are applied to the configuration but cannot be checked against the ruleset.'),
-      healthBanner(findings(fw), 'The firewall is running and nothing needs attention.'),
+      status.running ? null : note('warn', t('The firewall is not loaded, so changes saved here are applied to the configuration but cannot be checked against the ruleset.')),
+      healthBanner(findings(fw), 'The firewall is running.'),
       layout.build(),
     ];
     sync();

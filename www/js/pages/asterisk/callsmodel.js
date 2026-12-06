@@ -1,6 +1,8 @@
 // Pure model of the calls sections of the Overview: the call history of cdr_csv (reply of `flab.asterisk calls`), grouped into calls, classified as
 // incoming, outgoing or internal, filtered and summed up, and the calls in progress (reply of `flab.asterisk active`). No DOM, no ubus.
 
+import { t } from '../../core/i18n.js';
+
 // Disposition of a CDR -> [word, badge kind, group]. The group is what the summary counts: answered, missed (nobody picked up or it was busy)
 // or failed (the network or the dialplan could not place it).
 const RESULTS = {
@@ -106,7 +108,7 @@ export const BRIDGE_TEXT = {
 // they differ the text says which direction is which. The RTP codec of the statistics is the fallback when the channel detail is missing.
 export function codecOf(channel) {
   const read = channel.formats?.read ?? null, write = channel.formats?.write ?? null;
-  if (read && write && read !== write) return { text: `in ${read} · out ${write}`, differs: true };
+  if (read && write && read !== write) return { text: t('in {read} · out {write}', { read, write }), differs: true };
   const one = read ?? write ?? channel.rtp?.codec ?? null;
   return { text: one, differs: false };
 }
@@ -120,7 +122,7 @@ export function transcodingOf(channel) {
 
 // Loss of one RTP direction as text ("0 of 1259 lost (0.0%)"); null without numbers.
 export function lossText(side) {
-  return side ? `${side.lost} of ${side.packets} lost (${side.loss_pct}%)` : null;
+  return side ? t('{lost} of {packets} lost ({pct}%)', { lost: side.lost, packets: side.packets, pct: side.loss_pct }) : null;
 }
 
 // ── calls in progress: the far end, direction, quality, hold ──

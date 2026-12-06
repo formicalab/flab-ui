@@ -4,10 +4,13 @@
 
 import { h } from './dom.js';
 import { icon } from './icons.js';
+import { t } from './i18n.js';
+
+const tr = v => (typeof v === 'string' ? t(v) : v);
 
 // Soft pill. kind: '' | success | warning | danger | info. Tabler's "light" badge variants give the tint in both color schemes.
 const BADGE = { success: 'bg-success-lt', warning: 'bg-warning-lt', danger: 'bg-danger-lt', info: 'bg-info-lt' };
-export const badge = (text, kind = '', title = '') => h('span', { className: `badge ${BADGE[kind] ?? 'bg-secondary-lt'}`, title }, text);
+export const badge = (text, kind = '', title = '') => h('span', { className: `badge ${BADGE[kind] ?? 'bg-secondary-lt'}`, title: title ? t(title) : '' }, tr(text));
 
 // A Tabler alert, marked up as in the docs (https://docs.tabler.io/ui/components/alert): the icon, then a heading (optional) and the
 // description. `kind` is success, info, warning or danger; `actions` (optional) are buttons under the text; `props` sets other properties
@@ -16,19 +19,19 @@ export const alert = (kind, iconName, heading, description, actions, { className
   h('div', { className: `alert alert-${kind} ${className}`, role: 'alert', ...props },
     h('div', { className: 'alert-icon' }, icon(iconName, 24, 'alert-icon')),
     h('div', {},
-      heading ? h('h3', { className: 'alert-heading' }, heading) : null,
-      h('div', { className: 'alert-description' }, description),
+      heading ? h('h3', { className: 'alert-heading' }, tr(heading)) : null,
+      h('div', { className: 'alert-description' }, tr(description)),
       actions ? h('div', { className: 'btn-list mt-2' }, actions) : null));
 
 // Dimmed inline text for placeholders such as "none" or "not available".
-export const muted = text => h('span', { className: 'text-secondary' }, text);
+export const muted = text => h('span', { className: 'text-secondary' }, tr(text));
 
 // Monospace inline text for addresses, keys, names and other identifiers.
 export const mono = text => h('span', { className: 'font-monospace' }, text);
 
 // Bootstrap loading indicator with a screen-reader label. Visible status text, when present, is supplied by a sibling.
 export const spinner = (text = 'Loading…', extra = '') => h('span', { className: `spinner-border spinner-border-sm ${extra}`.trim(), role: 'status' },
-  h('span', { className: 'visually-hidden' }, text));
+  h('span', { className: 'visually-hidden' }, tr(text)));
 
 // Badge kind for the 0-100 security grades (A+ … D) shown for Wi-Fi clients and IPsec connections.
 export const GRADE_KIND = { 'A+': 'success', A: 'success', B: 'info', C: 'warning', D: 'danger' };
@@ -40,14 +43,14 @@ export const SECURITY_KIND = s => /WPA3|OWE/.test(s) ? 'success' : /WPA2/.test(s
 // right of the header in Tabler's `card-actions`, for the buttons of the card.
 export const card = (header, body, extra = '', actions = null) => h('div', { className: `card ${extra}` },
   header ? h('div', { className: 'card-header' },
-    h('h3', { className: 'card-title d-flex align-items-center gap-2' }, header),
+    h('h3', { className: 'card-title d-flex align-items-center gap-2' }, tr(header)),
     actions ? h('div', { className: 'card-actions' }, actions) : null) : null, body);
 
 // The header of a card the way Tabler's cards do it: an avatar with an icon in the colour of `tone`, the title with an optional subtitle
 // beneath, and `end` (a badge, buttons, a tab group) at the right.
 export const cardHead = ({ iconName, tone = 'primary', title, subtitle = null, end = null }) => h('div', { className: 'card-header' },
   h('span', { className: `avatar avatar-sm bg-${tone}-lt text-${tone} me-3 flex-shrink-0` }, icon(iconName, 20)),
-  h('div', { className: 'flex-fill min-width-0' }, h('h3', { className: 'card-title text-break' }, title), subtitle ? h('div', { className: 'card-subtitle text-break' }, subtitle) : null),
+  h('div', { className: 'flex-fill min-width-0' }, h('h3', { className: 'card-title text-break' }, tr(title)), subtitle ? h('div', { className: 'card-subtitle text-break' }, tr(subtitle)) : null),
   end ? h('div', { className: 'card-actions d-flex align-items-center flex-wrap gap-2' }, end) : null);
 
 // One section of a Tabler accordion (https://docs.tabler.io/ui/components/accordion): a header button that folds the body away, with the
@@ -77,13 +80,16 @@ export const accordion = (items, { id = null, tabs = false } = {}) => h('div', {
 // One figure as Tabler's stat card: an avatar with an icon on the left, the label above the value and a line of context beneath. `tone` is a Tabler
 // color name (the avatar's tint); `valueClass` colors the value. Its `tile`, `label`, `value` and `sub` classes are hooks of the browser tests.
 // (`sub` also gets a tooltip with its text, since a long one is cut off.)
-export const statCard = (label, value, sub, { iconName = null, tone = 'primary', valueClass = '' } = {}) => h('div', { className: 'col' },
-  h('div', { className: 'card card-sm tile' }, h('div', { className: 'card-body' }, h('div', { className: 'row align-items-center g-3 flex-nowrap' },
-    iconName ? h('div', { className: 'col-auto' }, h('span', { className: `avatar bg-${tone}-lt text-${tone}` }, icon(iconName, 20))) : null,
-    h('div', { className: 'col min-width-0' },
-      h('div', { className: 'subheader label' }, label),
-      h('div', { className: `h2 mb-0 value ${valueClass}`.trim() }, value),
-      sub ? h('div', { className: 'text-secondary small sub text-truncate', title: typeof sub === 'string' ? sub : '' }, sub) : null)))));
+export const statCard = (label, value, sub, { iconName = null, tone = 'primary', valueClass = '' } = {}) => {
+  const subText = tr(sub);
+  return h('div', { className: 'col' },
+    h('div', { className: 'card card-sm tile' }, h('div', { className: 'card-body' }, h('div', { className: 'row align-items-center g-3 flex-nowrap' },
+      iconName ? h('div', { className: 'col-auto' }, h('span', { className: `avatar bg-${tone}-lt text-${tone}` }, icon(iconName, 20))) : null,
+      h('div', { className: 'col min-width-0' },
+        h('div', { className: 'subheader label' }, tr(label)),
+        h('div', { className: `h2 mb-0 value ${valueClass}`.trim() }, tr(value)),
+        sub ? h('div', { className: 'text-secondary small sub text-truncate', title: typeof subText === 'string' ? subText : '' }, subText) : null)))));
+};
 
 // A row of stat cards (see statCard), marked `fl-summary` so that the shell lifts it into the pinned block above the page's cards (core/app.js). One
 // column each: one on a phone, two on a small screen; then all in one row up to four cards, three per row for five or six (one row of six on an extra-wide
@@ -92,18 +98,18 @@ export const statCards = (...cards) => h('div', { className: `row row-deck row-c
 
 // Simple table: cols are labels, rows are arrays of nodes or strings.
 export const table = (cols, rows) => h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover' },
-  h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, c)))),
+  h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, tr(c))))),
   h('tbody', {}, rows.length
     ? rows.map(r => h('tr', {}, r.map(c => h('td', {}, c))))
-    : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, 'Nothing to show')))));
+    : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, t('Nothing to show'))))));
 
 // One entry of Tabler's datagrid (https://docs.tabler.io/ui/components/datagrid): a small title over the content, which breaks long words so that a key
 // or an address wraps instead of overflowing. `tooltip` is the title attribute, `note` a dimmed line under the content and `wide` makes the entry take
 // a whole row. It is null when the content is null, undefined or empty, so a fact that is not known leaves its place out.
 export const datagridItem = (title, content, { tooltip, wide, note } = {}) => (content == null || content === '' ? null
-  : h('div', { className: 'datagrid-item', ...(tooltip ? { title: tooltip } : {}), ...(wide ? { style: 'grid-column: 1 / -1' } : {}) },
-    h('div', { className: 'datagrid-title' }, title),
-    h('div', { className: 'datagrid-content text-break' }, content, note ? h('div', { className: 'text-secondary small' }, note) : null)));
+  : h('div', { className: 'datagrid-item', ...(tooltip ? { title: tr(tooltip) } : {}), ...(wide ? { style: 'grid-column: 1 / -1' } : {}) },
+    h('div', { className: 'datagrid-title' }, tr(title)),
+    h('div', { className: 'datagrid-content text-break' }, content, note ? h('div', { className: 'text-secondary small' }, tr(note)) : null)));
 
 // Tabler's datagrid: titled values in as many columns as fit. `rows` are [label, content, wide] (see datagridItem) or entries already made with
 // datagridItem; a null row and one without content are left out. `width` is the least width of a column (--tblr-datagrid-item-width), `padding` the
@@ -124,28 +130,32 @@ export const extraOptions = (rows, file, cls = '') => (rows.length
 
 // Small button with an optional leading icon. `cls` picks a Bootstrap variant and may add page classes; `props` sets
 // other element properties. An icon-only button needs a title or ariaLabel.
-export const button = (label, iconName, onclick, cls = 'btn-outline-secondary', props = {}) =>
-  h('button', {
-    type: 'button', ...props,
+export const button = (label, iconName, onclick, cls = 'btn-outline-secondary', props = {}) => {
+  const p = props.title ? { ...props, title: tr(props.title) } : props;
+  return h('button', {
+    type: 'button', ...p,
     className: `btn btn-sm ${cls}`,
     onclick,
-  }, iconName ? icon(iconName) : null, label || null);
+  }, iconName ? icon(iconName) : null, tr(label) || null);
+};
 
 // The small x that closes a dialog or drawer or dismisses an alert. `label` names it for screen readers and as its tooltip; `props`
 // sets other properties.
-export const closeButton = (onclick, label = 'Close', props = {}) =>
-  h('button', { type: 'button', className: 'btn-close', ariaLabel: label, title: label, ...props, onclick });
+export const closeButton = (onclick, label = 'Close', props = {}) => {
+  const lbl = tr(label);
+  return h('button', { type: 'button', className: 'btn-close', ariaLabel: lbl, title: lbl, ...props, onclick });
+};
 
 // A button that reads as a link: a jump to another place, inside a table cell or a line of text. `cls` adds classes (`font-monospace`).
 export const linkButton = (label, onclick, props = {}, cls = '') =>
-  h('button', { type: 'button', className: `btn btn-link btn-sm p-0 ${cls}`.trim(), ...props, onclick }, label);
+  h('button', { type: 'button', className: `btn btn-link btn-sm p-0 ${cls}`.trim(), ...props, onclick }, tr(label));
 
 // A trend line with Tabler's sparkline (https://docs.tabler.io/ui/components/sparkline): the numbers go in data attributes and Tabler draws the
 // SVG. It is made by hand here because the page is built after Tabler's own start-up, which only draws the sparklines already on the page.
 // `min` and `max` fix the scale (percentages share one); `cls` sets the color (a text-* class); `label` is what a screen reader hears.
 export function trend(values, { min, max, label, cls = 'text-primary', height = '4.5rem' } = {}) {
   // Too few points make no line; the page polls, so the line appears after a few readings.
-  if (values.length < 3) return h('div', { className: 'text-secondary small' }, 'measuring…');
+  if (values.length < 3) return h('div', { className: 'text-secondary small' }, t('measuring…'));
   const el = h('span', { className: `sparkline ${cls}` });
   el.setAttribute('data-bs-toggle', 'sparkline');
   el.setAttribute('data-bs-values', values.map(v => v.toFixed(1)).join(','));
@@ -179,15 +189,15 @@ export function ring(value, { label = 'auto', cls = 'text-primary', size = 96, s
 export const emptyState = (text, action = null) =>
   h('div', { className: 'card' }, h('div', { className: 'card-body' }, h('div', { className: 'empty' },
     h('div', { className: 'empty-icon' }, icon('info-circle', 24)),
-    h('p', { className: 'empty-title' }, text),
+    h('p', { className: 'empty-title' }, tr(text)),
     action ? h('div', { className: 'empty-action' }, action) : null)));
 
 // A Tabler alert listing what needs attention ({ level: 'bad' | 'warn' | 'info', text }), or a green all-clear. The `net-health` class and the
 // level are kept as hooks for the browser tests.
 export function healthBanner(list, okText) {
-  if (!list.length) return alert('success', 'check-circle', null, okText, null, { className: 'mb-0 net-health ok', role: 'status' });
+  if (!list.length) return alert('success', 'check-circle', null, tr(okText), null, { className: 'mb-0 net-health ok', role: 'status' });
   const worst = list.some(f => f.level === 'bad') ? 'bad' : list.some(f => f.level === 'warn') ? 'warn' : 'info';
   const variant = { bad: 'danger', warn: 'warning', info: 'info' }[worst];
   return alert(variant, worst === 'bad' ? 'x-circle' : worst === 'warn' ? 'exclamation-triangle' : 'info-circle', null,
-    h('ul', { className: 'alert-list' }, list.map(f => h('li', { className: f.level }, f.text))), null, { className: `mb-0 net-health ${worst}` });
+    h('ul', { className: 'alert-list' }, list.map(f => h('li', { className: f.level }, tr(f.text)))), null, { className: `mb-0 net-health ${worst}` });
 }

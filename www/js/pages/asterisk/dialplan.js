@@ -4,6 +4,7 @@
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { alert, badge, button, cardHead, emptyState, mono, muted } from '../../core/ui.js';
+import { t, tn } from '../../core/i18n.js';
 import { openEndpointDrawer } from './pjsip.js';
 import { describePattern, extensionDials, globalVars, matchPattern } from './dialplanmodel.js';
 import { acard, chip, dataTable, sectioned } from './parts.js';
@@ -25,12 +26,12 @@ let filterBox = null;
 // One line of counts over the whole dialplan (the daemon's stat cards above stay the same on every tab), with the box that filters the extensions at its right; the
 // box is only there on the sections that list extensions.
 export function dialplanStats(dp) {
-  const t = dp.totals;
+  const tot = dp.totals;
   const input = h('input', {
-    className: 'form-control', type: 'search', placeholder: 'Filter extensions…', value: state.dq,
+    className: 'form-control', type: 'search', placeholder: t('Filter extensions…'), value: state.dq,
     oninput: e => { state.dq = e.target.value; state.refocus = true; onFilter(); rerender(); },
   });
-  input.setAttribute('aria-label', 'Filter extensions');
+  input.setAttribute('aria-label', t('Filter extensions'));
   filterBox = h('div', { className: 'ast-filter input-icon', style: 'width: 22rem; max-width: 100%' }, input, h('span', { className: 'input-icon-addon' }, icon('search', 20)));
   filterBox.hidden = !filterApplies();
   // The redraw that a keystroke causes replaces the box: the new one takes the focus back.
@@ -40,8 +41,13 @@ export function dialplanStats(dp) {
   }
   return h('div', { className: 'd-flex flex-wrap align-items-center justify-content-between gap-2' },
     h('div', { className: 'text-secondary' },
-      `${t.contexts} contexts · ${t.extensions} extensions · ${t.steps} steps · ${dp.globals.length} global variables`,
-      dp.redacted ? ` · ${dp.redacted} hidden value${dp.redacted > 1 ? 's' : ''} (PINs and passwords are not shown)` : ''),
+      [
+        tn('{n} context', '{n} contexts', tot.contexts),
+        tn('{n} extension', '{n} extensions', tot.extensions),
+        tn('{n} step', '{n} steps', tot.steps),
+        tn('{n} global variable', '{n} global variables', dp.globals.length),
+        dp.redacted ? tn('{n} hidden value (PINs and passwords are not shown)', '{n} hidden values (PINs and passwords are not shown)', dp.redacted) : null,
+      ].filter(Boolean).join(' · ')),
     filterBox);
 }
 
@@ -62,11 +68,11 @@ function matches(ext, q) {
 function why(ext, q) {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length || words.every(w => ext.pattern.toLowerCase().includes(w))) return null;
-  if (words.length === 1 && NUMBER.test(words[0]) && matchPattern(ext.pattern, words[0])) return `answers ${words[0]}`;
+  if (words.length === 1 && NUMBER.test(words[0]) && matchPattern(ext.pattern, words[0])) return t('answers {num}', { num: words[0] });
   const step = ext.steps.find(s => words.every(w => `${s.app} ${s.data} ${s.label ?? ''}`.toLowerCase().includes(w)));
-  if (!step) return 'matches across its steps';
+  if (!step) return t('matches across its steps');
   const text = `${step.app}(${step.data})`;
-  return `step ${step.prio}: ${text.length > 90 ? `${text.slice(0, 89)}…` : text}`;
+  return t('step {prio}: {text}', { prio: step.prio, text: text.length > 90 ? `${text.slice(0, 89)}…` : text });
 }
 
 // The line that says why an extension is listed, or nothing.
@@ -75,7 +81,7 @@ const whyNode = (ext, q) => { const text = why(ext, q); return text ? h('div', {
 // What an extension dials, as endpoint names (for the summary line of its card), also through the subroutines it calls.
 function dialled(dp, ctx, ext) {
   const names = new Set();
-  for (const d of extensionDials(dp, ctx.name, ext, globalVars(dp))) names.add(d.kind === 'endpoint' ? d.endpoint : d.kind === 'dynamic' ? 'any endpoint' : d.kind === 'local' ? 'Local' : d.tech);
+  for (const d of extensionDials(dp, ctx.name, ext, globalVars(dp))) names.add(d.kind === 'endpoint' ? d.endpoint : d.kind === 'dynamic' ? t('any endpoint') : d.kind === 'local' ? 'Local' : d.tech);
   return [...names];
 }
 
@@ -83,18 +89,18 @@ function dialled(dp, ctx, ext) {
 function contextHeader(ctx, map) {
   const node = map.contexts.find(x => x.name === ctx.name);
   const chips = (list, title, go) => list.length ? h('div', { className: 'd-flex flex-wrap align-items-center gap-2' }, h('span', { className: 'text-secondary' }, title),
-    ...list.map(n => go ? h('button', { type: 'button', className: 'badge bg-info-lt border-0 cursor-pointer', onclick: () => go(n) }, n) : chip(n, ''))) : null;
+    ...list.map(n => go ? h('button', { type: 'button', className: 'badge bg-info-lt border-0 cursor-pointer', onclick: () => go(n) }, n) : chip(h('span', {}, n), ''))) : null;
   const rows = [
-    chips(node?.entries ?? [], 'Entered by endpoints', name => {
+    chips(node?.entries ?? [], t('Entered by endpoints'), name => {
       const ep = map.endpointByName?.get(name);
       if (ep) openEndpointDrawer(ep);
     }),
-    chips(ctx.includes ?? [], 'Includes', name => visit(() => { state.ctx = name; state.ext = null; rerender(); })),
-    chips(node?.jumps ?? [], 'Jumps to', name => visit(() => { state.ctx = name; state.ext = null; rerender(); })),
-    ctx.switches?.length ? chips(ctx.switches, 'Alternative switches') : null,
+    chips(ctx.includes ?? [], t('Includes'), name => visit(() => { state.ctx = name; state.ext = null; rerender(); })),
+    chips(node?.jumps ?? [], t('Jumps to'), name => visit(() => { state.ctx = name; state.ext = null; rerender(); })),
+    ctx.switches?.length ? chips(ctx.switches, t('Alternative switches')) : null,
   ].filter(Boolean);
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'list-ul', title: h('span', { className: 'font-monospace' }, ctx.name), subtitle: `created by ${ctx.creator}`, end: ctx.included ? badge('included', 'info') : null }),
+    cardHead({ iconName: 'list-ul', title: h('span', { className: 'font-monospace' }, ctx.name), subtitle: t('created by {creator}', { creator: ctx.creator }), end: ctx.included ? badge('included', 'info') : null }),
     rows.length ? h('div', { className: 'card-body vstack gap-2' }, rows) : null);
 }
 
@@ -106,8 +112,8 @@ function extensionCard(dp, map, ctx, ext) {
     h('div', { className: 'card-header' },
       h('h3', { className: 'card-title d-flex flex-wrap align-items-center gap-2 text-break' }, h('span', { className: 'font-monospace fw-semibold' }, ext.pattern),
         h('span', { className: 'text-secondary fw-normal' }, describePattern(ext.pattern))),
-      h('div', { className: 'card-actions d-flex align-items-center gap-2' }, calls.length ? chip(`calls ${calls.join(', ')}`, 'info') : null,
-        h('span', { className: 'text-secondary' }, `${ext.steps.length} step${ext.steps.length > 1 ? 's' : ''}`))),
+      h('div', { className: 'card-actions d-flex align-items-center gap-2' }, calls.length ? chip(t('calls {list}', { list: calls.join(', ') }), 'info') : null,
+        h('span', { className: 'text-secondary' }, tn('{n} step', '{n} steps', ext.steps.length)))),
     state.dq && why(ext, state.dq) ? h('div', { className: 'card-body border-bottom py-2' }, whyNode(ext, state.dq)) : null,
     stepsTable(dp, map, ext, { context: ctx.name, exten: ext.pattern }));
 }
@@ -124,13 +130,13 @@ function allExtensions(dp, found) {
     const rows = items.sort(byPattern).map(({ context: c, extension: e }) => {
       const open = () => visit(() => { state.back = 'all'; showExtension(c.name, e.pattern, null); });
       const calls = dialled(dp, c, e);
-      return h('tr', { className: 'ast-row cursor-pointer', tabIndex: 0, title: 'Show this extension in its context', onclick: open, onkeydown: onActivate(open) },
+      return h('tr', { className: 'ast-row cursor-pointer', tabIndex: 0, title: t('Show this extension in its context'), onclick: open, onkeydown: onActivate(open) },
         h('td', {}, h('span', { className: 'font-monospace fw-semibold' }, e.pattern), h('div', { className: 'text-secondary' }, describePattern(e.pattern)), whyNode(e, state.dq)),
         h('td', {}, mono(c.name)),
-        h('td', {}, calls.length ? h('div', { className: 'd-flex flex-wrap gap-1' }, calls.map(n => chip(n, 'info'))) : muted('–')),
+        h('td', {}, calls.length ? h('div', { className: 'd-flex flex-wrap gap-1' }, calls.map(n => chip(h('span', {}, n), 'info'))) : muted('–')),
         h('td', { className: 'text-nowrap' }, String(e.steps.length)));
     });
-    return acard(iconName, title, dataTable(['Extension', 'Context', 'Dials', 'Steps'], h('tbody', {}, rows), 'table-hover'), { subtitle: `${subtitle}, ${items.length} extension${items.length === 1 ? '' : 's'}` });
+    return acard(iconName, title, dataTable(['Extension', 'Context', 'Dials', 'Steps'], h('tbody', {}, rows), 'table-hover'), { subtitle: `${t(subtitle)}, ${tn('{n} extension', '{n} extensions', items.length)}` });
   };
   const numbers = all.filter(x => isNumber(x.extension.pattern)), special = all.filter(x => !isNumber(x.extension.pattern));
   if (!all.length) return [emptyState('No extension matches the filter.')];
@@ -144,7 +150,7 @@ function allExtensions(dp, found) {
 function globalsCard(dp) {
   return acard('gear', 'Global variables', h('div', { className: 'card-body vstack gap-1' },
     dp.globals.map(g => h('div', {}, mono(g.name), ' = ', h('span', { className: 'font-monospace' }, g.value === '<redacted>' ? h('span', { className: 'badge bg-warning-lt' }, g.value) : g.value)))),
-  { subtitle: `${dp.globals.length} variable${dp.globals.length === 1 ? '' : 's'}` });
+  { subtitle: tn('{n} variable', '{n} variables', dp.globals.length) });
 }
 
 // The Dialplan view: the routing map, all the extensions, one section per context, the global variables and the number tester (panels holds the nodes of the map, see map.mapView,
@@ -158,16 +164,16 @@ export function browseView(dp, map, panels) {
   const items = [
     { id: 'map', title: 'Routing map', iconName: 'signpost-split', blurb: 'Endpoints, contexts and what they dial', group: 'Routing' },
     { id: 'tester', title: 'Number tester', iconName: 'search', blurb: 'Where does a number go?', group: 'Routing' },
-    { id: 'all', title: 'All extensions', iconName: 'list-ul', blurb: state.dq ? `${found.reduce((n, [, es]) => n + es.length, 0)} of ${dp.totals.extensions} match` : `${dp.totals.extensions} extensions`, group: 'Contexts' },
+    { id: 'all', title: 'All extensions', iconName: 'list-ul', blurb: state.dq ? t('{matched} of {total} match', { matched: found.reduce((n, [, es]) => n + es.length, 0), total: dp.totals.extensions }) : tn('{n} extension', '{n} extensions', dp.totals.extensions), group: 'Contexts' },
     ...dp.contexts.map(c => {
       const node = map.contexts.find(x => x.name === c.name);
-      return { id: `ctx-${c.name}`, title: c.name, iconName: 'list-ul', blurb: `${c.extensions.length} ext.${node && !node.reached && map.entries.length ? ' · not reached' : ''}`, group: 'Contexts' };
+      return { id: `ctx-${c.name}`, title: c.name, raw: true, iconName: 'list-ul', blurb: `${t('{n} ext.', { n: c.extensions.length })}${node && !node.reached && map.entries.length ? ` · ${t('not reached')}` : ''}`, group: 'Contexts' };
     }),
-    ...(dp.globals.length ? [{ id: 'globals', title: 'Global variables', iconName: 'gear', blurb: `${dp.globals.length} variable${dp.globals.length === 1 ? '' : 's'}`, group: 'Dialplan' }] : []),
+    ...(dp.globals.length ? [{ id: 'globals', title: 'Global variables', iconName: 'gear', blurb: tn('{n} variable', '{n} variables', dp.globals.length), group: 'Dialplan' }] : []),
   ];
   return [
     dp.truncated ? alert('info', 'info-circle', null, 'The dialplan is larger than the page reads; the end of it is missing.') : null,
-    sectioned('browse', 'Dialplan sections', items, layout => {
+    sectioned('browse', t('Dialplan sections'), items, layout => {
       for (const c of dp.contexts) {
         const exts = c.extensions.filter(e => matches(e, state.dq));
         layout.panelOf(`ctx-${c.name}`, state.back && c.name === state.ctx ? h('div', {}, button('Back to all extensions', null, () => history.back(), 'btn-outline-secondary')) : null, contextHeader(c, map),

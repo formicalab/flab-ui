@@ -3,6 +3,8 @@
 // (https://docs.asterisk.org/Asterisk_23_Documentation/API_Documentation/Dialplan_Applications/). Unknown applications simply have no text.
 // Exports appInfo(name); the category (dial | flow | vars | media | end | script | other) colors the application badge (steps.js, APP_CLASS).
 
+import { t } from '../../core/i18n.js';
+
 // Application name -> [category, what it does].
 const APPS = {
   Dial: ['dial', 'Calls one or more channels (PJSIP/…, Local/…) and bridges the caller to the first that answers. Sets DIALSTATUS.'],
@@ -61,5 +63,5 @@ const APPS = {
 // { cat, text } for an application name (case as in the dialplan); unknown names are category 'other' with no text.
 export function appInfo(name) {
   const known = APPS[name];
-  return known ? { cat: known[0], text: known[1] } : { cat: 'other', text: '' };
+  return known ? { cat: known[0], text: t(known[1]) } : { cat: 'other', text: '' };
 }

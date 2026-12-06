@@ -1,6 +1,8 @@
 // Pure model of the SIP sections of the Overview: state colors, the endpoint filter, contact round-trip history and countdown texts.
 // The data is the reply of `flab.asterisk pjsip` ({ endpoints, registrations, transports, channels }) and `flab.asterisk status`.
 
+import { t } from '../../core/i18n.js';
+
 // Badge kind of an endpoint's device state. An unreachable trunk is an error; an unreachable phone is only a warning (it may be switched off).
 export function endpointKind(e) {
   switch (e.state) {
@@ -37,10 +39,10 @@ export const ROLE_TEXT = { trunk: 'Trunk', phone: 'Phone', other: 'Endpoint' };
 // Seconds as a short countdown: "in 12 min", "in 1 h 5 min", "in 45 s"; null for no value.
 export function countdown(seconds) {
   if (seconds == null) return null;
-  if (seconds < 60) return `in ${seconds} s`;
-  if (seconds < 3600) return `in ${Math.round(seconds / 60)} min`;
+  if (seconds < 60) return t('in {s} s', { s: seconds });
+  if (seconds < 3600) return t('in {m} min', { m: Math.round(seconds / 60) });
   const h = Math.floor(seconds / 3600), m = Math.round((seconds % 3600) / 60);
-  return m ? `in ${h} h ${m} min` : `in ${h} h`;
+  return m ? t('in {h} h {m} min', { h, m }) : t('in {h} h', { h });
 }
 
 // Round-trip time in ms: "53 ms", "0.4 ms"; "–" for none.

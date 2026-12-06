@@ -103,7 +103,7 @@ function routesView(data) {
   const rerender = state.rerender;
   const s = data.status;
   const names = interfaceNames(data.dump);
-  const banner = healthBanner(findings(s), 'The routing tables look healthy.');
+  const banner = healthBanner(findings(s), 'The routing tables are healthy.');
   const staticTop = staticCards(data.configured);
   const layout = (items, build) => {
     const sections = createSections({ prefix: 'rt', label: 'Routing sections', items, current: state.rsec, onPick: id => { state.rsec = id; } });

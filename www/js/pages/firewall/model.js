@@ -6,7 +6,7 @@
 //   zone -> router     the zone's `input` policy          (rule with a `src` and no `dest`)
 //   router -> zone     the zone's `output` policy         (rule with a `dest` and no `src`)
 //   zone -> same zone  the zone's `forward` policy
-//   zone -> other zone allowed only by a `forwarding` section (or a rule / port forward); otherwise blocked
+//   zone -> other zone allowed by a `forwarding` section (ACCEPT); otherwise falls through to the global `defaults.forward` verdict (REJECT, DROP or ACCEPT)
 // A rule or port forward can open a blocked path ("partial") or close part of an open one.
 
 // Pseudo-zone name for the router itself in matrix rows and columns.
@@ -14,7 +14,7 @@ export const ROUTER = 'router';
 
 // Builds { ends, rows }: `ends` lists the router and the enabled zones; `rows[n].cells[m]` is
 // { src, dest, policy, state, accepts, blocks } for src -> dest, or null on the router/router diagonal.
-// `policy` is the default (ACCEPT, REJECT, DROP or BLOCKED when no forwarding exists); `state` is open when
+// `policy` is the exact fw4 default verdict (ACCEPT, REJECT or DROP); `state` is open when
 // the policy accepts, partial when it blocks but a rule or port forward accepts, otherwise closed. `accepts`
 // and `blocks` are the labels of the rules that open or close that path.
 export function buildMatrix(fw) {
@@ -50,12 +50,15 @@ export function buildMatrix(fw) {
   // A port forward lets traffic from the zone reach the destination zone (or the router, with no dest).
   for (const r of fw.redirects) if (r.enabled && r.kind !== 'nat' && r.target === 'DNAT') apply({ src: r.src, dest: r.dest }, `${r.name ?? r.key} (port forward)`, true);
 
-  // Default verdict for src -> dest, following the zone semantics in the header comment.
+  // In fw4, forward_<src> only matches same-zone (oifname @<src>_devs) at its end; cross-zone packets with no
+  // forwarding return to `chain forward` and hit the global `defaults.forward` verdict (REJECT, DROP or ACCEPT).
+  const defaultForward = fw.defaults?.forward ?? 'REJECT';
+  // Exact default verdict for src -> dest, following fw4 nftables evaluation.
   const policy = (src, dest) => {
     if (src === ROUTER) return byName.get(dest).output;
     if (dest === ROUTER) return byName.get(src).input;
     if (src === dest) return byName.get(src).forward;
-    return byName.get(src).forwards.includes(dest) ? 'ACCEPT' : 'BLOCKED';
+    return byName.get(src).forwards.includes(dest) ? 'ACCEPT' : defaultForward;
   };
 
   const rows = ends.map(src => ({

@@ -3,6 +3,7 @@
 import { h } from '../../core/dom.js';
 import { badge, emptyState, mono, muted } from '../../core/ui.js';
 import { fmtSpan } from '../../core/format.js';
+import { t, tn } from '../../core/i18n.js';
 import { directionOf, filterCalls, groupCalls, partiesOf, resultOf, stamp, summarize, trunkNames } from './callsmodel.js';
 import { acard, dataTable, directionTag } from './parts.js';
 import { state } from './state.js';
@@ -30,7 +31,7 @@ export function historyView(c, pjsip) {
     const p = partiesOf(call);
     const dir = directionOf(call, trunks);
     const [word, kind] = resultOf(call.disposition);
-    return h('tr', { title: call.legs > 1 ? `${call.legs} CDR lines make this call` : '' },
+    return h('tr', { title: call.legs > 1 ? t('{n} CDR lines make this call', { n: call.legs }) : '' },
       h('td', { className: 'text-nowrap' }, stamp(call.start)),
       h('td', { className: 'text-nowrap' }, call.end != null ? stamp(call.end, call.start) : muted('–')),
       h('td', { className: 'text-nowrap' }, dir ? directionTag(dir) : muted('–')),
@@ -42,12 +43,18 @@ export function historyView(c, pjsip) {
       h('td', { className: 'text-nowrap' }, call.billsec ? fmtSpan(call.billsec) : muted('–')));
   });
   const note = h('div', { className: 'card-body border-bottom text-secondary vstack gap-1' },
-    h('div', {}, `${s.calls} call${s.calls === 1 ? '' : 's'} · ${s.answered} answered · ${s.missed} missed · ${s.failed} failed · ${fmtSpan(s.talk)} talking`),
-    h('div', {}, 'The history is the file ', mono(c.file), ` (${c.entries.length} line${c.entries.length === 1 ? '' : 's'} read${c.truncated ? ', the oldest ones left out' : ''}). `,
-      'It lives in RAM: it is emptied by a reboot and trimmed to the last 5000 lines every night.'));
+    h('div', {}, [
+      tn('{n} call', '{n} calls', s.calls),
+      t('{n} answered', { n: s.answered }),
+      t('{n} missed', { n: s.missed }),
+      t('{n} failed', { n: s.failed }),
+      t('{dur} talking', { dur: fmtSpan(s.talk) }),
+    ].join(' · ')),
+    h('div', {}, t('The history is the file'), ' ', mono(c.file), ` (${tn('{n} line read', '{n} lines read', c.entries.length)}${c.truncated ? t(', the oldest ones left out') : ''}). `,
+      t('It lives in RAM: it is emptied by a reboot and trimmed to the last 5000 lines every night.')));
   return [
     acard('clock-history', 'Recent calls', [note,
       dataTable(['Start', 'End', 'Direction', 'From', 'To', 'Result', 'Duration', 'Ringing', 'Talking'],
-        h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 9, className: 'text-secondary' }, 'No call matches the filter.'))), 'table-hover')], { subtitle: `${shown.length} of ${all.length} calls` }),
+        h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 9, className: 'text-secondary' }, t('No call matches the filter.')))), 'table-hover')], { subtitle: t('{shown} of {total} calls', { shown: shown.length, total: all.length }) }),
   ];
 }

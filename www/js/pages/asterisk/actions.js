@@ -5,6 +5,7 @@ import { icon } from '../../core/icons.js';
 import { can, ubus } from '../../core/ubus.js';
 import { button, mono, muted, spinner } from '../../core/ui.js';
 import { openDialog } from '../../core/modal.js';
+import { t } from '../../core/i18n.js';
 
 // what -> the button, the command, and what the user is told before confirming.
 const RELOADS = {
@@ -17,13 +18,13 @@ const RELOADS = {
 function confirmReload(what, reload) {
   const r = RELOADS[what];
   const dialog = openDialog({
-    title: `Reload ${r.label === 'All' ? 'the whole configuration' : r.label}`,
-    body: h('div', {}, h('p', {}, r.text), h('p', { className: 'mb-0 small text-secondary' }, 'It runs ', mono(`asterisk -rx "${r.command}"`), '.')),
+    title: what === 'core' ? t('Reload the whole configuration') : t('Reload {what}', { what: t(r.label) }),
+    body: h('div', {}, h('p', {}, t(r.text)), h('p', { className: 'mb-0 small text-secondary' }, t('It runs'), ' ', mono(`asterisk -rx "${r.command}"`), '.')),
     footer: [],
   });
   const close = button('Close', null, () => dialog.close(), 'btn-outline-secondary');
   const run = button('Reload', 'arrow-clockwise', async () => {
-    dialog.setBody(h('div', {}, spinner(`Running ${r.command}…`)));
+    dialog.setBody(h('div', {}, spinner(t('Running {cmd}…', { cmd: r.command }))));
     dialog.setFooter(close);
     let reply;
     try {
@@ -32,8 +33,8 @@ function confirmReload(what, reload) {
       reply = { ok: false, error: e.message };
     }
     dialog.setBody(reply.ok
-      ? h('div', {}, h('p', { className: 'text-success mb-1' }, 'Done: Asterisk reloaded.'), reply.output ? h('pre', { className: 'small mb-0' }, reply.output) : muted('Asterisk returned no output.'))
-      : h('div', { className: 'text-danger' }, reply.error ?? 'The reload failed.'));
+      ? h('div', {}, h('p', { className: 'text-success mb-1' }, t('Done: Asterisk reloaded.')), reply.output ? h('pre', { className: 'small mb-0' }, reply.output) : muted('Asterisk returned no output.'))
+      : h('div', { className: 'text-danger' }, reply.error ?? t('The reload failed.')));
     reload();
   }, 'btn-primary');
   dialog.setFooter([button('Cancel', null, () => dialog.close(), 'btn-outline-secondary'), run]);
@@ -42,8 +43,8 @@ function confirmReload(what, reload) {
 // The control for the command bar, or null when the login may not call `reload`. update(data) greys the buttons when Asterisk is not running.
 export function reloadControl(reload) {
   if (!can('flab.asterisk', 'reload')) return null;
-  const buttons = Object.entries(RELOADS).map(([what, r]) => h('button', { type: 'button', className: 'btn btn-outline-secondary', title: `${r.command}: ${r.text}`, onclick: () => confirmReload(what, reload) }, r.label));
-  const node = h('div', { className: 'cmd-reload cmd-left d-flex align-items-center gap-2 ms-2' }, h('span', { className: 'text-secondary d-inline-flex align-items-center gap-1' }, icon('arrow-clockwise', 16), 'Reload:'), h('div', { className: 'btn-group', role: 'group', ariaLabel: 'Reload Asterisk' }, buttons));
+  const buttons = Object.entries(RELOADS).map(([what, r]) => h('button', { type: 'button', className: 'btn btn-outline-secondary', title: `${r.command}: ${t(r.text)}`, onclick: () => confirmReload(what, reload) }, t(r.label)));
+  const node = h('div', { className: 'cmd-reload cmd-left d-flex align-items-center gap-2 ms-2' }, h('span', { className: 'text-secondary d-inline-flex align-items-center gap-1' }, icon('arrow-clockwise', 16), t('Reload:')), h('div', { className: 'btn-group', role: 'group', ariaLabel: t('Reload Asterisk') }, buttons));
   return {
     node,
     update: data => { for (const b of buttons) b.disabled = data?.s?.state !== 'running'; },

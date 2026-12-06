@@ -114,6 +114,15 @@ async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], m
       setRefreshOverride: () => {},
       effectiveInterval: ms => (Number.isFinite(ms) && ms > 0 ? ms : null),
     }),
+    './i18n.js': await synthetic({
+      getLocales: () => [{ id: 'en-US', label: 'English (US)' }, { id: 'it-IT', label: 'Italiano (IT)' }],
+      setInstalledLocales: list => list ?? [],
+      getLocale: () => 'en-US',
+      loadLocale: async () => 'en-US',
+      setLocale: async id => id,
+      t: (k, v) => v ? k.replace(/\{(\w+)\}/g, (_, n) => v[n] ?? `{${n}}`) : k,
+      tn: (one, other, n, v) => (n === 1 ? one : other).replace(/\{(\w+)\}/g, (_, k) => ({ n, ...v }[k] ?? `{${k}}`)),
+    }),
     './uci.js': await synthetic({ uci: { pending: async () => 0 } }),
     './theme.js': await synthetic({ setTheme: () => {} }),
     './ui.js': await synthetic({

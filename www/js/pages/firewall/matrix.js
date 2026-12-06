@@ -4,67 +4,191 @@
 // has the same switches, with the forwarding's other options left as they are). A Tabler bordered table whose cells are tinted with the
 // light background colors, and a Tabler legend under the header.
 import { h, onActivate } from '../../core/dom.js';
-import { cardHead } from '../../core/ui.js';
+import { icon } from '../../core/icons.js';
+import { button, cardHead, mono } from '../../core/ui.js';
+import { t, tn } from '../../core/i18n.js';
 import { buildMatrix, ROUTER } from './model.js';
+import { trafficMap } from './diagram.js';
 
-// Label of a matrix end: the router pseudo-zone reads "Router itself".
-const label = end => end === ROUTER ? 'Router itself' : end;
+const VERDICTS = ['ACCEPT', 'REJECT', 'DROP'];
+const VERDICT_BTN = { ACCEPT: 'btn-success', REJECT: 'btn-danger', DROP: 'btn-dark' };
 
-// Short wording per cell state; the cell uses the "partial" text as its sub-line.
-const STATE_TEXT = { open: 'allowed', partial: 'only by rule', closed: 'blocked' };
+// Label of a matrix end: the router pseudo-zone reads "Router" (with its icon in headers); zone names are clickable links to open zone settings.
+const label = end => end === ROUTER ? t('Router') : end;
+const endHeading = (end, zoneByName, ctx) => {
+  if (end === ROUTER) return h('span', { className: 'd-inline-flex align-items-center gap-1' }, icon('router', 15, 'icon-inline text-primary'), t('Router'));
+  const z = zoneByName?.get(end);
+  if (ctx?.canEdit && ctx.edit && z?.id != null) {
+    return h('button', {
+      type: 'button',
+      className: 'btn btn-link p-0 fw-bold text-body text-decoration-none',
+      style: 'font-size: inherit',
+      title: t('Open zone "{zone}" settings', { zone: end }),
+      onclick: () => ctx.edit('zones', z.id),
+    }, end);
+  }
+  return end;
+};
+
+// True when a path's base verdict comes from global `defaults.*` rather than an explicit zone policy or forwarding.
+function isFromDefault(src, dest, zoneByName) {
+  if (src === ROUTER) return !(zoneByName.get(dest)?.values?.output ?? '').trim();
+  if (dest === ROUTER) return !(zoneByName.get(src)?.values?.input ?? '').trim();
+  if (src === dest) return !(zoneByName.get(src)?.values?.forward ?? '').trim();
+  return !(zoneByName.get(src)?.forwards ?? []).includes(dest);
+}
 
 // The Tabler classes that tint a cell by its state.
-const STATE_CLASS = { open: 'bg-success-lt text-success-emphasis', partial: 'bg-warning-lt text-warning-emphasis', closed: 'bg-secondary-lt text-secondary' };
+const STATE_CLASS = { open: 'bg-success-lt text-success-emphasis', partial: 'bg-warning-lt text-warning-emphasis', closed: 'bg-danger-lt text-danger-emphasis' };
 
-// What a click on a cell does, for its tooltip and for assistive technology.
-const clickWords = c => `${c.policy === 'ACCEPT' ? 'Stop' : 'Allow'} forwarding from zone ${c.src} to zone ${c.dest}`;
-
-// One matrix cell: the default policy (or the number of opening rules when only rules allow it), a note
-// about rules that close part of an open path, and a tooltip listing the rules; null renders a dash. With `ctx`, a cell between two zones
-// switches the forwarding, and says so when that was changed and not saved yet.
-function cell(c, ctx, pending) {
+// One matrix cell: always shows the default policy (ACCEPT, REJECT, DROP) on the first line — with "(def)" when inherited
+// from global `defaults.*` — plus any overriding rules ("except N rules") or unsaved forwarding change on the second line.
+// Clicking any cell opens the unified Path Inspector drawer for that path.
+function cell(c, ctx, pending, zoneByName) {
   if (!c) return h('td', { className: 'text-center text-secondary' }, '–');
+  const isCrossZone = c.src !== ROUTER && c.dest !== ROUTER && c.src !== c.dest;
+  const fromDef = isFromDefault(c.src, c.dest, zoneByName);
+  const zName = isCrossZone ? null : (c.src === ROUTER ? c.dest : c.src);
+  const zDir = isCrossZone ? null : (c.src === ROUTER ? 'Output' : c.dest === ROUTER ? 'Input' : 'Intra-zone forward');
+  const sourceNote = isCrossZone
+    ? t('Controlled by inter-zone forwarding (without one, uses global Forward policy)')
+    : t('Controlled by zone "{zone}" {dir} policy', { zone: zName, dir: t(zDir) });
   const detail = [
-    `${label(c.src)} › ${label(c.dest)}: policy ${c.policy}`,
-    c.accepts.length ? `Allowed by: ${c.accepts.join(', ')}` : null,
-    c.blocks.length ? `Blocked by: ${c.blocks.join(', ')}` : null,
+    `${label(c.src)} › ${label(c.dest)}: ${c.policy}${fromDef ? ` (${t('global default')})` : ''}`,
+    sourceNote,
+    c.accepts.length ? `${t('Allowed by:')} ${c.accepts.join(', ')}` : null,
+    c.blocks.length ? `${t('Blocked by:')} ${c.blocks.join(', ')}` : null,
   ].filter(Boolean);
-  const text = c.state === 'open' ? c.policy.toLowerCase() : c.state === 'partial' ? `${c.accepts.length} rule${c.accepts.length === 1 ? '' : 's'}` : c.policy === 'BLOCKED' ? 'blocked' : c.policy.toLowerCase();
   const changed = pending[`${c.src}>${c.dest}`];
-  const sub = changed ? { added: 'forwarding added, not saved', removed: 'forwarding removed, not saved', edited: 'forwarding changed, not saved' }[changed]
-    : c.state === 'partial' ? STATE_TEXT.partial : c.state === 'open' && c.blocks.length ? `${c.blocks.length} rule${c.blocks.length === 1 ? '' : 's'} block part` : null;
-  const switchable = ctx && c.src !== ROUTER && c.dest !== ROUTER && c.src !== c.dest;
-  if (switchable) detail.push(`Click: ${clickWords(c).toLowerCase()}`);
-  const td = h('td', { className: `fwm-cell fwm-${c.state} text-center ${STATE_CLASS[c.state]}${switchable ? ' fwm-click' : ''}${changed ? ' fwm-changed border border-2 border-warning' : ''}`, title: detail.join('\n') },
-    h('div', { className: 'fw-bold' }, text),
+  const exceptions = c.state === 'partial' ? c.accepts.length : c.state === 'open' ? c.blocks.length : 0;
+  const sub = changed ? t({ added: 'forwarding added, not saved', removed: 'forwarding removed, not saved', edited: 'forwarding changed, not saved' }[changed])
+    : exceptions ? tn('except {n} rule', 'except {n} rules', exceptions) : null;
+  const clickable = Boolean(ctx?.inspectPath);
+  const actionLabel = clickable ? t('Inspect or change {src} → {dest}', { src: label(c.src), dest: label(c.dest) }) : null;
+  if (actionLabel) detail.push(`${t('Click:')} ${actionLabel}`);
+  const closedCls = c.policy === 'DROP' ? 'bg-dark-lt text-body' : STATE_CLASS.closed;
+  const cellCls = c.state === 'closed' ? closedCls : STATE_CLASS[c.state];
+  const td = h('td', { className: `fwm-cell fwm-${c.state} text-center ${cellCls}${clickable ? ' fwm-click cursor-pointer' : ''}${changed ? ' fwm-changed border border-2 border-warning' : ''}`, title: detail.join('\n') },
+    h('div', { className: 'fw-bold' }, c.policy, fromDef ? h('span', { className: 'fw-normal opacity-75 ms-1' }, '(def)') : null),
     sub ? h('div', { className: 'small' }, sub) : null);
-  if (switchable && ctx.canEdit) {
+  if (clickable) {
+    const act = () => ctx.inspectPath(c.src, c.dest);
     td.setAttribute('role', 'button');
     td.tabIndex = 0;
-    td.setAttribute('aria-label', clickWords(c));
-    td.addEventListener('click', () => ctx.toggleForwarding(c.src, c.dest));
-    td.addEventListener('keydown', onActivate(() => ctx.toggleForwarding(c.src, c.dest)));
+    td.setAttribute('aria-label', actionLabel);
+    td.addEventListener('click', act);
+    td.addEventListener('keydown', onActivate(act));
   }
   return td;
 }
 
-// A legend entry of the colors above the matrix (Tabler's legend: a colored dot and the meaning).
-const key = (color, text) => h('span', { className: `legend${color ? ` legend-${color}` : ''}` }, h('span', { className: 'legend-dot' }), text);
+// A legend entry of the verdicts above the matrix: colored dot, bold verdict name, and muted normal-weight meaning.
+const key = (color, verdict, text) => h('span', { className: `legend small${color ? ` legend-${color}` : ''}` },
+  h('span', { className: 'legend-dot' }),
+  h('span', { className: 'fw-semibold text-body' }, verdict),
+  h('span', { className: 'fw-normal text-secondary' }, text));
 
-// The card: the matrix from buildMatrix (rows are sources, columns destinations) plus a color legend. `ctx` (null: read only) carries the
-// edit actions.
-export function matrixCard(fw, ctx = null) {
+// Inline editor for the focused zone's policies (Input, Output, Intra-zone forward) and inter-zone forwardings
+// ("May forward to" / "May receive from"), placed directly between the Traffic map and the Matrix so every click
+// updates both views live without opening a separate drawer.
+function focusedZonePanel(fw, focus, ctx) {
+  if (!focus) return null;
+  const zone = (fw.zones ?? []).find(z => z.name === focus && z.enabled);
+  if (!zone) return null;
+  const others = (fw.zones ?? []).filter(z => z.enabled && z.name !== zone.name);
+  const rawValues = zone.values ?? {};
+  const canEdit = Boolean(ctx?.canEdit && zone.id != null);
+
+  const policyControl = (field, title, hint, defVal) => {
+    const raw = (rawValues[field] ?? '').toUpperCase();
+    const defUpper = (defVal || 'DROP').toUpperCase();
+    const pick = val => {
+      if (!canEdit || raw === val) return;
+      ctx.setZonePolicy(zone.id, field, val);
+    };
+    return h('div', { className: 'col-md-4' },
+      h('label', { className: 'form-label mb-1' }, t(title)),
+      h('div', { className: 'btn-group w-100', role: 'group', ariaLabel: t(title) },
+        h('button', {
+          type: 'button',
+          className: `btn btn-sm ${raw === '' ? 'btn-secondary fw-bold' : 'btn-outline-secondary'}`,
+          disabled: !canEdit,
+          title: t('Use global default ({verdict})', { verdict: defUpper }),
+          onclick: () => pick(''),
+        }, t('Default')),
+        ...VERDICTS.map(v => h('button', {
+          type: 'button',
+          className: `btn btn-sm fw-bold ${raw === v ? VERDICT_BTN[v] : 'btn-outline-secondary'}`,
+          disabled: !canEdit,
+          onclick: () => pick(v),
+        }, v))),
+      h('div', { className: 'text-secondary small mt-1' }, t(hint)));
+  };
+
+  const forwardChecks = (title, hint, isChecked, onToggle) => h('div', { className: 'col-md-6' },
+    h('div', { className: 'form-label mb-1' }, t(title)),
+    others.length
+      ? h('div', { className: 'd-flex flex-wrap gap-3' }, others.map(o => {
+        const checked = isChecked(o);
+        return h('label', { className: 'form-check form-check-inline mb-0' },
+          h('input', {
+            type: 'checkbox', className: 'form-check-input', checked, disabled: !canEdit,
+            onchange: () => onToggle(o),
+          }),
+          h('span', { className: 'form-check-label fw-medium' }, o.name));
+      }))
+      : h('div', { className: 'text-secondary small' }, t('No other enabled zones.')),
+    h('div', { className: 'text-secondary small mt-1' }, t(hint)));
+
+  return h('div', { className: 'card-body border-bottom vstack gap-3 fw-defaults' },
+    h('div', { className: 'd-flex flex-wrap align-items-center justify-content-between gap-2' },
+      h('div', {},
+        h('span', { className: 'fw-semibold' }, t('Zone "{zone}" — policies & forwardings', { zone: zone.name })),
+        zone.networks?.length ? h('span', { className: 'text-secondary small ms-2' }, mono(zone.networks.join(', '))) : null),
+      canEdit && ctx.edit
+        ? button('Open full zone settings', 'gear', () => ctx.edit('zones', zone.id), 'btn-outline-secondary')
+        : null),
+    h('div', { className: 'row g-3' },
+      policyControl('input', 'Input policy', 'Traffic from this zone to the router itself.', fw.defaults?.input),
+      policyControl('output', 'Output policy', 'Traffic from the router itself into this zone.', fw.defaults?.output),
+      policyControl('forward', 'Intra-zone forward policy', 'Traffic between interfaces inside this same zone.', fw.defaults?.forward)),
+    h('div', { className: 'row g-3' },
+      forwardChecks('May forward to', 'Hosts in this zone may start connections to these zones.', o => zone.forwards.includes(o.name), o => ctx.toggleForwarding(zone.name, o.name)),
+      forwardChecks('May receive from', 'Hosts in these zones may start connections to this zone.', o => o.forwards.includes(zone.name), o => ctx.toggleForwarding(o.name, zone.name))));
+}
+
+// The unified "Who can reach whom" card: one header + formal verdict legend, then the interactive Router-in-the-Middle
+// traffic map, optional inline focused-zone policies & forwardings, and the zone matrix table underneath. `ctx` (null: read only) carries the edit actions.
+export function matrixCard(fw, ctx = null, { focus = null, onFocus = () => {} } = {}) {
   const m = buildMatrix(fw);
   const pending = fw.forwardPending ?? {};
-  const head = end => h('th', { className: `text-center${end === ROUTER ? ' fst-italic fw-normal text-secondary' : ''}` }, label(end));
+  const zoneByName = new Map((fw.zones ?? []).map(z => [z.name, z]));
+  const map = trafficMap(fw, { focus, onFocus, onInspect: ctx?.inspectPath ? (s, d) => ctx.inspectPath(s, d) : null });
+  const headStyle = 'text-transform: none; font-size: inherit';
+  const head = end => h('th', { className: 'text-center fw-bold text-body', style: headStyle }, endHeading(end, zoneByName, ctx));
   const table = h('table', { className: 'table table-bordered table-vcenter fwm mb-0' },
-    h('thead', {}, h('tr', {}, h('th', {}, 'from ↓  to →'), m.ends.map(head))),
-    h('tbody', {}, m.rows.map(r => h('tr', {}, h('th', { className: r.src === ROUTER ? 'fst-italic fw-normal text-secondary' : '' }, label(r.src)), r.cells.map(c => cell(c, ctx, pending))))));
+    h('thead', {}, h('tr', {}, h('th', { className: 'fw-bold text-secondary', style: headStyle }, t('from ↓  to →')), m.ends.map(head))),
+    h('tbody', {}, m.rows.map(r => h('tr', {}, h('th', { className: 'fw-bold text-body' }, endHeading(r.src, zoneByName, ctx)), r.cells.map(c => cell(c, ctx, pending, zoneByName))))));
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'shield-check', title: 'Who can reach whom', subtitle: ctx ? 'Default policy per zone pair. Click a cell between two zones to allow or stop the forwarding.' : 'Default policy per zone pair. Hover a cell for the rules.' }),
+    cardHead({
+      iconName: 'shield-check',
+      title: 'Who can reach whom',
+      subtitle: ctx?.inspectPath
+        ? 'Click a zone to focus and edit its policies & forwardings inline, or click any arrow or cell to inspect matching rules.'
+        : 'Default policy per zone pair. Click a zone to focus its traffic; hover a cell for the rules.',
+      end: map?.pills ?? null,
+    }),
     h('div', { className: 'card-body border-bottom vstack gap-2' },
       h('div', { className: 'legend-list' },
-        key('success', 'allowed by policy'), key('warning', 'blocked by policy, opened by specific rules'), key('', 'blocked')),
-      h('div', { className: 'text-secondary small' }, 'A zone reaches another zone only through a forwarding, a rule or a port forward; the diagonal is traffic between interfaces of the same zone.')),
+        key('success', 'ACCEPT', t('allows packets')),
+        key('danger', 'REJECT', t('refuses packets with a reply (TCP RST / ICMP unreachable)')),
+        key('dark', 'DROP', t('silently discards packets with no reply')),
+        key('warning', t('Amber'), t('default verdict overridden by specific rules'))),
+      h('div', { className: 'text-secondary small' }, t('Lines: solid = zone policy or forwarding · dotted (def) = global defaults.* fallback · dashed (*) = overridden by specific rules.'))),
+    map ? h('div', { className: 'card-body border-bottom py-2 overflow-auto' }, map.svg) : null,
+    focusedZonePanel(fw, focus, ctx),
+    h('div', { className: 'card-body border-bottom py-2' },
+      h('div', { className: 'subheader mb-0' }, t('Final verdict matrix')),
+      h('div', { className: 'text-secondary small' }, t('Effective fw4 verdict for each path, combining specific rules, zone policies, inter-zone forwardings and global defaults.'))),
     h('div', { className: 'table-responsive' }, table));
 }

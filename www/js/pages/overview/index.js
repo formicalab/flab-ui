@@ -10,6 +10,7 @@ import { pauseControl } from '../../core/controls.js';
 import { createSections } from '../../core/sections.js';
 import { pushEntry } from '../../core/backnav.js';
 import { fmtBytes, fmtDur } from '../../core/format.js';
+import { getLocale, t, tn } from '../../core/i18n.js';
 import { temperatureCard, temperatureSummary } from './temperatures.js';
 import { cpuCard, record, hasDelta, busyNow } from './cpu.js';
 import { memoryCard } from './memory.js';
@@ -56,14 +57,14 @@ function stats(d, go) {
     }
   };
   const row = statCards(...[
-    jump(statCard('Uptime', fmtDur(info.uptime), `since ${new Date(Date.now() - info.uptime * 1000).toLocaleDateString()}`, { iconName: 'clock' }), 'system', 'the system'),
-    jump(statCard('Internet', net.text, net.note, { iconName: 'globe2', tone: net.tone, valueClass: colored(net.tone) }), 'network', 'the Internet connection'),
-    cpu ? jump(statCard('CPU load', busy ? `${busy.busy.toFixed(0)}% busy` : 'measuring…', `${cpu.cores} core${cpu.cores === 1 ? '' : 's'}${busy ? '' : ' · utilization needs two samples'}`,
-      { iconName: 'cpu', tone: busy?.tone ?? 'secondary', valueClass: busy ? colored(busy.tone) : '' }), 'performance', 'the CPU load') : null,
-    jump(statCard('Memory', `${memPct}% used`, `${fmtBytes(used)} of ${fmtBytes(mem.total)}`, { iconName: 'memory', tone: fillTone(memPct), valueClass: colored(fillTone(memPct)) }), 'performance', 'the memory'),
-    temp ? jump(statCard('Temperature', temp.text, temp.note, { iconName: 'thermometer-half', tone: temp.tone, valueClass: colored(temp.tone) }), 'temperatures', 'the temperatures') : null,
-    rootfs ? jump(statCard('Free storage', fmtBytes(rootfs.available), `of ${fmtBytes(rootfs.total)} · ${rootfs.percent}% used on ${rootfs.mount}`,
-      { iconName: 'hdd-stack', tone: fillTone(rootfs.percent), valueClass: colored(fillTone(rootfs.percent)) }), 'storage', 'the storage') : null,
+    jump(statCard(t('Uptime'), fmtDur(info.uptime), t('since {date}', { date: new Date(Date.now() - info.uptime * 1000).toLocaleDateString(getLocale()) }), { iconName: 'clock' }), 'system', t('the system')),
+    jump(statCard(t('Internet'), net.text, net.note, { iconName: 'globe2', tone: net.tone, valueClass: colored(net.tone) }), 'network', t('the Internet connection')),
+    cpu ? jump(statCard(t('CPU load'), busy ? t('{pct}% busy', { pct: busy.busy.toFixed(0) }) : t('measuring…'), `${tn('{n} core', '{n} cores', cpu.cores)}${busy ? '' : ` · ${t('utilization needs two samples')}`}`,
+      { iconName: 'cpu', tone: busy?.tone ?? 'secondary', valueClass: busy ? colored(busy.tone) : '' }), 'performance', t('the CPU load')) : null,
+    jump(statCard(t('Memory'), t('{pct}% used', { pct: memPct }), t('{used} of {total}', { used: fmtBytes(used), total: fmtBytes(mem.total) }), { iconName: 'memory', tone: fillTone(memPct), valueClass: colored(fillTone(memPct)) }), 'performance', t('the memory')),
+    temp ? jump(statCard(t('Temperature'), temp.text, temp.note, { iconName: 'thermometer-half', tone: temp.tone, valueClass: colored(temp.tone) }), 'temperatures', t('the temperatures')) : null,
+    rootfs ? jump(statCard(t('Free storage'), fmtBytes(rootfs.available), t('of {total} · {pct}% used on {mount}', { total: fmtBytes(rootfs.total), pct: rootfs.percent, mount: rootfs.mount }),
+      { iconName: 'hdd-stack', tone: fillTone(rootfs.percent), valueClass: colored(fillTone(rootfs.percent)) }), 'storage', t('the storage')) : null,
   ].filter(Boolean));
   syncActive(state.section);
   return { row, syncActive };
@@ -101,11 +102,11 @@ export default {
     const mem = info.memory;
     const used = mem.total - mem.free - mem.buffered - mem.cached;
     const items = [
-      { id: 'system', title: 'System', iconName: 'router', blurb: 'Model, build, kernel and load', group: 'Router' },
-      { id: 'network', title: 'Internet', iconName: 'globe2', blurb: 'Addresses, DNS and delegation', group: 'Router' },
-      { id: 'performance', title: 'CPU and memory', iconName: 'cpu', blurb: 'Load, cores and memory use', group: 'Resources' },
-      sensors ? { id: 'temperatures', title: 'Temperatures', iconName: 'thermometer-half', blurb: 'Sensors and throttling', group: 'Resources' } : null,
-      { id: 'storage', title: 'Storage', iconName: 'hdd-stack', blurb: 'Disks and mount points', group: 'Resources' },
+      { id: 'system', title: t('System'), iconName: 'router', blurb: t('Model, build, kernel and load'), group: t('Router') },
+      { id: 'network', title: t('Internet'), iconName: 'globe2', blurb: t('Addresses, DNS and delegation'), group: t('Router') },
+      { id: 'performance', title: t('CPU and memory'), iconName: 'cpu', blurb: t('Load, cores and memory use'), group: t('Resources') },
+      sensors ? { id: 'temperatures', title: t('Temperatures'), iconName: 'thermometer-half', blurb: t('Sensors and throttling'), group: t('Resources') } : null,
+      { id: 'storage', title: t('Storage'), iconName: 'hdd-stack', blurb: t('Disks and mount points'), group: t('Resources') },
     ].filter(Boolean);
     let syncActive = () => {};
     const layout = createSections({ prefix: 'ov', label: 'Overview sections', items, current: state.section, onPick: id => { state.section = id; syncActive(id); } });

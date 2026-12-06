@@ -44,7 +44,14 @@ const cell = (s, d) => m.rows.find(r => r.src === s).cells[m.ends.indexOf(d)];
 check(m.ends.join() === `${ROUTER},lan,wan,vpn` && m.rows.length === 4, 'the router plus every zone, as source and destination');
 check(cell(ROUTER, ROUTER) === null, 'router to router is not a thing');
 check(cell('lan', 'wan').state === 'open' && cell('lan', 'vpn').state === 'open' && cell('vpn', 'lan').state === 'open', 'a forwarding opens that direction only');
-check(cell('vpn', 'wan').state === 'closed' && cell('vpn', 'wan').policy === 'BLOCKED' && cell('lan', 'wan').policy === 'ACCEPT', 'no forwarding: blocked');
+check(cell('vpn', 'wan').state === 'closed' && cell('vpn', 'wan').policy === 'REJECT' && cell('lan', 'wan').policy === 'ACCEPT', 'no forwarding falls back to the fw4 forward verdict');
+{
+  const fwDrop = base();
+  fwDrop.defaults.forward = 'DROP';
+  const mDrop = buildMatrix(fwDrop);
+  const cDrop = (s, d) => mDrop.rows.find(r => r.src === s).cells[mDrop.ends.indexOf(d)];
+  check(cDrop('vpn', 'wan').state === 'closed' && cDrop('vpn', 'wan').policy === 'DROP' && cDrop('wan', 'lan').policy === 'DROP', 'defaults.forward = DROP sets DROP on unforwarded cross-zone cells');
+}
 check(cell('lan', 'lan').state === 'open' && cell('wan', 'wan').policy === 'REJECT', "the zone's forward policy governs traffic within the zone");
 check(cell('lan', ROUTER).state === 'open' && cell(ROUTER, 'wan').state === 'open', 'input and output policies: zone to router, router to zone');
 const wanRouter = cell('wan', ROUTER);

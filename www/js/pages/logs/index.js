@@ -5,6 +5,7 @@
 // of lines and the log to read are requested from the router.
 import { h } from '../../core/dom.js';
 import { ubus } from '../../core/ubus.js';
+import { t } from '../../core/i18n.js';
 import { saveFile } from '../../core/download.js';
 import { badge, button, cardHead, emptyState, muted, statCard, statCards } from '../../core/ui.js';
 import { searchControl, selectControl, pauseControl } from '../../core/controls.js';
@@ -55,7 +56,7 @@ function summary({ entries, limit, generated }, shown) {
   const sum = summarize(entries);
   const filtered = shown.length !== entries.length;
   return statCards(
-    statCard('Entries shown', `${fmtNum(shown.length)} / ${fmtNum(entries.length)}`, filtered ? 'matching the filter' : `the newest ${fmtNum(limit)} lines at most`, { iconName: 'list-ul' }),
+    statCard('Entries shown', `${fmtNum(shown.length)} / ${fmtNum(entries.length)}`, filtered ? t('matching the filter') : t('the newest {n} lines at most', { n: fmtNum(limit) }), { iconName: 'list-ul' }),
     statCard('Errors', fmtNum(sum.errors), 'severity err or worse in this tail', { iconName: 'x-circle', tone: sum.errors ? 'danger' : 'secondary', valueClass: sum.errors ? 'text-danger' : '' }),
     statCard('Warnings', fmtNum(sum.warnings), 'severity warning in this tail', { iconName: 'exclamation-triangle', tone: sum.warnings ? 'warning' : 'secondary', valueClass: sum.warnings ? 'text-warning' : '' }),
     statCard('Newest entry', sum.newest != null ? `${fmtSpan(Math.max(0, generated - sum.newest))} ago` : '–', sum.newest != null ? fmtClock(sum.newest) : 'no timestamped entry', { iconName: 'clock' }));
@@ -117,7 +118,7 @@ export default {
     const program = selectControl(state, 'program', rerender, 'Show one source only');
     program.setOptions([['all', 'All sources']]);
     const lines = selectControl(state, 'lines', () => { scroll.stick = true; reload(); }, 'How many of the newest lines to load');
-    lines.setOptions(['200', '500', '1000', '2000'].map(n => [n, `${n} lines`]));
+    lines.setOptions(['200', '500', '1000', '2000'].map(n => [n, t('{n} lines', { n })]));
     // The filters, the line count and the log buttons are for the two logs; the sign-ins view has none of them.
     const search = searchControl(state, 'q', rerender, 'Filter log…');
     const newest = button('Newest', 'arrow-down', jumpToNewest), save = button('Download', 'download', download);

@@ -1,5 +1,5 @@
 # Firewall (route `#firewall`)
-Refreshed every 5 s, from `flab.firewall` (firewall4 / nftables) and, to edit, rpcd's `uci` object. The live state comes from `nft -j list ruleset` (about 10 ms, ~30 KB), so a new zone, rule or port forward shows
+Refreshed every 10 s, from `flab.firewall` (firewall4 / nftables) and, to edit, rpcd's `uci` object. The live state comes from `nft -j list ruleset` (about 10 ms, ~30 KB), so a new zone, rule or port forward shows
 up on the next poll and every number is a real kernel counter; the configuration is read with `uci get firewall`
 (standard firewall options are not credentials; custom options are not filtered), so every section is known by its own name
 (an anonymous one is `cfgXXXXXX`, never "rule 3": positions change when sections are added or removed). The plugin's reply

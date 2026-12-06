@@ -23,6 +23,7 @@ import { ensureCurrent } from './freshness.js';
 import { button, card, spinner } from './ui.js';
 import { fmtDur, fmtInterval } from './format.js';
 import { REFRESH_CHOICES, effectiveInterval, getRefreshOverride, setRefreshOverride } from './prefs.js';
+import { getLocale, getLocales, loadLocale, setInstalledLocales, setLocale, t } from './i18n.js';
 import { uci } from './uci.js';
 import { setTheme } from './theme.js';
 import { basePages, installedPages, aliases, buildMenu, groupName } from '../pages/index.js';
@@ -65,16 +66,16 @@ function buildMenuBar(menu, links) {
   const items = menu.map(group => {
     if (group.items.length === 1 && !group.dropdown) {
       const [page] = group.items;
-      const a = h('a', { className: 'nav-link', href: `#${page.id}` }, navContent(page.icon, page.label));
+      const a = h('a', { className: 'nav-link', href: `#${page.id}` }, navContent(page.icon, t(page.label)));
       const li = h('li', { className: 'nav-item' }, a);
       links.push({ id: page.id, mark: on => { li.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); } });
       return li;
     }
-    const toggle = withAttrs(h('a', { className: 'nav-link dropdown-toggle', href: '#', role: 'button' }, navContent(group.icon, group.name)),
+    const toggle = withAttrs(h('a', { className: 'nav-link dropdown-toggle', href: '#', role: 'button' }, navContent(group.icon, t(group.name))),
       { 'data-bs-toggle': 'dropdown', 'data-bs-auto-close': 'outside', 'aria-haspopup': 'true', 'aria-expanded': 'false' });
     const li = h('li', { className: 'nav-item dropdown' }, toggle);
     const entries = group.items.map(page => {
-      const a = h('a', { className: 'dropdown-item', href: `#${page.id}` }, icon(page.icon, 20, 'dropdown-item-icon'), page.label);
+      const a = h('a', { className: 'dropdown-item', href: `#${page.id}` }, icon(page.icon, 20, 'dropdown-item-icon'), t(page.label));
       links.push({ id: page.id, mark: on => { a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); li.classList.toggle('active', on); } });
       return a;
     });
@@ -106,14 +107,14 @@ function buildShell(menu) {
   const pauseSlot = h('div', { hidden: true });
   // The class is the hook the browser tests use for the refresh button; the shell owns the one button for every page.
   const refreshIcon = icon('arrow-clockwise', 16);
-  const refreshBtn = h('button', { type: 'button', className: 'btn btn-primary btn-sm cmd-refresh', title: 'Refresh now (r)', onclick: () => reloadNow?.() },
-    refreshIcon, h('span', { className: 'd-none d-lg-inline ms-1' }, 'Refresh'));
-  refreshBtn.setAttribute('aria-label', 'Refresh');
+  const refreshBtn = h('button', { type: 'button', className: 'btn btn-primary btn-sm cmd-refresh', title: t('Refresh now (r)'), onclick: () => reloadNow?.() },
+    refreshIcon, h('span', { className: 'd-none d-lg-inline ms-1' }, t('Refresh')));
+  refreshBtn.setAttribute('aria-label', t('Refresh'));
   // Separate dropdown for the active page's auto-refresh period, kept beside Pause so users can inspect or override it.
   const intervalLabel = h('span', {});
   const intervalBtn = withAttrs(
     h('button', { type: 'button', className: 'btn btn-sm btn-ghost-secondary dropdown-toggle px-2' }, intervalLabel),
-    { 'data-bs-toggle': 'dropdown', 'aria-expanded': 'false', 'aria-label': 'Auto-refresh interval' });
+    { 'data-bs-toggle': 'dropdown', 'aria-expanded': 'false', 'aria-label': t('Auto-refresh interval') });
   const intervalMenu = h('div', { className: 'dropdown-menu dropdown-menu-end' });
   const intervalWrap = h('div', { className: 'dropdown d-none d-md-inline-flex align-items-center cmd-interval', hidden: true }, intervalBtn, intervalMenu);
   const pickInterval = value => {
@@ -126,13 +127,13 @@ function buildShell(menu) {
       className: `dropdown-item d-flex align-items-center justify-content-between gap-3${active ? ' active' : ''}`,
       onclick: () => pickInterval(value),
     }, label, active ? icon('check2', 14, 'icon-inline') : null);
-    const defLabel = pageMs ? `Default (${fmtInterval(pageMs)})` : 'Default';
+    const defLabel = pageMs ? t('Default ({interval})', { interval: fmtInterval(pageMs) }) : t('Default');
     intervalMenu.replaceChildren(
       item(defLabel, null, override === null),
       h('div', { className: 'dropdown-divider' }),
-      ...REFRESH_CHOICES.map(ms => item(`Every ${fmtInterval(ms)}`, ms, override === ms)),
+      ...REFRESH_CHOICES.map(ms => item(t('Every {interval}', { interval: fmtInterval(ms) }), ms, override === ms)),
       h('div', { className: 'dropdown-divider' }),
-      item('Manual only (off)', 0, override === 0));
+      item(t('Manual only (off)'), 0, override === 0));
   };
   const hostname = h('div', { className: 'fw-semibold' }, 'OpenWrt');
   const model = h('div', { className: 'text-secondary fs-5' });
@@ -141,15 +142,15 @@ function buildShell(menu) {
   // holds them with the buttons to discard or save them (the editors' review, core/forms.js reviewBanner); a dot alone says changes are staged in the
   // session but not applied.
   const dot = h('span', { className: 'badge bg-red text-red-fg badge-blink position-absolute', hidden: true });
-  const pendingText = h('div', { className: 'text-secondary' }, 'Nothing is pending.');
+  const pendingText = h('div', { className: 'text-secondary' }, t('Nothing is pending.'));
   const draftHost = h('div', { className: 'vstack gap-3' });
   const bellLink = withAttrs(h('a', { className: 'nav-link px-0 position-relative', href: '#', role: 'button' }, icon('bell', 24), dot),
-    { 'data-bs-toggle': 'dropdown', 'data-bs-auto-close': 'outside', 'aria-label': 'Show pending changes', 'aria-expanded': 'false' });
+    { 'data-bs-toggle': 'dropdown', 'data-bs-auto-close': 'outside', 'aria-label': t('Show pending changes'), 'aria-expanded': 'false' });
   const bell = h('div', { className: 'nav-item dropdown' },
     bellLink,
     h('div', { className: 'dropdown-menu dropdown-menu-arrow dropdown-menu-end dropdown-menu-card', style: 'width: min(28rem, calc(100vw - 1.5rem))' },
       h('div', { className: 'card' },
-        h('div', { className: 'card-header' }, h('h2', { className: 'card-title' }, 'Configuration changes')),
+        h('div', { className: 'card-header' }, h('h2', { className: 'card-title' }, t('Configuration changes'))),
         h('div', { className: 'card-body vstack gap-3', style: 'max-height: 70vh; overflow-y: auto' }, draftHost, pendingText))));
   // The unsaved edits of the open page and the changes staged in the session, as the bell shows them.
   const bellState = { staged: 0, editors: [] };
@@ -169,14 +170,34 @@ function buildShell(menu) {
   };
 
   const userName = h('div', {}, 'root');
-  const userRole = h('div', { className: 'mt-1 fs-5 text-secondary' }, 'Administrator');
+  const userRole = h('div', { className: 'mt-1 fs-5 text-secondary' }, t('Administrator'));
+  const switchLocale = async id => {
+    if (id === getLocale()) return;
+    await setLocale(id);
+    shell = null;
+    route();
+  };
+  const installedLocales = getLocales();
   const user = h('div', { className: 'nav-item dropdown' },
-    withAttrs(h('a', { className: 'nav-link d-flex lh-1 text-reset p-0', href: '#' },
+    withAttrs(h('a', { className: 'nav-link d-flex align-items-center lh-1 text-reset p-0', href: '#', title: t('Open user menu') },
       h('span', { className: 'avatar avatar-sm' }, icon('person', 20)),
-      h('div', { className: 'd-none d-xl-block ps-2' }, userName, userRole)),
-      { 'data-bs-toggle': 'dropdown', 'aria-label': 'Open user menu' }),
+      h('div', { className: 'd-none d-xl-block ps-2' }, userName, userRole),
+      icon('chevron-down', 14, 'ms-1 text-secondary')),
+      { 'data-bs-toggle': 'dropdown', 'aria-label': t('Open user menu') }),
     h('div', { className: 'dropdown-menu dropdown-menu-end dropdown-menu-arrow' },
-      h('button', { type: 'button', className: 'dropdown-item', onclick: signOut }, icon('box-arrow-right', 20, 'dropdown-item-icon'), 'Sign out')));
+      installedLocales.length > 1 ? [
+        h('span', { className: 'dropdown-header' }, t('Language')),
+        ...installedLocales.map(loc => {
+          const active = loc.id === getLocale();
+          return h('button', {
+            type: 'button',
+            className: `dropdown-item d-flex align-items-center justify-content-between gap-3${active ? ' active' : ''}`,
+            onclick: () => switchLocale(loc.id),
+          }, loc.label, active ? icon('check2', 14, 'icon-inline') : null);
+        }),
+        h('div', { className: 'dropdown-divider' }),
+      ] : null,
+      h('button', { type: 'button', className: 'dropdown-item', onclick: signOut }, icon('box-arrow-right', 20, 'dropdown-item-icon'), t('Sign out'))));
 
   const topRow = h('header', { className: 'navbar navbar-expand-md d-print-none' },
     h('div', { className: 'container-fluid' },
@@ -194,8 +215,8 @@ function buildShell(menu) {
         h('div', { className: 'd-flex align-items-center gap-2 me-3' }, refreshBtn, pauseSlot, intervalWrap),
         h('div', { className: 'd-none d-md-flex' },
           h('div', { className: 'nav-item' },
-            themeLink('dark', 'Enable dark mode', 'moon', 'hide-theme-dark'),
-            themeLink('light', 'Enable light mode', 'sun', 'hide-theme-light'))),
+            themeLink('dark', t('Enable dark mode'), 'moon', 'hide-theme-dark'),
+            themeLink('light', t('Enable light mode'), 'sun', 'hide-theme-light'))),
         // Always shown, also on a phone: it is where the unsaved edits are saved or discarded.
         h('div', { className: 'd-flex me-3' }, bell),
         user)));
@@ -241,38 +262,41 @@ function buildShell(menu) {
       refreshBtn.disabled = Boolean(busy);
       refreshIcon?.classList?.toggle('fl-spin', Boolean(busy));
     },
-    // The active page's auto-refresh period, shown beside Pause (dimmed when paused or off; highlighted when overridden).
+    // The active page's auto-refresh period, shown beside Pause (disables Pause when Off; dims the label only when paused).
     setRefreshInterval: (pageMs, paused = false) => {
       const override = getRefreshOverride();
       const eff = effectiveInterval(pageMs, override);
+      const pauseBtn = pauseSlot.querySelector?.('.cmd-pause');
       if (eff == null) {
         intervalWrap.hidden = true;
+        if (pauseBtn) pauseBtn.disabled = false;
         return;
       }
       intervalWrap.hidden = false;
       const off = eff === 0;
-      const label = off ? 'Off' : fmtInterval(eff);
+      if (pauseBtn) pauseBtn.disabled = off;
+      const label = off ? t('Off') : fmtInterval(eff);
       intervalLabel.textContent = label;
-      intervalBtn.classList.toggle('opacity-50', Boolean(paused) || off);
+      intervalLabel.classList.toggle('opacity-50', Boolean(paused) && !off);
       intervalLabel.classList.toggle('text-decoration-line-through', Boolean(paused) && !off);
       intervalBtn.classList.toggle('text-primary', override !== null && !off);
       intervalBtn.title = off
-        ? `Auto-refresh off (page default: ${fmtInterval(pageMs)})`
+        ? t('Auto-refresh off (page default: {interval})', { interval: fmtInterval(pageMs) })
         : paused
-          ? `Auto-refresh paused (normally every ${label})`
+          ? t('Auto-refresh paused (normally every {interval})', { interval: label })
           : override !== null
-            ? `Auto-refresh override: every ${label} (page default: ${fmtInterval(pageMs)})`
-            : `Auto-refresh interval for this page: every ${label}`;
+            ? t('Auto-refresh override: every {interval} (page default: {def})', { interval: label, def: fmtInterval(pageMs) })
+            : t('Auto-refresh interval for this page: every {interval}', { interval: label });
       renderIntervalMenu(pageMs, override);
     },
     // Router identity in the brand block, and the signed-in account in the user menu.
     setBoard: b => { hostname.textContent = b?.hostname ?? 'OpenWrt'; model.textContent = b?.model ?? ''; },
-    setUser: () => { userName.textContent = sessionUser() ?? 'root'; userRole.textContent = can('uci', 'set') ? 'Administrator' : 'Read-only'; },
+    setUser: () => { userName.textContent = sessionUser() ?? 'root'; userRole.textContent = can('uci', 'set') ? t('Administrator') : t('Read-only'); },
     // Uptime and load, and the pending-changes bell.
     setStatus: ({ info, pending }) => {
       if (info && Number.isFinite(info.uptime)) {
-        uptime.textContent = `Up ${fmtDur(info.uptime)}`;
-        load.textContent = Number.isFinite(info.load?.[0]) ? `Load ${(info.load[0] / 65536).toFixed(2)}` : '';
+        uptime.textContent = `${t('Up')} ${fmtDur(info.uptime)}`;
+        load.textContent = Number.isFinite(info.load?.[0]) ? `${t('Load')} ${(info.load[0] / 65536).toFixed(2)}` : '';
       }
       if (pending != null) { bellState.staged = pending; paintBell(); }
     },
@@ -339,6 +363,8 @@ async function route() {
     try {
       const reply = await ubus('flab.system', 'modules');
       pages = installedPages(reply?.modules);
+      setInstalledLocales(reply?.languages);
+      await loadLocale();
       modulesLoaded = true;
     } catch (e) {
       if (e instanceof AuthError) return expire();
@@ -367,8 +393,9 @@ async function route() {
   ui.setUser();
   ui.markActive(entry.navId ?? entry.id);
   // A route without a menu link of its own (the Dynamic DNS tab) is in the group of the page that highlights it.
-  ui.pretitle.textContent = groupName(pages, entry.navId ? pages.find(p => p.id === entry.navId) ?? entry : entry) ?? '';
-  ui.title.textContent = entry.title ?? entry.label;
+  const grp = groupName(pages, entry.navId ? pages.find(p => p.id === entry.navId) ?? entry : entry) ?? '';
+  ui.pretitle.textContent = grp ? t(grp) : '';
+  ui.title.textContent = t(entry.title ?? entry.label);
   disposeWidgets(ui.actions);
   disposeWidgets(ui.views);
   disposeWidgets(ui.summary);
@@ -426,6 +453,7 @@ async function route() {
   const pauses = ctl.nodes.filter(isPause);
   ui.pauseSlot.replaceChildren(...pauses);
   ui.pauseSlot.hidden = !pauses.length;
+  syncIntervalBadge();
   ui.banner.replaceChildren(...ctl.nodes.filter(isBanner));
   ui.setEditors(ctl.nodes.filter(isBanner));
   // The page's views (its first tabsControl) and a control that switches what the page shows (cmd-view) sit beside the title and stay there from tab to tab; the controls
@@ -507,7 +535,7 @@ async function route() {
       data = fresh;
       ctl.update?.(data);
       rerender();
-      ui.stamp.textContent = `Updated ${new Date().toLocaleTimeString()}`;
+      ui.stamp.textContent = `${t('Updated')} ${new Date().toLocaleTimeString(getLocale())}`;
       updateStatus();
     } catch (e) {
       if (!current() || n !== requests) return;
@@ -577,8 +605,8 @@ let notice = null;
 function hideNotice() { notice?.remove(); notice = null; }
 function showNotice(info) {
   const text = info.kind === 'age'
-    ? `This session reaches its maximum age in ${info.seconds} s. Finish your work; you will have to sign in again.`
-    : `You will be signed out in ${info.seconds} s because of inactivity.`;
+    ? t('This session reaches its maximum age in {seconds} s. Finish your work; you will have to sign in again.', { seconds: info.seconds })
+    : t('You will be signed out in {seconds} s because of inactivity.', { seconds: info.seconds });
   if (!notice) {
     notice = h('div', { className: 'alert alert-warning position-fixed bottom-0 start-50 translate-middle-x z-3 mb-3 d-flex align-items-center gap-3 session-notice', style: 'max-width: calc(100vw - 2rem)', role: 'alert' });
     document.body.append(notice);
@@ -615,7 +643,7 @@ function onShortcut(e) {
     reloadNow?.();
   } else if (e.key === 'p') {
     const btn = shell?.pauseSlot?.querySelector?.('.cmd-pause');
-    if (btn && !shell.pauseSlot.hidden) { e.preventDefault(); btn.click(); }
+    if (btn && !btn.disabled && !shell.pauseSlot.hidden) { e.preventDefault(); btn.click(); }
   } else if (e.key === '/') {
     const input = [...(document.querySelectorAll?.('input[type="search"]') ?? [])]
       .find(el => !el.disabled && !el.hidden && el.offsetParent !== null);
@@ -623,14 +651,14 @@ function onShortcut(e) {
   }
 }
 
-// Entry point: picks the default page, routes on hash changes, refreshes the open page when the tab comes back to
+// Entry point: loads the active locale catalog, picks the default page, routes on hash changes, refreshes the open page when the tab comes back to
 // the foreground, and renders the current page.
 export function start() {
   if (!location.hash) location.hash = defaultPageId;
   addEventListener('hashchange', route);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh?.(); checkSession(); } });
   document.addEventListener('keydown', onShortcut);
-  route();
+  loadLocale().then(route);
 }
 
 // Starts the periodic session check (the notice and the maximum age). Separate from start(), which owns the refresh timer; it runs also on the

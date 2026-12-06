@@ -2,6 +2,7 @@
 import { h } from '../../core/dom.js';
 import { badge, cardHead, datagrid, datagridItem } from '../../core/ui.js';
 import { fmtBytes } from '../../core/format.js';
+import { t, tn } from '../../core/i18n.js';
 import { chip, progress } from './parts.js';
 
 // Colors of the partition map, in order: a partition keeps its color in the bar and in the legend.
@@ -14,14 +15,14 @@ function diskHealth(d) {
   if (nand) {
     const exhausted = nand.reserved > 0 && nand.bad >= nand.reserved;
     const low = nand.reserved > 0 && nand.bad * 4 >= nand.reserved * 3;
-    const [text, kind] = nand.failures > 0 ? ['ECC failures', 'danger'] : exhausted ? ['no spare blocks left', 'danger'] : low ? ['few spare blocks left', 'warning'] : nand.bad != null ? ['spare blocks ok', 'success'] : ['', ''];
-    return { badge: text ? [text, kind] : null, tip: 'Bad blocks against UBI\'s spare reserve, and uncorrectable ECC errors. Raw NAND has no wear gauge; the erase count shows its most-worn block.' };
+    const [text, kind] = nand.failures > 0 ? [t('ECC failures'), 'danger'] : exhausted ? [t('no spare blocks left'), 'danger'] : low ? [t('few spare blocks left'), 'warning'] : nand.bad != null ? [t('spare blocks ok'), 'success'] : ['', ''];
+    return { badge: text ? [text, kind] : null, tip: t('Bad blocks against UBI\'s spare reserve, and uncorrectable ECC errors. Raw NAND has no wear gauge; the erase count shows its most-worn block.') };
   }
-  const tip = 'The device\'s own wear estimate (JEDEC life-time and pre-EOL registers). It does not detect bad blocks, read errors or data corruption.';
-  if (d.eol && d.eol !== 'normal') return { badge: [`end of life: ${d.eol}`, 'danger'], tip, plain: `The disk reports its end-of-life state as "${d.eol}": plan a replacement.` };
-  if (worn?.to != null && worn.to >= 80) return { badge: ['wearing out', 'warning'], tip, plain: `The disk reports ${worn.from}–${worn.to}% of its rated writes used: keep a backup and plan a replacement.` };
-  if (worn || d.eol) return { badge: ['wear normal', 'success'], tip, plain: worn?.to == null ? 'The disk reports its wear as normal.' : `The disk reports it has used ${worn.from}–${worn.to}% of its rated life, which is normal.` };
-  return { badge: null, tip, plain: 'This disk does not report wear information.' };
+  const tip = t('The device\'s own wear estimate (JEDEC life-time and pre-EOL registers). It does not detect bad blocks, read errors or data corruption.');
+  if (d.eol && d.eol !== 'normal') return { badge: [t('end of life: {eol}', { eol: d.eol }), 'danger'], tip, plain: t('The disk reports its end-of-life state as "{eol}": plan a replacement.', { eol: d.eol }) };
+  if (worn?.to != null && worn.to >= 80) return { badge: [t('wearing out'), 'warning'], tip, plain: t('The disk reports {from}–{to}% of its rated writes used: keep a backup and plan a replacement.', { from: worn.from, to: worn.to }) };
+  if (worn || d.eol) return { badge: [t('wear normal'), 'success'], tip, plain: worn?.to == null ? t('The disk reports its wear as normal.') : t('The disk reports it has used {from}–{to}% of its rated life, which is normal.', { from: worn.from, to: worn.to }) };
+  return { badge: null, tip, plain: t('This disk does not report wear information.') };
 }
 
 // A titled column of a disk panel.
@@ -32,23 +33,23 @@ function healthColumn(d, health) {
   const worn = d.wear?.worst, nand = d.nand;
   if (nand) {
     const spare = nand.reserved > 0 ? Math.min(100, nand.bad / nand.reserved * 100) : 0;
-    return diskColumn('Health', h('div', { className: 'vstack gap-2' },
-      nand.bad != null ? [progress('Spare blocks used', spare, spare >= 75 ? 'bg-danger' : spare >= 50 ? 'bg-warning' : 'bg-success', 'progress'),
-        h('div', { className: 'small' }, `${nand.bad} bad block${nand.bad === 1 ? '' : 's'}${nand.reserved != null ? ` of ${nand.reserved} spare` : ''}`)] : null,
-      h('div', { className: 'text-secondary small' }, `ECC: ${nand.corrected} corrected · ${nand.failures} failed`),
-      nand.maxErase != null ? h('div', { className: 'text-secondary small' }, `Most-worn block: ${nand.maxErase} erase cycles`) : null));
+    return diskColumn(t('Health'), h('div', { className: 'vstack gap-2' },
+      nand.bad != null ? [progress(t('Spare blocks used'), spare, spare >= 75 ? 'bg-danger' : spare >= 50 ? 'bg-warning' : 'bg-success', 'progress'),
+        h('div', { className: 'small' }, `${tn('{n} bad block', '{n} bad blocks', nand.bad)}${nand.reserved != null ? ` ${t('of {n} spare', { n: nand.reserved })}` : ''}`)] : null,
+      h('div', { className: 'text-secondary small' }, t('ECC: {corrected} corrected · {failed} failed', { corrected: nand.corrected, failed: nand.failures })),
+      nand.maxErase != null ? h('div', { className: 'text-secondary small' }, t('Most-worn block: {n} erase cycles', { n: nand.maxErase })) : null));
   }
   const level = d.eol && d.eol !== 'normal' ? 'bg-danger' : worn?.to != null && worn.to >= 80 ? 'bg-warning' : 'bg-success';
-  return diskColumn('Health', h('div', { className: 'vstack gap-2' },
-    worn ? [progress('Life used', worn.to ?? 100, level, 'progress'), h('div', { className: 'small' }, h('b', {}, worn.to == null ? 'over 100%' : `${worn.from}–${worn.to}%`), ' of its rated life used')] : null,
+  return diskColumn(t('Health'), h('div', { className: 'vstack gap-2' },
+    worn ? [progress(t('Life used'), worn.to ?? 100, level, 'progress'), h('div', { className: 'small' }, h('b', {}, worn.to == null ? t('over 100%') : `${worn.from}–${worn.to}%`), ' ', t('of its rated life used'))] : null,
     h('div', { className: 'text-secondary small' }, health.plain)));
 }
 
 // The "Activity since boot" column: what was written to and read from the disk, as the figures that matter.
-const activityColumn = d => d.written == null && d.read == null ? null : diskColumn('Since boot', h('div', { className: 'vstack gap-2' },
-  d.written != null ? h('div', { title: d.discarded ? `Excludes ${fmtBytes(d.discarded)} of discards (e.g. the overlay format) that the eMMC counts as writes` : 'Data written to the disk' },
-    h('div', { className: 'h3 mb-0' }, fmtBytes(d.written)), h('div', { className: 'text-secondary small' }, 'written')) : null,
-  d.read != null ? h('div', {}, h('div', { className: 'h3 mb-0' }, fmtBytes(d.read)), h('div', { className: 'text-secondary small' }, 'read')) : null));
+const activityColumn = d => d.written == null && d.read == null ? null : diskColumn(t('Since boot'), h('div', { className: 'vstack gap-2' },
+  d.written != null ? h('div', { title: d.discarded ? t('Excludes {size} of discards (e.g. the overlay format) that the eMMC counts as writes', { size: fmtBytes(d.discarded) }) : t('Data written to the disk') },
+    h('div', { className: 'h3 mb-0' }, fmtBytes(d.written)), h('div', { className: 'text-secondary small' }, t('written'))) : null,
+  d.read != null ? h('div', {}, h('div', { className: 'h3 mb-0' }, fmtBytes(d.read)), h('div', { className: 'text-secondary small' }, t('read'))) : null));
 
 // The partition (or UBI volume) map: one bar split in proportion to the sizes, and a legend naming each part with its size.
 function partitionMap(d, onPartition = new Map()) {
@@ -64,14 +65,14 @@ function partitionMap(d, onPartition = new Map()) {
     return bar;
   });
   return h('div', {},
-    h('div', { className: 'subheader mb-2' }, d.nand ? 'How the flash is divided (UBI volumes)' : 'How the disk is divided (partitions)'),
+    h('div', { className: 'subheader mb-2' }, d.nand ? t('How the flash is divided (UBI volumes)') : t('How the disk is divided (partitions)')),
     h('div', { className: 'progress-stacked mb-3' }, bars),
     // Each entry is a small column: the name with its colored dot, then the kernel device and the size under it, then the mount points it holds.
     h('div', { className: 'd-flex flex-wrap column-gap-4 row-gap-3' }, parts.map((p, i) =>
       h('div', { title: p.name },
         h('span', { className: `legend legend-${color(i)} fw-medium` }, h('span', { className: 'legend-dot' }), p.label || p.name),
         h('div', { className: 'text-secondary small ps-4' }, p.label ? [h('span', { className: 'font-monospace' }, p.name), ' · '] : null, fmtBytes(p.size)),
-        onPartition.has(p.name) ? h('div', { className: 'text-secondary small ps-4' }, `holds ${onPartition.get(p.name).join(', ')}`) : null))));
+        onPartition.has(p.name) ? h('div', { className: 'text-secondary small ps-4' }, t('holds {mounts}', { mounts: onPartition.get(p.name).join(', ') })) : null))));
 }
 
 // One physical disk as a card: what it is and its health in the header, then health, activity and identity side by side, then how it is divided (with the mount points each partition holds).
@@ -81,27 +82,27 @@ function diskPanel(d, onPartition) {
   const fw = d.firmware?.replace(/(?:00)+$/, '');
   return h('div', { className: 'card ov-disk' },
     cardHead({ iconName: 'hdd-stack', title: [d.vendor, d.model].filter(Boolean).join(' ') || d.name, subtitle: d.nand ? d.name : `/dev/${d.name}`,
-      end: [badge(d.kind, 'info'), d.cell ? chip(d.cell) : null, d.rotational ? chip('spinning disk') : null, d.readonly ? chip('read-only') : null,
+      end: [badge(d.kind, 'info'), d.cell ? chip(d.cell) : null, d.rotational ? chip(t('spinning disk')) : null, d.readonly ? chip(t('read-only')) : null,
         health.badge ? h('span', { title: health.tip }, badge(...health.badge)) : null] }),
     h('div', { className: 'card-body vstack gap-4' },
       h('div', { className: 'row g-4' },
         healthColumn(d, health), activityColumn(d),
-        diskColumn('The disk', datagrid([
-          datagridItem('Capacity', d.size ? fmtBytes(d.size) : '–'),
-          d.date ? datagridItem('Made', d.date, { tooltip: 'Manufacturing date' }) : null,
-          fw ? datagridItem('Firmware', fw) : null,
-          d.erase ? datagridItem(d.nand ? 'Erase block' : 'Erase unit', fmtBytes(+d.erase), { tooltip: 'The smallest amount of flash that can be erased at once' }) : null],
+        diskColumn(t('The disk'), datagrid([
+          datagridItem(t('Capacity'), d.size ? fmtBytes(d.size) : '–'),
+          d.date ? datagridItem(t('Made'), d.date, { tooltip: t('Manufacturing date') }) : null,
+          fw ? datagridItem(t('Firmware'), fw) : null,
+          d.erase ? datagridItem(d.nand ? t('Erase block') : t('Erase unit'), fmtBytes(+d.erase), { tooltip: t('The smallest amount of flash that can be erased at once') }) : null],
         { width: '7rem', padding: '.75rem' }))),
       partitionMap(d, onPartition)));
 }
 
 // What a mount point is for, in plain words, from where it is mounted and what kind of filesystem it is.
 function mountRole(fs) {
-  if (fs.mount === '/rom') return 'The read-only firmware image';
-  if (fs.mount === '/overlay') return 'The writable flash layer: settings and installed packages';
-  if (fs.mount === '/' && fs.fstype === 'overlay') return 'System files plus your changes (settings, packages)';
-  if (fs.fstype === 'tmpfs') return fs.mount === '/tmp' ? 'Temporary files, kept in RAM and cleared at reboot' : 'Kept in RAM and cleared at reboot';
-  if (fs.readonly) return 'Read-only';
+  if (fs.mount === '/rom') return t('The read-only firmware image');
+  if (fs.mount === '/overlay') return t('The writable flash layer: settings and installed packages');
+  if (fs.mount === '/' && fs.fstype === 'overlay') return t('System files plus your changes (settings, packages)');
+  if (fs.fstype === 'tmpfs') return fs.mount === '/tmp' ? t('Temporary files, kept in RAM and cleared at reboot') : t('Kept in RAM and cleared at reboot');
+  if (fs.readonly) return t('Read-only');
   return '';
 }
 
@@ -175,11 +176,11 @@ function mountRow(fs, names, parts) {
   const part = parts.get(partitionOf(fs));
   return h('tr', { title: `${fs.device}${fs.deviceSize ? ` · ${fmtBytes(fs.deviceSize)}` : ''}` },
     h('td', {}, h('div', { className: 'fw-bold font-monospace' }, fs.mount), h('div', { className: 'text-secondary small', style: 'max-width: 18rem' }, mountRole(fs))),
-    h('td', {}, h('div', { className: 'badge-list' }, hw.kind ? h('span', { title: KIND_TEXT[hw.kind] ?? '' }, badge(hw.kind, 'info')) : null, fs.fstype ? chip(fs.fstype, FS_TEXT[fs.fstype] ?? '') : null),
+    h('td', {}, h('div', { className: 'badge-list' }, hw.kind ? h('span', { title: KIND_TEXT[hw.kind] ? t(KIND_TEXT[hw.kind]) : '' }, badge(hw.kind, 'info')) : null, fs.fstype ? chip(fs.fstype, FS_TEXT[fs.fstype] ? t(FS_TEXT[fs.fstype]) : '') : null),
       backingLine(fs, names, part)),
-    h('td', { style: 'min-width: 13rem' }, progress(`Storage usage for ${fs.mount}: ${fs.percent}%`, fs.percent, bar),
-      h('div', { className: 'text-secondary small mt-1' }, `${fmtBytes(fs.used)} of ${fmtBytes(fs.total)} · ${fs.percent}%`)),
-    h('td', { className: 'text-end text-nowrap' }, fs.readonly ? badge('read-only') : [h('div', { className: 'fw-bold' }, fmtBytes(fs.available)), h('div', { className: 'text-secondary small' }, 'free')]));
+    h('td', { style: 'min-width: 13rem' }, progress(t('Storage usage for {mount}: {pct}%', { mount: fs.mount, pct: fs.percent }), fs.percent, bar),
+      h('div', { className: 'text-secondary small mt-1' }, `${t('{used} of {total}', { used: fmtBytes(fs.used), total: fmtBytes(fs.total) })} · ${fs.percent}%`)),
+    h('td', { className: 'text-end text-nowrap' }, fs.readonly ? badge(t('read-only')) : [h('div', { className: 'fw-bold' }, fmtBytes(fs.available)), h('div', { className: 'text-secondary small' }, t('free'))]));
 }
 
 // A mount point as a small block, for screens too narrow for the table: the same facts in a column.
@@ -188,12 +189,12 @@ function mountBlock(fs, names, parts) {
   const bar = fs.readonly ? 'bg-secondary' : fs.percent >= 90 ? 'bg-danger' : fs.percent >= 75 ? 'bg-warning' : 'bg-primary';
   return h('div', { className: 'border rounded p-3 vstack gap-2', title: fs.device },
     h('div', { className: 'd-flex align-items-baseline gap-2' }, h('b', { className: 'font-monospace' }, fs.mount),
-      h('span', { className: 'ms-auto' }, fs.readonly ? badge('read-only') : h('span', { className: 'fw-bold' }, `${fmtBytes(fs.available)} free`))),
+      h('span', { className: 'ms-auto' }, fs.readonly ? badge(t('read-only')) : h('span', { className: 'fw-bold' }, t('{size} free', { size: fmtBytes(fs.available) })))),
     mountRole(fs) ? h('div', { className: 'text-secondary small' }, mountRole(fs)) : null,
     h('div', { className: 'badge-list' }, hw.kind ? badge(hw.kind, 'info') : null, fs.fstype ? chip(fs.fstype) : null),
     backingLine(fs, names, parts.get(partitionOf(fs)), false),
-    progress(`Storage usage for ${fs.mount}: ${fs.percent}%`, fs.percent, bar),
-    h('div', { className: 'text-secondary small' }, `${fmtBytes(fs.used)} of ${fmtBytes(fs.total)} · ${fs.percent}%`));
+    progress(t('Storage usage for {mount}: {pct}%', { mount: fs.mount, pct: fs.percent }), fs.percent, bar),
+    h('div', { className: 'text-secondary small' }, `${t('{used} of {total}', { used: fmtBytes(fs.used), total: fmtBytes(fs.total) })} · ${fs.percent}%`));
 }
 
 // The Storage section: a card for each disk (health, activity, how it is divided), then the mount points. Returns the cards.
@@ -213,13 +214,16 @@ export function storageCards(storage) {
   const terms = [...kinds.map(k => [k, KIND_TEXT[k]]), ...systems.map(t => [t, FS_TEXT[t]])];
   const mountCard = mounts.length
     ? h('div', { className: 'card' },
-      cardHead({ iconName: 'list-ul', title: 'Mount points', subtitle: `${mounts.length} mounted filesystem${mounts.length === 1 ? '' : 's'}` }),
+      cardHead({ iconName: 'list-ul', title: t('Mount points'), subtitle: tn('{n} mounted filesystem', '{n} mounted filesystems', mounts.length) }),
       h('div', { className: 'card-body vstack gap-3 d-md-none' }, mounts.map(m => mountBlock(m, names, parts))),
       h('div', { className: 'table-responsive d-none d-md-block' }, h('table', { className: 'table table-vcenter card-table' },
-        h('thead', {}, h('tr', {}, ['Mount point', 'Stored on', 'Used', 'Free'].map((t, i) => h('th', { className: i === 3 ? 'text-end' : '' }, t)))),
+        h('thead', {}, h('tr', {}, [t('Mount point'), t('Stored on'), t('Used'), t('Free')].map((col, i) => h('th', { className: i === 3 ? 'text-end' : '' }, col)))),
         h('tbody', {}, mounts.map(m => mountRow(m, names, parts))))),
-      terms.length ? h('div', { className: 'card-footer' }, h('div', { className: 'subheader mb-2' }, 'What these mean'),
-        h('dl', { className: 'row g-2 mb-0' }, terms.flatMap(([term, text]) => [h('dt', { className: 'col-sm-3 col-xl-2 fw-medium' }, term), h('dd', { className: 'col-sm-9 col-xl-10 mb-0 text-secondary' }, text.charAt(0).toUpperCase() + text.slice(1) + '.')]))) : null)
-    : h('div', { className: 'card' }, cardHead({ iconName: 'list-ul', title: 'Mount points' }), h('div', { className: 'card-body text-secondary' }, 'Filesystem capacity is unavailable.'));
+      terms.length ? h('div', { className: 'card-footer' }, h('div', { className: 'subheader mb-2' }, t('What these mean')),
+        h('dl', { className: 'row g-2 mb-0' }, terms.flatMap(([term, text]) => {
+          const translated = t(text);
+          return [h('dt', { className: 'col-sm-3 col-xl-2 fw-medium' }, term), h('dd', { className: 'col-sm-9 col-xl-10 mb-0 text-secondary' }, translated.charAt(0).toUpperCase() + translated.slice(1) + '.')];
+        }))) : null)
+    : h('div', { className: 'card' }, cardHead({ iconName: 'list-ul', title: t('Mount points') }), h('div', { className: 'card-body text-secondary' }, t('Filesystem capacity is unavailable.')));
   return [...disks.map(d => diskPanel(d, onPartition)), mountCard];
 }

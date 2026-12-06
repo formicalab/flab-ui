@@ -2,6 +2,7 @@
 
 import { h } from '../../core/dom.js';
 import { badge, cardHead, ring } from '../../core/ui.js';
+import { t, tn } from '../../core/i18n.js';
 
 // Health thresholds in °C. A sensor is also "hot" once it reaches its own throttle or critical limit.
 const WARM = 75;
@@ -34,7 +35,7 @@ export function sensorLevel(s) {
 }
 
 // Word for a temperature level.
-const levelText = lvl => ({ good: 'Normal', fair: 'Warm', weak: 'Hot' }[lvl]);
+const levelText = lvl => t({ good: 'Normal', fair: 'Warm', weak: 'Hot' }[lvl]);
 // Tabler color (for text-* and bg-* classes) for a temperature level.
 const levelColor = { good: 'success', fair: 'warning', weak: 'danger' };
 // The sensor with the highest temperature, or null when none reports one.
@@ -45,10 +46,10 @@ export const fmtTemp = t => t == null ? '–' : `${t.toFixed(1)} °C`;
 // The limits a sensor reports as one line, e.g. "throttle 80 °C · critical 110 °C".
 function limitsText(s) {
   const parts = [];
-  if (s.throttle != null) parts.push(`throttle ${s.throttle} °C`);
-  if (s.max != null) parts.push(`max ${s.max} °C`);
-  if (s.crit != null) parts.push(`critical ${s.crit} °C`);
-  return parts.join(' · ') || 'no limits reported';
+  if (s.throttle != null) parts.push(t('throttle {temp} °C', { temp: s.throttle }));
+  if (s.max != null) parts.push(t('max {temp} °C', { temp: s.max }));
+  if (s.crit != null) parts.push(t('critical {temp} °C', { temp: s.crit }));
+  return parts.join(' · ') || t('no limits reported');
 }
 
 // One sensor as a compact tile: a small ring with the temperature in the middle (filled to the sensor's limit, in the color of its level) and its name and what it
@@ -58,7 +59,7 @@ function sensorTile(s) {
   const label = sensorLabel(s);
   const limit = s.crit ?? s.max ?? 125;
   return h('div', { className: 'd-flex align-items-center gap-3', style: 'flex: 1 1 13rem; min-width: 0', title: limitsText(s) },
-    h('span', { className: 'flex-shrink-0' }, ring(s.temp / limit * 100, { label: `${Math.round(s.temp)}°`, cls: `text-${levelColor[lvl]}`, size: 64, stroke: 5, title: `${label.title}: ${fmtTemp(s.temp)} of ${limit} °C` })),
+    h('span', { className: 'flex-shrink-0' }, ring(s.temp / limit * 100, { label: `${Math.round(s.temp)}°`, cls: `text-${levelColor[lvl]}`, size: 64, stroke: 5, title: t('{title}: {temp} of {limit} °C', { title: label.title, temp: fmtTemp(s.temp), limit }) })),
     h('div', { style: 'min-width: 0' }, h('div', { className: 'fw-medium text-truncate' }, label.title), h('div', { className: 'text-secondary small text-truncate' }, label.sub)));
 }
 
@@ -71,14 +72,14 @@ export function temperatureCard(data) {
 
   const footer = h('div', { className: 'card-footer d-flex flex-wrap align-items-center gap-2 text-secondary' },
     throttled.length
-      ? badge(`Throttling: ${throttled.map(c => `${c.type} ${c.cur}/${c.max}`).join(', ')}`, 'warning')
-      : badge(data.cooling.length ? 'No thermal throttling' : 'No cooling devices', 'success'),
-    zoneTrips ? h('span', {}, `CPU trip points: ${[...zoneTrips.trips].sort((a, b) => a.temp - b.temp).map(t => `${t.type} ${t.temp} °C`).join(' · ')} · policy ${zoneTrips.policy ?? '–'}`) : null,
-    data.cooling.length ? h('span', {}, `Cooling devices: ${data.cooling.map(c => `${c.type} (${c.cur}/${c.max})`).join(', ')} · passive only, no fan reported`) : null);
+      ? badge(t('Throttling: {list}', { list: throttled.map(c => `${c.type} ${c.cur}/${c.max}`).join(', ') }), 'warning')
+      : badge(data.cooling.length ? t('No thermal throttling') : t('No cooling devices'), 'success'),
+    zoneTrips ? h('span', {}, t('CPU trip points: {trips} · policy {policy}', { trips: [...zoneTrips.trips].sort((a, b) => a.temp - b.temp).map(tr => `${tr.type} ${tr.temp} °C`).join(' · '), policy: zoneTrips.policy ?? '–' })) : null,
+    data.cooling.length ? h('span', {}, t('Cooling devices: {list} · passive only, no fan reported', { list: data.cooling.map(c => `${c.type} (${c.cur}/${c.max})`).join(', ') })) : null);
 
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'thermometer-half', title: 'Temperatures', subtitle: `${sensors.length} sensor${sensors.length === 1 ? '' : 's'}; the ring fills towards each sensor's limit` }),
-    h('div', { className: 'card-body d-flex flex-wrap gap-4' }, sensors.length ? sensors.map(sensorTile) : h('span', { className: 'text-secondary' }, 'No sensor reports a temperature.')),
+    cardHead({ iconName: 'thermometer-half', title: t('Temperatures'), subtitle: tn('{n} sensor; the ring fills towards each sensor\'s limit', '{n} sensors; the ring fills towards each sensor\'s limit', sensors.length) }),
+    h('div', { className: 'card-body d-flex flex-wrap gap-4' }, sensors.length ? sensors.map(sensorTile) : h('span', { className: 'text-secondary' }, t('No sensor reports a temperature.'))),
     footer);
 }
 
@@ -88,5 +89,5 @@ export function temperatureSummary(data) {
   if (!top) return null;
   const lvl = sensorLevel(top);
   const throttled = (data.cooling ?? []).some(c => c.cur > 0);
-  return { text: fmtTemp(top.temp), tone: levelColor[lvl], note: `${sensorLabel(top).title} · ${throttled ? 'throttling' : levelText(lvl)}` };
+  return { text: fmtTemp(top.temp), tone: levelColor[lvl], note: `${sensorLabel(top).title} · ${throttled ? t('throttling') : levelText(lvl)}` };
 }

@@ -1,0 +1,591 @@
+// Interactive Router-in-the-Middle visual diagram for the Firewall page.
+// Places the Router in the center and each enabled zone around it with its member interfaces. Clicking a zone
+// focuses its flows (Input into Router, Output out of Router, Intra-zone self-loop, and Inter-zone links to other
+// zones); dragging any box lets the user adjust positions manually; clicking any arrow or intra-zone pill opens
+// the Path Inspector drawer for that exact src -> dest path.
+import { h, onActivate } from '../../core/dom.js';
+import { icon } from '../../core/icons.js';
+import { saveFile } from '../../core/download.js';
+import { t } from '../../core/i18n.js';
+import { buildMatrix, ROUTER } from './model.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const svgEl = (tag, attrs = {}, ...kids) => {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, String(v));
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(typeof k === 'string' ? document.createTextNode(k) : k);
+  return el;
+};
+
+// Converts any CSS color (rgb/rgba/color-mix/oklab/etc.) into SVG 1.1-safe `{ hex, alpha }` using a 1x1 canvas,
+// so PowerPoint, Office, Inkscape, and browsers all render it identically without CSS Color 4 or `currentColor`.
+let colorProbeCtx = null;
+function toSvgColor(cssColor) {
+  if (!cssColor || cssColor === 'none' || cssColor === 'transparent') return null;
+  if (!colorProbeCtx) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 1;
+    colorProbeCtx = c.getContext('2d', { willReadFrequently: true });
+  }
+  colorProbeCtx.clearRect(0, 0, 1, 1);
+  colorProbeCtx.fillStyle = '#000000';
+  colorProbeCtx.fillStyle = cssColor;
+  colorProbeCtx.fillRect(0, 0, 1, 1);
+  const [r, g, b, a] = colorProbeCtx.getImageData(0, 0, 1, 1).data;
+  if (a === 0) return null;
+  const hex = `#${[r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')}`;
+  return { hex, alpha: a < 255 ? +(a / 255).toFixed(3) : 1 };
+}
+
+// Serializes the live SVG into a self-contained SVG 1.1 string (plain hex fill/stroke attributes, no CSS vars,
+// no `currentColor`, inlined router icon) so it opens cleanly in PowerPoint, Illustrator, Inkscape, and browsers.
+function standaloneSvg(svg, W, H) {
+  const rootStyle = getComputedStyle(document.documentElement);
+  const bgProbe = toSvgColor(getComputedStyle(svg.closest('.card') ?? document.body).backgroundColor) ?? { hex: '#ffffff', alpha: 1 };
+  const font = (rootStyle.getPropertyValue('--tblr-font-sans-serif').trim() || 'Arial, sans-serif').replace(/"/g, "'");
+
+  const clone = svg.cloneNode(true);
+  clone.setAttribute('xmlns', SVG_NS);
+  clone.setAttribute('width', String(W));
+  clone.setAttribute('height', String(H));
+  clone.removeAttribute('class');
+  clone.removeAttribute('style');
+  clone.setAttribute('font-family', font);
+
+  // Copy browser-resolved fill/stroke as plain SVG 1.1 hex attributes and strip invisible hit-target paths.
+  const origNodes = [svg, ...svg.querySelectorAll('*')];
+  const cloneNodes = [clone, ...clone.querySelectorAll('*')];
+  const toRemove = [];
+  for (let i = 1; i < origNodes.length; i++) {
+    const o = origNodes[i], c = cloneNodes[i];
+    if (c.getAttribute('stroke') === 'transparent') { toRemove.push(c); continue; }
+    const tag = o.tagName.toLowerCase();
+    const cs = getComputedStyle(o);
+    if (['path', 'rect', 'circle', 'polygon', 'line', 'text'].includes(tag)) {
+      const fillAttr = o.getAttribute('fill');
+      const fill = fillAttr === 'none' ? null : toSvgColor(cs.fill);
+      if (fill) {
+        c.setAttribute('fill', fill.hex);
+        if (fill.alpha < 1) c.setAttribute('fill-opacity', String(fill.alpha));
+      } else {
+        c.setAttribute('fill', 'none');
+      }
+      const strokeAttr = o.getAttribute('stroke');
+      const stroke = strokeAttr === 'none' ? null : toSvgColor(cs.stroke);
+      if (stroke) {
+        c.setAttribute('stroke', stroke.hex);
+        if (stroke.alpha < 1) c.setAttribute('stroke-opacity', String(stroke.alpha));
+      } else if (strokeAttr) {
+        c.setAttribute('stroke', 'none');
+      }
+      if (tag === 'text') c.setAttribute('font-family', font);
+    }
+    c.removeAttribute('class');
+    c.removeAttribute('style');
+  }
+  for (const el of toRemove) el.remove();
+
+  // Inline the Tabler `router` icon paths with resolved primary stroke color.
+  const primaryCol = toSvgColor(getComputedStyle(svg.querySelector('use')?.parentNode ?? svg).color)?.hex ?? '#066fd1';
+  for (const use of clone.querySelectorAll('use')) {
+    const parent = use.parentNode;
+    use.remove();
+    parent.setAttribute('stroke', primaryCol);
+    parent.setAttribute('fill', 'none');
+    for (const d of [
+      'M3 13m0 2a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z',
+      'M17 17l0 .01', 'M13 17l0 .01', 'M15 13l0 -2',
+      'M11.75 8.75a4 4 0 0 1 6.5 0', 'M8.5 6.5a8 8 0 0 1 13 0',
+    ]) parent.append(svgEl('path', { d, fill: 'none', stroke: primaryCol }));
+  }
+
+  clone.insertBefore(svgEl('rect', { x: 0, y: 0, width: W, height: H, fill: bgProbe.hex }), clone.firstChild);
+  return `<?xml version="1.0" encoding="UTF-8"?>\n${new XMLSerializer().serializeToString(clone)}`;
+}
+
+// Exports the diagram as a 2x retina PNG via an offscreen canvas (uses a data: URI to comply with CSP img-src 'self' data:).
+function exportPng(svg, W, H, filename) {
+  const xml = standaloneSvg(svg, W, H);
+  const img = new Image();
+  img.onload = () => {
+    const scale = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = W * scale;
+    canvas.height = H * scale;
+    const ctx2d = canvas.getContext('2d');
+    ctx2d.scale(scale, scale);
+    ctx2d.drawImage(img, 0, 0, W, H);
+    canvas.toBlob(async blob => {
+      if (!blob) return;
+      saveFile(filename, [new Uint8Array(await blob.arrayBuffer())], 'image/png');
+    }, 'image/png');
+  };
+  img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
+}
+
+// User-dragged box positions and zoom level kept across redraws (`id -> { x, y }`, where id is ROUTER or a zone name).
+const draggedPos = new Map();
+let zoomLevel = 1;
+
+// Color classes for each cell state/verdict, matching the matrix (all theme-aware via Tabler CSS variables).
+const strokeClass = c => {
+  if (c.state === 'open') return 'text-success';
+  if (c.state === 'partial') return 'text-warning';
+  return c.policy === 'DROP' ? 'text-body' : 'text-danger';
+};
+
+// Computes radial coordinates for N zones placed evenly around the center Router (cx, cy),
+// ordered to minimize inter-zone edge crossings and keep communicating zones adjacent.
+function optimizeZoneOrder(zones, cellOf) {
+  const n = zones.length;
+  if (n <= 3) return zones;
+  // Pair weight: active/partial flows weigh heavily so communicating zones sit adjacent on the perimeter.
+  const weight = (a, b) => {
+    let w = 0;
+    for (const [s, d] of [[a, b], [b, a]]) {
+      const c = cellOf(s.name, d.name);
+      if (!c) continue;
+      w += c.state === 'open' ? 3 : c.state === 'partial' ? 2 : 0.25;
+    }
+    return w;
+  };
+  const W = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 0 : weight(zones[i], zones[j]))));
+  // Cost of a circular ordering `ord` (array of zone indices): weighted chord crossings + non-adjacent chord length.
+  const cost = ord => {
+    let score = 0;
+    const edges = [];
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const w = W[ord[i]][ord[j]];
+        if (!w) continue;
+        const dist = Math.min(j - i, n - (j - i));
+        score += w * (dist - 1) * 1.5;
+        edges.push([i, j, w]);
+      }
+    }
+    for (let a = 0; a < edges.length; a++) {
+      const [i1, j1, w1] = edges[a];
+      for (let b = a + 1; b < edges.length; b++) {
+        const [i2, j2, w2] = edges[b];
+        if ((i1 < i2 && i2 < j1 && j1 < j2) || (i2 < i1 && i1 < j2 && j2 < j1)) score += w1 * w2 * 4;
+      }
+    }
+    return score;
+  };
+
+  let best = zones.map((_, i) => i);
+  let bestCost = cost(best);
+  if (n <= 7) {
+    // Exact search fixing index 0 at the top: (n - 1)! permutations (<= 720 for n = 7, < 1 ms).
+    const rest = best.slice(1);
+    const permute = k => {
+      if (k === rest.length) {
+        const cand = [0, ...rest];
+        const c = cost(cand);
+        if (c < bestCost) { bestCost = c; best = cand; }
+        return;
+      }
+      for (let i = k; i < rest.length; i++) {
+        [rest[k], rest[i]] = [rest[i], rest[k]];
+        permute(k + 1);
+        [rest[k], rest[i]] = [rest[i], rest[k]];
+      }
+    };
+    permute(0);
+  } else {
+    // Fast 2-opt hill climb for 8+ zones.
+    let improved = true;
+    while (improved) {
+      improved = false;
+      for (let i = 1; i < n - 1; i++) {
+        for (let j = i + 1; j < n; j++) {
+          const cand = [...best];
+          [cand[i], cand[j]] = [cand[j], cand[i]];
+          const c = cost(cand);
+          if (c < bestCost) { bestCost = c; best = cand; improved = true; }
+        }
+      }
+    }
+  }
+  return best.map(i => zones[i]);
+}
+
+function layoutNodes(zones, cx, cy, rx, ry, cellOf) {
+  const ordered = optimizeZoneOrder(zones, cellOf);
+  const n = ordered.length;
+  return ordered.map((z, i) => {
+    const angle = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(1, n);
+    const saved = draggedPos.get(z.name);
+    return { zone: z, x: saved?.x ?? (cx + rx * Math.cos(angle)), y: saved?.y ?? (cy + ry * Math.sin(angle)) };
+  });
+}
+
+// Clips a segment from box center (x, y) toward (tx, ty) to stop at the outer edge of the box (half-widths hw, hh).
+function clipToBox(x, y, tx, ty, hw, hh) {
+  const dx = tx - x, dy = ty - y;
+  if (!dx && !dy) return { x, y };
+  const s = Math.min(dx ? hw / Math.abs(dx) : Infinity, dy ? hh / Math.abs(dy) : Infinity);
+  return { x: x + dx * s, y: y + dy * s };
+}
+
+// Minimum clearance from point (px, py) to any obstacle rectangle `{ x, y, hw, hh }`.
+function minClearance(px, py, obstacles) {
+  let best = Infinity;
+  for (const o of obstacles) {
+    const dx = Math.max(0, Math.abs(px - o.x) - o.hw);
+    const dy = Math.max(0, Math.abs(py - o.y) - o.hh);
+    best = Math.min(best, Math.hypot(dx, dy));
+  }
+  return best;
+}
+
+// Picks a quadratic control point (qx, qy) so a curved inter-zone arrow avoids every obstacle box (including Router).
+// `preferSign` (+1 or -1) separates opposing bidirectional pairs (A -> B vs B -> A) onto distinct arcs.
+function pickCurve(x1, y1, x2, y2, obstacles, preferSign = 1) {
+  const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+  const dx = x2 - x1, dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len, ny = dx / len;
+  // Prefer the requested side first so opposing arrows between two zones bow cleanly apart.
+  const s = preferSign >= 0 ? 1 : -1;
+  const candidates = [34 * s, 72 * s, 128 * s, 175 * s, -34 * s, -72 * s, -128 * s, -175 * s];
+  let best = { qx: mx + nx * 34 * s, qy: my + ny * 34 * s, lx: mx + nx * 17 * s, ly: my + ny * 17 * s, score: -1 };
+  for (const bend of candidates) {
+    const qx = mx + nx * bend, qy = my + ny * bend;
+    const lx = (x1 + 2 * qx + x2) / 4, ly = (y1 + 2 * qy + y2) / 4;
+    const c25 = minClearance(0.5625 * x1 + 0.375 * qx + 0.0625 * x2, 0.5625 * y1 + 0.375 * qy + 0.0625 * y2, obstacles);
+    const c50 = minClearance(lx, ly, obstacles);
+    const c75 = minClearance(0.0625 * x1 + 0.375 * qx + 0.5625 * x2, 0.0625 * y1 + 0.375 * qy + 0.5625 * y2, obstacles);
+    const clear = Math.min(c25, c50, c75);
+    const sideBonus = Math.sign(bend) === s ? 18 : 0;
+    const score = (clear >= 24 ? 1000 - Math.abs(bend) : clear) + sideBonus;
+    if (score > best.score) best = { qx, qy, lx, ly, score };
+  }
+  return best;
+}
+
+// Builds the interactive Router-in-the-Middle SVG diagram and its zone-focus pills (`{ svg, pills }`) so the
+// unified "Who can reach whom" card in matrix.js shares one header and legend with the matrix table.
+export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = null } = {}) {
+  const m = buildMatrix(fw);
+  const zones = fw.zones.filter(z => z.enabled);
+  if (!zones.length) return null;
+  const focused = zones.some(z => z.name === focus) ? focus : null;
+
+  const cellOf = (src, dest) => m.rows.find(r => r.src === src)?.cells[m.ends.indexOf(dest)] ?? null;
+  const zoneByName = new Map(zones.map(z => [z.name, z]));
+  // True when a path's base verdict comes from global `defaults.*` rather than an explicit zone policy or forwarding.
+  const isFromDefault = (src, dest, c) => {
+    if (!c) return false;
+    if (src === ROUTER) return !(zoneByName.get(dest)?.values?.output ?? '').trim();
+    if (dest === ROUTER) return !(zoneByName.get(src)?.values?.input ?? '').trim();
+    if (src === dest) return !(zoneByName.get(src)?.values?.forward ?? '').trim();
+    return !(zoneByName.get(src)?.forwards ?? []).includes(dest);
+  };
+
+  const W = 860, H = zones.length > 4 ? 480 : 440;
+  const defaultCx = W / 2, defaultCy = H / 2;
+  const rx = 265, ry = zones.length > 4 ? 148 : 132;
+  const routerBox = { hw: 58, hh: 30 };
+  const zoneBox = { hw: 64, hh: 28 };
+
+  const svg = svgEl('svg', {
+    viewBox: `0 0 ${W} ${H}`,
+    class: 'd-block mx-auto',
+    style: 'color: var(--tblr-body-color); touch-action: none; user-select: none',
+    role: 'img',
+    'aria-label': t('Firewall traffic map'),
+  });
+  const syncResetBtn = () => { resetBtn.disabled = draggedPos.size === 0 && zoomLevel === 1; };
+  const applyZoom = () => {
+    const pct = Math.round(zoomLevel * 100);
+    svg.style.width = `${pct}%`;
+    svg.style.maxWidth = `${Math.round(W * 1.35 * zoomLevel)}px`;
+    svg.style.maxHeight = `${(36 * zoomLevel).toFixed(1)}rem`;
+    zoomLabel.textContent = `${pct}%`;
+    zoomOutBtn.disabled = zoomLevel <= 0.75;
+    zoomInBtn.disabled = zoomLevel >= 1.75;
+    syncResetBtn();
+  };
+
+  const defs = svgEl('defs', {},
+    ['success', 'warning', 'danger', 'body'].map(tone =>
+      svgEl('marker', {
+        id: `fw-arr-${tone}`, viewBox: '0 0 10 10', refX: 8, refY: 5,
+        markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse', class: `text-${tone}`,
+      }, svgEl('path', { d: 'M0 1 L9 5 L0 9 z', fill: 'currentColor' }))));
+
+  const edgesLayer = svgEl('g', {});
+  const nodesLayer = svgEl('g', {});
+  svg.append(defs, edgesLayer, nodesLayer);
+
+  const markerFor = cls => `url(#fw-arr-${cls.replace('text-', '')})`;
+
+  // Rebuilds edges & nodes inside `svg` from current positions (called initially and live while dragging a box).
+  function paint() {
+    const rSaved = draggedPos.get(ROUTER);
+    const cx = rSaved?.x ?? defaultCx, cy = rSaved?.y ?? defaultCy;
+    const placed = layoutNodes(zones, defaultCx, defaultCy, rx, ry, cellOf);
+    const posByName = new Map(placed.map(p => [p.zone.name, p]));
+
+    const allObstacles = [
+      { id: ROUTER, x: cx, y: cy, hw: routerBox.hw + 8, hh: routerBox.hh + 8 },
+      ...placed.map(p => ({ id: p.zone.name, x: p.x, y: p.y, hw: zoneBox.hw + 8, hh: zoneBox.hh + 8 })),
+    ];
+
+    edgesLayer.replaceChildren();
+    nodesLayer.replaceChildren();
+
+    const drawArrow = ({ src, dest, x1, y1, b1, x2, y2, b2, offset = 0, c, showLabel = false, curved = false }) => {
+      if (!c) return;
+      const cls = strokeClass(c);
+      const fromDef = isFromDefault(src, dest, c);
+      const dx = x2 - x1, dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = (-dy / len) * offset, ny = (dx / len) * offset;
+      const p1 = clipToBox(x1 + nx, y1 + ny, x2 + nx, y2 + ny, b1.hw, b1.hh);
+      const p2 = clipToBox(x2 + nx, y2 + ny, x1 + nx, y1 + ny, b2.hw, b2.hh);
+      // Line pattern: dashed for rule-overridden (partial), dotted for global defaults fallback, solid for explicit zone/forwarding.
+      const dash = c.state === 'partial' ? '6 4' : fromDef ? '2 4' : null;
+      const g = svgEl('g', {
+        class: `${cls}${onInspect ? ' cursor-pointer' : ''}`,
+        ...(onInspect ? { role: 'button', tabindex: 0 } : {}),
+      });
+      const origin = fromDef ? t('global default') : t('zone / forwarding');
+      g.append(svgEl('title', {}, `${src === ROUTER ? t('Router') : src} → ${dest === ROUTER ? t('Router') : dest}: ${c.policy} (${origin})`));
+
+      let pathD, lx = (p1.x + p2.x) / 2, ly = (p1.y + p2.y) / 2;
+      if (curved) {
+        const obs = allObstacles.filter(o => o.id !== src && o.id !== dest);
+        const curve = pickCurve(p1.x, p1.y, p2.x, p2.y, obs);
+        pathD = `M${p1.x.toFixed(1)} ${p1.y.toFixed(1)} Q${curve.qx.toFixed(1)} ${curve.qy.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+        lx = curve.lx;
+        ly = curve.ly;
+      } else {
+        pathD = `M${p1.x.toFixed(1)} ${p1.y.toFixed(1)} L${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+      }
+
+      g.append(svgEl('path', { d: pathD, fill: 'none', stroke: 'transparent', 'stroke-width': 14 }));
+      g.append(svgEl('path', {
+        d: pathD, fill: 'none', stroke: 'currentColor', 'stroke-width': showLabel ? 2.2 : 1.7,
+        'stroke-dasharray': dash, 'stroke-linecap': fromDef && c.state !== 'partial' ? 'round' : null,
+        'marker-end': markerFor(cls), opacity: showLabel ? 0.95 : 0.72,
+      }));
+
+      if (showLabel) {
+        const txt = c.policy + (c.state === 'partial' ? '*' : '') + (fromDef ? ' (def)' : '');
+        const w = txt.length * 6.2 + 12;
+        g.append(
+          svgEl('rect', { x: lx - w / 2, y: ly - 9, width: w, height: 18, rx: 4, style: 'fill: var(--tblr-bg-surface); stroke: currentColor', 'stroke-width': 1, 'stroke-dasharray': fromDef ? '2 2' : null }),
+          svgEl('text', { x: lx, y: ly + 3.5, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, fill: 'currentColor' }, txt));
+      }
+
+      if (onInspect) {
+        const act = e => { e.stopPropagation(); onInspect(src, dest); };
+        g.addEventListener('click', act);
+        g.addEventListener('keydown', onActivate(act));
+      }
+      edgesLayer.append(g);
+    };
+
+    // Draws a self-loop arrow exiting and re-entering the outer edge of a zone box (pointing away from the Router).
+    const drawSelfLoop = (p, c, showLabel) => {
+      if (!c) return;
+      const cls = strokeClass(c);
+      const fromDef = isFromDefault(p.zone.name, p.zone.name, c);
+      const vx = p.x - cx, vy = p.y - cy;
+      const len = Math.hypot(vx, vy) || 1;
+      const ux = vx / len, uy = vy / len;
+      const tx = -uy, ty = ux;
+      const anchor = clipToBox(p.x, p.y, p.x + ux * 200, p.y + uy * 200, zoneBox.hw, zoneBox.hh);
+      // Offset the exit and entry points slightly along the box edge, and bow outward.
+      const spread = 13, reach = 42, flare = 26;
+      const x1 = anchor.x - tx * spread, y1 = anchor.y - ty * spread;
+      const x2 = anchor.x + tx * spread, y2 = anchor.y + ty * spread;
+      const c1x = x1 + ux * reach - tx * flare, c1y = y1 + uy * reach - ty * flare;
+      const c2x = x2 + ux * reach + tx * flare, c2y = y2 + uy * reach + ty * flare;
+      const pathD = `M${x1.toFixed(1)} ${y1.toFixed(1)} C${c1x.toFixed(1)} ${c1y.toFixed(1)} ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+      // Apex of the cubic Bezier at t = 0.5 for the verdict pill.
+      const lx = 0.125 * (x1 + x2) + 0.375 * (c1x + c2x);
+      const ly = 0.125 * (y1 + y2) + 0.375 * (c1y + c2y);
+      const dash = c.state === 'partial' ? '6 4' : fromDef ? '2 4' : null;
+      const g = svgEl('g', {
+        class: `${cls}${onInspect ? ' cursor-pointer' : ''}`,
+        ...(onInspect ? { role: 'button', tabindex: 0 } : {}),
+      });
+      const origin = fromDef ? t('global default') : t('zone / forwarding');
+      g.append(
+        svgEl('title', {}, `${t('Intra-zone forward ({zone} → {zone}): {policy}', { zone: p.zone.name, policy: c.policy })} (${origin})`),
+        svgEl('path', { d: pathD, fill: 'none', stroke: 'transparent', 'stroke-width': 14 }),
+        svgEl('path', {
+          d: pathD, fill: 'none', stroke: 'currentColor', 'stroke-width': showLabel ? 2.2 : 1.7,
+          'stroke-dasharray': dash, 'stroke-linecap': fromDef && c.state !== 'partial' ? 'round' : null,
+          'marker-end': markerFor(cls), opacity: showLabel ? 0.95 : 0.72,
+        }));
+      if (showLabel) {
+        const txt = c.policy + (c.state === 'partial' ? '*' : '') + (fromDef ? ' (def)' : '');
+        const w = txt.length * 6.2 + 12;
+        g.append(
+          svgEl('rect', { x: lx - w / 2, y: ly - 9, width: w, height: 18, rx: 4, style: 'fill: var(--tblr-bg-surface); stroke: currentColor', 'stroke-width': 1, 'stroke-dasharray': fromDef ? '2 2' : null }),
+          svgEl('text', { x: lx, y: ly + 3.5, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, fill: 'currentColor' }, txt));
+      }
+      if (onInspect) {
+        const act = e => { e.stopPropagation(); onInspect(p.zone.name, p.zone.name); };
+        g.addEventListener('click', act);
+        g.addEventListener('keydown', onActivate(act));
+      }
+      edgesLayer.append(g);
+    };
+
+    if (focused) {
+      const p = posByName.get(focused);
+      drawSelfLoop(p, cellOf(focused, focused), true);
+      drawArrow({ src: focused, dest: ROUTER, x1: p.x, y1: p.y, b1: zoneBox, x2: cx, y2: cy, b2: routerBox, offset: 12, c: cellOf(focused, ROUTER), showLabel: true });
+      drawArrow({ src: ROUTER, dest: focused, x1: cx, y1: cy, b1: routerBox, x2: p.x, y2: p.y, b2: zoneBox, offset: 12, c: cellOf(ROUTER, focused), showLabel: true });
+      for (const other of placed) {
+        if (other.zone.name === focused) continue;
+        drawArrow({
+          src: focused, dest: other.zone.name,
+          x1: p.x, y1: p.y, b1: zoneBox, x2: other.x, y2: other.y, b2: zoneBox,
+          c: cellOf(focused, other.zone.name), showLabel: true, curved: true,
+        });
+      }
+    } else {
+      for (const p of placed) {
+        drawSelfLoop(p, cellOf(p.zone.name, p.zone.name), true);
+        drawArrow({ src: p.zone.name, dest: ROUTER, x1: p.x, y1: p.y, b1: zoneBox, x2: cx, y2: cy, b2: routerBox, offset: 9, c: cellOf(p.zone.name, ROUTER) });
+        drawArrow({ src: ROUTER, dest: p.zone.name, x1: cx, y1: cy, b1: routerBox, x2: p.x, y2: p.y, b2: zoneBox, offset: 9, c: cellOf(ROUTER, p.zone.name) });
+      }
+      for (const a of placed) {
+        for (const b of placed) {
+          if (a === b) continue;
+          const c = cellOf(a.zone.name, b.zone.name);
+          if (c) drawArrow({ src: a.zone.name, dest: b.zone.name, x1: a.x, y1: a.y, b1: zoneBox, x2: b.x, y2: b.y, b2: zoneBox, c, curved: true });
+        }
+      }
+    }
+
+    // Enables dragging any node box cleanly inside the SVG viewBox; short clicks (< 5px) still run `onClick`.
+    const makeDraggable = (node, id, curX, curY, box, onClick) => {
+      node.addEventListener('pointerdown', e => {
+        if (e.button !== 0 || e.target.closest?.('.fw-intra-pill')) return;
+        const rect = svg.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const scaleX = W / rect.width, scaleY = H / rect.height;
+        const startX = e.clientX, startY = e.clientY;
+        let moved = false;
+        const onMove = ev => {
+          const dx = (ev.clientX - startX) * scaleX, dy = (ev.clientY - startY) * scaleY;
+          if (!moved && Math.hypot(dx, dy) < 5) return;
+          moved = true;
+          const nx = Math.max(box.hw + 8, Math.min(W - box.hw - 8, curX + dx));
+          const ny = Math.max(box.hh + 8, Math.min(H - box.hh - 8, curY + dy));
+          draggedPos.set(id, { x: nx, y: ny });
+          syncResetBtn();
+          paint();
+        };
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          if (!moved) onClick?.();
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      });
+    };
+
+    // Center Router node (draggable) with the router icon.
+    const routerIcon = svgEl('svg', {
+      x: cx - 34, y: cy - 16, width: 16, height: 16, viewBox: '0 0 24 24',
+      fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+      style: 'color: var(--tblr-primary)',
+    }, svgEl('use', { href: 'vendor/tabler-icons.svg#router' }));
+    const routerGroup = svgEl('g', { style: 'cursor: grab' });
+    routerGroup.append(
+      svgEl('title', {}, t('Drag to move')),
+      svgEl('rect', {
+        x: cx - routerBox.hw, y: cy - routerBox.hh, width: routerBox.hw * 2, height: routerBox.hh * 2, rx: 12,
+        style: 'fill: var(--tblr-primary-lt); stroke: var(--tblr-primary)', 'stroke-width': 2,
+      }),
+      routerIcon,
+      svgEl('text', { x: cx - 12, y: cy - 3, 'text-anchor': 'start', 'font-size': 13, 'font-weight': 700, style: 'fill: var(--tblr-primary)' }, t('Router')),
+      svgEl('text', { x: cx, y: cy + 15, 'text-anchor': 'middle', 'font-size': 10, class: 'text-secondary', fill: 'currentColor' }, 'Input ⇄ Output'));
+    makeDraggable(routerGroup, ROUTER, cx, cy, routerBox, null);
+    nodesLayer.append(routerGroup);
+
+    // Zone nodes around the Router (clickable to focus, draggable to reposition).
+    for (const p of placed) {
+      const z = p.zone;
+      const isSel = focused === z.name;
+      const nets = (z.networks ?? []).slice(0, 3).join(', ') || '–';
+      const g = svgEl('g', { style: 'cursor: grab', role: 'button', tabindex: 0 });
+      g.append(
+        svgEl('title', {}, t('Click to focus traffic for zone "{zone}" (drag to move)', { zone: z.name })),
+        svgEl('rect', {
+          x: p.x - zoneBox.hw, y: p.y - zoneBox.hh, width: zoneBox.hw * 2, height: zoneBox.hh * 2, rx: 10,
+          style: isSel
+            ? 'fill: var(--tblr-primary-lt); stroke: var(--tblr-primary)'
+            : 'fill: var(--tblr-bg-surface-secondary); stroke: var(--tblr-secondary)',
+          'stroke-width': isSel ? 2.2 : 1.5,
+        }),
+        svgEl('text', { x: p.x, y: p.y - 3, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, fill: 'currentColor' }, z.name),
+        svgEl('text', { x: p.x, y: p.y + 13, 'text-anchor': 'middle', 'font-size': 10, class: 'text-secondary', fill: 'currentColor' }, nets.length > 18 ? `${nets.slice(0, 17)}…` : nets));
+      const pick = () => onFocus(isSel ? null : z.name);
+      makeDraggable(g, z.name, p.x, p.y, zoneBox, pick);
+      g.addEventListener('keydown', onActivate(pick));
+      nodesLayer.append(g);
+    }
+  }
+
+  const zoomLabel = h('span', { className: 'px-2 small text-secondary' }, '100%');
+  const setZoom = next => {
+    zoomLevel = Math.round(Math.max(0.75, Math.min(1.75, next)) * 100) / 100;
+    applyZoom();
+  };
+  const zoomOutBtn = h('button', { type: 'button', className: 'btn btn-sm btn-outline-secondary px-2', title: t('Zoom out'), ariaLabel: t('Zoom out'), onclick: () => setZoom(zoomLevel - 0.25) }, '−');
+  const zoomInBtn = h('button', { type: 'button', className: 'btn btn-sm btn-outline-secondary px-2', title: t('Zoom in'), ariaLabel: t('Zoom in'), onclick: () => setZoom(zoomLevel + 0.25) }, '+');
+  const zoomResetBtn = h('button', { type: 'button', className: 'btn btn-sm btn-outline-secondary px-1', title: t('Reset zoom'), onclick: () => setZoom(1) }, zoomLabel);
+  const zoomGroup = h('div', { className: 'btn-group', role: 'group', ariaLabel: t('Diagram zoom') }, zoomOutBtn, zoomResetBtn, zoomInBtn);
+
+  const resetBtn = h('button', {
+    type: 'button',
+    className: 'btn btn-sm btn-outline-secondary',
+    title: t('Reset box positions and zoom'),
+    onclick: () => { draggedPos.clear(); zoomLevel = 1; applyZoom(); paint(); },
+  }, icon('arrow-counterclockwise', 14), t('Reset layout'));
+
+  paint();
+  applyZoom();
+
+  const zoneSelect = h('select', {
+    className: 'form-select form-select-sm w-auto',
+    ariaLabel: t('Focus zone'),
+    title: t('Focus zone'),
+    onchange: e => onFocus(e.target.value || null),
+  },
+  h('option', { value: '' }, t('All zones')),
+  ...zones.map(z => h('option', { value: z.name }, z.name)));
+  zoneSelect.value = focused ?? '';
+
+  const baseName = focused ? `firewall-map-${focused}` : 'firewall-map';
+  const exportBtn = h('button', {
+    type: 'button',
+    className: 'btn btn-sm btn-outline-secondary dropdown-toggle',
+    title: t('Export diagram'),
+  }, icon('download', 14), t('Export'));
+  exportBtn.setAttribute('data-bs-toggle', 'dropdown');
+  exportBtn.setAttribute('aria-expanded', 'false');
+  const exportDrop = h('div', { className: 'dropdown' },
+    exportBtn,
+    h('div', { className: 'dropdown-menu dropdown-menu-end' },
+      h('button', { type: 'button', className: 'dropdown-item', onclick: () => exportPng(svg, W, H, `${baseName}.png`) }, t('Download PNG')),
+      h('button', { type: 'button', className: 'dropdown-item', onclick: () => saveFile(`${baseName}.svg`, standaloneSvg(svg, W, H), 'image/svg+xml;charset=utf-8') }, t('Download SVG'))));
+
+  const pills = h('div', { className: 'd-flex align-items-center gap-2 flex-nowrap' },
+    zoneSelect,
+    zoomGroup,
+    resetBtn,
+    exportDrop);
+
+  return { svg, pills };
+}

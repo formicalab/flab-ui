@@ -3,10 +3,13 @@
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, button } from '../../core/ui.js';
+import { t } from '../../core/i18n.js';
 
 // A small icon-only button (Tabler's `btn-icon`) with its name as the tooltip and accessible label.
-export const iconButton = (name, label, onclick, disabled = false) =>
-  h('button', { type: 'button', className: 'btn btn-icon btn-sm btn-ghost-secondary', title: label, ariaLabel: label, disabled, onclick }, icon(name, 20));
+export const iconButton = (name, label, onclick, disabled = false) => {
+  const lbl = t(label);
+  return h('button', { type: 'button', className: 'btn btn-icon btn-sm btn-ghost-secondary', title: lbl, ariaLabel: lbl, disabled, onclick }, icon(name, 20));
+};
 
 // The cogwheel of a row: it opens the side panel with every option of the item.
 export const settingsButton = (label, onclick, disabled = false) => iconButton('gear', label, onclick, disabled);
@@ -16,7 +19,7 @@ export const settingsButton = (label, onclick, disabled = false) => iconButton('
 export function fieldSection({ title, legend }, fields, { columns = false } = {}) {
   if (columns) for (const f of fields) f.classList.add(...(f.classList.contains('wide') || f.classList.contains('full') ? ['col-12'] : ['col-md-6', 'col-xl-4']));
   return h('section', { className: 'vstack gap-3' },
-    h('div', {}, h('div', { className: 'subheader' }, title), legend ? h('p', { className: 'text-secondary small mb-0 mt-1' }, legend) : null),
+    h('div', {}, h('div', { className: 'subheader' }, t(title)), legend ? h('p', { className: 'text-secondary small mb-0 mt-1' }, t(legend)) : null),
     columns ? h('div', { className: 'row g-3' }, fields) : fields);
 }
 
@@ -38,12 +41,15 @@ export const addButton = (label, onclick, canEdit) => button(label, 'plus-lg', o
 
 // The badge of an item that was changed in the form and not saved yet ('new', 'edited' or 'removed'); nothing for an item as the router has it.
 export function pendingBadge(item) {
-  if (item.removed) return badge('removed', 'danger', 'Will be deleted when the changes are saved.');
-  if (item.pending === 'new') return badge('new', 'success', 'Not saved yet.');
-  if (item.pending === 'edited') return badge('edited', 'warning', 'Changed, not saved yet.');
+  if (item.removed) return badge(t('removed'), 'danger', t('Will be deleted when the changes are saved.'));
+  if (item.pending === 'new') return badge(t('new'), 'success', t('Not saved yet.'));
+  if (item.pending === 'edited') return badge(t('edited'), 'warning', t('Changed, not saved yet.'));
   return null;
 }
 
 // The on/off switch of an item (Tabler's form switch): `onchange(checked)` runs when it is clicked.
-export const enableSwitch = (checked, label, onchange, disabled) => h('label', { className: 'form-check form-switch m-0 d-inline-flex align-middle', title: label },
-  h('input', { className: 'form-check-input', type: 'checkbox', role: 'switch', checked, disabled, ariaLabel: label, onchange: e => onchange(e.target.checked) }));
+export const enableSwitch = (checked, label, onchange, disabled) => {
+  const lbl = t(label);
+  return h('label', { className: 'form-check form-switch m-0 d-inline-flex align-middle', title: lbl },
+    h('input', { className: 'form-check-input', type: 'checkbox', role: 'switch', checked, disabled, ariaLabel: lbl, onchange: e => onchange(e.target.checked) }));
+};

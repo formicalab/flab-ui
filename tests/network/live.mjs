@@ -626,7 +626,7 @@ await page.waitForSelector('.fwm');
 console.log('\n== firewall: live router (pass-through) ==');
 mock.firewall = null;
 await refresh();
-const zoneNames = (await page.locator('.fwm thead th').allTextContents()).slice(1).filter(t => t !== 'Router itself');
+const zoneNames = (await page.locator('.fwm thead th').allTextContents()).slice(1).map(s => s.trim()).filter(s => s !== 'Router');
 check(zoneNames.length >= 2 && await page.locator('.fwm tbody tr').count() === zoneNames.length + 1, 'the matrix has the router plus every zone', zoneNames.join());
 check(await before('#fw-panel-zones .card-body.border-bottom', '#fw-panel-zones .fw-table') && /refuse everything by default except what a specific rule/.test(await plain('#fw-panel-zones .card-body.border-bottom')) && /Input policy/.test(await plain('#fw-panel-zones thead')), 'the zones card explains that reject/drop are defaults, above the table, and the columns say "policy"');
 check(await page.locator('.fwm-open').count() >= 3 && await page.locator('.fwm-partial').count() >= 1 && await page.locator('.fwm-closed').count() >= 1, 'open, partial and closed cells');

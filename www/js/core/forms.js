@@ -3,10 +3,11 @@
 // The values and rules are in core/fields.js; nothing here knows what is being edited.
 import { h } from './dom.js';
 import { icon } from './icons.js';
-import { alert, button, mono, muted } from './ui.js';
+import { alert, button, closeButton, mono, muted } from './ui.js';
+import { t, tn } from './i18n.js';
 
 // The explanation at the top of a card: Tabler's secondary text under the header, divided from what follows.
-export const legend = paragraphs => h('div', { className: 'card-body border-bottom text-secondary small' }, paragraphs.map((p, i) => h('p', { className: i === paragraphs.length - 1 ? 'mb-0' : 'mb-2' }, p)));
+export const legend = paragraphs => h('div', { className: 'card-body border-bottom text-secondary small' }, paragraphs.map((p, i) => h('p', { className: i === paragraphs.length - 1 ? 'mb-0' : 'mb-2' }, typeof p === 'string' ? t(p) : p)));
 
 // The icon of each note kind (the shared icon vocabulary of docs/frontend.md).
 const NOTE_ICONS = { bad: 'x-circle', warn: 'exclamation-triangle', ok: 'check-circle', info: 'info-circle' };
@@ -26,31 +27,23 @@ let focusId = null;
 
 // One row of a list field (a server, an interface): the text input and its remove button.
 function listRow(f, io, list, index) {
-  const input = h('input', { className: 'form-control form-control-sm', placeholder: f.placeholder ?? '', value: list[index], disabled: io.disabled,
+  const input = h('input', { className: 'form-control form-control-sm', placeholder: f.placeholder ? t(f.placeholder) : '', value: list[index], disabled: io.disabled,
     spellcheck: false, autocomplete: 'off', oninput: e => { list[index] = e.target.value; io.touched(); } });
   io.register(input, index);
-  const remove = button('', 'x-lg', () => { list.splice(index, 1); io.redraw(); }, 'btn-outline-secondary', { title: 'Remove', ariaLabel: 'Remove', disabled: io.disabled });
+  const remove = button('', 'x-lg', () => { list.splice(index, 1); io.redraw(); }, 'btn-outline-secondary', { title: t('Remove'), ariaLabel: t('Remove'), disabled: io.disabled });
   return { input, node: h('div', { className: 'set-row input-group input-group-sm' }, input, remove) };
 }
 
-// The control for one schema field, with its label and hint. `io` connects it to the page:
-//   id          a unique name for the field (used to focus a new list row after the redraw)
-//   get()       the draft value (a string, a boolean, or the array of a list, which is edited in place)
-//   set(value)  stores a new draft value
-//   disabled    whether the control is read-only
-//   touched()   called after every edit
-//   redraw()    redraws the page (after a list row was added or removed)
-//   register(element, index?)  receives the input element(s), so the page can mark the ones that hold an error
 export function fieldRow(f, io) {
   // Stores an edited value in the draft and reports the edit.
   const change = value => { io.set(value); io.touched(); };
-  const hint = f.hint ? h('div', { className: 'text-secondary small mt-1 set-hint' }, f.hint) : null;
-  const placeholder = f.default != null ? `default: ${f.default}` : f.placeholder ?? '';
+  const hint = f.hint ? h('div', { className: 'text-secondary small mt-1 set-hint' }, t(f.hint)) : null;
+  const placeholder = f.default != null ? t('default: {val}', { val: f.default }) : f.placeholder ? t(f.placeholder) : '';
 
   if (f.type === 'bool') {
     const input = h('input', { className: 'form-check-input', type: 'checkbox', checked: io.get(), disabled: io.disabled, onchange: e => change(e.target.checked) });
     io.register(input);
-    return h('label', { className: 'form-check set-check' }, input, h('span', {}, f.label, hint));
+    return h('label', { className: 'form-check set-check' }, input, h('span', {}, t(f.label), hint));
   }
 
   let input;
@@ -69,10 +62,10 @@ export function fieldRow(f, io) {
     const current = io.get();
     // `numbered` shows the value before its words ("1: Block private addresses"), for levels that are numbers in the file.
     const labelOf = v => {
-      const words = f.labels?.[v] ?? v;
+      const words = f.labels?.[v] ? t(f.labels[v]) : t(v);
       return f.numbered && words !== v ? `${v}: ${words}` : words;
     };
-    const options = [['', f.blank ?? (f.default != null ? `Default (${labelOf(f.default)})` : 'Default')], ...f.options.map(o => [o, labelOf(o)])];
+    const options = [['', f.blank ? t(f.blank) : (f.default != null ? t('Default ({val})', { val: labelOf(f.default) }) : t('Default'))], ...f.options.map(o => [o, labelOf(o)])];
     if (current && !f.options.includes(current)) options.push([current, current]);
     input = h('select', { className: 'form-select form-select-sm', disabled: io.disabled, onchange: e => change(e.target.value) }, options.map(([v, label]) => h('option', { value: v }, label)));
     input.value = current;
@@ -83,11 +76,11 @@ export function fieldRow(f, io) {
   } else if (f.secret) {
     // A write-only secret: masked, never filled in from the router (it is not sent to the browser), with a button that shows
     // what was typed. The placeholder says whether a value is stored (`f.placeholder`, set by the page).
-    const secretInput = h('input', { className: 'form-control form-control-sm', type: 'password', placeholder: f.placeholder ?? '', value: io.get(), disabled: io.disabled,
+    const secretInput = h('input', { className: 'form-control form-control-sm', type: 'password', placeholder: f.placeholder ? t(f.placeholder) : '', value: io.get(), disabled: io.disabled,
       spellcheck: false, autocomplete: 'new-password', oninput: e => change(e.target.value) });
     io.register(secretInput);
     const reveal = button('', 'eye', () => { const show = secretInput.type === 'password'; secretInput.type = show ? 'text' : 'password'; reveal.replaceChildren(icon(show ? 'eye-slash' : 'eye')); },
-      'btn-outline-secondary', { title: 'Show or hide what you typed', ariaLabel: 'Show or hide what you typed' });
+      'btn-outline-secondary', { title: t('Show or hide what you typed'), ariaLabel: t('Show or hide what you typed') });
     input = h('div', { className: 'set-row input-group input-group-sm' }, secretInput, reveal);
   } else {
     // An `int` field with `number: true` is a number input (spin buttons, the range from min and max); without it the
@@ -97,7 +90,7 @@ export function fieldRow(f, io) {
       ...(f.type === 'int' ? { inputMode: 'numeric' } : {}), ...numeric, oninput: e => change(e.target.value) });
     io.register(input);
   }
-  return h('div', { className: `set-field${f.type === 'text' ? ' wide' : ''}` }, h('label', { className: 'form-label' }, f.label), input, hint);
+  return h('div', { className: `set-field${f.type === 'text' ? ' wide' : ''}` }, h('label', { className: 'form-label' }, t(f.label)), input, hint);
 }
 
 // The review of an editor's changes, in two parts. The pending edits (what changes from what to what, with Discard edits and Save and apply) are in `pending`, which
@@ -113,15 +106,15 @@ export function reviewBanner({ onSave, onDiscard, seconds = 30 }) {
   const summaryNode = h('div', { className: 'set-bar-summary fw-semibold' });
   const discard = button('Discard edits', 'arrow-counterclockwise', onDiscard, 'btn-outline-secondary');
   const saveButton = button('Save and apply', 'check2', onSave, 'btn-primary');
-  const dismiss = button('', 'x-lg', () => last.dismiss(), 'btn-ghost-secondary', { title: 'Dismiss', ariaLabel: 'Dismiss' });
+  const dismiss = closeButton(() => last.dismiss(), 'Dismiss');
   const outcome = h('div', {});
   const notes = h('div', { className: 'vstack gap-2' });
   const list = h('ul', { className: 'set-changes small mb-0 ps-3' });
-  const blocked = h('div', { className: 'text-danger small mt-2' }, 'Fix the errors in the form first: Save is off until they are gone.');
+  const blocked = h('div', { className: 'text-danger small mt-2' }, t('Fix the errors in the form first: Save is off until they are gone.'));
   // Built once, so its buttons keep their identity across renders; render() only fills it.
   const pending = h('div', { className: 'set-pending', hidden: true },
     summaryNode,
-    h('p', { className: 'set-bar-details text-secondary small my-2' }, `Save applies the change and checks that the router kept it. If the check fails, or the page is closed before it finishes, the router puts the previous settings back by itself within ${seconds} seconds.`),
+    h('p', { className: 'set-bar-details text-secondary small my-2' }, t('Save applies the change and checks that the router kept it. If the check fails, or the page is closed before it finishes, the router puts the previous settings back by itself within {seconds} seconds.', { seconds })),
     list, blocked,
     h('div', { className: 'btn-list mt-3' }, discard, saveButton));
   // Tabler alerts in a stack; the page header puts the stack in a sticky slot, so errors and the outcome stay in sight however far the page is scrolled.
@@ -140,17 +133,19 @@ export function reviewBanner({ onSave, onDiscard, seconds = 30 }) {
       root.classList.toggle('pending', changes.length > 0);
       root.classList.toggle('invalid', errors.length > 0);
 
-      summaryNode.replaceChildren(changes.length ? h('b', {}, `${changes.length} unsaved change${changes.length > 1 ? 's' : ''}`) : muted('No unsaved changes'));
-      const jump = (key, text) => (view.jump && key ? button(text, 'arrow-right', () => view.jump(key), 'btn-ghost-secondary btn-sm', { title: 'Show where this is' }) : null);
+      summaryNode.replaceChildren(changes.length ? h('b', {}, tn('{n} unsaved change', '{n} unsaved changes', changes.length)) : muted('No unsaved changes'));
+      const jump = (key, text) => (view.jump && key ? button(text, 'arrow-right', () => view.jump(key), 'btn-ghost-secondary btn-sm', { title: t('Show where this is') }) : null);
       list.replaceChildren(...changes.map(c => h('li', {}, h('b', {}, c.label), ': ', mono(c.from), ' → ', mono(c.to), ' ', jump(c.key, 'Show'))));
       notes.replaceChildren(...errors.map(e => note('bad', e.text, jump(e.key, 'Show'))), ...warningNotes(warnings));
       pending.hidden = !changes.length;
       blocked.hidden = !errors.length;
 
-      const outcomeNote = message ? note(message.kind, message.text, dismiss) : null;
-      outcomeNote?.classList.add('set-outcome');
+      const outcomeNote = message ? note(message.kind, message.text) : null;
+      if (outcomeNote) {
+        outcomeNote.classList.add('set-outcome', 'alert-dismissible');
+        if (!view.busy) outcomeNote.append(dismiss);
+      }
       outcome.replaceChildren(...(outcomeNote ? [outcomeNote] : []));
-      dismiss.hidden = !message || view.busy;
       saveButton.disabled = !view.canEdit || !changes.length || errors.length > 0;
       discard.disabled = view.busy || !view.dirty;
       const state = { count: changes.length, invalid: errors.length > 0 };

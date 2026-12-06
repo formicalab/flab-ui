@@ -6,49 +6,51 @@ import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, button, cardHead, muted } from '../../core/ui.js';
 import { fmtBytes, fmtNum } from '../../core/format.js';
+import { t, tn } from '../../core/i18n.js';
 import { describeMatch, packetsPerSec, fmtPps, ruleKey } from './util.js';
 import { addButton, clickableRow, enableSwitch, iconButton, pendingBadge, rowClass, settingsButton } from './parts.js';
 
 // Badge color per rule target: accepts are green, reject/drop amber, anything else (DNAT, MASQUERADE...) neutral.
 const ACTION = { ACCEPT: 'success', REJECT: 'warning', DROP: 'warning' };
-// Rule target as a colored badge, lowercased.
-const actionBadge = t => badge(t.toLowerCase(), ACTION[t] ?? 'info');
+// Rule target as a colored badge, lowercased (verdicts are never translated).
+const actionBadge = target => badge(target.toLowerCase(), ACTION[target] ?? 'info');
 
 // Zone name as a badge: "*" reads "any", and a missing side is the router itself (or `fallback`), drawn as an outline.
 const zoneChip = (z, fallback) => z
-  ? h('span', { className: 'badge bg-secondary-lt text-body' }, z === '*' ? 'any' : z)
-  : h('span', { className: 'badge badge-outline text-secondary' }, fallback);
+  ? h('span', { className: 'badge bg-secondary-lt text-body' }, z === '*' ? t('any') : z)
+  : h('span', { className: 'badge badge-outline text-secondary' }, t(fallback));
 // "src › dest" flow of a rule; the fallbacks label a missing zone on either side.
 const fromTo = (a, b, fromFallback = 'router', toFallback = 'router') => h('div', { className: 'd-flex align-items-center gap-1 text-secondary' }, zoneChip(a, fromFallback), icon('chevron-right', 16), zoneChip(b, toFallback));
 
 // Packets and bytes seen, and a live rate while something is flowing (a pulsing status dot).
 function hitsCell(r) {
-  if (r.pending || r.removed) return muted(r.removed ? '–' : 'not saved yet');
-  if (!r.hits) return muted(r.enabled ? 'not loaded' : '–');
+  if (r.pending || r.removed) return muted(r.removed ? '–' : t('not saved yet'));
+  if (!r.hits) return muted(r.enabled ? t('not loaded') : '–');
   const pps = fmtPps(packetsPerSec(ruleKey(r)));
-  if (!r.hits.packets) return muted('no hits');
-  return h('div', { className: 'text-nowrap' }, h('div', {}, pps ? h('span', { className: 'status status-green me-1' }, h('span', { className: 'status-dot status-dot-animated' })) : null, h('b', {}, fmtNum(r.hits.packets)), ' packets'),
+  if (!r.hits.packets) return muted(t('no hits'));
+  return h('div', { className: 'text-nowrap' }, h('div', {}, pps ? h('span', { className: 'status status-green me-1' }, h('span', { className: 'status-dot status-dot-animated' })) : null, h('b', {}, fmtNum(r.hits.packets)), ' ', tn('packet', 'packets', r.hits.packets)),
     h('div', { className: 'text-secondary small' }, fmtBytes(r.hits.bytes), pps ? ` · ${pps}` : ''));
 }
 
 // Rule name (or its key when unnamed) with "unnamed" and "time-restricted" notes, what it does in words, and whether it is unsaved.
 const nameCell = r => h('div', { style: 'min-width: 14rem' }, h('strong', {}, r.name ?? r.key), r.removed || r.pending ? [' ', pendingBadge(r)] : null,
-  r.name ? null : h('div', { className: 'text-secondary small' }, 'unnamed'),
-  r.scheduled ? h('div', { className: 'text-secondary small' }, 'time-restricted') : null,
+  r.name ? null : h('div', { className: 'text-secondary small' }, t('unnamed')),
+  r.scheduled ? h('div', { className: 'text-secondary small' }, t('time-restricted')) : null,
   r.words ? h('div', { className: 'text-secondary small', style: 'max-width: 34rem' }, r.words) : null);
 
 // The buttons of an editable row: the enable switch, up and down, Edit and Remove; or Undo for a removed row. `rows` are the rows of the
 // table in order, to know where the row is.
 function actionsCell(kind, r, rows, ctx) {
-  if (r.readOnly) return h('td', { className: 'text-end' }, muted('edit in the file'));
-  if (r.removed) return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, button('Undo', 'arrow-counterclockwise', () => ctx.restore(kind, r.id), 'btn-outline-secondary', { title: 'Keep this one (undo the removal)' })));
+  if (r.readOnly) return h('td', { className: 'text-end' }, muted(t('edit in the file')));
+  if (r.removed) return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, button('Undo', 'arrow-counterclockwise', () => ctx.restore(kind, r.id), 'btn-outline-secondary', { title: t('Keep this one (undo the removal)') })));
   const alive = rows.filter(x => !x.removed && !x.readOnly), at = alive.indexOf(r);
+  const name = r.name ?? r.key;
   return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end align-items-center' },
-    enableSwitch(r.enabled, r.enabled ? 'Enabled: click to disable' : 'Disabled: click to enable', on => ctx.setEnabled(kind, r.id, on), !ctx.canEdit),
-    iconButton('arrow-up', 'Move up (evaluated earlier)', () => ctx.move(kind, r.id, -1), at <= 0 || !ctx.canEdit),
-    iconButton('arrow-down', 'Move down (evaluated later)', () => ctx.move(kind, r.id, 1), at < 0 || at >= alive.length - 1 || !ctx.canEdit),
-    settingsButton(`Settings of ${kind === 'rules' ? 'rule' : 'port forward'} ${r.name ?? r.key}`, () => ctx.edit(kind, r.id), !ctx.canEdit),
-    iconButton('x-lg', `Remove ${kind === 'rules' ? 'rule' : 'port forward'} ${r.name ?? r.key}`, () => ctx.remove(kind, r.id), !ctx.canEdit)));
+    enableSwitch(r.enabled, r.enabled ? t('Enabled: click to disable') : t('Disabled: click to enable'), on => ctx.setEnabled(kind, r.id, on), !ctx.canEdit),
+    iconButton('arrow-up', t('Move up (evaluated earlier)'), () => ctx.move(kind, r.id, -1), at <= 0 || !ctx.canEdit),
+    iconButton('arrow-down', t('Move down (evaluated later)'), () => ctx.move(kind, r.id, 1), at < 0 || at >= alive.length - 1 || !ctx.canEdit),
+    settingsButton(kind === 'rules' ? t('Settings of rule {name}', { name }) : t('Settings of port forward {name}', { name }), () => ctx.edit(kind, r.id), !ctx.canEdit),
+    iconButton('x-lg', kind === 'rules' ? t('Remove rule {name}', { name }) : t('Remove port forward {name}', { name }), () => ctx.remove(kind, r.id), !ctx.canEdit)));
 }
 
 // The row's `<tr>`: dimmed when disabled, struck through when it is to be removed, marked while its side panel is open; with editing on it opens that
@@ -65,7 +67,7 @@ function ruleRow(r, rows, ctx) {
       h('td', {}, nameCell(r)),
       h('td', {}, fromTo(r.src, r.dest)),
       h('td', {}, describeMatch(r)),
-      h('td', {}, actionBadge(r.target), r.enabled ? null : [' ', badge('disabled')]),
+      h('td', {}, actionBadge(r.target), r.enabled ? null : [' ', badge(t('disabled'))]),
       h('td', {}, hitsCell(r))]);
 }
 
@@ -74,11 +76,11 @@ function redirectRow(r, rows, ctx) {
   const to = [].concat(r.dest_ip ?? []).join(', ');
   return itemRow('redirects', r, ctx && { ...ctx, rows },
     [h('td', { className: 'num text-secondary' }, r.removed ? '–' : rows.filter(x => !x.removed).indexOf(r) + 1),
-      h('td', {}, nameCell(r), r.kind === 'nat' ? h('div', { className: 'text-secondary small' }, 'NAT rule') : null),
+      h('td', {}, nameCell(r), r.kind === 'nat' ? h('div', { className: 'text-secondary small' }, t('NAT rule')) : null),
       h('td', {}, fromTo(r.src, r.dest, 'any', 'router')),
-      h('td', {}, [r.proto.map(p => p.toUpperCase()).join('/'), r.src_dport.length ? ` ${r.src_dport.join(', ')}` : '', r.src_dip.length ? ` on ${r.src_dip.join(', ')}` : '',
+      h('td', {}, [r.proto.map(p => p.toUpperCase()).join('/'), r.src_dport.length ? ` ${r.src_dport.join(', ')}` : '', r.src_dip.length ? ` ${t('on {addr}', { addr: r.src_dip.join(', ') })}` : '',
         to ? ` → ${to}${r.dest_port.length ? `:${r.dest_port.join(', ')}` : ''}` : ''].join('')),
-      h('td', {}, actionBadge(r.target), r.enabled ? null : [' ', badge('disabled')]),
+      h('td', {}, actionBadge(r.target), r.enabled ? null : [' ', badge(t('disabled'))]),
       h('td', {}, hitsCell(r))]);
 }
 
@@ -91,22 +93,22 @@ const table = (cols, rows, empty) => h('div', { className: 'table-responsive' },
 // All traffic rules in configuration order (nftables evaluates them in this order); a rule with no
 // destination is about the router itself.
 export function rulesCard(fw, ctx = null) {
-  const cols = ['#', 'Name', 'From › to', 'Match', 'Action', 'Hits', ...(ctx ? [''] : [])];
+  const cols = ['#', t('Name'), t('From › to'), t('Match'), t('Action'), t('Hits'), ...(ctx ? [''] : [])];
   const rows = fw.rows?.rules ?? fw.rules;
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'list-ul', title: 'Traffic rules', subtitle: `${fw.rules.length} rule${fw.rules.length === 1 ? '' : 's'} in the order the firewall evaluates them · a rule with no destination is about the router itself`,
-      end: ctx ? addButton('Add rule', () => ctx.edit('rules', null), ctx.canEdit) : null }),
-    table(cols, rows.map(r => ruleRow(r, rows, ctx)), 'No traffic rules are configured. Add a rule to allow or refuse traffic that a zone policy does not decide.'),
-    ctx ? h('div', { className: 'card-footer text-secondary small' }, 'Click a rule, or its cogwheel, for every option. The arrows move it: rules are evaluated from the top.') : null);
+    cardHead({ iconName: 'list-ul', title: 'Traffic rules', subtitle: tn('{n} rule in the order the firewall evaluates them · a rule with no destination is about the router itself', '{n} rules in the order the firewall evaluates them · a rule with no destination is about the router itself', fw.rules.length),
+      end: ctx ? addButton(t('Add rule'), () => ctx.edit('rules', null), ctx.canEdit) : null }),
+    table(cols, rows.map(r => ruleRow(r, rows, ctx)), t('No traffic rules are configured. Add a rule to allow or refuse traffic that a zone policy does not decide.')),
+    ctx ? h('div', { className: 'card-footer text-secondary small' }, t('Click a rule, or its cogwheel, for every option. The arrows move it: rules are evaluated from the top.')) : null);
 }
 
 // Port forwards (DNAT) and other NAT rules (firewall `redirect` sections) with their hit counters.
 export function redirectsCard(fw, ctx = null) {
-  const cols = ['#', 'Name', 'From › to', 'Forwards', 'Action', 'Hits', ...(ctx ? [''] : [])];
+  const cols = ['#', t('Name'), t('From › to'), t('Forwards'), t('Action'), t('Hits'), ...(ctx ? [''] : [])];
   const rows = fw.rows?.redirects ?? fw.redirects;
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'arrow-left-right', title: 'Port forwards and NAT', subtitle: `${fw.redirects.length} configured · a port forward (DNAT) sends traffic that arrives at the router to a host inside`,
-      end: ctx ? addButton('Add port forward', () => ctx.edit('redirects', null), ctx.canEdit) : null }),
-    table(cols, rows.map(r => redirectRow(r, rows, ctx)), 'No port forwards or NAT rules are configured. Add a port forward to make a service inside reachable from outside.'),
-    ctx ? h('div', { className: 'card-footer text-secondary small' }, 'Click a port forward, or its cogwheel, for every option. A NAT section of the file is listed here and edited in the file.') : null);
+    cardHead({ iconName: 'arrow-left-right', title: 'Port forwards and NAT', subtitle: t('{n} configured · a port forward (DNAT) sends traffic that arrives at the router to a host inside', { n: fw.redirects.length }),
+      end: ctx ? addButton(t('Add port forward'), () => ctx.edit('redirects', null), ctx.canEdit) : null }),
+    table(cols, rows.map(r => redirectRow(r, rows, ctx)), t('No port forwards or NAT rules are configured. Add a port forward to make a service inside reachable from outside.')),
+    ctx ? h('div', { className: 'card-footer text-secondary small' }, t('Click a port forward, or its cogwheel, for every option. A NAT section of the file is listed here and edited in the file.')) : null);
 }

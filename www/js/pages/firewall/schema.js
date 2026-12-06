@@ -70,7 +70,7 @@ export const ZONE_FIELDS = [
     hint: 'What happens to traffic from this zone to the router itself, unless a rule says otherwise. When empty the value of the global defaults is used.' },
   { key: 'output', type: 'enum', options: POLICIES, labels: POLICY_LABELS, caseless: true, group: 'general', label: 'Output policy',
     hint: 'What happens to traffic from the router itself into this zone, unless a rule says otherwise. When empty the value of the global defaults is used.' },
-  { key: 'forward', type: 'enum', options: POLICIES, labels: POLICY_LABELS, caseless: true, group: 'general', label: 'Forward policy',
+  { key: 'forward', type: 'enum', options: POLICIES, labels: POLICY_LABELS, caseless: true, group: 'general', label: 'Intra-zone forward policy',
     hint: 'What happens to traffic between two interfaces of this same zone. Traffic to other zones is allowed by forwardings (tick them under "Traffic to and from other zones" below). When empty the value of the global defaults is used.' },
 
   { key: 'network', type: 'list', control: 'networks', group: 'members', label: 'Interfaces',
@@ -244,7 +244,7 @@ export const DEFAULT_GROUPS = [
 export const DEFAULT_FIELDS = [
   { key: 'input', type: 'enum', options: POLICIES, labels: POLICY_LABELS, caseless: true, group: 'policy', label: 'Input', default: 'DROP', hint: 'Traffic to the router itself, from a zone that has no policy of its own.' },
   { key: 'output', type: 'enum', options: POLICIES, labels: POLICY_LABELS, caseless: true, group: 'policy', label: 'Output', default: 'DROP', hint: 'Traffic from the router itself, into a zone that has no policy of its own.' },
-  { key: 'forward', type: 'enum', options: POLICIES, labels: POLICY_LABELS, caseless: true, group: 'policy', label: 'Forward', default: 'DROP', hint: 'Traffic between interfaces of one zone, for a zone that has no policy of its own.' },
+  { key: 'forward', type: 'enum', options: POLICIES, labels: POLICY_LABELS, caseless: true, group: 'policy', label: 'Forward', default: 'DROP', hint: 'Inter-zone traffic without a forwarding, and traffic within a zone that has no forward policy of its own.' },
 
   { key: 'drop_invalid', type: 'bool', group: 'protection', label: 'Drop invalid packets', default: false, hint: 'Drop packets that do not belong to any connection and cannot start one (for example a stray TCP segment).' },
   { key: 'synflood_protect', alias: 'syn_flood', type: 'bool', group: 'protection', label: 'SYN-flood protection', default: false, hint: 'Rate limit the TCP connection requests (SYN packets) the router accepts, so that a flood cannot exhaust it.' },

@@ -3,6 +3,7 @@
 import { h } from '../../core/dom.js';
 import { badge, emptyState, healthBanner, muted, mono, statCard, statCards, table } from '../../core/ui.js';
 import { fmtSpan } from '../../core/format.js';
+import { t, tn } from '../../core/i18n.js';
 import { aorsCard, contactsCard, flowDiagram, registrationCards, endpointsCard, endpointsNote, pjsipDown, transportsCard } from './pjsip.js';
 import { acard, chip, chips, facts, sectioned } from './parts.js';
 import { activeNodes } from './activecalls.js';
@@ -30,7 +31,7 @@ function stateBadge(s) {
 // "4d 20h" style uptime with the start date.
 function uptimeText(s) {
   if (s.uptime == null) return '–';
-  return `${fmtSpan(s.uptime)} (since ${new Date(s.started * 1000).toLocaleString()})`;
+  return t('{dur} (since {when})', { dur: fmtSpan(s.uptime), when: new Date(s.started * 1000).toLocaleString() });
 }
 
 // The stat cards every tab starts with (the Dialplan and Configuration files tabs add them in index.js).
@@ -45,11 +46,11 @@ export function summaryTiles(s) {
   const regOk = sum.registrations === 0 || sum.registered === sum.registrations;
   const epDown = sum.endpoints - sum.available;
   return statCards(
-    statCard('Asterisk', `${s.version ?? '?'}`, `up ${fmtSpan(s.uptime)}`, { iconName: 'cpu', tone: 'success', valueClass: 'text-success' }),
-    statCard('Registrations', sum.registrations ? `${sum.registered} / ${sum.registrations}` : '–', sum.registrations ? (regOk ? 'all registered' : `${sum.registrations - sum.registered} not registered`) : 'none configured',
+    statCard('Asterisk', `${s.version ?? '?'}`, t('up {dur}', { dur: fmtSpan(s.uptime) }), { iconName: 'cpu', tone: 'success', valueClass: 'text-success' }),
+    statCard('Registrations', sum.registrations ? `${sum.registered} / ${sum.registrations}` : '–', sum.registrations ? (regOk ? 'all registered' : t('{n} not registered', { n: sum.registrations - sum.registered })) : 'none configured',
       { iconName: 'telephone', tone: sum.registrations ? (regOk ? 'success' : 'danger') : 'secondary', valueClass: sum.registrations ? (regOk ? 'text-success' : 'text-danger') : '' }),
-    statCard('Endpoints', `${sum.available} / ${sum.endpoints}`, epDown ? `${epDown} unavailable` : 'all available', { iconName: 'person', tone: epDown ? 'warning' : 'primary', valueClass: epDown ? 'text-warning' : '' }),
-    statCard('Calls', String(s.calls.active ?? 0), `${s.calls.processed ?? 0} since start`, { iconName: 'activity' }));
+    statCard('Endpoints', `${sum.available} / ${sum.endpoints}`, epDown ? t('{n} unavailable', { n: epDown }) : 'all available', { iconName: 'person', tone: epDown ? 'warning' : 'primary', valueClass: epDown ? 'text-warning' : '' }),
+    statCard('Calls', String(s.calls.active ?? 0), t('{n} since start', { n: s.calls.processed ?? 0 }), { iconName: 'activity' }));
 }
 
 // The daemon card: status, version, process, what is exposed, logging and directories.
@@ -59,26 +60,26 @@ function daemonCard(s) {
     const text = s.state === 'disabled' ? 'Asterisk is not running because it is disabled: /etc/config/asterisk has option enabled 0.'
       : s.state === 'unreachable' ? 'The Asterisk process is alive, but its control socket does not answer.'
         : 'Asterisk is not running. The service is enabled, so it should be: check the system log.';
-    return acard('cpu', 'Asterisk daemon', h('div', { className: `card-body ${s.state === 'stopped' ? 'text-danger' : 'text-secondary'}` }, text), { end: stateBadge(s) });
+    return acard('cpu', 'Asterisk daemon', h('div', { className: `card-body ${s.state === 'stopped' ? 'text-danger' : 'text-secondary'}` }, t(text)), { end: stateBadge(s) });
   }
-  const exposed = (on, name) => on ? badge(`${name} enabled`, 'warning') : badge(`${name} off`, '');
+  const exposed = (on, name) => on ? badge(t('{name} enabled', { name }), 'warning') : badge(t('{name} off', { name }), '');
   const settings = s.settings, dir = s.directories;
   return acard('cpu', 'Asterisk daemon', h('div', { className: 'card-body' }, h('div', { className: 'row g-4' },
     h('div', { className: 'col-lg-6' }, facts([
       ['Status', stateBadge(s)],
       ['Version', `Asterisk ${s.version ?? '?'}${s.pjproject ? ` · PJPROJECT ${s.pjproject}` : ''}`],
       ['Uptime', uptimeText(s)],
-      ['Last reload', s.reloaded ? `${fmtSpan(s.now - s.reloaded)} ago` : '–'],
-      ['Process', s.pid ? h('span', {}, mono(String(s.pid)), ` · ${(s.rss_kb / 1024).toFixed(1)} MiB resident`) : '–'],
-      ['Calls', `${s.calls.active ?? 0} active · ${s.calls.processed ?? 0} processed since start`],
-      ['Call limit', settings.max_calls == null ? 'not set' : String(settings.max_calls)],
+      ['Last reload', s.reloaded ? t('{dur} ago', { dur: fmtSpan(s.now - s.reloaded) }) : '–'],
+      ['Process', s.pid ? h('span', {}, mono(String(s.pid)), ` · ${t('{mb} MiB resident', { mb: (s.rss_kb / 1024).toFixed(1) })}`) : '–'],
+      ['Calls', t('{active} active · {processed} processed since start', { active: s.calls.active ?? 0, processed: s.calls.processed ?? 0 })],
+      ['Call limit', settings.max_calls == null ? t('not set') : String(settings.max_calls)],
       ['Open file limit', settings.max_open_files == null ? '–' : String(settings.max_open_files)],
       ['Entity ID', settings.entity_id ? mono(settings.entity_id) : '–'],
     ], '10rem')),
     h('div', { className: 'col-lg-6' }, facts([
       ['Management', chips([exposed(s.subsystems.ami, 'AMI'), exposed(s.subsystems.ami_http, 'AMI over HTTP'), exposed(s.subsystems.realtime, 'Realtime')])],
-      ['Call records (CDR)', s.cdr.enabled ? badge(s.cdr.backends.length ? `${s.cdr.backends.length} backend${s.cdr.backends.length > 1 ? 's' : ''}` : 'no backend: nothing is stored', s.cdr.backends.length ? 'success' : '') : badge('off', '')],
-      ['Logging', s.logger.length ? h('div', {}, s.logger.map(l => h('div', {}, mono(l.channel), ' ', muted(`${l.type} · ${l.status === 'Enabled' ? l.levels.join(' ').toLowerCase() : 'disabled'}`)))) : muted('no channel')],
+      ['Call records (CDR)', s.cdr.enabled ? badge(s.cdr.backends.length ? tn('{n} backend', '{n} backends', s.cdr.backends.length) : 'no backend: nothing is stored', s.cdr.backends.length ? 'success' : '') : badge('off', '')],
+      ['Logging', s.logger.length ? h('div', {}, s.logger.map(l => h('div', {}, mono(l.channel), ' ', muted(`${l.type} · ${l.status === 'Enabled' ? l.levels.join(' ').toLowerCase() : t('disabled')}`)))) : muted('no channel')],
       ['Configuration', mono(dir.config ?? '–')],
       ['Run directory', mono(dir.run ?? '–')],
       ['Log directory', mono(dir.log ?? '–')],
@@ -89,20 +90,20 @@ function daemonCard(s) {
 // The loaded modules, as chips colored by family.
 function modulesCard(s) {
   return acard('list-ul', 'Loaded modules', h('div', { className: 'card-body' },
-    chips(s.modules.map(m => chip(m.name.replace(/\.so$/, ''), moduleKind(m.name), `${m.desc}${m.use ? ` · in use ${m.use}×` : ''} · ${MODULE_GROUPS.find(([re]) => re.test(m.name))?.[1] ?? 'module'}`)))),
-  { subtitle: `${s.modules.length} modules` });
+    chips(s.modules.map(m => chip(h('span', {}, m.name.replace(/\.so$/, '')), moduleKind(m.name), `${m.desc}${m.use ? ` · ${t('in use {n}×', { n: m.use })}` : ''} · ${t(MODULE_GROUPS.find(([re]) => re.test(m.name))?.[1] ?? 'module')}`)))),
+  { subtitle: tn('{n} module', '{n} modules', s.modules.length) });
 }
 
 // The recent warnings and errors from /var/log/asterisk/messages.log.
 function problemsCard(s) {
   const p = s.problems;
-  if (!p.available) return acard('journal-text', 'Recent warnings and errors', h('div', { className: 'card-body text-secondary' }, 'Asterisk writes no messages.log, so there is nothing to show. Enable a "messages" file channel in logger.conf to see warnings and errors here.'));
+  if (!p.available) return acard('journal-text', 'Recent warnings and errors', h('div', { className: 'card-body text-secondary' }, t('Asterisk writes no messages.log, so there is nothing to show. Enable a "messages" file channel in logger.conf to see warnings and errors here.')));
   const levelKind = { error: 'danger', fatal: 'danger', warning: 'warning', notice: 'info' };
   const rows = [...p.entries].reverse().map(e => [muted(e.time), badge(e.level, e.benign ? '' : levelKind[e.level] ?? ''), mono(e.source),
     h('span', { className: 'text-break', title: e.benign ?? '' }, e.text, e.benign ? [' ', badge('harmless', 'info')] : null)]);
   return acard('journal-text', 'Recent warnings and errors',
-    rows.length ? h('div', { className: 'ast-log overflow-auto', style: 'max-height: 36rem' }, table(['Time', 'Level', 'Source', 'Message'], rows)) : h('div', { className: 'card-body text-secondary' }, 'The log holds no warning or error.'),
-    { subtitle: p.available ? `${p.entries.length} entr${p.entries.length === 1 ? 'y' : 'ies'}, newest first` : null });
+    rows.length ? h('div', { className: 'ast-log overflow-auto', style: 'max-height: 36rem' }, table(['Time', 'Level', 'Source', 'Message'], rows)) : h('div', { className: 'card-body text-secondary' }, t('The log holds no warning or error.')),
+    { subtitle: p.available ? tn('{n} entry, newest first', '{n} entries, newest first', p.entries.length) : null });
 }
 
 // The sections that need more than the status, and what each reads (see index.js): the page reads that data only while the section is on show.
@@ -117,24 +118,24 @@ export function overviewView(s, extra = {}) {
   const sum = s.summary;
   const sip = running && s.pjsip_loaded;
   const items = [
-    { id: 'daemon', title: 'Asterisk daemon', iconName: 'cpu', blurb: running ? `Asterisk ${s.version ?? '?'} · ${s.modules.length} modules` : 'not running', group: 'PBX' },
+    { id: 'daemon', title: 'Asterisk daemon', iconName: 'cpu', blurb: running ? t('Asterisk {ver} · {modules}', { ver: s.version ?? '?', modules: tn('{n} module', '{n} modules', s.modules.length) }) : 'not running', group: 'PBX' },
     ...(sip ? [
       { id: 'transports', title: 'Transports', iconName: 'broadcast', blurb: 'What Asterisk listens on', group: 'Network' },
-      { id: 'registrations', title: 'Registrations', iconName: 'telephone', blurb: sum.registrations ? `${sum.registered} of ${sum.registrations} registered` : 'none configured', group: 'SIP' },
+      { id: 'registrations', title: 'Registrations', iconName: 'telephone', blurb: sum.registrations ? t('{ok} of {total} registered', { ok: sum.registered, total: sum.registrations }) : 'none configured', group: 'SIP' },
       { id: 'signalling', title: 'Signalling', iconName: 'diagram-3', blurb: 'Phones, Asterisk and trunks', group: 'SIP' },
-      { id: 'endpoints', title: 'Endpoints', iconName: 'person', blurb: `Phones and trunks · ${sum.available} of ${sum.endpoints} available`, group: 'SIP' },
+      { id: 'endpoints', title: 'Endpoints', iconName: 'person', blurb: t('Phones and trunks · {avail} of {total} available', { avail: sum.available, total: sum.endpoints }), group: 'SIP' },
       { id: 'aors', title: 'AORs (address records)', iconName: 'pin-angle-fill', blurb: 'Where each endpoint is looked up', group: 'SIP' },
       { id: 'contacts', title: 'Contacts', iconName: 'activity', blurb: 'The addresses behind an AOR, now', group: 'SIP' },
     ] : []),
-    { id: 'live', title: 'Calls in progress', iconName: 'telephone', blurb: running ? (s.calls.active ? `${s.calls.active} now` : 'none now') : 'not available', group: 'Calls' },
+    { id: 'live', title: 'Calls in progress', iconName: 'telephone', blurb: running ? (s.calls.active ? t('{n} now', { n: s.calls.active }) : 'none now') : 'not available', group: 'Calls' },
     { id: 'history', title: 'Recent calls', iconName: 'clock-history', blurb: s.cdr?.backends?.length ? 'from the call records' : 'no call history', group: 'Calls' },
-    { id: 'problems', title: 'Warnings and errors', iconName: 'journal-text', blurb: s.problems.available ? `${s.problems.entries.length} in the log` : 'no log file', group: 'Log' },
+    { id: 'problems', title: 'Warnings and errors', iconName: 'journal-text', blurb: s.problems.available ? t('{n} in the log', { n: s.problems.entries.length }) : 'no log file', group: 'Log' },
   ];
   const on = id => extra.section === id;
   return [
     summaryTiles(s),
-    healthBanner(s.findings, 'Asterisk looks healthy.'),
-    sectioned('overview', 'Asterisk overview sections', items, layout => {
+    healthBanner(s.findings, 'Asterisk is healthy.'),
+    sectioned('overview', t('Asterisk overview sections'), items, layout => {
       layout.panelOf('daemon', daemonCard(s), running ? modulesCard(s) : null);
       if (on('transports') && extra.pjsip) layout.panelOf('transports', pjsipDown(extra.pjsip) ?? transportsCard(extra.pjsip) ?? emptyState('No transport is configured.'));
       if (on('signalling') && extra.pjsip) layout.panelOf('signalling', pjsipDown(extra.pjsip) ?? flowDiagram(extra.pjsip));

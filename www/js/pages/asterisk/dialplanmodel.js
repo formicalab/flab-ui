@@ -2,6 +2,8 @@
 // the routing map (endpoint -> context -> dialed endpoint). No DOM, no ubus. The data is the reply of `flab.asterisk dialplan`
 // ({ contexts: [{ name, includes, extensions: [{ pattern, steps: [{ prio, label, app, data }] }] }] }) and, for the map, of `flab.asterisk pjsip`.
 
+import { t } from '../../core/i18n.js';
+
 //#region extension patterns
 
 // Whether an extension name is a pattern (it starts with "_").
@@ -69,14 +71,14 @@ const SPECIAL = {
 
 // A pattern in plain words ("_0[1-9]." -> '"0", then 1–9, then one or more of anything'); an exact name is "exactly …".
 export function describePattern(name) {
-  if (!isPattern(name)) return SPECIAL[name] ?? `exactly “${name}”`;
-  const parts = patternTokens(name).map(t => {
-    if (t.kind === 'lit') return `“${t.ch}”`;
-    if (t.kind === 'any') return 'one or more of anything';
-    if (t.kind === 'early') return 'anything, even nothing';
-    return t.label === '0–9' ? 'a digit' : t.label;
+  if (!isPattern(name)) return SPECIAL[name] ? t(SPECIAL[name]) : t('exactly “{pat}”', { pat: name });
+  const parts = patternTokens(name).map(tok => {
+    if (tok.kind === 'lit') return `“${tok.ch}”`;
+    if (tok.kind === 'any') return t('one or more of anything');
+    if (tok.kind === 'early') return t('anything, even nothing');
+    return tok.label === '0–9' ? t('a digit') : tok.label;
   });
-  return parts.join(', then ');
+  return parts.join(t(', then '));
 }
 //#endregion
 
@@ -285,7 +287,7 @@ export function buildMap(dp, pjsip) {
       edges.push({ from: `ep:${e.name}`, to: `ctx:${e.context}`, kind: 'enter' });
       ctxNode.get(e.context).entries.push(e.name);
     } else {
-      note('warn', `Endpoint ${e.name} sends its calls to the context “${e.context}”, which the dialplan does not define: they are rejected.`);
+      note('warn', t('Endpoint {name} sends its calls to the context “{ctx}”, which the dialplan does not define: they are rejected.', { name: e.name, ctx: e.context }));
     }
   }
 
@@ -300,16 +302,20 @@ export function buildMap(dp, pjsip) {
             id = `tg:${d.endpoint}`;
             const ep = byEndpoint.get(d.endpoint);
             node = { id, kind: 'endpoint', name: d.endpoint, state: ep?.state ?? null, role: ep?.role ?? null, known: Boolean(ep) };
-            if (!ep && pjsip?.available) note('warn', `The dialplan dials PJSIP/${d.endpoint}${d.via ? ` (the value of ${d.via})` : ''} (context ${c.name}, extension ${ext.pattern}), but Asterisk has no endpoint of that name.`);
+            if (!ep && pjsip?.available) {
+              note('warn', d.via
+                ? t('The dialplan dials PJSIP/{ep} (the value of {via}) (context {ctx}, extension {ext}), but Asterisk has no endpoint of that name.', { ep: d.endpoint, via: d.via, ctx: c.name, ext: ext.pattern })
+                : t('The dialplan dials PJSIP/{ep} (context {ctx}, extension {ext}), but Asterisk has no endpoint of that name.', { ep: d.endpoint, ctx: c.name, ext: ext.pattern }));
+            }
           } else if (d.kind === 'dynamic') {
             id = 'tg:dynamic';
-            node = { id, kind: 'dynamic', name: 'any endpoint (chosen at run time)', state: null, role: null, known: true };
+            node = { id, kind: 'dynamic', name: t('any endpoint (chosen at run time)'), state: null, role: null, known: true };
           } else if (d.kind === 'local') {
             id = `tg:local:${d.context}`;
-            node = { id, kind: 'local', name: `Local channel → ${d.context ?? '?'}`, state: null, role: null, known: true };
+            node = { id, kind: 'local', name: t('Local channel → {ctx}', { ctx: d.context ?? '?' }), state: null, role: null, known: true };
           } else {
             id = `tg:${d.tech}`;
-            node = { id, kind: 'other', name: `${d.tech} channel`, state: null, role: null, known: true };
+            node = { id, kind: 'other', name: t('{tech} channel', { tech: d.tech }), state: null, role: null, known: true };
           }
           if (!targets.has(id)) targets.set(id, node);
           const key = `${c.name}|${id}`;
@@ -320,8 +326,15 @@ export function buildMap(dp, pjsip) {
           ctxNode.get(c.name).dials++;
         }
         for (const j of stepJumps(dp, step, { context: c.name, exten: ext.pattern })) {
-          if (j.missing) note('warn', `${c.name} ${ext.pattern} step ${step.prio} (${step.app}) jumps to ${j.context},${j.exten},${j.prio}: the ${j.missing} does not exist.`);
-          else if (!j.dynamic && j.context !== c.name && !ctxNode.get(c.name).jumps.includes(j.context)) ctxNode.get(c.name).jumps.push(j.context);
+          if (j.missing) {
+            const dest = `${j.context},${j.exten},${j.prio}`;
+            const msg = j.missing === 'context'
+              ? t('{ctx} {ext} step {prio} ({app}) jumps to {dest}: the context does not exist.', { ctx: c.name, ext: ext.pattern, prio: step.prio, app: step.app, dest })
+              : j.missing === 'extension'
+                ? t('{ctx} {ext} step {prio} ({app}) jumps to {dest}: the extension does not exist.', { ctx: c.name, ext: ext.pattern, prio: step.prio, app: step.app, dest })
+                : t('{ctx} {ext} step {prio} ({app}) jumps to {dest}: the label does not exist.', { ctx: c.name, ext: ext.pattern, prio: step.prio, app: step.app, dest });
+            note('warn', msg);
+          } else if (!j.dynamic && j.context !== c.name && !ctxNode.get(c.name).jumps.includes(j.context)) ctxNode.get(c.name).jumps.push(j.context);
         }
       }
     }
@@ -337,7 +350,7 @@ export function buildMap(dp, pjsip) {
     for (const next of [...c.includes, ...c.jumps]) if (ctxNode.has(next) && !ctxNode.get(next).reached) queue.push(next);
   }
   if (endpoints.length) {
-    for (const c of contexts) if (!c.reached) note('info', `The context “${c.name}” is not used by any endpoint and nothing includes or jumps to it.`);
+    for (const c of contexts) if (!c.reached) note('info', t('The context “{name}” is not used by any endpoint and nothing includes or jumps to it.', { name: c.name }));
   }
   return { entries, contexts, targets: [...targets.values()], edges, findings };
 }

@@ -4,6 +4,7 @@ import { h } from '../../core/dom.js';
 import { ubus } from '../../core/ubus.js';
 import { badge, emptyState, muted, button } from '../../core/ui.js';
 import { fmtBytes } from '../../core/format.js';
+import { t, tn } from '../../core/i18n.js';
 import { readLines, sections, splitOption } from './configmodel.js';
 import { acard, sectioned } from './parts.js';
 import { dataNodes } from './steps.js';
@@ -42,31 +43,31 @@ function lineNode(l, hl) {
 export function configView(cfg) {
   if (!cfg.files.length) return [emptyState('No Asterisk configuration file was found in /etc/asterisk.')];
   const visible = cfg.files.filter(f => !state.hideEmpty || f.active > 0 || f.key === state.file);
-  const items = visible.map(f => ({ id: f.key, title: f.name, iconName: 'journal-text', blurb: `${f.active != null ? `${f.active} active` : 'no settings'}${f.changed ? ' · changed' : ''}`, group: 'Files' }));
+  const items = visible.map(f => ({ id: f.key, title: f.name, raw: true, iconName: 'journal-text', blurb: `${f.active != null ? t('{n} active', { n: f.active }) : t('no settings')}${f.changed ? ` · ${t('changed')}` : ''}`, group: 'Files' }));
   const footer = button(state.hideEmpty ? 'Show files with no settings' : 'Hide files with no settings', null, () => { state.hideEmpty = !state.hideEmpty; rerender(); }, 'btn-outline-secondary w-100');
   // The list of files at the left: only the one that is read has a panel with content; picking another reads it.
-  const filesLayout = panel => [sectioned('config', 'Configuration files', items, layout => layout.panelOf(state.file, panel), {
+  const filesLayout = panel => [sectioned('config', t('Configuration files'), items, layout => layout.panelOf(state.file, panel), {
     current: state.file, footer,
     onPick: id => { state.file = id; state.line = null; state.lineScrolled = false; reload(); },
   })];
   const doc = cfg.file;
-  if (!doc || doc.error) return filesLayout(acard('journal-text', 'The file cannot be read', h('div', { className: 'card-body text-danger' }, doc?.error ?? 'The file cannot be read.')));
+  if (!doc || doc.error) return filesLayout(acard('journal-text', 'The file cannot be read', h('div', { className: 'card-body text-danger' }, doc?.error ?? t('The file cannot be read.'))));
 
   const lines = readLines(doc.text);
   const secs = sections(lines);
-  const jump = h('select', { className: 'form-select form-select-sm w-auto mw-100', title: 'Jump to a section', onchange: e => { document.getElementById(`ast-line-${e.target.value}`)?.scrollIntoView({ block: 'start' }); e.target.value = ''; } },
-    h('option', { value: '' }, `Jump to a section (${secs.length})…`), secs.map(s => h('option', { value: s.line }, `${s.name}${s.type ? ` · ${s.type}` : ''}  (line ${s.line})`)));
+  const jump = h('select', { className: 'form-select form-select-sm w-auto mw-100', title: t('Jump to a section'), onchange: e => { document.getElementById(`ast-line-${e.target.value}`)?.scrollIntoView({ block: 'start' }); e.target.value = ''; } },
+    h('option', { value: '' }, t('Jump to a section ({n})…', { n: secs.length })), secs.map(s => h('option', { value: s.line }, `${s.name}${s.type ? ` · ${s.type}` : ''}  (${t('line {n}', { n: s.line })})`)));
   const head = h('div', { className: 'card-body border-bottom vstack gap-2' },
-    h('div', { className: 'd-flex flex-wrap align-items-center gap-2' }, muted(`${fmtBytes(doc.size)} · modified ${new Date(doc.mtime * 1000).toLocaleString()}`),
+    h('div', { className: 'd-flex flex-wrap align-items-center gap-2' }, muted(t('{size} · modified {when}', { size: fmtBytes(doc.size), when: new Date(doc.mtime * 1000).toLocaleString() })),
       doc.changed ? badge('changed after Asterisk loaded it', 'warning') : null,
-      doc.redacted ? badge(`${doc.redacted} secret${doc.redacted > 1 ? 's' : ''} hidden`, 'info') : null,
+      doc.redacted ? badge(tn('{n} secret hidden', '{n} secrets hidden', doc.redacted), 'info') : null,
       doc.truncated ? badge('shown in part', 'warning') : null),
     secs.length ? jump : null);
-  const code = h('div', { className: 'ast-code overflow-auto font-monospace small py-2', style: 'max-height: 70vh', role: 'region', 'aria-label': `Contents of ${doc.name}` }, lines.map(l => lineNode(l, state.line)));
+  const code = h('div', { className: 'ast-code overflow-auto font-monospace small py-2', style: 'max-height: 70vh', role: 'region', 'aria-label': t('Contents of {name}', { name: doc.name }) }, lines.map(l => lineNode(l, state.line)));
   if (state.line && !state.lineScrolled) {
     state.lineScrolled = true;
     // Once per jump, after the redraw has put the lines in place.
     setTimeout(() => document.getElementById(`ast-line-${state.line}`)?.scrollIntoView({ block: 'center' }), 80);
   }
-  return filesLayout(acard('journal-text', doc.name, [head, code], { subtitle: doc.path }));
+  return filesLayout(acard('journal-text', h('span', {}, doc.name), [head, code], { subtitle: h('span', {}, doc.path) }));
 }

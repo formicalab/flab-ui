@@ -8,6 +8,7 @@ import { icon } from '../../core/icons.js';
 import { openDrawer } from '../../core/drawer.js';
 import { alert, button } from '../../core/ui.js';
 import { fieldRow, note, warningNotes } from '../../core/forms.js';
+import { t } from '../../core/i18n.js';
 import { REDIRECT_GROUPS, RULE_GROUPS, ZONE_GROUPS, PROTOCOLS } from './schema.js';
 import { KINDS, fieldFor, findItem, forwardLinks, isShown, live, newValues, zoneName } from './edit.js';
 import { redirectWords, ruleWords } from './describe.js';
@@ -17,8 +18,6 @@ import { fieldSection } from './parts.js';
 
 // The groups of each kind's panel.
 const GROUPS = { zones: ZONE_GROUPS, rules: RULE_GROUPS, redirects: REDIRECT_GROUPS };
-// What the panel's title says it is.
-const TITLES = { zones: 'zone', rules: 'traffic rule', redirects: 'port forward' };
 // The options whose value changes how the other fields are worded (a source NAT words them differently), so the form is built again.
 const REBUILD = new Set(['target']);
 
@@ -42,8 +41,8 @@ export function openItemDrawer({ key, id, data, getDraft, onSave, onClose }) {
 
   const errorsBox = h('div', { className: 'vstack gap-2 w-100' });
   const words = h('span', { className: 'fw-words' });
-  const save = button(isNew ? 'Add to the changes' : 'Update the changes', 'check2', () => { onSave(values, links); shown.close(); }, 'btn-primary');
-  const cancel = button('Cancel', null, () => shown.close());
+  const save = button(isNew ? t('Add to the changes') : t('Update the changes'), 'check2', () => { onSave(values, links); shown.close(); }, 'btn-primary');
+  const cancel = button(t('Cancel'), null, () => shown.close());
   // The wrappers of the controls (field key to element) and of the groups, to show and hide them as the values change.
   let wrappers = {};
   let groupBoxes = [];
@@ -96,7 +95,7 @@ export function openItemDrawer({ key, id, data, getDraft, onSave, onClose }) {
     if (f.control === 'networks') {
       const owner = new Map(live(d.zones).filter(z => z.id !== id).flatMap(z => z.values.network.map(n => [n, zoneName(z)])));
       const items = data.networks.filter(n => n.name !== 'loopback' || values.network.includes('loopback')).map(n => ({
-        value: n.name, note: owner.has(n.name) ? `now in zone ${owner.get(n.name)}: choosing it moves it here` : (n.addrs ?? [])[0] ?? '',
+        value: n.name, note: owner.has(n.name) ? t('now in zone {zone}: choosing it moves it here', { zone: owner.get(n.name) }) : (n.addrs ?? [])[0] ?? '',
       }));
       return checkField(f, c, items);
     }
@@ -107,10 +106,15 @@ export function openItemDrawer({ key, id, data, getDraft, onSave, onClose }) {
     if (f.zone) {
       const names = zoneNames();
       const any = f.zone === 'src' || f.zone === 'dest';
-      const blank = { src: 'None: the traffic comes from the router itself', dest: 'None: the traffic goes to the router itself', srcOnly: 'Choose a zone', destOnly: values.target === 'SNAT' ? 'Choose a zone' : 'Automatic: the zone of the internal address' }[f.zone];
-      g = { ...f, options: [...(any ? ['*'] : []), ...names], labels: { '*': 'Any zone' }, blank };
+      const blank = {
+        src: t('None: the traffic comes from the router itself'),
+        dest: t('None: the traffic goes to the router itself'),
+        srcOnly: t('Choose a zone'),
+        destOnly: values.target === 'SNAT' ? t('Choose a zone') : t('Automatic: the zone of the internal address'),
+      }[f.zone];
+      g = { ...f, options: [...(any ? ['*'] : []), ...names], labels: { '*': t('Any zone') }, blank };
     } else if (key === 'zones' && ['input', 'output', 'forward'].includes(f.key)) {
-      g = { ...f, blank: `Default (${d.defaults[f.key] || 'DROP'}, from the global settings)` };
+      g = { ...f, blank: t('Default ({verdict}, from the global settings)', { verdict: d.defaults[f.key] || 'DROP' }) };
     }
     const node = fieldRow(g, c);
     if (f.fallback != null && f.type === 'enum') {
@@ -124,7 +128,7 @@ export function openItemDrawer({ key, id, data, getDraft, onSave, onClose }) {
     }
     if (key === 'zones' && f.key === 'name' && !isNew) {
       inputs.name.disabled = true;
-      inputs.name.title = 'A zone cannot be renamed here: rules and forwardings refer to it by name.';
+      inputs.name.title = t('A zone cannot be renamed here: rules and forwardings refer to it by name.');
     }
     return node;
   }
@@ -135,7 +139,7 @@ export function openItemDrawer({ key, id, data, getDraft, onSave, onClose }) {
     wrappers = {};
     groupBoxes = [];
     const parts = [];
-    if (key !== 'zones') parts.push(alert('info', 'info-circle', 'What it does', words));
+    if (key !== 'zones') parts.push(alert('info', 'info-circle', t('What it does'), words));
     for (const g of GROUPS[key]) {
       const list = fields.filter(f => f.group === g.id);
       if (!list.length) continue;
@@ -156,7 +160,7 @@ export function openItemDrawer({ key, id, data, getDraft, onSave, onClose }) {
     const direction = (list, label, hint) => checkField({ label, hint }, { get: () => list, disabled: false, touched, register: () => {}, redraw: () => {} }, items);
     return fieldSection({
       title: 'Traffic to and from other zones',
-      legend: 'A forwarding lets one zone send new connections to another, in one direction only (replies are always let back in). To let two zones talk both ways, tick both boxes. Traffic between interfaces of this same zone is the Forward policy above.',
+      legend: t('A forwarding lets one zone send new connections to another, in one direction only (replies are always let back in). To let two zones talk both ways, tick both boxes. Traffic between interfaces of this same zone is the Forward policy above.'),
     }, [
       direction(links.to, 'May forward to', 'Hosts in this zone may start connections to these zones.'),
       direction(links.from, 'May receive from', 'Hosts in these zones may start connections to this zone.'),
@@ -169,9 +173,17 @@ export function openItemDrawer({ key, id, data, getDraft, onSave, onClose }) {
     sync();
   }
 
+  const trimmed = values.name?.trim();
+  const title = isNew
+    ? { zones: t('Add a zone'), rules: t('Add a traffic rule'), redirects: t('Add a port forward') }[key]
+    : key === 'zones' ? t('Settings of zone {zone}', { zone: values.name })
+    : trimmed
+      ? (key === 'rules' ? t('Settings of traffic rule “{name}”', { name: trimmed }) : t('Settings of port forward “{name}”', { name: trimmed }))
+      : (key === 'rules' ? t('Settings of traffic rule') : t('Settings of port forward'));
+
   const shown = openDrawer({
-    title: isNew ? `Add a ${TITLES[key]}` : `Settings of ${TITLES[key]}${key === 'zones' ? ` ${values.name}` : values.name?.trim() ? ` “${values.name.trim()}”` : ''}`,
-    subtitle: key === 'zones' ? 'A group of interfaces with one set of default policies' : key === 'rules' ? 'A rule of /etc/config/firewall' : 'A redirect section of /etc/config/firewall',
+    title,
+    subtitle: key === 'zones' ? t('A group of interfaces with one set of default policies') : key === 'rules' ? t('A rule of /etc/config/firewall') : t('A redirect section of /etc/config/firewall'),
     icon: icon('gear', 20),
     body: h('div', {}),
     footer: [errorsBox, cancel, save],

@@ -127,7 +127,7 @@ export function connectionsView(data, state, rerender, pick) {
   layout.panelOf('destinations', topCard('Busiest destinations', data.aggregates.destinations, data, pickHost));
   return [
     summary(data),
-    healthBanner(findings, 'The connection table looks healthy.'),
+    healthBanner(findings, 'The connection table is healthy.'),
     h('div', {}, layout.build()),
   ];
 }

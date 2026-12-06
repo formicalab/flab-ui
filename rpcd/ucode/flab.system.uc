@@ -119,8 +119,8 @@ function build() {
 	};
 }
 
-// Reads optional module manifests installed by flab-ui feature packages. Invalid files are ignored rather than
-// taking down the base UI; the browser independently validates every field before creating a route.
+// Reads optional module manifests and installed i18n language packs. Invalid files are ignored rather than
+// taking down the base UI; the browser independently validates every field before creating a route or locale.
 function modules() {
 	let root = `${WEB_ROOT}/modules`, out = [];
 	for (let name in sort(lsdir(root) ?? [])) {
@@ -136,7 +136,24 @@ function modules() {
 			continue;
 		}
 	}
-	return { modules: out };
+	let i18n_root = `${WEB_ROOT}/i18n`, languages = [];
+	for (let name in sort(lsdir(i18n_root) ?? [])) {
+		let m = match(name, /^([A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*)\.json$/);
+		let raw = m ? readfile(`${i18n_root}/${name}`) : null;
+		if (raw == null)
+			continue;
+		try {
+			let value = json(raw);
+			if (type(value) != 'object')
+				continue;
+			let meta = type(value._meta) == 'object' ? value._meta : null;
+			let label = meta && type(meta.label) == 'string' && length(meta.label) ? meta.label : m[1];
+			push(languages, { id: m[1], label });
+		} catch (e) {
+			continue;
+		}
+	}
+	return { modules: out, languages };
 }
 
 function ntp_sync() {

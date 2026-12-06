@@ -3,6 +3,7 @@
 // `currentColor` with the text-* classes for lines and dots, --tblr-* variables for the fills and strokes of the boxes.
 import { h } from '../../core/dom.js';
 import { badge, button, healthBanner, mono } from '../../core/ui.js';
+import { t, tn } from '../../core/i18n.js';
 import { openEndpointDrawer } from './pjsip.js';
 import { endpointKind } from './pjsipmodel.js';
 import { acard, dot, facts } from './parts.js';
@@ -39,13 +40,13 @@ function boxStyle(kind, { unused, sel, bad }) {
 
 // The routing map of `map` (dialplanmodel.buildMap) with the live endpoint data `endpoints` (Map name -> endpoint) for the side panel.
 export function mapView(dp, map, endpoints) {
-  if (!map.contexts.length) return acard('signpost-split', 'Routing map', h('div', { className: 'card-body text-secondary' }, 'The dialplan has no context to draw.'));
+  if (!map.contexts.length) return acard('signpost-split', 'Routing map', h('div', { className: 'card-body text-secondary' }, t('The dialplan has no context to draw.')));
   // Order: contexts that endpoints enter first, then the ones only reached from other contexts, then the unused ones.
   const rank = c => c.entries.length ? 0 : c.reached ? 1 : 2;
   const contexts = [...map.contexts].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
   const order = new Map(contexts.map((c, i) => [`ctx:${c.name}`, i]));
   const entries = [...map.entries].sort((a, b) => (order.get(`ctx:${a.context}`) ?? 99) - (order.get(`ctx:${b.context}`) ?? 99) || a.name.localeCompare(b.name));
-  const firstUse = t => Math.min(99, ...map.edges.filter(e => e.to === t.id).map(e => order.get(e.from) ?? 99));
+  const firstUse = tg => Math.min(99, ...map.edges.filter(e => e.to === tg.id).map(e => order.get(e.from) ?? 99));
   const targets = [...map.targets].sort((a, b) => firstUse(a) - firstUse(b) || a.name.localeCompare(b.name));
 
   const L = { entry: layout(entries.map(e => ({ ...e, id: `ep:${e.name}` })), 'entry'), ctx: layout(contexts.map(c => ({ ...c, id: `ctx:${c.name}` })), 'ctx'), target: layout(targets, 'target') };
@@ -65,7 +66,7 @@ export function mapView(dp, map, endpoints) {
   const sel = state.mapSel && at.has(`ctx:${state.mapSel}`) ? `ctx:${state.mapSel}` : null;
   const touches = id => !sel || id === sel || map.edges.some(e => (e.from === sel && e.to === id) || (e.to === sel && e.from === id));
 
-  const svg = el('svg', { viewBox: `0 0 ${W} ${total + 8}`, class: 'ast-svg d-block w-100', style: 'min-width: 640px; height: auto', role: 'img', 'aria-label': 'Routing map: endpoints, contexts and the endpoints they dial', 'font-size': 13 });
+  const svg = el('svg', { viewBox: `0 0 ${W} ${total + 8}`, class: 'ast-svg d-block w-100', style: 'min-width: 640px; height: auto', role: 'img', 'aria-label': t('Routing map: endpoints, contexts and the endpoints they dial'), 'font-size': 13 });
   // Column titles are HTML above the SVG; edges go first so nodes sit on top.
   for (const e of map.edges) {
     const a = at.get(e.from), b = at.get(e.to);
@@ -78,7 +79,7 @@ export function mapView(dp, map, endpoints) {
       d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`, class: `ast-edge ${e.kind} ${unknown ? 'bad' : ''} ${dim ? 'dim opacity-25' : 'opacity-75'} ${color}`,
       fill: 'none', stroke: 'currentColor', 'stroke-linecap': 'round', 'stroke-width': e.kind === 'dial' ? 1.5 + Math.min(e.count, 6) * 0.4 : 1.5, ...(unknown ? { 'stroke-dasharray': '6 5' } : {}),
     });
-    path.append(el('title', {}, e.kind === 'dial' ? `${e.from.slice(4)} dials ${b.name} from: ${e.patterns.join(', ')}` : `${a.name} enters ${e.to.slice(4)}`));
+    path.append(el('title', {}, e.kind === 'dial' ? t('{ctx} dials {target} from: {patterns}', { ctx: e.from.slice(4), target: b.name, patterns: e.patterns.join(', ') }) : t('{ep} enters {ctx}', { ep: a.name, ctx: e.to.slice(4) })));
     svg.append(path);
   }
   const node = (n, kind) => {
@@ -89,18 +90,18 @@ export function mapView(dp, map, endpoints) {
     g.append(el('rect', { width: n.w, height: n.h, rx: 10, style: boxStyle(kind, { unused, sel: n.id === sel, bad }) }));
     const text = (x, y, cls, content, weight) => el('text', { x, y, class: cls, fill: 'currentColor', ...(weight ? { 'font-weight': weight } : {}), ...(cls.includes('sub') ? { 'font-size': 11 } : {}), 'pointer-events': 'none' }, content);
     if (kind === 'ctx') {
-      g.append(text(14, 24, 'nm text-body', clip(n.name, 30), 600), text(14, 42, 'sub text-secondary', `${n.extensions} extension${n.extensions === 1 ? '' : 's'}${n.includes.length ? ` · includes ${clip(n.includes.join(', '), 22)}` : ''}`),
-        text(14, 58, 'sub text-secondary', n.jumps.length ? `jumps to ${clip(n.jumps.join(', '), 28)}` : (n.dials ? `${n.dials} dial step${n.dials === 1 ? '' : 's'}` : '')));
+      g.append(text(14, 24, 'nm text-body', clip(n.name, 30), 600), text(14, 42, 'sub text-secondary', `${tn('{n} extension', '{n} extensions', n.extensions)}${n.includes.length ? ` · ${t('includes {list}', { list: clip(n.includes.join(', '), 22) })}` : ''}`),
+        text(14, 58, 'sub text-secondary', n.jumps.length ? t('jumps to {list}', { list: clip(n.jumps.join(', '), 28) }) : (n.dials ? tn('{n} dial step', '{n} dial steps', n.dials) : '')));
       g.addEventListener('click', () => { state.mapSel = state.mapSel === n.name ? null : n.name; rerender(); });
     } else {
       const ep = endpoints.get(n.name);
       const kind2 = ep ? endpointKind(ep) : (n.state ? endpointKind({ state: n.state, role: n.role }) : '');
       g.append(el('circle', { cx: 16, cy: n.h / 2, r: 5, class: `ast-dot-svg ${kind2 || 'neutral'} ${DOT_CLASS[kind2] ?? 'text-secondary'}`, fill: 'currentColor' }),
         text(30, 20, 'nm text-body', clip(n.name, 28), 600),
-        text(30, 36, 'sub text-secondary', kind === 'entry' ? (n.context ? `${n.role} · context ${clip(n.context, 16)}` : 'context unknown') : (n.known === false ? 'no such endpoint' : (n.state ?? (n.kind === 'dynamic' ? 'resolved when the call is placed' : ' ')))));
+        text(30, 36, 'sub text-secondary', kind === 'entry' ? (n.context ? t('{role} · context {ctx}', { role: t(n.role), ctx: clip(n.context, 16) }) : t('context unknown')) : (n.known === false ? t('no such endpoint') : (n.state ? t(n.state) : (n.kind === 'dynamic' ? t('resolved when the call is placed') : ' ')))));
       if (ep) g.addEventListener('click', () => openEndpointDrawer(ep));
     }
-    g.append(el('title', {}, kind === 'ctx' ? `Context ${n.name}` : n.name));
+    g.append(el('title', {}, kind === 'ctx' ? t('Context {name}', { name: n.name }) : n.name));
     return g;
   };
   for (const n of L.entry.placed) svg.append(node(n, 'entry'));
@@ -111,16 +112,16 @@ export function mapView(dp, map, endpoints) {
   const detail = selected ? h('div', { className: 'card-body border-top' },
     facts([
       ['Context', mono(selected.name)],
-      ['Entered by', selected.entries.length ? selected.entries.map(n => mono(n)).flatMap((n, i) => i ? [', ', n] : [n]) : 'no endpoint'],
-      ['Calls', map.edges.filter(e => e.from === sel && e.kind === 'dial').map(e => `${at.get(e.to)?.name} (${e.patterns.slice(0, 4).join(', ')}${e.patterns.length > 4 ? ', …' : ''})`).join(' · ') || 'nothing'],
-      ['Includes / jumps to', [...selected.includes, ...selected.jumps].join(', ') || 'nothing'],
+      ['Entered by', selected.entries.length ? selected.entries.map(n => mono(n)).flatMap((n, i) => i ? [', ', n] : [n]) : t('no endpoint')],
+      ['Calls', map.edges.filter(e => e.from === sel && e.kind === 'dial').map(e => `${at.get(e.to)?.name} (${e.patterns.slice(0, 4).join(', ')}${e.patterns.length > 4 ? ', …' : ''})`).join(' · ') || t('nothing')],
+      ['Includes / jumps to', [...selected.includes, ...selected.jumps].join(', ') || t('nothing')],
     ], '16rem'),
     button('Open this context', 'diagram-3', () => visit(() => { state.ctx = selected.name; state.ext = null; state.hl = null; go('dialplan'); }), 'btn-outline-primary mt-3')) : null;
 
-  const legend = h('div', { className: 'card-body border-top text-secondary' }, 'Click a context to highlight its wiring. ',
-    dot('success'), ' available ', dot('warning'), ' phone offline ', dot('danger'), ' trunk down ',
-    badge('dashed red', 'danger'), ' dials an endpoint that does not exist. Line width grows with the number of dial steps.');
-  const titles = h('div', { className: 'row g-0 subheader mb-2' }, h('span', { className: 'col-4' }, 'Endpoints (where calls enter)'), h('span', { className: 'col-4 text-center' }, 'Contexts'), h('span', { className: 'col-4 text-end' }, 'Dialed endpoints'));
+  const legend = h('div', { className: 'card-body border-top text-secondary' }, t('Click a context to highlight its wiring.'), ' ',
+    dot('success'), ' ', t('available'), ' ', dot('warning'), ' ', t('phone offline'), ' ', dot('danger'), ' ', t('trunk down'), ' ',
+    badge('dashed red', 'danger'), ' ', t('dials an endpoint that does not exist. Line width grows with the number of dial steps.'));
+  const titles = h('div', { className: 'row g-0 subheader mb-2' }, h('span', { className: 'col-4' }, t('Endpoints (where calls enter)')), h('span', { className: 'col-4 text-center' }, t('Contexts')), h('span', { className: 'col-4 text-end' }, t('Dialed endpoints')));
   return [
     healthBanner(map.findings, 'The dialplan and the endpoints fit together.'),
     acard('signpost-split', 'Routing map', [h('div', { className: 'card-body overflow-auto' }, h('div', { className: 'mx-auto', style: 'min-width: 640px; max-width: 980px' }, titles, svg)), legend, detail]),

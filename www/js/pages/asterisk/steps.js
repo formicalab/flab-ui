@@ -2,6 +2,7 @@
 // destination. Used by the browser and by the number tester.
 import { h } from '../../core/dom.js';
 import { badge, linkButton, muted } from '../../core/ui.js';
+import { t } from '../../core/i18n.js';
 import { appInfo } from './apps.js';
 import { globalVars, stepDials, stepJumps } from './dialplanmodel.js';
 import { endpointKind } from './pjsipmodel.js';
@@ -11,7 +12,7 @@ import { go, rerender, state, visit } from './state.js';
 // A text with its ${variables} and $[expressions] marked, and the redaction marker flagged.
 export function dataNodes(text) {
   return text.split(/(\$\{[^}]*\}|\$\[[^\]]*\]|<redacted>)/).filter(p => p !== '').map(part => {
-    if (part === '<redacted>') return h('span', { className: 'badge bg-warning-lt', title: 'The value is hidden by flab-ui' }, part);
+    if (part === '<redacted>') return h('span', { className: 'badge bg-warning-lt', title: t('The value is hidden by flab-ui') }, part);
     if (part.startsWith('${') || part.startsWith('$[')) return h('span', { className: 'text-azure' }, part);
     return part;
   });
@@ -41,19 +42,24 @@ function annotations(dp, map, step, here) {
   const out = [];
   for (const j of stepJumps(dp, step, here)) {
     const same = j.context === here.context && j.exten === here.exten;
-    const where = j.dynamic ? 'through a variable' : same ? `${j.prio}${j.label ? ` [${j.label}]` : ''}` : `${j.context},${j.exten},${j.prio}`;
-    const text = `${j.branch === 'always' ? '→' : j.branch === 'then' ? '→ if true:' : '→ else:'} ${where}`;
+    const where = j.dynamic ? t('through a variable') : same ? `${j.prio}${j.label ? ` [${j.label}]` : ''}` : `${j.context},${j.exten},${j.prio}`;
+    const text = `${j.branch === 'always' ? '→' : j.branch === 'then' ? t('→ if true:') : t('→ else:')} ${where}`;
+    const missingText = j.missing === 'context'
+      ? t('{text} (no such context)', { text })
+      : j.missing === 'extension'
+        ? t('{text} (no such extension)', { text })
+        : t('{text} (no such label)', { text });
     out.push(j.dynamic ? muted(text) : j.missing
-      ? badge(`${text} (no such ${j.missing})`, 'warning')
-      : linkButton(text, () => jumpTo(j.context, j.exten, j.prio), { title: j.cond ? `When ${j.cond}` : 'Show the destination' }, 'ast-jump text-start'));
+      ? badge(missingText, 'warning')
+      : linkButton(h('span', {}, text), () => jumpTo(j.context, j.exten, j.prio), { title: j.cond ? t('When {cond}', { cond: j.cond }) : t('Show the destination') }, 'ast-jump text-start'));
   }
   for (const d of stepDials(step, globalVars(dp))) {
     if (d.kind === 'endpoint') {
-      const t = map.targets.find(x => x.id === `tg:${d.endpoint}`);
-      out.push(h('span', { className: 'text-nowrap', title: (t?.known ? `${d.endpoint}: ${t.state}` : `Asterisk has no endpoint ${d.endpoint}`) + (d.via ? ` (the value of ${d.via})` : '') },
-        dot(t?.known ? endpointKind({ state: t.state, role: t.role }) : 'danger'), `calls ${d.endpoint}`));
+      const tg = map.targets.find(x => x.id === `tg:${d.endpoint}`);
+      out.push(h('span', { className: 'text-nowrap', title: (tg?.known ? `${d.endpoint}: ${t(tg.state)}` : t('Asterisk has no endpoint {name}', { name: d.endpoint })) + (d.via ? ` (${t('the value of {via}', { via: d.via })})` : '') },
+        dot(tg?.known ? endpointKind({ state: tg.state, role: tg.role }) : 'danger'), t('calls {name}', { name: d.endpoint })));
     } else if (d.kind === 'dynamic') out.push(muted('calls an endpoint chosen at run time'));
-    else if (d.kind === 'local') out.push(muted(`calls a Local channel into ${d.context ?? '?'}`));
+    else if (d.kind === 'local') out.push(muted(t('calls a Local channel into {ctx}', { ctx: d.context ?? '?' })));
   }
   return out;
 }
@@ -68,9 +74,9 @@ export function stepsTable(dp, map, ext, here) {
       h('td', {}, h('span', { className: `ast-app ${info.cat} badge ${APP_CLASS[info.cat] ?? 'bg-secondary-lt'}`, title: info.text || s.app }, s.app)),
       h('td', { className: 'font-monospace text-break', style: 'min-width: 14rem' }, dataNodes(s.data)),
       h('td', { style: 'min-width: 10rem' }, h('div', { className: 'vstack align-items-start' }, annotations(dp, map, s, here))),
-      h('td', { className: 'ast-src text-nowrap' }, s.source ? linkButton(`${s.source.file}:${s.source.line}`, () => visit(() => go('config', { file: s.source.file, line: s.source.line })),
-        { title: 'Show this line in the configuration file' }, 'font-monospace') : null));
+      h('td', { className: 'ast-src text-nowrap' }, s.source ? linkButton(h('span', {}, `${s.source.file}:${s.source.line}`), () => visit(() => go('config', { file: s.source.file, line: s.source.line })),
+        { title: t('Show this line in the configuration file') }, 'font-monospace') : null));
   });
   return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm card-table mb-0' },
-    h('thead', {}, h('tr', {}, ['#', 'Label', 'Application', 'Arguments', 'Next', 'Source'].map(c => h('th', {}, c)))), h('tbody', {}, rows)));
+    h('thead', {}, h('tr', {}, ['#', 'Label', 'Application', 'Arguments', 'Next', 'Source'].map(c => h('th', {}, t(c))))), h('tbody', {}, rows)));
 }

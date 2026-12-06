@@ -2,6 +2,7 @@
 // findings (what looks wrong). Pure data in, plain values out, apart from the rate tracker.
 import { createTracker, latest } from '../../core/rates.js';
 import { fmtNum } from '../../core/format.js';
+import { t, tn } from '../../core/i18n.js';
 
 // Module-level so rate history survives the redraw on every poll. Series keys: rule/<kind>/<key>,
 // zone/<name>/from and zone/<name>/to (packets and bytes of the zone's reject/drop counters).
@@ -41,11 +42,11 @@ export function describeMatch(r) {
   const isIcmp = proto.some(p => /^icmp/.test(p));
   let what = upper(proto).join('/');
   if (r.dest_port?.length) what += ` ${r.dest_port.join(', ')}`;
-  if (isIcmp && r.icmp_type?.length) what += ` ${r.icmp_type.length > 3 ? `${r.icmp_type.length} message types` : r.icmp_type.join(', ')}`;
-  if (r.src_ip?.length) what += ` from ${r.src_ip.join(', ')}`;
-  if (r.dest_ip?.length) what += ` to ${[].concat(r.dest_ip).join(', ')}`;
-  if (r.limit) what += ` (limited to ${r.limit})`;
-  if (r.family && r.family !== 'any') what += ` · ${r.family.replace('ipv', 'IPv')} only`;
+  if (isIcmp && r.icmp_type?.length) what += ` ${r.icmp_type.length > 3 ? t('{n} message types', { n: r.icmp_type.length }) : r.icmp_type.join(', ')}`;
+  if (r.src_ip?.length) what += ` ${t('from {list}', { list: r.src_ip.join(', ') })}`;
+  if (r.dest_ip?.length) what += ` ${t('to {list}', { list: [].concat(r.dest_ip).join(', ') })}`;
+  if (r.limit) what += ` ${t('(limited to {limit})', { limit: r.limit })}`;
+  if (r.family && r.family !== 'any') what += ` · ${t('{family} only', { family: r.family.replace('ipv', 'IPv') })}`;
   return what;
 }
 
@@ -57,30 +58,30 @@ const isOpen = r => !r.src_ip.length && !r.dest_port.length && !r.icmp_type.leng
 // or forwarding, rules open to the whole Internet, references to missing zones, empty or unzoned
 // interfaces, SYN-flood protection off, disabled rules, and conntrack above 80 % of its limit.
 export function findings(fw) {
-  if (!fw.running) return [{ level: 'bad', text: 'The firewall is not loaded: nftables has no fw4 table, so nothing is being filtered.' }];
+  if (!fw.running) return [{ level: 'bad', text: t('The firewall is not loaded: nftables has no fw4 table, so nothing is being filtered.') }];
   const out = [];
   const names = new Set(fw.zones.map(z => z.name));
 
   for (const z of wanZones(fw)) {
-    if (z.input === 'ACCEPT') out.push({ level: 'bad', text: `Zone ${z.name} faces the Internet (NAT) but accepts all traffic to the router.` });
-    if (z.forward === 'ACCEPT') out.push({ level: 'warn', text: `Zone ${z.name} faces the Internet (NAT) and forwards traffic between its own interfaces.` });
+    if (z.input === 'ACCEPT') out.push({ level: 'bad', text: t('Zone {name} faces the Internet (NAT) but accepts all traffic to the router.', { name: z.name }) });
+    if (z.forward === 'ACCEPT') out.push({ level: 'warn', text: t('Zone {name} faces the Internet (NAT) and forwards traffic between its own interfaces.', { name: z.name }) });
   }
   for (const r of fw.rules) {
     if (!r.enabled) continue;
-    for (const side of [r.src, r.dest]) if (side && side !== '*' && !names.has(side)) out.push({ level: 'warn', text: `Rule ${r.name ?? r.key} refers to zone "${side}", which does not exist.` });
+    for (const side of [r.src, r.dest]) if (side && side !== '*' && !names.has(side)) out.push({ level: 'warn', text: t('Rule {name} refers to zone "{zone}", which does not exist.', { name: r.name ?? r.key, zone: side }) });
     const from = fw.zones.find(z => z.name === r.src);
-    if (from?.masq && r.target === 'ACCEPT' && isOpen(r)) out.push({ level: 'warn', text: `Rule ${r.name ?? r.key} accepts every TCP/UDP port from ${from.name}, the zone facing the Internet.` });
+    if (from?.masq && r.target === 'ACCEPT' && isOpen(r)) out.push({ level: 'warn', text: t('Rule {name} accepts every TCP/UDP port from {zone}, the zone facing the Internet.', { name: r.name ?? r.key, zone: from.name }) });
   }
   for (const r of fw.redirects) {
     if (!r.enabled) continue;
-    for (const side of [r.src, r.dest]) if (side && side !== '*' && !names.has(side)) out.push({ level: 'warn', text: `Port forward ${r.name ?? r.key} refers to zone "${side}", which does not exist.` });
+    for (const side of [r.src, r.dest]) if (side && side !== '*' && !names.has(side)) out.push({ level: 'warn', text: t('Port forward {name} refers to zone "{zone}", which does not exist.', { name: r.name ?? r.key, zone: side }) });
   }
-  for (const z of fw.zones) if (z.enabled && !z.networks.length && !z.devices.length) out.push({ level: 'info', text: `Zone ${z.name} contains no interface.` });
-  if (fw.unzoned.length) out.push({ level: 'warn', text: `Interface${fw.unzoned.length === 1 ? '' : 's'} ${fw.unzoned.join(', ')} ${fw.unzoned.length === 1 ? 'is' : 'are'} in no firewall zone, so its traffic is rejected.` });
-  if (wanZones(fw).length && !fw.defaults.synflood_protect) out.push({ level: 'info', text: 'SYN-flood protection is off.' });
+  for (const z of fw.zones) if (z.enabled && !z.networks.length && !z.devices.length) out.push({ level: 'info', text: t('Zone {name} contains no interface.', { name: z.name }) });
+  if (fw.unzoned.length) out.push({ level: 'warn', text: tn('Interface {list} is in no firewall zone, so its traffic is rejected.', 'Interfaces {list} are in no firewall zone, so their traffic is rejected.', fw.unzoned.length, { list: fw.unzoned.join(', ') }) });
+  if (wanZones(fw).length && !fw.defaults.synflood_protect) out.push({ level: 'info', text: t('SYN-flood protection is off.') });
   const off = [...fw.rules, ...fw.redirects].filter(r => !r.enabled);
-  if (off.length) out.push({ level: 'info', text: `${off.length} rule${off.length === 1 ? ' is' : 's are'} disabled: ${off.map(r => r.name ?? r.key).join(', ')}.` });
+  if (off.length) out.push({ level: 'info', text: tn('{n} rule is disabled: {list}.', '{n} rules are disabled: {list}.', off.length, { list: off.map(r => r.name ?? r.key).join(', ') }) });
   const { count, max } = fw.conntrack;
-  if (count != null && max && count / max > 0.8) out.push({ level: 'warn', text: `Connection tracking is ${Math.round(count / max * 100)} % full (${fmtNum(count)} of ${fmtNum(max)}); new connections are dropped when it is full.` });
+  if (count != null && max && count / max > 0.8) out.push({ level: 'warn', text: t('Connection tracking is {pct} % full ({count} of {max}); new connections are dropped when it is full.', { pct: Math.round(count / max * 100), count: fmtNum(count), max: fmtNum(max) }) });
   return out;
 }
