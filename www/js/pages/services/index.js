@@ -188,7 +188,7 @@ function servicesCard(all, shown, writable) {
     legend());
 }
 export default {
-  interval: 5000,
+  interval: 10000,
   isPaused: () => state.paused,
   teardown: () => clearTimeout(detachedRefresh),
   load,

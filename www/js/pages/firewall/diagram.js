@@ -125,9 +125,42 @@ function exportPng(svg, W, H, filename) {
   img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
 }
 
-// User-dragged box positions and zoom level kept across redraws (`id -> { x, y }`, where id is ROUTER or a zone name).
+// User-dragged box positions, custom spline bends (`src>dest -> { dx, dy }`), and zoom level persisted in localStorage.
+const LAYOUT_KEY = 'flab-fw-diagram';
 const draggedPos = new Map();
+const draggedCurves = new Map();
 let zoomLevel = 1;
+
+function loadLayout() {
+  try {
+    const raw = globalThis.localStorage?.getItem?.(LAYOUT_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw);
+    if (saved?.pos && typeof saved.pos === 'object') {
+      for (const [k, v] of Object.entries(saved.pos))
+        if (Number.isFinite(v?.x) && Number.isFinite(v?.y)) draggedPos.set(k, { x: v.x, y: v.y });
+    }
+    if (saved?.curves && typeof saved.curves === 'object') {
+      for (const [k, v] of Object.entries(saved.curves))
+        if (Number.isFinite(v?.dx) && Number.isFinite(v?.dy)) draggedCurves.set(k, { dx: v.dx, dy: v.dy });
+    }
+    if (Number.isFinite(saved?.zoom) && saved.zoom >= 0.75 && saved.zoom <= 1.75) zoomLevel = saved.zoom;
+  } catch { /* ignore corrupt or unavailable storage */ }
+}
+function saveLayout() {
+  try {
+    if (!draggedPos.size && !draggedCurves.size && zoomLevel === 1) {
+      globalThis.localStorage?.removeItem?.(LAYOUT_KEY);
+    } else {
+      globalThis.localStorage?.setItem?.(LAYOUT_KEY, JSON.stringify({
+        pos: Object.fromEntries(draggedPos),
+        curves: Object.fromEntries(draggedCurves),
+        zoom: zoomLevel,
+      }));
+    }
+  } catch { /* storage unavailable */ }
+}
+loadLayout();
 
 // Color classes for each cell state/verdict, matching the matrix (all theme-aware via Tabler CSS variables).
 const strokeClass = c => {
@@ -300,7 +333,7 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
   });
   // Clicking empty background space clears any zone focus back to "All zones".
   svg.addEventListener('click', e => { if (e.target === svg && focused) onFocus(null); });
-  const syncResetBtn = () => { resetBtn.disabled = draggedPos.size === 0 && zoomLevel === 1; };
+  const syncResetBtn = () => { resetBtn.disabled = draggedPos.size === 0 && draggedCurves.size === 0 && zoomLevel === 1; };
   const applyZoom = () => {
     const pct = Math.round(zoomLevel * 100);
     svg.style.width = `${pct}%`;
@@ -316,7 +349,7 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
     ['success', 'warning', 'danger', 'body'].map(tone =>
       svgEl('marker', {
         id: `fw-arr-${tone}`, viewBox: '0 0 10 10', refX: 8, refY: 5,
-        markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse', class: `text-${tone}`,
+        markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse', class: `text-${tone}`,
       }, svgEl('path', { d: 'M0 1 L9 5 L0 9 z', fill: 'currentColor' }))));
 
   const animate = !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
@@ -326,12 +359,14 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
     const delay = -((edgeSeq % 6) * 0.45);
     const motion = svgEl('animateMotion', { dur: `${dur}s`, begin: `${delay.toFixed(2)}s`, repeatCount: 'indefinite' },
       svgEl('mpath', { href: `#${pathId}` }));
-    return svgEl('circle', { class: 'fw-packet-dot', r: 2.8, fill: 'currentColor', opacity: 0.9 }, motion);
+    return svgEl('circle', { class: 'fw-packet-dot', r: 2.3, fill: 'currentColor', opacity: 0.9 }, motion);
   };
 
   const edgesLayer = svgEl('g', {});
   const nodesLayer = svgEl('g', {});
   svg.append(defs, edgesLayer, nodesLayer);
+  // Tracks rapid double-click on a bent arrow line (PointerEvent.detail is 0 in Chromium).
+  let pendingEdgeClick = null;
 
   const markerFor = cls => `url(#fw-arr-${cls.replace('text-', '')})`;
 
@@ -350,7 +385,7 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
     edgesLayer.replaceChildren();
     nodesLayer.replaceChildren();
 
-    const drawArrow = ({ src, dest, x1, y1, b1, x2, y2, b2, offset = 0, c, showLabel = false, curved = false }) => {
+    const drawArrow = ({ src, dest, x1, y1, b1, x2, y2, b2, offset = 0, labelT = 0.5, preferSign = 1, c, showLabel = false, curved = false }) => {
       if (!c) return;
       const cls = strokeClass(c);
       const fromDef = isFromDefault(src, dest, c);
@@ -359,8 +394,11 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
       const nx = (-dy / len) * offset, ny = (dx / len) * offset;
       const p1 = clipToBox(x1 + nx, y1 + ny, x2 + nx, y2 + ny, b1.hw, b1.hh);
       const p2 = clipToBox(x2 + nx, y2 + ny, x1 + nx, y1 + ny, b2.hw, b2.hh);
-      // Line pattern: dashed for rule-overridden (partial), dotted for global defaults fallback, solid for explicit zone/forwarding.
-      const dash = c.state === 'partial' ? '6 4' : fromDef ? '2 4' : null;
+      // Line pattern: dashed for rule-overridden (partial), dotted for global defaults fallback (sparser when closed), solid for explicit zone/forwarding.
+      const closed = c.state === 'closed';
+      const dash = c.state === 'partial' ? '6 4' : fromDef ? (closed ? '1.5 5' : '2 4') : null;
+      const strokeW = closed ? 1.0 : (showLabel ? 1.5 : 1.3);
+      const strokeOp = closed ? 0.5 : (showLabel ? 0.95 : 0.78);
       const pathKey = `${src}>${dest}`;
       const g = svgEl('g', {
         class: `${cls}${onInspect ? ' cursor-pointer' : ''}`,
@@ -372,66 +410,129 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
         g.addEventListener('mouseleave', () => onHover(null));
       }
       const origin = fromDef ? t('global default') : t('zone / forwarding');
-      g.append(svgEl('title', {}, `${src === ROUTER ? t('Router') : src} → ${dest === ROUTER ? t('Router') : dest}: ${c.policy} (${origin})`));
+      const custom = draggedCurves.get(pathKey);
+      const resetHint = custom ? ` · ${t('double-click line to reset')}` : '';
+      g.append(svgEl('title', {}, `${src === ROUTER ? t('Router') : src} → ${dest === ROUTER ? t('Router') : dest}: ${c.policy} (${origin})${resetHint}`));
 
-      let pathD, lx = (p1.x + p2.x) / 2, ly = (p1.y + p2.y) / 2;
-      if (curved) {
-        const obs = allObstacles.filter(o => o.id !== src && o.id !== dest);
-        const curve = pickCurve(p1.x, p1.y, p2.x, p2.y, obs);
-        pathD = `M${p1.x.toFixed(1)} ${p1.y.toFixed(1)} Q${curve.qx.toFixed(1)} ${curve.qy.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
-        lx = curve.lx;
-        ly = curve.ly;
+      const midX = (p1.x + p2.x) / 2, midY = (p1.y + p2.y) / 2;
+      let pathD, lx = p1.x + (p2.x - p1.x) * labelT, ly = p1.y + (p2.y - p1.y) * labelT;
+      if (custom || curved) {
+        let qx, qy;
+        if (custom) {
+          qx = midX + custom.dx;
+          qy = midY + custom.dy;
+        } else {
+          const obs = allObstacles.filter(o => o.id !== src && o.id !== dest);
+          const curve = pickCurve(p1.x, p1.y, p2.x, p2.y, obs, preferSign);
+          qx = curve.qx;
+          qy = curve.qy;
+        }
+        pathD = `M${p1.x.toFixed(1)} ${p1.y.toFixed(1)} Q${qx.toFixed(1)} ${qy.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+        const u = 1 - labelT;
+        lx = u * u * p1.x + 2 * u * labelT * qx + labelT * labelT * p2.x;
+        ly = u * u * p1.y + 2 * u * labelT * qy + labelT * labelT * p2.y;
       } else {
         pathD = `M${p1.x.toFixed(1)} ${p1.y.toFixed(1)} L${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
       }
 
       const edgeId = animate && c.state === 'open' ? `fw-edge-${++edgeSeq}` : null;
-      g.append(svgEl('path', { d: pathD, fill: 'none', stroke: 'transparent', 'stroke-width': 14 }));
+      g.append(svgEl('path', { d: pathD, fill: 'none', stroke: 'transparent', 'stroke-width': 14, style: 'cursor: grab' }));
       g.append(svgEl('path', {
-        id: edgeId, d: pathD, fill: 'none', stroke: 'currentColor', 'stroke-width': showLabel ? 2.2 : 1.7,
+        id: edgeId, d: pathD, fill: 'none', stroke: 'currentColor', 'stroke-width': strokeW,
         'stroke-dasharray': dash, 'stroke-linecap': fromDef && c.state !== 'partial' ? 'round' : null,
-        'marker-end': markerFor(cls), opacity: showLabel ? 0.95 : 0.72,
+        'marker-end': markerFor(cls), opacity: strokeOp, style: 'cursor: grab',
       }));
-      if (edgeId) g.append(packetDot(edgeId, curved ? 3.0 : 2.4));
+      if (edgeId) g.append(packetDot(edgeId, custom || curved ? 3.0 : 2.4));
 
       if (showLabel) {
         const txt = c.policy + (c.state === 'partial' ? '*' : '') + (fromDef ? ' (def)' : '');
         const w = txt.length * 6.2 + 12;
-        g.append(
+        const lblG = svgEl('g', { class: `fw-edge-label${onInspect ? ' cursor-pointer' : ''}` },
           svgEl('rect', { x: lx - w / 2, y: ly - 9, width: w, height: 18, rx: 4, style: 'fill: var(--tblr-bg-surface); stroke: currentColor', 'stroke-width': 1, 'stroke-dasharray': fromDef ? '2 2' : null }),
           svgEl('text', { x: lx, y: ly + 3.5, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, fill: 'currentColor' }, txt));
+        if (onInspect) lblG.addEventListener('click', e => { e.stopPropagation(); onInspect(src, dest); });
+        g.append(lblG);
       }
 
-      if (onInspect) {
-        const act = e => { e.stopPropagation(); onInspect(src, dest); };
-        g.addEventListener('click', act);
-        g.addEventListener('keydown', onActivate(act));
-      }
+      // Dragging the spline bends it live through the cursor; double-clicking a bent line resets just this curve.
+      g.addEventListener('pointerdown', e => {
+        if (e.button !== 0 || e.target.closest?.('.fw-edge-label')) return;
+        e.stopPropagation();
+        const now = Date.now();
+        if (pendingEdgeClick?.key === pathKey && now - pendingEdgeClick.time < 380 && draggedCurves.has(pathKey)) {
+          clearTimeout(pendingEdgeClick.timer);
+          pendingEdgeClick = null;
+          draggedCurves.delete(pathKey);
+          saveLayout();
+          syncResetBtn();
+          paint();
+          return;
+        }
+        const rect = svg.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const scaleX = W / rect.width, scaleY = H / rect.height;
+        const startX = e.clientX, startY = e.clientY;
+        let moved = false;
+        const onMove = ev => {
+          if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+          moved = true;
+          const curX = Math.max(12, Math.min(W - 12, (ev.clientX - rect.left) * scaleX));
+          const curY = Math.max(12, Math.min(H - 12, (ev.clientY - rect.top) * scaleY));
+          draggedCurves.set(pathKey, { dx: 2 * (curX - midX), dy: 2 * (curY - midY) });
+          syncResetBtn();
+          paint();
+        };
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          if (moved) saveLayout();
+          else if (onInspect) {
+            if (draggedCurves.has(pathKey)) {
+              if (pendingEdgeClick) clearTimeout(pendingEdgeClick.timer);
+              const timer = setTimeout(() => { pendingEdgeClick = null; onInspect(src, dest); }, 320);
+              pendingEdgeClick = { key: pathKey, time: Date.now(), timer };
+            } else {
+              onInspect(src, dest);
+            }
+          }
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      });
+      if (onInspect) g.addEventListener('keydown', onActivate(e => { e.stopPropagation(); onInspect(src, dest); }));
       edgesLayer.append(g);
     };
 
-    // Draws a self-loop arrow exiting and re-entering the outer edge of a zone box (pointing away from the Router).
+    // Draws a self-loop arrow exiting and re-entering the outer edge of a zone box (pointing away from the Router, or user-dragged angle).
     const drawSelfLoop = (p, c, showLabel) => {
       if (!c) return;
       const cls = strokeClass(c);
       const fromDef = isFromDefault(p.zone.name, p.zone.name, c);
-      const vx = p.x - cx, vy = p.y - cy;
+      const pathKey = `${p.zone.name}>${p.zone.name}`;
+      const custom = draggedCurves.get(pathKey);
+      const vx = custom ? custom.dx : p.x - cx, vy = custom ? custom.dy : p.y - cy;
       const len = Math.hypot(vx, vy) || 1;
       const ux = vx / len, uy = vy / len;
       const tx = -uy, ty = ux;
       const anchor = clipToBox(p.x, p.y, p.x + ux * 200, p.y + uy * 200, zoneBox.hw, zoneBox.hh);
-      // Offset the exit and entry points slightly along the box edge, and bow outward.
-      const spread = 13, reach = 42, flare = 26;
-      const x1 = anchor.x - tx * spread, y1 = anchor.y - ty * spread;
-      const x2 = anchor.x + tx * spread, y2 = anchor.y + ty * spread;
+      // Scale reach & flare from the dragged distance beyond the box border so dragging stretches as well as rotates the ring.
+      const edgeDist = Math.hypot(anchor.x - p.x, anchor.y - p.y);
+      const reach = custom ? Math.max(28, Math.min(130, (len - edgeDist) / 0.75)) : 42;
+      const spread = 13, flare = reach * 0.62;
+      // Clip both endpoints onto the box border so the ring stays cleanly attached at any angle (including corners).
+      const e1 = clipToBox(p.x, p.y, anchor.x - tx * spread + ux * 40, anchor.y - ty * spread + uy * 40, zoneBox.hw, zoneBox.hh);
+      const e2 = clipToBox(p.x, p.y, anchor.x + tx * spread + ux * 40, anchor.y + ty * spread + uy * 40, zoneBox.hw, zoneBox.hh);
+      const x1 = e1.x, y1 = e1.y, x2 = e2.x, y2 = e2.y;
       const c1x = x1 + ux * reach - tx * flare, c1y = y1 + uy * reach - ty * flare;
       const c2x = x2 + ux * reach + tx * flare, c2y = y2 + uy * reach + ty * flare;
       const pathD = `M${x1.toFixed(1)} ${y1.toFixed(1)} C${c1x.toFixed(1)} ${c1y.toFixed(1)} ${c2x.toFixed(1)} ${c2y.toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
       // Apex of the cubic Bezier at t = 0.5 for the verdict pill.
       const lx = 0.125 * (x1 + x2) + 0.375 * (c1x + c2x);
       const ly = 0.125 * (y1 + y2) + 0.375 * (c1y + c2y);
-      const dash = c.state === 'partial' ? '6 4' : fromDef ? '2 4' : null;
-      const pathKey = `${p.zone.name}>${p.zone.name}`;
+      const closed = c.state === 'closed';
+      const dash = c.state === 'partial' ? '6 4' : fromDef ? (closed ? '1.5 5' : '2 4') : null;
+      const strokeW = closed ? 1.0 : (showLabel ? 1.5 : 1.3);
+      const strokeOp = closed ? 0.5 : (showLabel ? 0.95 : 0.78);
       const g = svgEl('g', {
         class: `${cls}${onInspect ? ' cursor-pointer' : ''}`,
         'data-fw-path': pathKey,
@@ -443,41 +544,92 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
       }
       const edgeId = animate && c.state === 'open' ? `fw-edge-${++edgeSeq}` : null;
       const origin = fromDef ? t('global default') : t('zone / forwarding');
+      const resetHint = custom ? ` · ${t('double-click line to reset')}` : '';
       g.append(
-        svgEl('title', {}, `${t('Intra-zone forward ({zone} → {zone}): {policy}', { zone: p.zone.name, policy: c.policy })} (${origin})`),
-        svgEl('path', { d: pathD, fill: 'none', stroke: 'transparent', 'stroke-width': 14 }),
+        svgEl('title', {}, `${t('Intra-zone forward ({zone} → {zone}): {policy}', { zone: p.zone.name, policy: c.policy })} (${origin})${resetHint}`),
+        svgEl('path', { d: pathD, fill: 'none', stroke: 'transparent', 'stroke-width': 16, style: 'cursor: grab' }),
         svgEl('path', {
-          id: edgeId, d: pathD, fill: 'none', stroke: 'currentColor', 'stroke-width': showLabel ? 2.2 : 1.7,
+          id: edgeId, d: pathD, fill: 'none', stroke: 'currentColor', 'stroke-width': strokeW,
           'stroke-dasharray': dash, 'stroke-linecap': fromDef && c.state !== 'partial' ? 'round' : null,
-          'marker-end': markerFor(cls), opacity: showLabel ? 0.95 : 0.72,
+          'marker-end': markerFor(cls), opacity: strokeOp, style: 'cursor: grab',
         }));
       if (edgeId) g.append(packetDot(edgeId, 2.8));
       if (showLabel) {
         const txt = c.policy + (c.state === 'partial' ? '*' : '') + (fromDef ? ' (def)' : '');
         const w = txt.length * 6.2 + 12;
-        g.append(
+        const lblG = svgEl('g', { class: `fw-edge-label${onInspect ? ' cursor-pointer' : ''}` },
           svgEl('rect', { x: lx - w / 2, y: ly - 9, width: w, height: 18, rx: 4, style: 'fill: var(--tblr-bg-surface); stroke: currentColor', 'stroke-width': 1, 'stroke-dasharray': fromDef ? '2 2' : null }),
           svgEl('text', { x: lx, y: ly + 3.5, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, fill: 'currentColor' }, txt));
+        if (onInspect) lblG.addEventListener('click', e => { e.stopPropagation(); onInspect(p.zone.name, p.zone.name); });
+        g.append(lblG);
       }
-      if (onInspect) {
-        const act = e => { e.stopPropagation(); onInspect(p.zone.name, p.zone.name); };
-        g.addEventListener('click', act);
-        g.addEventListener('keydown', onActivate(act));
-      }
+      // Dragging the self-loop ring orbits it around the zone box; double-clicking resets it to the outer default side.
+      g.addEventListener('pointerdown', e => {
+        if (e.button !== 0 || e.target.closest?.('.fw-edge-label')) return;
+        e.stopPropagation();
+        const now = Date.now();
+        if (pendingEdgeClick?.key === pathKey && now - pendingEdgeClick.time < 380 && draggedCurves.has(pathKey)) {
+          clearTimeout(pendingEdgeClick.timer);
+          pendingEdgeClick = null;
+          draggedCurves.delete(pathKey);
+          saveLayout();
+          syncResetBtn();
+          paint();
+          return;
+        }
+        const rect = svg.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const scaleX = W / rect.width, scaleY = H / rect.height;
+        const startX = e.clientX, startY = e.clientY;
+        let moved = false;
+        const onMove = ev => {
+          if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+          moved = true;
+          const curX = (ev.clientX - rect.left) * scaleX;
+          const curY = (ev.clientY - rect.top) * scaleY;
+          draggedCurves.set(pathKey, { dx: curX - p.x, dy: curY - p.y });
+          syncResetBtn();
+          paint();
+        };
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          if (moved) saveLayout();
+          else if (onInspect) {
+            if (draggedCurves.has(pathKey)) {
+              if (pendingEdgeClick) clearTimeout(pendingEdgeClick.timer);
+              const timer = setTimeout(() => { pendingEdgeClick = null; onInspect(p.zone.name, p.zone.name); }, 320);
+              pendingEdgeClick = { key: pathKey, time: Date.now(), timer };
+            } else {
+              onInspect(p.zone.name, p.zone.name);
+            }
+          }
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+      });
+      if (onInspect) g.addEventListener('keydown', onActivate(e => { e.stopPropagation(); onInspect(p.zone.name, p.zone.name); }));
       edgesLayer.append(g);
     };
 
     if (focused) {
       const p = posByName.get(focused);
       drawSelfLoop(p, cellOf(focused, focused), true);
-      drawArrow({ src: focused, dest: ROUTER, x1: p.x, y1: p.y, b1: zoneBox, x2: cx, y2: cy, b2: routerBox, offset: 12, c: cellOf(focused, ROUTER), showLabel: true });
-      drawArrow({ src: ROUTER, dest: focused, x1: cx, y1: cy, b1: routerBox, x2: p.x, y2: p.y, b2: zoneBox, offset: 12, c: cellOf(ROUTER, focused), showLabel: true });
+      // Stagger Input/Output label positions (0.32 vs 0.68) so opposite pills between Router and zone never overlap.
+      drawArrow({ src: focused, dest: ROUTER, x1: p.x, y1: p.y, b1: zoneBox, x2: cx, y2: cy, b2: routerBox, offset: 14, labelT: 0.32, c: cellOf(focused, ROUTER), showLabel: true });
+      drawArrow({ src: ROUTER, dest: focused, x1: cx, y1: cy, b1: routerBox, x2: p.x, y2: p.y, b2: zoneBox, offset: 14, labelT: 0.32, c: cellOf(ROUTER, focused), showLabel: true });
       for (const other of placed) {
         if (other.zone.name === focused) continue;
+        // Draw BOTH outgoing (focused -> other) and incoming (other -> focused) on opposing curved arcs.
         drawArrow({
           src: focused, dest: other.zone.name,
           x1: p.x, y1: p.y, b1: zoneBox, x2: other.x, y2: other.y, b2: zoneBox,
-          c: cellOf(focused, other.zone.name), showLabel: true, curved: true,
+          preferSign: 1, labelT: 0.45, c: cellOf(focused, other.zone.name), showLabel: true, curved: true,
+        });
+        drawArrow({
+          src: other.zone.name, dest: focused,
+          x1: other.x, y1: other.y, b1: zoneBox, x2: p.x, y2: p.y, b2: zoneBox,
+          preferSign: 1, labelT: 0.45, c: cellOf(other.zone.name, focused), showLabel: true, curved: true,
         });
       }
     } else {
@@ -517,7 +669,8 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
         const onUp = () => {
           window.removeEventListener('pointermove', onMove);
           window.removeEventListener('pointerup', onUp);
-          if (!moved) onClick?.();
+          if (moved) saveLayout();
+          else onClick?.();
         };
         window.addEventListener('pointermove', onMove);
         window.addEventListener('pointerup', onUp);
@@ -614,6 +767,7 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
   const zoomLabel = h('span', { className: 'px-2 small text-secondary' }, '100%');
   const setZoom = next => {
     zoomLevel = Math.round(Math.max(0.75, Math.min(1.75, next)) * 100) / 100;
+    saveLayout();
     applyZoom();
   };
   const zoomOutBtn = h('button', { type: 'button', className: 'btn btn-sm btn-outline-secondary px-2', title: t('Zoom out'), ariaLabel: t('Zoom out'), onclick: () => setZoom(zoomLevel - 0.25) }, '−');
@@ -625,7 +779,7 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
     type: 'button',
     className: 'btn btn-sm btn-outline-secondary',
     title: t('Reset box positions and zoom'),
-    onclick: () => { draggedPos.clear(); zoomLevel = 1; applyZoom(); paint(); },
+    onclick: () => { draggedPos.clear(); draggedCurves.clear(); zoomLevel = 1; saveLayout(); applyZoom(); paint(); },
   }, icon('arrow-counterclockwise', 14), t('Reset layout'));
 
   paint();

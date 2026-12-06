@@ -87,8 +87,8 @@ export function bgpView(data, state, rerender) {
     { id: 'announced', title: 'Announced routes', iconName: 'upload', blurb: 'What each peer is sent', group: 'Routes' },
   ];
   const layout = createSections({ prefix: 'bgp', label: 'BGP sections', items, current: state.bsec, onPick: id => { state.bsec = id; } });
-  // The configuration card's links (a filter's source) put its section on show.
-  state.showConfig = () => layout.show('config');
+  // The configuration card's links (a filter's source) put its section on show and record a Back step.
+  state.showConfig = () => layout.jump('config');
   layout.panelOf('overview',
     h('div', { className: 'row g-3' },
       h('div', { className: 'col-12 col-xl-5' }, daemonCard(data)),

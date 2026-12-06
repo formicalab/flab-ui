@@ -136,7 +136,7 @@ hooks.jump = key => {
 
 // Page object registered in pages/index.js (contract documented there).
 export default {
-  interval: 5000,
+  interval: 10000,
 
   // The radio hardware, the wireless configuration and the mesh points are fetched together; all are optional, so the page says what is missing (flab.radio not
   // installed, or too old to report its configuration, which leaves the radios read only). The wired status is only asked for when a mesh point exists, for the

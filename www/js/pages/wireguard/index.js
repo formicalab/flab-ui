@@ -58,7 +58,7 @@ const editor = createEditor({
   jump: key => {
     const [kind, id, peer, field] = key.split(':');
     if (!shown) return;
-    shown.layout.show(sectionId(id));
+    shown.layout.jump(sectionId(id));
     if (kind === 'peer') shown.ctx.openPeer(id, peer);
     else if (peer) shown.ctx.openInterface(id);
   },
@@ -86,7 +86,7 @@ function summary(list) {
 
 // Page object registered in pages/index.js (contract documented there).
 export default {
-  interval: 5000,
+  interval: 10000,
   // A redraw would take the focus away from a control, or rebuild the page under an open side panel.
   isPaused: () => state.paused || state.holding || Boolean(ui.drawer?.isOpen()) || editor.paused('.wg-form'),
 

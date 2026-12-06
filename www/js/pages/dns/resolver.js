@@ -53,7 +53,7 @@ const editor = createEditor({
   jump: key => {
     const el = [shown?.inputs[key]].flat()[0];
     const id = el?.closest('.dns-panel')?.id.replace('dns-panel-', '') ?? 'zones';
-    shown?.layout.show(id);
+    shown?.layout.jump(id);
     el?.scrollIntoView({ block: 'center' });
     el?.focus({ preventScroll: true });
   },

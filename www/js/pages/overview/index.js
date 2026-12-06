@@ -71,7 +71,7 @@ function stats(d, go) {
 }
 
 export default {
-  interval: 5000,
+  interval: 10000,
   isPaused: () => state.paused,
   controls: () => ({ nodes: [pauseControl(state)] }),
 

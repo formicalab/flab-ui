@@ -5,6 +5,23 @@
 //   3. Zone policy (input / output / intra-zone forward), inter-zone forwarding, or global defaults fallback.
 import { ROUTER } from './model.js';
 
+// Canonical IP protocol name <-> IANA number map so rules using either form (e.g. "esp" or "50") match identically.
+const PROTO_NUM = {
+  icmp: '1', igmp: '2', ipip: '4', ipencap: '4', tcp: '6', udp: '17', ipv6: '41',
+  gre: '47', esp: '50', ah: '51', icmpv6: '58', 'ipv6-icmp': '58', ospf: '89',
+  vrrp: '112', sctp: '132', udplite: '136',
+};
+const PORT_PROTO_NUMS = new Set(['6', '17', '132', '136']);
+
+export function normalizeProto(p) {
+  const s = String(p ?? '').trim().toLowerCase();
+  return PROTO_NUM[s] ?? s;
+}
+
+export function protoHasPort(p) {
+  return PORT_PROTO_NUMS.has(normalizeProto(p));
+}
+
 // Checks whether a port number matches a list of port specs (e.g. ["80", "443", "8000-8080"]). Empty list matches any port.
 function portMatches(specs, port) {
   if (!specs?.length) return true;
@@ -19,12 +36,25 @@ function portMatches(specs, port) {
   });
 }
 
-// Checks whether a protocol matches a rule's proto list (empty or containing 'all'/'any' matches everything).
-function protoMatches(protos, proto) {
+// Checks whether a protocol matches a rule's proto list and IP family.
+// In OpenWrt fw4, UCI `proto 'icmp'` with `family 'ipv6'` compiles to ICMPv6, and with `family 'ipv4'` to ICMPv4.
+function protoMatches(protos, proto, ruleFamily = '') {
+  const fam = String(ruleFamily || '').toLowerCase();
+  const want = normalizeProto(proto || 'tcp');
+  if (want === '58' && fam === 'ipv4') return false;
+  if (want === '1' && fam === 'ipv6') return false;
   if (!protos?.length) return true;
-  const list = protos.map(p => String(p).toLowerCase());
-  if (list.includes('all') || list.includes('any')) return true;
-  return list.includes(String(proto || 'tcp').toLowerCase());
+  const raw = protos.map(p => String(p).trim().toLowerCase());
+  if (raw.includes('all') || raw.includes('any')) return true;
+  if (!want) return true;
+  return raw.some(r => {
+    if (r === 'tcpudp') return want === '6' || want === '17';
+    const rn = normalizeProto(r);
+    if (rn === want) return true;
+    // OpenWrt UCI uses proto='icmp' + family='ipv6' (or 'any'/unset) for ICMPv6 rules.
+    if (want === '58' && rn === '1' && fam !== 'ipv4') return true;
+    return false;
+  });
 }
 
 // Evaluates { src, dest, proto, port } against `fw` (an effectiveView or plugin status object).
@@ -39,21 +69,25 @@ export function simulatePacket(fw, { src, dest, proto = 'tcp', port = null }) {
   const hasDest = r => (r.dest === '*' ? names.includes(dest) : r.dest ? r.dest === dest : dest === ROUTER);
 
   // 1. Enabled DNAT port forwards (evaluated in prerouting before forward/input).
+  let redirNum = 0;
   for (const r of fw.redirects ?? []) {
+    if (!r.removed) redirNum++;
     if (!r.enabled || r.kind === 'nat' || r.target !== 'DNAT') continue;
     if (!hasSrc(r) || !hasDest(r)) continue;
-    if (!protoMatches(r.proto, proto)) continue;
+    if (!protoMatches(r.proto, proto, r.family)) continue;
     if (!portMatches(r.src_dport, port)) continue;
-    return { verdict: 'DNAT', source: 'redirect', name: r.name || r.key || r.id || 'redirect', destIp: [].concat(r.dest_ip ?? []).join(', '), destPort: [].concat(r.dest_port ?? []).join(', ') };
+    return { verdict: 'DNAT', source: 'redirect', id: r.id, num: redirNum, name: r.name || r.key || r.id || 'redirect', destIp: [].concat(r.dest_ip ?? []).join(', '), destPort: [].concat(r.dest_port ?? []).join(', ') };
   }
 
   // 2. Enabled traffic rules in configuration order.
+  let ruleNum = 0;
   for (const r of fw.rules ?? []) {
+    if (!r.removed) ruleNum++;
     if (!r.enabled) continue;
     if (!hasSrc(r) || !hasDest(r)) continue;
-    if (!protoMatches(r.proto, proto)) continue;
+    if (!protoMatches(r.proto, proto, r.family)) continue;
     if (!portMatches(r.dest_port, port)) continue;
-    return { verdict: String(r.target || 'ACCEPT').toUpperCase(), source: 'rule', name: r.name || r.key || r.id || 'rule' };
+    return { verdict: String(r.target || 'ACCEPT').toUpperCase(), source: 'rule', id: r.id, num: ruleNum, name: r.name || r.key || r.id || 'rule' };
   }
 
   // 3. Zone policy, inter-zone forwarding, or global defaults fallback.

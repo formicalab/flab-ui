@@ -45,10 +45,10 @@ const editor = createEditor({
   // The Show button of an error or a change in the review: puts the section on show; an item's option opens in its side panel.
   jump: key => {
     const [kind, id, field] = key.split(':');
-    if (kind === 'pool') { shown?.layout.show(`pool-${id}`); if (field) shown?.ctx.openPool(id); return; }
-    if (kind === 'host') { shown?.layout.show('clients'); shown?.ctx.openHost(id); return; }
-    if (kind === 'boot6') { shown?.layout.show('boot'); shown?.ctx.openBoot(id); return; }
-    shown?.layout.show('daemon');
+    if (kind === 'pool') { shown?.layout.jump(`pool-${id}`); if (field) shown?.ctx.openPool(id); return; }
+    if (kind === 'host') { shown?.layout.jump('clients'); shown?.ctx.openHost(id); return; }
+    if (kind === 'boot6') { shown?.layout.jump('boot'); shown?.ctx.openBoot(id); return; }
+    shown?.layout.jump('daemon');
     shown?.ctx.inputs[key]?.focus?.();
   },
 });

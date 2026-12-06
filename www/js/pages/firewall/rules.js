@@ -17,6 +17,12 @@ const actionBadge = target => badge(String(target).toUpperCase(), Object.hasOwn(
 
 // Persistent filter for the Traffic rules table (survives 10 s polls).
 const ruleFilter = { zone: '', q: '' };
+export function clearRuleFilter() {
+  const had = Boolean(ruleFilter.zone || ruleFilter.q);
+  ruleFilter.zone = '';
+  ruleFilter.q = '';
+  return had;
+}
 
 // Zone name as a badge: "*" reads "any", and a missing side is the router itself (or `fallback`), drawn as an outline.
 const zoneChip = (z, fallback) => z

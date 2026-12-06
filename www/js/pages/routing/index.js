@@ -107,7 +107,7 @@ function routesView(data) {
   const staticTop = staticCards(data.configured);
   const layout = (items, build) => {
     const sections = createSections({ prefix: 'rt', label: 'Routing sections', items, current: state.rsec, onPick: id => { state.rsec = id; } });
-    staticHooks.show = () => sections.show('static');
+    staticHooks.show = () => sections.jump('static');
     build(sections);
     return h('div', { className: 'rt-sections' }, sections.build());
   };
@@ -146,7 +146,7 @@ function routesView(data) {
 
 // Page object registered in pages/index.js (contract documented there).
 export default {
-  interval: 5000,
+  interval: 10000,
   // Polling stops while the lookup form is being typed in, because the redraw would take the focus away, and while the
   // Static-route editor holds unsaved edits, a focused control or a save in progress.
   isPaused: () => state.paused || Boolean(document.activeElement?.closest?.('.rt-lookup')) || (state.tab === 'routes' && (staticDrawerOpen() || staticEditor.paused('.rt-static'))),

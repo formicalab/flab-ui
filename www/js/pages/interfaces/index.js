@@ -196,7 +196,7 @@ function boardControls() {
 }
 
 export default {
-  interval: 5000,
+  interval: 10000,
   // Board: no polling over unsaved edits, a focused control of the form, a save in progress, an open panel with a form or an open wizard (it adds to the
   // draft it was opened on, which a poll would replace).
   isPaused: () => state.paused || (state.tab === 'connected' ? connected.isPaused() : state.tab === 'vlans' ? vlan.paused() : state.editable || wizardOpen() || document.activeElement?.classList.contains('nb-filter') || editor.paused('.ne-form')),

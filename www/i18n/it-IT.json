@@ -2982,5 +2982,12 @@
   "Thu": "Gio",
   "Fri": "Ven",
   "Sat": "Sab",
-  "Sun": "Dom"
+  "Sun": "Dom",
+  "double-click line to reset": "doppio clic sulla linea per ripristinare",
+  "Other…": "Altro…",
+  "Proto / #": "Proto / #",
+  "IP protocol name or number": "Nome o numero protocollo IP",
+  "Jump to {item}": "Vai a {item}",
+  "matched port forward": "corrisponde al port forward",
+  "matched traffic rule": "corrisponde alla regola di traffico"
 }

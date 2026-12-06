@@ -6,6 +6,7 @@ import { h } from './dom.js';
 import { icon } from './icons.js';
 import { button } from './ui.js';
 import { t } from './i18n.js';
+import { pushEntry } from './backnav.js';
 
 // Text filter bound to state[key]; calls onchange after every edit. Tabler's input with an icon (https://docs.tabler.io/ui/forms/elements).
 export function searchControl(state, key, onchange, placeholder = 'Filter…') {
@@ -57,10 +58,22 @@ export function tabsControl(state, key, onchange) {
     className: 'form-select w-auto cmd-view', ariaLabel: 'View', title: 'View',
     onchange: e => choose(e.target.value),
   });
-  const choose = value => {
+  const choose = (value, { record = true } = {}) => {
     if (state[key] === value) return;
+    const prev = state[key];
+    const prevHash = typeof location !== 'undefined' ? location.hash : null;
+    const prevY = typeof window !== 'undefined' ? window.scrollY : 0;
     state[key] = value;
     onchange(value);
+    // If switching views did not change the URL hash (unlike DNS), record a backnav entry so Back restores the previous view.
+    if (record && typeof history !== 'undefined' && typeof location !== 'undefined' && location.hash === prevHash) {
+      pushEntry(() => {
+        state[key] = prev;
+        draw();
+        onchange(prev);
+        if (typeof window !== 'undefined') requestAnimationFrame(() => window.scrollTo({ top: prevY, behavior: 'instant' }));
+      });
+    }
   };
   // Rebuilds the choices from the current options and selects the current view.
   const draw = () => {

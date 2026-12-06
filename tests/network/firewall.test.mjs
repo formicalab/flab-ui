@@ -6,7 +6,7 @@ import path from 'node:path';
 // Imports one module of the firewall page by file name.
 const page = f => import(pathToFileURL(path.resolve(import.meta.dirname, '../../www/js/pages/firewall', f)).href);
 const { buildMatrix, ROUTER } = await page('model.js');
-const { simulatePacket } = await page('simulate.js');
+const { simulatePacket, protoHasPort } = await page('simulate.js');
 const { findings, describeMatch } = await page('util.js');
 
 let failed = 0;
@@ -114,6 +114,21 @@ const full = base(); full.conntrack = { count: 900, max: 1000 };
 check(/Connection tracking is 90 % full/.test(texts(full)), 'a nearly full connection table is reported');
 const nosyn = base(); nosyn.defaults.synflood_protect = false;
 check(/SYN-flood protection is off/.test(texts(nosyn)), 'SYN-flood protection off is reported when a zone faces the Internet');
+
+console.log('== packet simulator ==');
+const simFw = base();
+simFw.rules.push(
+  rule('Allow-IPsec-ESP', 'wan', undefined, 'ACCEPT', { proto: ['esp'] }),
+  rule('Allow-IPsec-AH', 'wan', undefined, 'ACCEPT', { proto: ['51'] }),
+  rule('Allow-DNS', 'wan', undefined, 'ACCEPT', { proto: ['tcpudp'], dest_port: ['53'] }),
+);
+check(simulatePacket(simFw, { src: 'wan', dest: ROUTER, proto: 'esp' }).name === 'Allow-IPsec-ESP', 'ESP rule matches proto "esp"');
+check(simulatePacket(simFw, { src: 'wan', dest: ROUTER, proto: '50' }).name === 'Allow-IPsec-ESP', 'ESP rule matches IANA protocol number 50');
+check(simulatePacket(simFw, { src: 'wan', dest: ROUTER, proto: 'ah' }).name === 'Allow-IPsec-AH', 'numeric rule proto 51 matches "ah"');
+check(simulatePacket(simFw, { src: 'wan', dest: ROUTER, proto: 'udp', port: '53' }).name === 'Allow-DNS', 'tcpudp matches udp');
+check(simulatePacket(simFw, { src: 'wan', dest: 'lan', proto: 'icmpv6' }).name === 'Allow-ICMPv6-Forward', 'ICMPv6 matches UCI proto=icmp + family=ipv6 rule');
+check(simulatePacket(simFw, { src: 'wan', dest: 'lan', proto: 'icmp' }).verdict === 'REJECT', 'IPv4 ICMP does not match family=ipv6 Allow-ICMPv6-Forward');
+check(!protoHasPort('esp') && !protoHasPort('50') && protoHasPort('tcp') && protoHasPort('sctp'), 'protoHasPort distinguishes port-bearing protocols');
 
 if (failed) { console.log(`\n${failed} check(s) FAILED`); process.exit(1); }
 console.log('\nall firewall model checks passed');

@@ -27,7 +27,7 @@ import { t, tn } from '../../core/i18n.js';
 import { matrixCard } from './matrix.js';
 import { openPathDrawer } from './pathdrawer.js';
 import { zonesCard } from './zones.js';
-import { rulesCard, redirectsCard } from './rules.js';
+import { rulesCard, redirectsCard, clearRuleFilter } from './rules.js';
 import { defaultPoliciesCard, defaultsBody, defaultsHead } from './defaults.js';
 import { openItemDrawer } from './itemdrawer.js';
 import { findings, recordFirewall, packetsPerSec, fmtPps, wanZones } from './util.js';
@@ -106,11 +106,11 @@ const editor = createEditor({
     const parts = key.split(':');
     const kind = parts[0];
     if (kind === 'defaults') {
-      shown?.layout.show(['input', 'output', 'forward'].includes(parts[1]) ? 'matrix' : 'defaults');
+      shown?.layout.jump(['input', 'output', 'forward'].includes(parts[1]) ? 'matrix' : 'defaults');
       shown?.ctx.inputs[key]?.focus?.();
       return;
     }
-    shown?.layout.show(SECTION_OF[kind] ?? 'matrix');
+    shown?.layout.jump(SECTION_OF[kind] ?? 'matrix');
     const id = parts[1] === 'new' ? `new:${parts[2]}` : parts[1];
     const field = parts.slice(parts[1] === 'new' ? 3 : 2).join(':');
     if (field && id !== 'order' && ['zones', 'rules', 'redirects'].includes(kind) && shown?.ctx.canEdit) shown.ctx.edit(kind, id);
@@ -213,6 +213,20 @@ function actionsFor(canEdit) {
         getFw: () => effectiveView(editor.state.base, editor.state.draft),
         ctx: this,
         onClose: () => { ui.drawer = null; },
+      });
+    },
+    // Switches to the rules or port-forwards section, scrolls to the matched row, and briefly highlights it.
+    // layout.jump() pushes a backnav history entry so browser Back returns to the previous section (e.g. the diagram).
+    jumpItem(kind, id) {
+      const target = SECTION_OF[kind] ?? kind;
+      if (kind === 'rules' && clearRuleFilter()) editor.redraw();
+      shown?.layout.jump(target);
+      requestAnimationFrame(() => {
+        const row = id ? document.getElementById(`fw-${kind}-${id}`) : null;
+        if (!row) return;
+        row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        row.classList.add('table-primary');
+        setTimeout(() => row.classList.remove('table-primary'), 2200);
       });
     },
   };

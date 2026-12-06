@@ -26,7 +26,7 @@ const editor = createEditor({
   jump: key => {
     const el = [shown?.inputs[key]].flat()[0];
     const id = el?.closest('.set-panel')?.id.replace('set-panel-', '');
-    if (id) shown.layout.show(id);
+    if (id) shown.layout.jump(id);
     el?.scrollIntoView({ block: 'center' });
     el?.focus({ preventScroll: true });
   },
@@ -198,7 +198,7 @@ function groupPanel(ctx, g) {
 export default {
   // Shown at the bottom of the navigation pane, next to Sign out.
   nav: 'bottom',
-  interval: 10000,
+  interval: 30000,
   isPaused: () => live.paused || backupBusy() || editor.paused('.settings-form'),
 
   load,

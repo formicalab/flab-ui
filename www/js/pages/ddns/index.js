@@ -31,8 +31,8 @@ const editor = createEditor({
   // The Show button of an error or a change in the review: puts the section on show; a service's option opens in its side panel.
   jump: key => {
     const m = /^svc:([^:]+):/.exec(key);
-    if (m) { shown?.layout.show(`svc-${m[1]}`); shown?.ctx.openSettings(m[1]); return; }
-    shown?.layout.show('global');
+    if (m) { shown?.layout.jump(`svc-${m[1]}`); shown?.ctx.openSettings(m[1]); return; }
+    shown?.layout.jump('global');
     shown?.ctx.inputs[key]?.focus?.();
   },
 });

@@ -16,6 +16,10 @@
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
+import { pushEntry } from './backnav.js';
+
+// Latest mounted `show(id)` per section prefix, so a backnav restore still hits the live DOM after auto-refresh redraws.
+const latest = new Map();
 
 export function createSections({ prefix, label, items, current, onPick = () => {}, footer = null }) {
   let on = items.some(i => i.id === current) ? current : items[0].id;
@@ -36,12 +40,27 @@ export function createSections({ prefix, label, items, current, onPick = () => {
     }
     for (const [key, el] of Object.entries(panels)) el.hidden = key !== id;
   };
+  latest.set(prefix, show);
+
+  // Switches to section `id` and records a browser history entry (plus scroll position) so Back returns here.
+  const jump = id => {
+    if (!tabs[id] || id === on) return;
+    if (typeof history !== 'undefined' && typeof location !== 'undefined') {
+      const prev = on;
+      const prevY = typeof window !== 'undefined' ? window.scrollY : 0;
+      pushEntry(() => {
+        latest.get(prefix)?.(prev);
+        if (typeof window !== 'undefined') requestAnimationFrame(() => window.scrollTo({ top: prevY, behavior: 'instant' }));
+      });
+    }
+    show(id);
+  };
 
   const tab = item => {
     const el = h('button', {
       type: 'button', role: 'tab', ariaSelected: String(item.id === on), id: `${prefix}-tab-${item.id}`,
       className: `${prefix}-tab list-group-item list-group-item-action d-flex align-items-center gap-3 flex-fill flex-lg-grow-0${item.id === on ? ' active' : ''}`,
-      onclick: () => show(item.id),
+      onclick: () => jump(item.id),
     }, avatar(item.id === on, item.iconName),
     h('span', { className: 'd-flex flex-column text-start min-width-0' }, h('span', { className: 'fw-medium' }, !item.raw && typeof item.title === 'string' ? t(item.title) : item.title), item.blurb ? h('span', { className: 'small text-secondary text-truncate d-none d-xl-block' }, typeof item.blurb === 'string' ? t(item.blurb) : item.blurb) : null),
     h('span', { className: `${prefix}-nav-error status-dot status-red ms-auto flex-shrink-0`, hidden: true, title: t('A value in this section must be fixed') }));
@@ -70,6 +89,7 @@ export function createSections({ prefix, label, items, current, onPick = () => {
         h('div', { className: 'col-lg-8 col-xl-9' }, items.map(i => panels[i.id]).filter(Boolean)));
     },
     show,
+    jump,
     // The id of the section on show, and the elements by section id.
     get current() { return on; },
     panels,

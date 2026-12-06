@@ -79,7 +79,7 @@ function findings(data) {
 
 // Page object registered in pages/index.js (contract documented there).
 export default {
-  interval: 5000,
+  interval: 10000,
   isPaused: () => state.paused,
 
   // Fetches the status and feeds the counters to the rate tracker before anything is rendered.

@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.2.10 - 2026-12-06
+
+### Firewall Traffic Map & Packet Simulator
+
+- **Interactive splines & persistent layout (`pages/firewall/diagram.js`):**
+  - Focused-zone view now displays both outgoing and incoming inter-zone arrows with staggered Router↔Zone labels so
+    opposite pills never collide, and clicking whitespace around the SVG restores **All zones** without altering layout.
+  - Arrows and intra-zone self-loop rings are draggable (bend any spline through the cursor; orbit and stretch self-loop
+    rings smoothly around their zone box) and persist with box positions and zoom level in `localStorage`
+    (`flab-fw-diagram`, cleared by **Reset layout**). Double-clicking any bent arrow or ring snaps just that curve back
+    to automatic routing.
+  - Slimmed down arrow strokes across all views (`1.3–1.5 px` active, `1.0 px` / `opacity 0.5` with sparser `1.5 5` dots
+    for default `REJECT`/`DROP` blocks) so live `ACCEPT` and rule-overridden paths stand out clearly.
+- **Protocol-aware Packet Simulator (`pages/firewall/simulate.js`, `matrix.js`, `rules.js`, `index.js`):**
+  - Placed **Test a packet** directly above the diagram and wired hover across the bar to cross-highlight the exact
+    `From → To` arrow and matrix cell.
+  - Added full IP protocol support (`ESP (IPsec · 50)`, `AH (IPsec · 51)`, `GRE`, `IGMP`, `SCTP`, any protocol present
+    in live rules/redirects, plus **Other…**), canonical name ↔ IANA number matching, `tcpudp`, and accurate OpenWrt UCI
+    `proto='icmp'` + `family='ipv6'`/`'ipv4'` matching for `ICMPv6` vs `ICMP`.
+  - Matched rules and port forwards now display their `#<n>` table index as a clickable link that jumps directly to the
+    exact row in **Traffic rules** or **Port forwards and NAT** (clearing any active filter and highlighting the row).
+
+### Browser Back Navigation & Calmer Refresh Defaults
+
+- **Consistent browser Back across all modules (`core/sections.js`, `core/controls.js`, `core/app.js`):**
+  - Added `layout.jump(id)` with a live per-prefix registry and scroll restoration in `core/sections.js`, wired sidebar
+    section clicks and all module `jump` handlers (`firewall`, `routing`, `bgp`, `dhcp`, `dns`, `ddns`, `wireguard`,
+    `settings`) into `core/backnav.js`, recorded non-hash view switches in `tabsControl`, and preserved per-route scroll
+    position in `core/app.js`.
+- **Calmer polling defaults:** increased default refresh intervals to `10s` on Overview, Interfaces, Wi-Fi radios,
+  Routing, WireGuard, IPsec, and Services, and `30s` on System settings.
+
 ## 0.2.9 - 2026-12-06
 
 ### Internationalization (`en-US` and `flab-ui-i18n-it`)

@@ -339,9 +339,14 @@ async function updateStatus() {
 const columns = nodes => nodes.map(node => h('div', { className: 'col-12' }, node));
 //#endregion
 
+// Per-route scroll positions so returning to a page via browser Back restores where the user was.
+const scrollByRoute = new Map();
+let activeRoute = null;
+
 // Renders the page named by the URL hash (shell, menu, page header) and starts its refresh loop.
 // Runs on start and on every hashchange; shows the login form first when there is no session.
 async function route() {
+  if (activeRoute && typeof window !== 'undefined') scrollByRoute.set(activeRoute, window.scrollY);
   clearInterval(timer);
   leavePage?.();
   leavePage = null;
@@ -377,6 +382,8 @@ async function route() {
   const wanted = location.hash.slice(1);
   if (Object.hasOwn(aliases, wanted)) { location.replace(`#${aliases[wanted]}`); return; }
   const entry = pages.find(p => p.id === wanted) ?? pages[0];
+  activeRoute = entry.id;
+  let restoredScroll = false;
 
   // The board info feeds the brand block on every page, and is read on every route so a renamed router
   // shows its new hostname; failing to read it is not fatal (the last reply stays).
@@ -510,6 +517,13 @@ async function route() {
       active.focus({ preventScroll: true });
       if (selection && typeof active.setSelectionRange === 'function')
         active.setSelectionRange(selection.start, selection.end, selection.direction);
+    }
+    if (!restoredScroll) {
+      restoredScroll = true;
+      if (typeof window !== 'undefined' && typeof requestAnimationFrame === 'function') {
+        const savedY = scrollByRoute.get(entry.id) ?? 0;
+        requestAnimationFrame(() => window.scrollTo({ top: savedY, behavior: 'instant' }));
+      }
     }
   }
 
