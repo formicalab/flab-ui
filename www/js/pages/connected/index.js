@@ -12,7 +12,7 @@ import { copyValue } from '../../core/clipboard.js';
 import { searchControl, selectControl } from '../../core/controls.js';
 import { fmtBytes, fmtDur, fmtRate, ipNum } from '../../core/format.js';
 import { openTool, toolboxAvailable } from '../index.js';
-import { openClientDrawer } from '../clientdrawer.js';
+import { openClientDrawer } from '../../core/clientdrawer.js';
 
 //#region Signal
 

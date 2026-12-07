@@ -8,7 +8,7 @@ import { icon } from '../../core/icons.js';
 import { fmtSpan } from '../../core/format.js';
 import { badge, button, cardHead, mono, muted } from '../../core/ui.js';
 import { openTool, toolboxAvailable } from '../index.js';
-import { openClientDrawer } from '../clientdrawer.js';
+import { openClientDrawer } from '../../core/clientdrawer.js';
 import { clientList, hostNorm, staticFrom } from './model.js';
 import { rowClass, settingsButton } from './rows.js';
 

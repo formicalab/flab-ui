@@ -2,7 +2,7 @@
 // (flab.traffic usage_periods and usage). The numbers are what nlbwmon has counted since the period started.
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { openClientDrawer } from '../clientdrawer.js';
+import { openClientDrawer } from '../../core/clientdrawer.js';
 import { alert, button, cardHead, emptyState, healthBanner, muted, statCard, statCards } from '../../core/ui.js';
 import { createSections } from '../../core/sections.js';
 import { legend } from '../../core/forms.js';

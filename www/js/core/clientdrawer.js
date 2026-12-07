@@ -1,17 +1,17 @@
 // Client 360° side drawer: correlates identity, DHCP leases, Wi-Fi link, nlbwmon usage, live conntrack flows,
 // and Toolbox quick actions for any host (by MAC, IP, or name) across modules. All backend queries use optional()
 // so missing modules are skipped gracefully.
-import { h } from '../core/dom.js';
-import { t } from '../core/i18n.js';
-import { icon } from '../core/icons.js';
-import { AuthError, can, optional, ubus } from '../core/ubus.js';
-import { uci } from '../core/uci.js';
-import { openDrawer } from '../core/drawer.js';
-import { openDialog } from '../core/modal.js';
-import { copyValue } from '../core/clipboard.js';
-import { fmtBytes, fmtDur, fmtNum, fmtRate, fmtSpan } from '../core/format.js';
-import { badge, button, datagrid, datagridItem, GRADE_KIND, muted, SECURITY_KIND } from '../core/ui.js';
-import { dhcpAvailable, openTool, toolboxAvailable } from './index.js';
+import { h } from './dom.js';
+import { t } from './i18n.js';
+import { icon } from './icons.js';
+import { AuthError, can, optional, ubus } from './ubus.js';
+import { uci } from './uci.js';
+import { openDrawer } from './drawer.js';
+import { openDialog } from './modal.js';
+import { copyValue } from './clipboard.js';
+import { fmtBytes, fmtDur, fmtNum, fmtRate, fmtSpan } from './format.js';
+import { badge, button, datagrid, datagridItem, GRADE_KIND, muted, SECURITY_KIND } from './ui.js';
+import { dhcpAvailable, openTool, toolboxAvailable } from '../pages/index.js';
 
 const normMac = m => (m ? String(m).trim().toLowerCase() : null);
 const isRandomizedMac = m => Boolean(m && /^[0-9a-f]{2}:/.test(m) && (parseInt(m.slice(0, 2), 16) & 2) !== 0);

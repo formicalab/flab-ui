@@ -2,7 +2,7 @@
 // holds by protocol, state and host, and the entries themselves with the translated address when NAT changed it.
 import { h, onActivate } from '../../core/dom.js';
 import { badge, button, cardHead, healthBanner, muted, statCard, statCards } from '../../core/ui.js';
-import { openClientDrawer } from '../clientdrawer.js';
+import { openClientDrawer } from '../../core/clientdrawer.js';
 import { createSections } from '../../core/sections.js';
 import { legend } from '../../core/forms.js';
 import { fmtBytes, fmtNum } from '../../core/format.js';
