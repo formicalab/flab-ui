@@ -7,7 +7,6 @@ import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { AuthError, can, ubus, optional } from '../../core/ubus.js';
 import { openDialog } from '../../core/modal.js';
-import { openDrawer } from '../../core/drawer.js';
 import { alert, badge, button, card, datagrid, datagridItem, emptyState, muted, statCard, statCards, GRADE_KIND, SECURITY_KIND } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
 import { searchControl, selectControl } from '../../core/controls.js';
