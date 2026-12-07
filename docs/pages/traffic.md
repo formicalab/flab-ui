@@ -31,7 +31,7 @@ connection count (optional: without the plugin the tab still works and is the on
 
 ## Connections tab
 The connection tracking table (`flab.traffic connections`).
-- **Stat cards**: connections against the limit, TCP/UDP/ICMP counts, established, unanswered (never got a reply), translated by
+- **Stat cards**: connections against the limit, TCP/UDP/ICMP counts, established, offloaded (total in the flowtable with HW/SW breakdown), unanswered (never got a reply), translated by
   NAT, and the busiest source.
 - **Banner**: the table close to its limit; an analysis that did not cover the whole table (see below); a host that holds
   100 or more connections and at least 40% of the analyzed table, or 3000 of them; unanswered connections (50 or more and a
@@ -45,8 +45,7 @@ The connection tracking table (`flab.traffic connections`).
   the masquerade of the LAN behind the WAN address (the source becomes the WAN address and port) and DNAT a port forward
   (the destination becomes the inside host and port); the badge's tooltip says so. A TCP row shows its state, a UDP flow without
   a state word shows `assured` or `replied`, a flow nobody answered has `UNREPLIED` and a tinted row, and a flow in the flow
-  table shows `offloaded` with no countdown (the kernel prints no timeout for it). Without byte counters the size cell
-  is a dash and nothing fails. A legend above the table explains these.
+  table shows `HW offload` (hardware flowtable) or `SW offload` (software flowtable) with no countdown (the kernel prints no timeout for it). A legend above the table explains these. Clicking the laptop icon on any host in Busiest sources/destinations (or any host row in Usage) opens the unified **Client 360°** drawer (`core/clientdrawer.js`).
 - **Controls** (command bar): filter text (host, name, address, port, protocol, state, flag; every word must match; typing waits
   for a pause before it asks again), a protocol selector filled from what the table holds, All traffic / Internet traffic /
   Internal only, the order (most traffic, most packets, longest timeout) and how many rows to fetch (300, 1000, 2000). The page

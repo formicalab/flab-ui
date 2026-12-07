@@ -55,6 +55,7 @@ Design principles:
   `/www/flab/modules/*.json`.
 - **No secrets leave the router.** Plugins whitelist fields; key material is never forwarded, and log lines
   that look like secrets are redacted.
+- **On-demand Client 360° lookups.** Only when opening a client in the **Client 360°** drawer (`core/clientdrawer.js`), `flab.network oui` resolves non-randomized 3-byte OUI prefixes via `api.maclookup.app` / `api.macvendors.com` (cached in `/tmp/flab-oui.json`) and `flab.network rdns` resolves peer hostnames via `nslookup` (cached in `/tmp/flab-rdns.json`); full device lists never trigger external lookups.
 
 ## Repository layout
 

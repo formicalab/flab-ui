@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.15 - 2026-12-07
+
+### Housekeeping, Unit Tests & Documentation
+
+- **Dead code & unused import cleanup (`pages/connected/index.js`):**
+  - Removed the superseded local `deviceDetail` panel, Wi-Fi disconnect/steer modal helpers, and unused imports now handled by the unified **Client 360°** drawer (`core/clientdrawer.js`).
+- **Focused unit tests (`tests/network/clientdrawer.test.mjs`, `tests/wifi/spectrum.test.mjs`):**
+  - Added pure unit tests for `isRandomizedMac` (Wi-Fi privacy / locally administered MAC detection) and `cleanestChannels` (2.4 GHz and 5 GHz channel scoring).
+- **Documentation refresh (`docs/architecture.md`, `docs/pages/connected.md`, `docs/pages/radios.md`, `docs/pages/traffic.md`):**
+  - Aligned architecture and page docs with Client 360° (on-demand OUI/rDNS lookups and caching), the merged radio Hardware block + Neighbor spectrum SVG, and `HW offload` / `SW offload` badges.
+
 ## 0.2.14 - 2026-12-07
 
 ### Client 360°, Wi-Fi Neighbor Spectrum & HW Flow Offload

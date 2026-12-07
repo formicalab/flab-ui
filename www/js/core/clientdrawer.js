@@ -14,7 +14,7 @@ import { badge, button, datagrid, datagridItem, GRADE_KIND, muted, SECURITY_KIND
 import { dhcpAvailable, openTool, toolboxAvailable } from '../pages/index.js';
 
 const normMac = m => (m ? String(m).trim().toLowerCase() : null);
-const isRandomizedMac = m => Boolean(m && /^[0-9a-f]{2}:/.test(m) && (parseInt(m.slice(0, 2), 16) & 2) !== 0);
+export const isRandomizedMac = m => Boolean(m && /^[0-9a-f]{2}:/.test(m) && (parseInt(m.slice(0, 2), 16) & 2) !== 0);
 const part = (title, body) => h('div', {}, h('div', { className: 'subheader mb-2' }, t(title)), body);
 const grid = items => datagrid(items.filter(Boolean).map(([k, v, n]) => datagridItem(t(k), v, { note: n })), { width: '11rem', padding: '0.85rem' });
 

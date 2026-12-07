@@ -58,7 +58,7 @@ function lobePath(cx, hw, yPeak, yBase) {
 }
 
 // Scores candidate 20 MHz channels in `r.channels` by overlapping neighbor signal energy; returns up to 3 cleanest channel numbers.
-function cleanestChannels(r, neighbors) {
+export function cleanestChannels(r, neighbors) {
   const candidates = (r.channels ?? []).filter(c => !c.disabled);
   if (!candidates.length || !neighbors.length) return [];
   const pool = r.band === '2g' ? candidates.filter(c => c.channel === 1 || c.channel === 6 || c.channel === 11) : candidates;
