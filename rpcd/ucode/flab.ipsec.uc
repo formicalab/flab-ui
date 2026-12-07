@@ -22,13 +22,20 @@ import { query, events, reply } from 'flab.vici';
 //#region Algorithm strength tables (fraction of the maximum score, 0..1)
 
 // Key-exchange strength by strongSwan name (DH/ECDH group, curve or ML-KEM). Anything not listed gets 0.4.
+// Per NIST's Dec 2026 PQC guidance, top scores (good >= 0.85) are reserved for post-quantum ML-KEM;
+// purely classical groups are capped in the fair band (<= 0.75), and 112-bit groups (MODP-2048/ECP-224) are weak.
 const KE = {
-	ECP_521: 1, ECP_384: 0.95, ECP_256: 0.8, ECP_224: 0.5, ECP_192: 0.3,
-	CURVE_448: 1, CURVE_25519: 0.9,
-	MODP_8192: 0.9, MODP_6144: 0.88, MODP_4096: 0.8, MODP_3072: 0.7, MODP_2048: 0.45,
+	ML_KEM_1024: 1, ML_KEM_768: 1, ML_KEM_512: 0.9,
+	ECP_521: 0.75, ECP_384: 0.75, CURVE_448: 0.75,
+	CURVE_25519: 0.7, ECP_256: 0.65,
+	MODP_8192: 0.75, MODP_6144: 0.72, MODP_4096: 0.65, MODP_3072: 0.58,
+	MODP_2048: 0.35, ECP_224: 0.35, ECP_192: 0.25,
 	MODP_1536: 0.15, MODP_1024: 0, MODP_768: 0,
-	ML_KEM_512: 0.9, ML_KEM_768: 1, ML_KEM_1024: 1,
 };
+
+function is_pqc_ke(name) {
+	return match(uc(name ?? ''), /ML_KEM|KYBER/) != null;
+}
 
 // Color band for a 0..1 strength: good from 0.85, fair from 0.55, otherwise weak.
 function level(fraction) {
@@ -52,7 +59,7 @@ function rate_enc(alg, keysize) {
 	if (alg == '' || match(alg, /NULL/))
 		return 0;
 	if (match(alg, /GCM|CCM|CHACHA20/)) {
-		let f = (ks >= 256 || match(alg, /CHACHA/)) ? 1 : ks >= 192 ? 0.9 : 0.85;
+		let f = (ks >= 256 || match(alg, /CHACHA/)) ? 1 : ks >= 192 ? 0.85 : 0.75;
 		return match(alg, /_(8|12)$/) ? f - 0.15 : f;
 	}
 	if (match(alg, /3DES/))
@@ -60,7 +67,7 @@ function rate_enc(alg, keysize) {
 	if (match(alg, /DES|BLOWFISH|CAST|RC2|RC4|IDEA/))
 		return 0;
 	if (match(alg, /AES|CAMELLIA|SERPENT|TWOFISH/))
-		return ks >= 256 ? 0.8 : ks >= 192 ? 0.7 : 0.6;
+		return ks >= 256 ? 0.8 : ks >= 192 ? 0.7 : 0.55;
 	return 0.4;
 }
 
@@ -71,7 +78,7 @@ function rate_hash(name) {
 	if (name == '' || name == 'NONE')
 		return null;
 	if (match(name, /SHA2_(384|512)/)) return 1;
-	if (match(name, /SHA2_256/)) return 0.9;
+	if (match(name, /SHA2_256/)) return 0.8;
 	if (match(name, /XCBC|CMAC/)) return 0.7;
 	if (match(name, /MD5/)) return 0;
 	// SHA-1 and anything not recognized.
@@ -149,7 +156,11 @@ function assess(v) {
 	let integ = rate_hash(v.ike.integ);
 	push(parts, part('ike_prf', 'IKE PRF / integrity', 10, integ != null && integ < prf ? integ : prf, v.ike.prf));
 
-	push(parts, part('ike_ke', 'IKE key exchange', 20, rate_ke(v.ike.ke), v.ike.ke));
+	let ike_ke_score = rate_ke(v.ike.ke);
+	push(parts, part('ike_ke', 'IKE key exchange', 20, ike_ke_score, v.ike.ke,
+		(v.ike.ke && !is_pqc_ke(v.ike.ke) && ike_ke_score >= 0.55)
+			? 'Classical key exchange only — vulnerable to harvest-now, decrypt-later; migrate to ML-KEM hybrid'
+			: null));
 
 	// An SA whose connection is not in the loaded configuration has no policy to rate: authentication and lifetimes are
 	// unknown rather than weak, so they get a neutral score and no pre-shared-key advice.
@@ -165,7 +176,10 @@ function assess(v) {
 
 	let pfs = rate_ke(v.esp.ke);
 	push(parts, part('esp_pfs', 'Perfect forward secrecy', 15, pfs, v.esp.ke,
-		pfs == 0 ? 'No PFS: child SA keys derive from the IKE SA keys' : null));
+		pfs == 0 ? 'No PFS: child SA keys derive from the IKE SA keys'
+			: (v.esp.ke && !is_pqc_ke(v.esp.ke) && pfs >= 0.55)
+				? 'Classical PFS only — migrate to ML-KEM hybrid for post-quantum forward secrecy'
+				: null));
 	if (pfs == 0)
 		push(warnings, { level: 'warn', text: 'Perfect forward secrecy is not enabled for the child SA.' });
 

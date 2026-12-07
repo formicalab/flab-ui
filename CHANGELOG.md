@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.11 - 2026-12-07
+
+### IPsec VPN Revamp & PQC-Aligned Security Scoring
+
+- **Unified connection & topology diagrams (`pages/ipsec/diagram.js`, `connection.js`):**
+  - Replaced the connection header progress bar with a two-box Phase 1 / Phase 2 diagram: **Phase 1** displays a solid
+    bidirectional control-channel line, UDP/NAT-T port, and negotiated Phase 1 algorithms; **Phase 2** embeds the
+    directional traffic tracks (`Router → Peer` left-to-right green, `Peer → Router` right-to-left blue, each with an
+    inline moving-dot arrow and live `trend()` sparkline) alongside `Child SA (since rekey)` counters.
+  - Moved the local tunnel interface details (`sa.iface`, IPv4/IPv6 addresses, MTU/zone/link, and overall interface
+    counters aligned at the bottom) and remote network selectors into the endpoint nodes, removing the separate bottom
+    counters card.
+  - Added a hub-and-spoke **VPN topology** SVG map on **All connections** with animated links, tunnel counts, and
+    click-to-open navigation.
+- **Section order & clearer Phase 1 / Phase 2 algorithm details (`pages/ipsec/index.js`, `connection.js`, `names.js`):**
+  - Moved **strongSwan daemon** and **Security score** first in the sidebar and defaulted to **strongSwan daemon**.
+  - Merged the per-part security score bars directly into the **Phase 1 · IKE security association** and **Phase 2 · Tunnel**
+    cards with algorithm-specific descriptions (`encDetail`, `hashDetail`, `keDetail`, `authDetail`), full copyable IKE
+    SPIs, byte/packet rekey limits, plain-language DPD/close action descriptions, and removed redundant/static labels.
+- **PQC-aligned security score (`rpcd/ucode/flab.ipsec.uc`, `pages/ipsec/daemon.js`):**
+  - Updated scoring weights in line with NIST's Dec 2026 PQC statement: reserved `good` key-exchange/PFS scores for
+    `ML-KEM` / hybrid PQC groups, capped purely classical strong groups at `fair` (noting *harvest-now, decrypt-later*
+    risk), lowered `MODP-2048`/`ECP-224` to `weak`, and tightened `AES-128-GCM` and `SHA-256` to `fair` so 256-bit AEAD
+    and `SHA-384`/`SHA-512` remain `good`.
+
 ## 0.2.10 - 2026-12-06
 
 ### Firewall Traffic Map & Packet Simulator

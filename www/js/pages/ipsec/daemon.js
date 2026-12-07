@@ -16,12 +16,12 @@ const PLUGIN_ROLE = {
 // The security-score model as [category, maximum points, rule]; the maxima sum to 100 and must match the
 // weights in rpcd/ucode/flab.ipsec.uc.
 const SCORE_MODEL = [
-  ['IKE encryption', 20, 'AEAD ciphers (AES-GCM, ChaCha20-Poly1305) with 256-bit keys score highest; CBC modes, short ICVs and legacy ciphers score lower.'],
-  ['IKE PRF / integrity', 10, 'SHA-2 (384/512) best, SHA-256 slightly lower, SHA-1 and MD5 are weak.'],
-  ['IKE key exchange', 20, 'P-521/P-384, Curve448, large MODP groups and ML-KEM score highest; MODP-2048 and below are penalized.'],
+  ['IKE encryption', 20, '256-bit AEAD ciphers (AES-256-GCM, ChaCha20-Poly1305) score highest; 128-bit AEAD, CBC modes, short ICVs and legacy ciphers score lower.'],
+  ['IKE PRF / integrity', 10, 'SHA-2 (384/512) best for post-quantum security margin; SHA-256 scores slightly lower; SHA-1 and MD5 are weak.'],
+  ['IKE key exchange', 20, 'Post-quantum ML-KEM (and ML-KEM hybrids) score highest; purely classical groups (P-521/P-384, Curve448/25519, MODP-3072+) are capped at fair; MODP-2048 and below are weak.'],
   ['Authentication', 10, 'Certificates 10, EAP 8, pre-shared key 6 (key entropy is invisible to the router).'],
   ['ESP encryption', 20, 'Same scale as IKE encryption, applied to the negotiated child SA cipher.'],
-  ['Perfect forward secrecy', 15, 'A child-SA key exchange group scaled like the IKE key exchange; none scores 0.'],
+  ['Perfect forward secrecy', 15, 'A child-SA key exchange group scaled like the IKE key exchange (ML-KEM highest, classical-only capped at fair); none scores 0.'],
   ['Rekeying & liveness', 5, 'Dead-peer detection (2), child lifetime ≤ 8 h (2), IKE lifetime ≤ 24 h or reauthentication (1).'],
 ];
 
