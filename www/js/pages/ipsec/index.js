@@ -12,10 +12,11 @@ import { fmtBps, fmtBytes, fmtSpan } from '../../core/format.js';
 import { record, series, latest } from './rates.js';
 import { connectionCards, connId, connTitle } from './connection.js';
 import { daemonCard, scoringCard } from './daemon.js';
+import { topologyCard } from './diagram.js';
 import { overviewCard, STATES } from './overview.js';
 
 // View state that must survive the redraw on every poll: the overview's filter (text and state), the section on show and the paused flag.
-const state = { q: '', filter: 'all', section: 'overview', paused: false };
+const state = { q: '', filter: 'all', section: 'daemon', paused: false };
 
 // The layout on screen, for the Back button to put the section it left on show again.
 let shown = null;
@@ -101,10 +102,10 @@ export default {
     const conns = data.connections;
     const up = conns.filter(c => c.state === 'ESTABLISHED').length;
     const items = [
-      { id: 'overview', title: 'All connections', iconName: 'list-ul', blurb: `${conns.length} connection${conns.length === 1 ? '' : 's'} · ${up} established`, group: 'Overview' },
-      ...conns.map(c => ({ id: connId(c), title: connTitle(c), iconName: 'shield-lock', blurb: `${c.state.toLowerCase()} · grade ${c.rating.grade}`, group: 'Connections' })),
       { id: 'daemon', title: 'strongSwan daemon', iconName: 'cpu', blurb: data.daemon.running ? `running · version ${data.daemon.version ?? '?'}` : 'not running', group: 'Daemon' },
       { id: 'score', title: 'Security score', iconName: 'shield-check', blurb: 'how the grade is worked out', group: 'Daemon' },
+      { id: 'overview', title: 'All connections', iconName: 'list-ul', blurb: `${conns.length} connection${conns.length === 1 ? '' : 's'} · ${up} established`, group: 'Overview' },
+      ...conns.map(c => ({ id: connId(c), title: connTitle(c), iconName: 'shield-lock', blurb: `${c.state.toLowerCase()} · grade ${c.rating.grade}`, group: 'Connections' })),
     ];
     const layout = createSections({ prefix: 'ipsec', label: 'IPsec sections', items, current: state.section, onPick: id => { state.section = id; } });
     shown = layout;
@@ -116,13 +117,13 @@ export default {
       layout.show(connId(conn));
     };
 
-    layout.panelOf('overview', overviewCard(conns, filters, state, open));
+    layout.panelOf('daemon', daemonCard(data.daemon));
+    layout.panelOf('score', scoringCard());
+    layout.panelOf('overview', topologyCard(conns, open), overviewCard(conns, filters, state, open));
     for (const c of conns) {
       layout.panelOf(connId(c), connectionCards(c));
       layout.panels[connId(c)].classList.add('ipsec-conn', c.state === 'ESTABLISHED' ? 'is-up' : 'is-down');
     }
-    layout.panelOf('daemon', daemonCard(data.daemon));
-    layout.panelOf('score', scoringCard());
 
     return [
       summary(data),

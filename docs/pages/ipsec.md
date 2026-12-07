@@ -6,17 +6,13 @@ The page shows the strongSwan state and changes nothing on the router. Refreshed
 - **Health banner**: what needs attention (a stopped daemon, a connection with no IKE SA, a connection that is not in the loaded configuration,
   anti-replay failures the kernel counted), or an all-clear.
 - **Sections** (Tabler's settings layout, `core/sections.js`; the parts are listed at the left, the picked one is shown at the right):
-  - *All connections* (Overview): one row per IKE SA with its name, state, remote gateway, tunnels (child SAs), live rate, next rekey and
-    security grade, with a search box and a state filter in the card. A click on a row (or its arrow) shows the connection's section and takes a
-    browser-history entry, so Back returns to the overview.
-  - One section per connection (Connections): a header card with the state, the grade and the router-to-gateway flow diagram; the *Security
-    score* card (the 0-100 breakdown and its warnings); the *IKE security association* card; and, for each tunnel, a *Tunnel* card (ESP
-    cipher, kernel XFRM state, lifetimes) and a *Traffic* card (live rate with a sparkline, interface counters, SA totals).
-  - *strongSwan daemon* (Daemon): version, uptime, IKE SA counts, worker threads and loaded plugins. When charon is not running it is a red
+  - *strongSwan daemon* (Daemon, shown first): version, uptime, IKE SA counts, worker threads and loaded plugins. When charon is not running it is a red
     error if connections are configured, and a plain note when `/etc/config/swanctl` has no sections (the init script then never starts
     charon); the plugin reports this as `daemon.configured`.
   - *Security score* (Daemon): how the score is worked out (IKE encryption 20, IKE PRF/integrity 10, IKE key exchange 20, authentication 10,
     ESP encryption 20, PFS 15, rekeying and liveness 5) and the grade thresholds.
+  - *All connections* (Overview): a hub-and-spoke VPN topology SVG map (with moving-dot animation on established links; clicking a peer or link opens its section) above a table with one row per IKE SA (name, state, remote gateway, tunnels, live rate, next rekey and security grade), plus a search box and a state filter. A click on a row (or its arrow) shows the connection's section and takes a browser-history entry, so Back returns to the previous section.
+  - One section per connection (Connections): a header card with the state, the grade and a two-layer router-to-gateway SVG diagram (Phase 1 IKE SA control plane vs. Phase 2 Child SA data tunnel with moving-dot-over-line animation); the *Security score* card (the 0-100 breakdown and its warnings); the *Phase 1 · IKE security association* card (explaining the control channel and each Phase 1 algorithm); and, for each tunnel, a *Phase 2 · Tunnel* card (explaining the data-plane ESP/XFRM tunnel, all Phase 2 algorithms, kernel XFRM state, and lifetimes) and a *Traffic* card (live rate with a sparkline, interface counters, SA totals).
   The section on show survives the refresh of the poll. Nothing is folded.
 
 - IKE may float to UDP/4500 while ESP stays native (no UDP encapsulation); these are reported separately.

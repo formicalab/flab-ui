@@ -67,19 +67,19 @@ check(await page.locator('.fl-menu .dropdown-item[href="#ipsec"]').count() === 1
 check(await cards() === 4, '4 connection sections from the live router', String(await cards()));
 check(await tile(0) === '4 / 4', 'tunnels stat card 4 / 4', await tile(0));
 check(await page.locator('.tile').count() === 5, 'five stat cards', String(await page.locator('.tile').count()));
-check((await page.locator('.ipsec-tab').allInnerTexts()).map(x => x.trim().split('\n')[0]).filter((x, i, a) => i === 0 || i >= a.length - 2).join() === 'All connections,strongSwan daemon,Security score', 'the sections: the overview, a section per connection, the daemon and the score explanation');
+check((await page.locator('.ipsec-tab').allInnerTexts()).map(x => x.trim().split('\n')[0]).slice(0, 3).join() === 'strongSwan daemon,Security score,All connections', 'the sections: daemon and score first, then overview and a section per connection');
 check(await page.locator('main .accordion, main details, main [data-bs-toggle="collapse"]').count() === 0 && await page.locator('#ipsec-panel-score .score-model tbody tr').count() === 7, 'the score explanation is a section of its own, not a fold');
 check(await page.locator('#ipsec-panel-overview .ipsec-row').count() === 4 && (await page.locator('#ipsec-panel-overview .ipsec-row').first().innerText()).includes('ESTABLISHED'), 'the overview lists every connection with its state');
 check(await page.locator('.net-health.ok').count() === 1, 'the banner is all-clear while every tunnel is up');
 
 console.log('\n== a row opens its connection, Back returns ==');
-check(await page.locator('.ipsec-tab.active').first().innerText().then(t => /All connections/.test(t)), 'the overview is on show first');
+check(await page.locator('.ipsec-tab.active').first().innerText().then(t => /strongSwan daemon/.test(t)), 'strongSwan daemon is on show first');
 await page.locator('#ipsec-panel-overview .ipsec-row').nth(1).click();
 const opened = await page.locator('.ipsec-tab.active').innerText();
-check(!/All connections/.test(opened) && opened.includes((await page.locator('#ipsec-panel-overview .ipsec-row').nth(1).locator('td').first().innerText()).split('\n')[0]), 'a click on a row puts that connection\'s section on show', opened);
+check(!/All connections|strongSwan daemon/.test(opened) && opened.includes((await page.locator('#ipsec-panel-overview .ipsec-row').nth(1).locator('td').first().innerText()).split('\n')[0]), 'a click on a row puts that connection\'s section on show', opened);
 await page.goBack();
 await page.waitForTimeout(400);
-check(/All connections/.test(await page.locator('.ipsec-tab.active').innerText()) && page.url().endsWith('#ipsec'), 'Back returns to the overview and stays on the page', page.url());
+check(/strongSwan daemon/.test(await page.locator('.ipsec-tab.active').innerText()) && page.url().endsWith('#ipsec'), 'Back returns to the previous section and stays on the page', page.url());
 
 await stage('a tunnel goes down', scenario('down'));
 check(await tile(0) === '3 / 4', 'tunnels stat card updates to 3 / 4', await tile(0));
