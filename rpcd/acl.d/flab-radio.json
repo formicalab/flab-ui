@@ -3,7 +3,7 @@
     "description": "flab-ui Wi-Fi radios page: radios and their state (read), the wireless config without its secrets (flab.radio config), and the radios and wireless networks through staged uci edits on the wireless config with automatic rollback, the WPS push button of an access point and stopping, starting or restarting a radio, which the page only does when asked. uci get is not granted: the wireless config holds the Wi-Fi keys",
     "read": {
       "ubus": {
-        "flab.radio": ["status", "config"],
+        "flab.radio": ["status", "config", "scan"],
         "uci": ["changes"]
       },
       "uci": ["wireless"]

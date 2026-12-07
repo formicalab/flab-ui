@@ -516,7 +516,7 @@ function connections(args) {
 	let out = {
 		ok: true, generated: time(), available: ct.count != null, count: ct.count, max: ct.max, acct: ct.acct,
 		request: req, total: 0, parsed: 0, truncated: false, matched: 0, entries: [], names: {},
-		aggregates: { protocols: [], states: [], unreplied: 0, nat: 0, sources: {}, destinations: {}, unreplied_sources: [] },
+		aggregates: { protocols: [], states: [], unreplied: 0, nat: 0, offloaded: 0, hw_offloaded: 0, sources: {}, destinations: {}, unreplied_sources: [] },
 	};
 	let table = conntrack_lines();
 	if (table == null)
@@ -536,7 +536,7 @@ function connections(args) {
 	// and values their sort keys.
 	let protocols = {}, states = {}, srcs = {}, dsts = {};
 	let hits = [], values = [];
-	let unreplied = 0, translated = 0, count = 0;
+	let unreplied = 0, translated = 0, offloaded = 0, hw_offloaded = 0, count = 0;
 	let started = clock(true);
 
 	for (let i = 0; i < parsed; i++) {
@@ -555,7 +555,7 @@ function connections(args) {
 		let hd = split(p[0], ' ');
 		let a = split(p[1], ' '), b = split(p[2], ' ');
 		let proto = hd[6], fam = hd[0];
-		let src, dst, state, timeout, sum = 0, psum = 0, lost, natted, e = null;
+		let src, dst, state, timeout, sum = 0, psum = 0, lost, natted, off, hwoff, e = null;
 
 		// TCP and UDP lines have a fixed layout (three-letter protocol names put the timeout at word 13 and the
 		// state at word 14): the original tuple is [src, dst=, sport=, dport=, (packets=, bytes=,) (flag,) ""], and the
@@ -571,6 +571,8 @@ function connections(args) {
 					psum = +substr(a[4], 8) + +substr(b[4], 8);
 			}
 			lost = index(p[1], '[UNREPLIED]') >= 0;
+			hwoff = index(p[2], '[HW_OFFLOAD]') >= 0;
+			off = hwoff || index(p[2], '[OFFLOAD]') >= 0;
 			// Translated when the reply does not start with the mirror image of the original tuple.
 			natted = index(p[2], `${dst} dst=${src} sport=${substr(a[3], 6)} dport=${substr(a[2], 6)} `) != 0;
 			if (fam == 'ipv6') {
@@ -588,6 +590,8 @@ function connections(args) {
 			state = e.state;
 			timeout = e.timeout;
 			lost = index(e.flags, 'UNREPLIED') >= 0;
+			hwoff = index(e.flags, 'HW_OFFLOAD') >= 0;
+			off = hwoff || index(e.flags, 'OFFLOAD') >= 0;
 			natted = e.nat != null;
 			if (e.bytes)
 				sum = e.bytes[0] + e.bytes[1];
@@ -621,6 +625,10 @@ function connections(args) {
 			unreplied++;
 		if (natted)
 			translated++;
+		if (off)
+			offloaded++;
+		if (hwoff)
+			hw_offloaded++;
 
 		if (by_proto && proto != req.proto)
 			continue;
@@ -655,7 +663,7 @@ function connections(args) {
 				fam_text = fam;
 				sp = substr(a[2], 6);
 				dp = substr(a[3], 6);
-				flags = (lost ? 'UNREPLIED ' : '') + (index(p[2], '[ASSURED]') >= 0 ? 'ASSURED ' : '') + (index(p[2], '[OFFLOAD]') >= 0 ? 'OFFLOAD' : '');
+				flags = (lost ? 'UNREPLIED ' : '') + (index(p[2], '[ASSURED]') >= 0 ? 'ASSURED ' : '') + (hwoff ? 'HW_OFFLOAD ' : '') + (index(p[2], '[OFFLOAD]') >= 0 ? 'OFFLOAD' : '');
 				if (natted)
 					moved = `${canon(b[0])} ${canon(substr(b[1], 4))} ${substr(b[2], 6)} ${substr(b[3], 6)}`;
 			}
@@ -708,7 +716,7 @@ function connections(args) {
 	out.matched = length(hits);
 	out.entries = chosen;
 	out.aggregates = {
-		protocols: counted(protocols), states: counted(states), unreplied, nat: translated,
+		protocols: counted(protocols), states: counted(states), unreplied, nat: translated, offloaded, hw_offloaded,
 		sources: tops.sources, destinations: tops.destinations, unreplied_sources: tops.unreplied_sources,
 	};
 	return out;

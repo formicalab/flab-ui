@@ -299,7 +299,7 @@ export function protoLabel(e) {
 // Badge kind of a TCP state word.
 const STATE_KIND = { ESTABLISHED: 'success', SYN_SENT: 'info', SYN_RECV: 'info', SYN_SENT2: 'info' };
 
-// The badges an entry shows, as [{ text, kind }]: its state word (TCP), what the flags say (never answered, offloaded)
+// The badges an entry shows, as [{ text, kind, title }]: its state word (TCP), what the flags say (never answered, offloaded)
 // and, for a flow without a state word that was answered, "replied".
 export function stateBadges(e) {
   const out = [];
@@ -307,7 +307,8 @@ export function stateBadges(e) {
   const flags = e.flags ?? [];
   if (flags.includes('UNREPLIED')) out.push({ text: 'UNREPLIED', kind: 'warning' });
   else if (!e.state) out.push({ text: flags.includes('ASSURED') ? 'assured' : 'replied', kind: '' });
-  if (flags.includes('OFFLOAD') || flags.includes('HW_OFFLOAD')) out.push({ text: 'offloaded', kind: 'info' });
+  if (flags.includes('HW_OFFLOAD')) out.push({ text: 'HW offload', kind: 'success', title: 'Hardware flow-offloaded to switch or NIC' });
+  else if (flags.includes('OFFLOAD')) out.push({ text: 'SW offload', kind: 'info', title: 'Software flow-offloaded to kernel flowtable' });
   return out;
 }
 

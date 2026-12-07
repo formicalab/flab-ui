@@ -5,6 +5,7 @@ import { h } from '../../core/dom.js';
 import { badge, button, cardHead, healthBanner, muted } from '../../core/ui.js';
 import { airtimeBlock, bandColor, bandOf, channelStrip, hero, regulatoryNote, stateOf } from './parts.js';
 import { hardwareInfo, hardwareSummary } from './hardware.js';
+import { scanButton, spectrumSection } from './spectrum.js';
 import { doingText, powerError, powerMenu } from './power.js';
 import { MODE_BADGE } from '../wifi/editors.js';
 import { clientsLink } from '../connected/index.js';
@@ -31,7 +32,7 @@ function radioHead(r, info, canConfigure, selected, actions) {
     : null;
   return cardHead({
     iconName: 'broadcast', tone: bandColor(r) ?? 'secondary', title: r.name, subtitle: hardwareSummary(r) || r.phy,
-    end: [badge(bandOf(r), 'info'), badge(state[0], state[1]), powerError(r.name), problemBadge(info.findings), powerMenu(r, info, actions.redraw), settings],
+    end: [badge(bandOf(r), 'info'), badge(state[0], state[1]), powerError(r.name), problemBadge(info.findings), powerMenu(r, info, actions.redraw), scanButton(r, actions.redraw), settings],
   });
 }
 
@@ -57,15 +58,16 @@ export function radioCards(r, info, rows, reg, { canConfigure, selected, selecte
     radioHead(r, info, canConfigure, selected, actions),
     h('div', { className: 'card-body vstack gap-4' },
       findings,
-      h('div', { className: 'row g-4' }, h('div', { className: 'col-lg-7' }, hero(r)), h('div', { className: 'col-lg-5' }, airtimeBlock(r))),
-      r.channels?.length ? h('div', {}, channelStrip(r), regulatoryNote(reg)) : null),
+      h('div', { id: `radio-hardware-${r.name}` },
+        h('div', { className: 'subheader mb-2' }, 'Hardware'),
+        hardwareInfo(r)),
+      h('div', { className: 'row g-4 border-top pt-3' }, h('div', { className: 'col-lg-7' }, hero(r)), h('div', { className: 'col-lg-5' }, airtimeBlock(r))),
+      r.channels?.length ? h('div', {}, channelStrip(r), regulatoryNote(reg)) : null,
+      spectrumSection(r, actions.redraw)),
     h('div', { className: 'card-header border-top' }, h('h3', { className: 'card-title' }, 'Networks on this radio'),
       h('div', { className: 'card-actions text-secondary' }, `${info.networks} network${info.networks === 1 ? '' : 's'} · ${info.clients} client${info.clients === 1 ? '' : 's'}`)),
     mine.length
       ? h('div', { className: 'list-group list-group-flush' }, mine.map(row => networkItem(row, r, actions, row.id === selectedNet)))
       : h('div', { className: 'card-body' }, muted('No access point, client network or mesh point runs on this radio. Add one in Wireless networks.')));
-  const hardware = h('div', { className: 'card', id: `radio-hardware-${r.name}` },
-    cardHead({ iconName: 'cpu', title: 'Hardware', subtitle: 'What the radio is and what it can do' }),
-    h('div', { className: 'card-body' }, hardwareInfo(r)));
-  return [status, hardware];
+  return [status];
 }

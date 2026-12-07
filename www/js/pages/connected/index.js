@@ -13,6 +13,7 @@ import { copyValue } from '../../core/clipboard.js';
 import { searchControl, selectControl } from '../../core/controls.js';
 import { fmtBytes, fmtDur, fmtRate, ipNum } from '../../core/format.js';
 import { openTool, toolboxAvailable } from '../index.js';
+import { openClientDrawer } from '../clientdrawer.js';
 
 //#region Signal
 
@@ -129,7 +130,7 @@ function sorted(list) {
 }
 
 // The table of the devices; a click on a header sorts, a click on a row opens its details.
-function deviceTable(list) {
+function deviceTable(list, all) {
   const head = COLS.map(col => {
     const active = state.sort.key === col.key;
     return h('th', {}, h('button', { type: 'button', className: `table-sort${active ? (state.sort.dir > 0 ? ' asc' : ' desc') : ''}`, title: 'Sort',
@@ -137,11 +138,11 @@ function deviceTable(list) {
   });
   const rows = sorted(list).map(d => {
     const open = panel.key === d.key;
-    const details = h('button', { type: 'button', className: `btn btn-sm ${open ? 'btn-primary' : 'btn-outline-secondary'} cc-details-btn`, title: `Details of ${d.name}`, onclick: () => toggle(d.key) },
+    const details = h('button', { type: 'button', className: `btn btn-sm ${open ? 'btn-primary' : 'btn-outline-secondary'} cc-details-btn`, title: `Details of ${d.name}`, onclick: () => openDevice(d) },
       icon('info-circle', 16, 'me-1'), 'Details', icon(open ? 'chevron-left' : 'chevron-right', 16, 'ms-1'));
     details.setAttribute('aria-expanded', String(open));
     return h('tr', { id: `dev-${d.key.replace(/[^a-z0-9]+/gi, '-')}`, className: open ? 'table-active' : '', style: 'cursor: pointer',
-      onclick: e => { if (!e.target.closest('button, a')) toggle(d.key); } },
+      onclick: e => { if (!e.target.closest('button, a')) openDevice(d); } },
     COLS.map(col => h('td', {}, col.cell(d))), h('td', { className: 'text-end' }, details));
   });
   return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table cc-table' },
@@ -292,43 +293,29 @@ function deviceDetail(d, all) {
   return { body, footer };
 }
 
-// Opens the panel of a device, or closes it when it is the open one.
-function toggle(key) {
-  if (panel.key === key) closePanel(true); else { panel.key = key; redraw(); }
+// Opens the unified Client 360° drawer for a device in Connected devices.
+function openDevice(d) {
+  openClientDrawer({
+    mac: d.mac,
+    ip: d.ipv4 ?? null,
+    ips: [...(d.ipv4 ? [d.ipv4] : []), ...(d.ipv6 ?? [])],
+    name: d.name,
+    onChanged: reloadPage,
+  });
 }
 
-// Closes the panel and forgets the device; `again` redraws the view to unmark the row. The host calls it without when the view is left.
-export function closePanel(again = false) {
-  const handle = panel.handle;
+function toggle(key, devices, all) {
+  const d = devices?.find(x => x.key === key);
+  if (d) openDevice(d, all);
+}
+
+// Closes the panel (kept for view-switch cleanup).
+export function closePanel() {
   panel.key = panel.handle = null;
-  handle?.close();
-  if (again) redraw();
 }
 
-// Shows the open device in the side panel: opens it, or rebuilds the content of the open one. A device that left closes it.
-function syncPanel(devices, all) {
-  const d = panel.key ? devices.find(x => x.key === panel.key) : null;
-  if (!d) {
-    const handle = panel.handle;
-    panel.key = panel.handle = null;
-    handle?.close();
-    return;
-  }
-  const { body, footer } = deviceDetail(d, all);
-  const sub = [d.mac, d.kind === 'wifi' ? `${d.radio.name} · ${d.radio.band ?? '?'}` : `port ${d.port}`].join(' · ');
-  if (panel.handle?.isOpen()) {
-    panel.handle.setTitle(d.name, sub);
-    panel.handle.setBody(body);
-    panel.handle.setFooter(footer);
-  } else {
-    const handle = openDrawer({
-      title: d.name, subtitle: sub, icon: icon(d.kind === 'wifi' ? 'wifi' : 'ethernet', 20), body, footer,
-      // Closing by any way (the button, Escape, a route change) forgets the device and unmarks its row.
-      onClose: () => { if (panel.handle === handle) { panel.key = panel.handle = null; redraw(); } },
-    });
-    panel.handle = handle;
-  }
-}
+// No-op on poll: Client 360° manages its own drawer lifecycle.
+function syncPanel() {}
 
 //#endregion
 
@@ -400,7 +387,7 @@ export const connected = {
       badge(list.length === devices.length ? String(devices.length) : `${list.length} of ${devices.length}`, 'info'));
     const tools = h('div', { className: 'cc-toolbar d-flex flex-wrap align-items-center justify-content-between gap-2' },
       h('div', { className: 'text-secondary' }, 'Click a device to see its addresses, link and security. A device on a port can be behind a switch attached to it.'), filters);
-    const body = list.length ? deviceTable(list)
+    const body = list.length ? deviceTable(list, all)
       : emptyState(devices.length ? 'No matching devices' : 'No device is connected', devices.length ? button('Clear filters', 'x-lg', () => {
         state.q = '';
         state.radio = 'all';

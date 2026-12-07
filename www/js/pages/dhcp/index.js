@@ -131,6 +131,21 @@ export default {
     const ctx = { data, draft: state.draft, canEdit, inputs: {}, active: ui.active, redraw: () => editor.redraw(), touched: () => {}, sync: () => {}, openPool: () => {}, openHost: () => {}, openBoot: () => {} };
     ctx.touched = editor.touched(ctx);
 
+    let addedFromDrawer = false;
+    const pendingStatic = (() => { try { return sessionStorage.getItem('flab-dhcp-new-static'); } catch { return null; } })();
+    if (pendingStatic) {
+      try {
+        sessionStorage.removeItem('flab-dhcp-new-static');
+        const req = JSON.parse(pendingStatic);
+        if (canEdit && req) {
+          const row = newHost(state.draft);
+          row.values = { ...row.values, name: req.name ?? '', mac: req.mac ?? '', ip: req.ip ?? '' };
+          ui.section = 'clients';
+          addedFromDrawer = true;
+        }
+      } catch {}
+    }
+
     const pools = poolList(data, state.draft);
     const clients = clientList(data, state.draft);
     const prefixes = data.ra.reduce((n, a) => n + a.prefixes.length, 0);
@@ -216,6 +231,7 @@ export default {
       layout.setError('boot', errors.some(e => e.key.startsWith('boot6:')));
     };
     shown = { layout, ctx };
+    if (addedFromDrawer) queueMicrotask(() => { ctx.touched(); ctx.sync(); });
 
     const page = [
       summary(data),

@@ -43,11 +43,13 @@
 //   onRefresh()  called when the user presses the shell's Refresh button, before the page is loaded again (a page that reuses an answer for a while drops it here)
 //   teardown()  called when the user leaves the route or signs out, so page-owned timers stop at once
 let pendingTool = null;
-// Whether the Toolbox module is installed (it is an optional package); set when the installed modules are read.
+// Whether the Toolbox or DHCP modules are installed (optional packages); set when the installed modules are read.
 let toolboxInstalled = false;
+let dhcpInstalled = false;
 
-// Whether links into the Toolbox can be offered: a page shows its Ping, Traceroute or Wake buttons only when this is true.
+// Whether links into the Toolbox or DHCP can be offered.
 export const toolboxAvailable = () => toolboxInstalled;
+export const dhcpAvailable = () => dhcpInstalled;
 
 // Lightweight deep-link bridge: importing this from another page must not fetch Toolbox's implementation.
 export function openTool(tool, host, options) {
@@ -96,6 +98,7 @@ export function installedPages(manifests = []) {
     }
   }
   toolboxInstalled = installed.some(p => p.id === 'toolbox');
+  dhcpInstalled = installed.some(p => p.id === 'dhcp');
   return [
     ...basePages.filter(p => p.nav !== 'bottom'),
     ...installed.sort((a, b) => a.order - b.order),

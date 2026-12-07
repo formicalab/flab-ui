@@ -1,7 +1,8 @@
 // The Usage tab of the Traffic page: how much data each host and each protocol moved in one nlbwmon accounting period
 // (flab.traffic usage_periods and usage). The numbers are what nlbwmon has counted since the period started.
-import { h } from '../../core/dom.js';
+import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
+import { openClientDrawer } from '../clientdrawer.js';
 import { alert, button, cardHead, emptyState, healthBanner, muted, statCard, statCards } from '../../core/ui.js';
 import { createSections } from '../../core/sections.js';
 import { legend } from '../../core/forms.js';
@@ -65,7 +66,8 @@ function hostsCard(usage, hosts, state, rerender) {
   const t = usageTotals(usage);
   const list = sortHosts(filterHosts(hosts, state.hq), state.hsort);
   const shown = state.hall ? list : list.slice(0, ROW_LIMIT);
-  const rows = shown.map(x => h('tr', {},
+  const inspect = x => openClientDrawer({ mac: x.mac, ips: x.ips, name: x.name });
+  const rows = shown.map(x => h('tr', { className: 'cursor-pointer', tabIndex: 0, title: 'Inspect client 360°', onclick: () => inspect(x), onkeydown: onActivate(() => inspect(x)) },
     h('td', {}, hostCell(x)),
     h('td', {}, x.ips.length ? h('div', { className: 'font-monospace lh-sm vstack gap-1' }, x.ips.map(ip => h('div', {}, ip))) : muted('–')),
     h('td', { className: 'text-end' }, fmtBytes(x.rx)),

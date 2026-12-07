@@ -662,7 +662,148 @@ function power(request) {
 }
 //#endregion
 
-// rpcd registration: ubus object flab.radio with the methods `status` and `config` (no arguments), `wps` (ifname, action) and `power` (radio, action), which only run on request.
+//#region Neighbor scan
+
+// Channel number from frequency in MHz when DS Parameter set is absent (5 GHz and 6 GHz).
+function channel_from_freq(freq) {
+	if (freq == 2484)
+		return 14;
+	if (freq >= 2412 && freq <= 2472)
+		return (freq - 2407) / 5;
+	if (freq >= 5180 && freq <= 5885)
+		return (freq - 5000) / 5;
+	if (freq >= 5955 && freq <= 7115)
+		return (freq - 5950) / 5;
+	return null;
+}
+
+// Center frequency (MHz) from channel number in the same band as `freq`.
+function freq_from_channel(ch, ref_freq) {
+	if (ch == null)
+		return null;
+	if (ref_freq >= 5925)
+		return 5950 + ch * 5;
+	if (ref_freq >= 5000)
+		return 5000 + ch * 5;
+	if (ch == 14)
+		return 2484;
+	return 2407 + ch * 5;
+}
+
+// Parses `iw dev <if> scan` output into an array of neighbor APs, strongest first.
+function parse_scan(raw) {
+	let list = [];
+	let cur = null;
+	let in_vht = false, in_ht = false, in_rsn = false, in_wpa = false;
+
+	let finish = () => {
+		if (!cur || cur.freq == null)
+			return;
+		if (cur.channel == null)
+			cur.channel = channel_from_freq(cur.freq);
+		if (cur.center_freq == null)
+			cur.center_freq = cur.freq;
+		if (!cur.security)
+			cur.security = 'Open';
+		delete cur._ht_sec;
+		push(list, cur);
+	};
+
+	for (let line in split(raw ?? '', '\n')) {
+		let bss = match(line, /^BSS ([0-9a-f:]{17})\(/i);
+		if (bss) {
+			finish();
+			cur = { bssid: lc(bss[1]), ssid: '', freq: null, channel: null, signal: null, width: 20, center_freq: null, security: null };
+			in_vht = in_ht = in_rsn = in_wpa = false;
+			continue;
+		}
+		if (!cur)
+			continue;
+
+		let m;
+		if ((m = match(line, /^\tfreq: ([0-9]+)/))) {
+			cur.freq = +m[1];
+			in_vht = in_ht = in_rsn = in_wpa = false;
+		}
+		else if ((m = match(line, /^\tsignal: (-?[0-9.]+) dBm/))) {
+			cur.signal = +m[1];
+			in_vht = in_ht = in_rsn = in_wpa = false;
+		}
+		else if ((m = match(line, /^\tSSID: (.*)$/))) {
+			let s = m[1];
+			cur.ssid = match(s, /^\\x00/) ? '' : s;
+			in_vht = in_ht = in_rsn = in_wpa = false;
+		}
+		else if ((m = match(line, /^\tDS Parameter set: channel ([0-9]+)/))) {
+			cur.channel = +m[1];
+		}
+		else if (match(line, /^\tHT operation:/)) {
+			in_ht = true; in_vht = in_rsn = in_wpa = false;
+		}
+		else if (match(line, /^\tVHT operation:/)) {
+			in_vht = true; in_ht = in_rsn = in_wpa = false;
+		}
+		else if (match(line, /^\tRSN:/)) {
+			in_rsn = true; in_ht = in_vht = in_wpa = false;
+			if (!cur.security) cur.security = 'WPA2';
+		}
+		else if (match(line, /^\tWPA:/)) {
+			in_wpa = true; in_ht = in_vht = in_rsn = false;
+			if (!cur.security) cur.security = 'WPA';
+		}
+		else if (match(line, /^\t[A-Za-z0-9]/)) {
+			in_ht = in_vht = in_rsn = in_wpa = false;
+		}
+		else if (in_ht && (m = match(line, /^\t\t \* secondary channel offset: (above|below)/))) {
+			if (cur.width < 40 && cur.freq != null) {
+				cur.width = 40;
+				cur.center_freq = m[1] == 'above' ? cur.freq + 10 : cur.freq - 10;
+			}
+		}
+		else if (in_vht && (m = match(line, /^\t\t \* channel width: ([0-9]+)/))) {
+			let code = +m[1];
+			if (code == 1) cur.width = 80;
+			else if (code == 2) cur.width = 160;
+			else if (code == 3) cur.width = 160;
+		}
+		else if (in_vht && (m = match(line, /^\t\t \* center freq segment 1: ([0-9]+)/))) {
+			let cf = freq_from_channel(+m[1], cur.freq ?? 5000);
+			if (cf != null && cur.width >= 80)
+				cur.center_freq = cf;
+		}
+		else if (in_rsn && match(line, /SAE/)) {
+			cur.security = 'WPA3';
+		}
+	}
+	finish();
+	return sort(list, (a, b) => (b.signal ?? -999) - (a.signal ?? -999));
+}
+
+// On-demand neighbor AP scan for a running radio: `ubus call flab.radio scan '{"radio":"radio0"}'`.
+function scan(request) {
+	let radio = request?.args?.radio;
+	let name = type(radio) == 'string' && safe_ifname(radio) ? radio : null;
+	let fail = (error) => ({ ok: false, radio: name, error });
+	if (name == null)
+		return fail('The radio name is not valid.');
+	let section = uci_all('wireless')[name];
+	if (!section || section['.type'] != 'wifi-device')
+		return fail('That is not a radio of the wireless configuration.');
+	let conn = connect();
+	let st = (ubus_call(conn, 'network.wireless', 'status', { device: name }) ?? {})[name] ?? {};
+	let ifname = filter(st.interfaces ?? [], (i) => i.ifname != null && safe_ifname(i.ifname))[0]?.ifname;
+	if (!ifname)
+		return fail('The radio has no running interface to scan with.');
+	let raw = run('iw dev ' + ifname + ' scan ap-force 2>/dev/null');
+	if (raw == null || trim(raw) == '')
+		raw = run('iw dev ' + ifname + ' scan 2>/dev/null');
+	if (raw == null || trim(raw) == '')
+		return fail('The driver did not return any scan results.');
+	return { ok: true, radio: name, ifname, scanned: time(), neighbors: parse_scan(raw) };
+}
+//#endregion
+
+// rpcd registration: ubus object flab.radio with the methods `status`, `config` (no arguments), `scan` (radio), `wps` (ifname, action) and `power` (radio, action).
 return deferred({
 	'flab.radio': {
 		status: {
@@ -673,6 +814,12 @@ return deferred({
 		config: {
 			call: function(request) {
 				return config();
+			},
+		},
+		scan: {
+			args: { radio: '' },
+			call: function(request) {
+				return scan(request);
 			},
 		},
 		wps: {

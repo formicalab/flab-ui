@@ -3,11 +3,12 @@
 // and its DHCPv6 addresses and delegated prefixes, whether it is static or dynamic, and when its lease expires. The options of a static lease are edited in the
 // side panel (drawers.js), which the cogwheel of its row opens; a dynamic client has a Make static button that opens the same panel with what is known of it. Editing
 // happens in the draft (see model.js); nothing is written until the review in the bell is saved.
-import { h } from '../../core/dom.js';
+import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { fmtSpan } from '../../core/format.js';
 import { badge, button, cardHead, mono, muted } from '../../core/ui.js';
 import { openTool, toolboxAvailable } from '../index.js';
+import { openClientDrawer } from '../clientdrawer.js';
 import { clientList, hostNorm, staticFrom } from './model.js';
 import { rowClass, settingsButton } from './rows.js';
 
@@ -44,11 +45,17 @@ function searchText(c) {
     c.v6.some(l => l.addresses.length) ? 'IA_NA' : '', c.v6.some(l => l.prefixes.length) ? 'IA_PD' : ''];
 }
 
-// The first cell: the name and, under it, the MAC address (or the DUID of a client known only by DHCPv6).
+// The first cell: the name and, under it, the MAC address (or the DUID of a client known only by DHCPv6); clicking opens Client 360°.
 function identity(c) {
   const id = c.macs.length ? c.macs.join(' ') : c.duids[0] ?? '';
-  return h('div', { className: 'd-flex flex-column', style: 'min-width: 9rem' },
-    h('span', { className: 'fw-bold' }, c.name || muted('unnamed')),
+  const open = () => openClientDrawer({
+    mac: c.macs[0] ?? null,
+    ip: c.v4[0]?.address ?? (c.ip && c.ip !== 'ignore' ? c.ip : null),
+    ips: [...c.v4.map(l => l.address), ...c.v6.flatMap(l => l.addresses.map(a => a.address))],
+    name: c.name || null,
+  });
+  return h('div', { className: 'd-flex flex-column cursor-pointer', style: 'min-width: 9rem', tabIndex: 0, title: 'Inspect client 360°', onclick: open, onkeydown: onActivate(open) },
+    h('span', { className: 'fw-medium text-truncate', style: 'max-width: 16rem' }, c.name || muted('Unknown device')),
     id ? h('span', { className: 'dhcp-client-id font-monospace small text-secondary text-truncate d-block', style: 'max-width: 13rem', title: c.macs.length ? 'MAC address' : 'DHCPv6 client identifier (DUID)' }, id) : null);
 }
 

@@ -36,26 +36,20 @@ function capacity(limits) {
   return parts.length ? `up to ${parts.join(', ')}` : null;
 }
 
-// The facts of the Hardware card as a Tabler datagrid.
+// The facts of the Hardware block inside the radio card (non-redundant with the card header, live figures and channel strip).
 export function hardwareInfo(r) {
   const hw = r.hardware ?? {}, caps = r.caps ?? {};
-  const allowed = (r.channels ?? []).filter(c => !c.disabled);
-  const dfs = allowed.filter(c => c.dfs).length;
-  const power = Math.max(0, ...allowed.map(c => c.max_power ?? 0));
-  const others = (r.standards ?? []).filter(s => GENERATION[s] && generation(r) !== (s === '802.11ax' && r.band === '6g' ? 'Wi-Fi 6E' : GENERATION[s])).map(s => s.replace('802.', '')).join(', ');
+  const modes = hw.hwmodes ?? ((r.standards ?? []).length ? (r.standards ?? []).map(s => s.replace('802.', '')).join(', ') : null);
   const features = [caps.mu_mimo ? badge('MU-MIMO', 'info', 'Serves several clients at the same time') : null, caps.su_beamformer ? badge('Beamforming', 'info', 'Focuses the signal on the client') : null,
     caps.twt ? badge('TWT', 'info', 'Target wake time: clients sleep between agreed wake-ups') : null].filter(Boolean);
   const items = [
-    fact('Chip', chipName(r), hw.hwmodes ? `modes ${hw.hwmodes}` : null),
     fact('Driver', hw.driver ? [hw.driver, hw.bus].filter(Boolean).join(' · ') : null, hw.pci_id ?? hw.usb_id ?? null),
-    fact('Wi-Fi generation', generation(r) ? `${generation(r)} (${(r.standards ?? []).at(-1)?.replace('802.', '')})` : null, others ? `also ${others}` : null),
-    fact('Widest channel', caps.width ? `${caps.width} MHz` : null),
-    fact('Spatial streams', caps.streams ?? null, r.antennas ? `${r.antennas.tx} × ${r.antennas.rx} antennas` : null),
+    fact('Device', hw.compatible ?? r.config?.path ?? null, [r.phy, hw.compatible ? r.config?.path : null].filter(Boolean).join(' · ')),
+    fact('Modes', modes),
+    fact('Spatial streams', caps.streams ?? null),
     features.length ? fact('Features', h('div', { className: 'badge-list' }, features)) : null,
     rolesOf(r).length ? fact('Can run as', h('div', { className: 'badge-list' }, rolesOf(r).map(x => badge(x)))) : null,
     fact('Capacity', capacity(caps.limits)),
-    allowed.length ? fact('Channels', `${allowed.length} allowed`, [dfs ? `${dfs} need radar detection` : null, power ? `up to ${power} dBm` : null].filter(Boolean).join(' · ')) : null,
-    fact('Device', hw.compatible ?? r.config?.path ?? null, [r.phy, hw.compatible ? r.config?.path : null].filter(Boolean).join(' · ')),
   ].filter(Boolean);
   return items.length ? datagrid(items, { width: '12rem', padding: '1rem' }) : muted('Nothing is known about the hardware of this radio.');
 }

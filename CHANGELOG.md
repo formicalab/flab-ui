@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.14 - 2026-12-07
+
+### Client 360°, Wi-Fi Neighbor Spectrum & HW Flow Offload
+
+- **Unified Client 360° drawer (`pages/clientdrawer.js`, `pages/index.js`, `rpcd/ucode/flab.network.uc`):**
+  - Added a shared `openClientDrawer()` across **Connected devices**, **DHCP → Clients**, **Traffic → Connections**, and **Traffic → Usage**, correlating DHCPv4/v6 leases, Ethernet port/bridge/link, Wi-Fi link & security score, `nlbwmon` period usage, top active `conntrack` flows, Toolbox quick actions, Wi-Fi **Move to** / **Disconnect**, and **Make static** (staging a new static DHCP lease in the review bell).
+  - Added locally administered / randomized MAC (**Private MAC**) detection, on-demand `flab.network oui` vendor lookup (cached in `/tmp/flab-oui.json`), and on-demand `flab.network rdns` reverse DNS for connection peers (cached in `/tmp/flab-rdns.json`), with a transparency note in the drawer.
+  - Gated **Make static** on `dhcpAvailable()` so optional-module installs without `flab-ui-mod-dhcp` omit it cleanly.
+- **Wi-Fi Neighbor Spectrum & Radio Card Layout (`pages/radios/spectrum.js`, `section.js`, `hardware.js`, `rpcd/ucode/flab.radio.uc`):**
+  - Added on-demand `flab.radio scan` (`iw dev <if> scan ap-force`) and a **Scan neighbors** button in each radio's header that opens an inline SVG channel/frequency spectrum, least-crowded channel recommendations, and a neighbor AP table.
+  - Merged **Hardware** details into the top of the main radio panel and removed items already shown in the card header, live figures, and channel strip.
+- **Hardware Flow Offload Visibility (`rpcd/ucode/flab.traffic.uc`, `pages/traffic/model.js`, `connections.js`):**
+  - Distinguished `HW offload` (`HW_OFFLOAD`) from `SW offload` (`OFFLOAD`) in connection state badges and added an **Offloaded** summary card on **Traffic → Connections**.
+- **Italian (`it-IT`) localization (`www/i18n/it-IT.json`):**
+  - Added translations for Client 360°, Neighbor spectrum, and offload labels.
+
 ## 0.2.13 - 2026-12-07
 
 ### Complete IPsec Italian Translation (`it-IT`)

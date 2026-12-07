@@ -22,7 +22,7 @@
 import { deferred } from 'flab.worker';
 
 import { connect } from 'ubus';
-import { readfile } from 'fs';
+import { readfile, writefile } from 'fs';
 import { fixture, record_file, run, command_result, ubus_call, uci_all, sysfs, sysfs_raw, safe_ifname, num, as_list, normalize_mac, dhcpv6_by_mac } from 'flab.util';
 
 // Names of the kernel's bridge port STP states, indexed by the number in brport/state.
@@ -1130,8 +1130,82 @@ function network_config() {
 	return { generated: time(), interfaces: sections_of(all, 'interface'), devices: sections_of(all, 'device'), globals: globals[0] ?? null, other, bridge_vlans, sections };
 }
 
+//#region On-demand MAC vendor lookup
+
+const OUI_CACHE = '/tmp/flab-oui.json';
+
+function oui_lookup(request) {
+	let mac = normalize_mac(request?.args?.mac ?? '');
+	if (mac == null)
+		return { ok: false, error: 'The MAC address is not valid.' };
+	let prefix = substr(mac, 0, 8);
+	// Bit 1 of the first octet marks locally administered (randomized / Wi-Fi privacy) addresses.
+	if ((hex(substr(mac, 0, 2)) & 2) != 0)
+		return { ok: true, mac, oui: prefix, randomized: true, vendor: null };
+
+	let cache = {};
+	let raw_cache = readfile(OUI_CACHE);
+	if (raw_cache) {
+		try { cache = json(raw_cache) ?? {}; } catch (e) { cache = {}; }
+	}
+	if (exists(cache, prefix))
+		return { ok: true, mac, oui: prefix, randomized: false, vendor: cache[prefix] || null, cached: true };
+
+	// Strict hex OUI prefix (xx:xx:xx) is safe to pass directly to uclient-fetch.
+	let vendor = trim(run('uclient-fetch -T 4 -qO- "https://api.maclookup.app/v2/macs/' + prefix + '/company/name" 2>/dev/null') ?? '');
+	if (vendor == '' || vendor == '*NO COMPANY*' || substr(vendor, 0, 1) == '{') {
+		let alt = trim(run('uclient-fetch -T 4 -qO- "https://api.macvendors.com/' + prefix + '" 2>/dev/null') ?? '');
+		vendor = (alt != '' && substr(alt, 0, 1) != '{' && substr(alt, 0, 1) != '<') ? alt : '';
+	}
+	if (length(keys(cache)) >= 500)
+		cache = {};
+	cache[prefix] = vendor;
+	writefile(OUI_CACHE, sprintf('%J', cache));
+	return { ok: true, mac, oui: prefix, randomized: false, vendor: vendor || null, cached: false };
+}
+
+const RDNS_CACHE = '/tmp/flab-rdns.json';
+
+function rdns_lookup(request) {
+	let raw_ips = request?.args?.ips;
+	if (type(raw_ips) != 'array')
+		return { ok: false, error: 'ips must be an array.' };
+	let cache = {};
+	let raw_cache = readfile(RDNS_CACHE);
+	if (raw_cache) {
+		try { cache = json(raw_cache) ?? {}; } catch (e) { cache = {}; }
+	}
+	let names = {}, dirty = false;
+	let limit = 0;
+	for (let ip in raw_ips) {
+		if (limit >= 10)
+			break;
+		if (type(ip) != 'string' || length(ip) < 3 || length(ip) > 45 || !match(ip, /^[0-9a-fA-F:.]+$/))
+			continue;
+		limit++;
+		if (exists(cache, ip)) {
+			if (cache[ip]) names[ip] = cache[ip];
+			continue;
+		}
+		let out = run('timeout 2 nslookup ' + ip + ' 2>/dev/null') ?? '';
+		let m = match(out, /name = ([^\r\n]+)/);
+		let host = m ? replace(trim(m[1]), /\.$/, '') : '';
+		if (length(keys(cache)) >= 500)
+			cache = {};
+		cache[ip] = host;
+		dirty = true;
+		if (host != '')
+			names[ip] = host;
+	}
+	if (dirty)
+		writefile(RDNS_CACHE, sprintf('%J', cache));
+	return { ok: true, names };
+}
+//#endregion
+
 // rpcd registration: ubus object flab.network. `status` takes no arguments; `clients` reports learned Ethernet devices;
-// `config` returns the editable part of the network config without secrets; `cable_test` runs one cable test on request.
+// `config` returns the editable part of the network config without secrets; `oui` resolves one MAC vendor on demand;
+// `cable_test` runs one cable test on request.
 return deferred({
 	'flab.network': {
 		status: {
@@ -1147,6 +1221,18 @@ return deferred({
 		config: {
 			call: function(request) {
 				return network_config();
+			},
+		},
+		oui: {
+			args: { mac: '' },
+			call: function(request) {
+				return oui_lookup(request);
+			},
+		},
+		rdns: {
+			args: { ips: [] },
+			call: function(request) {
+				return rdns_lookup(request);
 			},
 		},
 		cable_test: {

@@ -2,6 +2,7 @@
 // holds by protocol, state and host, and the entries themselves with the translated address when NAT changed it.
 import { h, onActivate } from '../../core/dom.js';
 import { badge, button, cardHead, healthBanner, muted, statCard, statCards } from '../../core/ui.js';
+import { openClientDrawer } from '../clientdrawer.js';
 import { createSections } from '../../core/sections.js';
 import { legend } from '../../core/forms.js';
 import { fmtBytes, fmtNum } from '../../core/format.js';
@@ -21,11 +22,15 @@ function summary(data) {
   const load = tableLoad(data.count, data.max);
   const top = a.sources.by_connections[0];
   const lostShare = data.parsed ? a.unreplied / data.parsed * 100 : 0;
+  const off = a.offloaded ?? 0;
+  const hwoff = a.hw_offloaded ?? 0;
+  const offShare = data.parsed ? off / data.parsed * 100 : 0;
   const tone = load.level === 'bad' ? 'danger' : load.level === 'warn' ? 'warning' : 'primary';
   return statCards(
     statCard('Connections', data.count != null ? fmtNum(data.count) : fmtNum(data.total), data.max ? `of ${fmtNum(data.max)} · ${fmtPct(load.pct)}% used` : 'no limit reported', { iconName: 'diagram-3', tone, valueClass: load.level === 'bad' ? 'text-danger' : load.level === 'warn' ? 'text-warning' : '' }),
     statCard('By protocol', `${fmtNum(ps.tcp)} TCP`, `${fmtNum(ps.udp)} UDP · ${fmtNum(ps.icmp)} ICMP · ${fmtNum(ps.other)} other`, { iconName: 'list-ul' }),
     statCard('Established', fmtNum(stateCount(a, 'ESTABLISHED')), `${fmtNum(stateCount(a, 'TIME_WAIT'))} waiting to close`, { iconName: 'check-circle', tone: 'success' }),
+    statCard('Offloaded', fmtNum(off), off ? `${fmtPct(offShare)}% · ${fmtNum(hwoff)} HW · ${fmtNum(off - hwoff)} SW` : 'none in flowtable', { iconName: 'speedometer2', tone: hwoff ? 'success' : off ? 'info' : 'secondary' }),
     statCard('Unanswered', fmtNum(a.unreplied), `${fmtPct(lostShare)}% never got a reply`, { iconName: 'exclamation-triangle', tone: a.unreplied && lostShare >= 25 ? 'warning' : 'secondary', valueClass: a.unreplied && lostShare >= 25 ? 'text-warning' : '' }),
     statCard('Translated (NAT)', fmtNum(a.nat), 'an address or port was rewritten', { iconName: 'arrow-left-right' }),
     statCard('Busiest source', top ? hostName(data.names, top.addr) : '–', top ? `${fmtNum(top.connections)} connections` : 'nothing tracked', { iconName: 'laptop' }));
@@ -35,7 +40,9 @@ function summary(data) {
 // router keeps byte counters, its traffic. A click filters the table to that host.
 function hostList(caption, list, names, acct, pick) {
   const rows = list.map(x => h('tr', { className: 'cursor-pointer', tabIndex: 0, title: 'Show only this host', onclick: () => pick(x.addr), onkeydown: onActivate(() => pick(x.addr)) },
-    h('td', {}, names[x.addr] ? h('div', {}, h('strong', {}, names[x.addr]), h('div', { className: 'font-monospace text-secondary' }, x.addr)) : h('span', { className: 'font-monospace' }, x.addr)),
+    h('td', {}, h('div', { className: 'd-flex align-items-center justify-content-between gap-2' },
+      names[x.addr] ? h('div', {}, h('strong', {}, names[x.addr]), h('div', { className: 'font-monospace text-secondary' }, x.addr)) : h('span', { className: 'font-monospace' }, x.addr),
+      button('', 'laptop', e => { e.stopPropagation(); openClientDrawer({ ip: x.addr, name: names[x.addr] }); }, 'btn-icon btn-ghost-secondary btn-sm', { title: `Inspect ${names[x.addr] ?? x.addr}`, ariaLabel: `Inspect ${names[x.addr] ?? x.addr}` }))),
     h('td', { className: 'text-end text-nowrap' }, fmtNum(x.connections), x.unreplied ? h('div', {}, badge(`${fmtNum(x.unreplied)} unanswered`, 'warning')) : null),
     acct ? h('td', { className: 'text-end text-nowrap' }, fmtBytes(x.bytes)) : null));
   return h('div', { className: 'col-12 col-lg-6' },
@@ -89,7 +96,7 @@ function entriesCard(data, state, rerender) {
     h('td', {}, h('div', {}, badge(e.family === 6 ? 'v6' : 'v4', ''), ' ', protoLabel(e))),
     h('td', {}, flowCell(e, data.names)),
     h('td', {}, natCell(e)),
-    h('td', {}, h('div', { className: 'badge-list' }, stateBadges(e).map(b => badge(b.text, b.kind)))),
+    h('td', {}, h('div', { className: 'badge-list' }, stateBadges(e).map(b => badge(b.text, b.kind, b.title)))),
     h('td', { className: 'text-end' }, fmtTimeout(e)),
     h('td', {}, sizeCell(e))));
   const sorted = { bytes: 'most traffic first', packets: 'most packets first', timeout: 'longest remaining life first' }[data.request.sort];
