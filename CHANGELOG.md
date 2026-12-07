@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.16 - 2026-12-07
+
+### Asterisk PJSIP Logger & Section Scroll-to-View
+
+- **Asterisk PJSIP Logger (`rpcd/ucode/flab.asterisk.uc`, `rpcd/acl.d/flab-asterisk.json`, `rpcd/lib/flab/worker.uc`, `pages/asterisk/pjsiplogger.js`, `overview.js`, `index.js`, `state.js`):**
+  - Added a **PJSIP Logger** section under **Overview → Log** backed by Asterisk's in-memory `res_pjsip_history.so` ring buffer (`pjsip set history on|off|clear`, `pjsip show history`, `pjsip show history entry <num>`), avoiding RAM log file growth.
+  - Added **Start** / **Stop** and **Clear** controls (gated on `flab.asterisk pjsip_history_control`), 2 s live polling while capturing, direction (`RX`/`TX`) and text filters, **Expand all** / **Collapse all** controls (collapsed by default with click-to-expand inline full SIP packet details), and **Export** to `.txt`.
+  - Fixed `parse_pjsip_history_entry` to recognize `Sent to` headers for TX packets and added `pjsip_history` / `pjsip_history_entry` / `pjsip_history_control` assertions in `tests/asterisk/`.
+- **Section Scroll-to-View (`core/sections.js`):**
+  - Automatically scrolls the right-hand section panel into view (accounting for sticky headers) when clicking a subsection tab whose panel is off-screen, including lazy-loaded sections.
+- **Documentation & Localization (`docs/pages/asterisk.md`, `www/i18n/it-IT.json`):**
+  - Documented PJSIP Logger and added Italian (`it-IT`) translations.
+
 ## 0.2.15 - 2026-12-07
 
 ### Housekeeping, Unit Tests & Documentation

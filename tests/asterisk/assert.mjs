@@ -69,6 +69,14 @@ console.log('== base (real captured output) ==');
   const rc = load('base', 'reload.core'), rp = load('base', 'reload.pjsip'), rd = load('base', 'reload.dialplan');
   check(rc.ok && rc.command === 'core reload' && rp.ok && rp.command === 'module reload res_pjsip.so' && rd.ok && rd.command === 'dialplan reload', 'reload runs only its three fixed commands', JSON.stringify([rc, rp, rd]));
   check(load('base', 'reload.bad').ok === false && load('base', 'reload.bad').command === null && /core, dialplan or pjsip/.test(load('base', 'reload.bad').error) && load('base', 'reload.none').ok === false, 'reload refuses anything else');
+  const hist = load('base', 'history');
+  check(hist.available && hist.entries.length === 2 && hist.entries[0].dir === 'rx' && hist.entries[1].dir === 'tx', 'pjsip_history parses RX and TX rows', JSON.stringify(hist));
+  const hent = load('base', 'history.entry');
+  check(hent.found && hent.dir === 'rx' && hent.addr === '[2a01:827:2443:6f02:df13:6611:7c7d:1f57]:57137' && /CSeq: 17916 OPTIONS/.test(hent.raw), 'pjsip_history_entry parses full packet', JSON.stringify(hent));
+  const htx = load('base', 'history.txentry');
+  check(htx.found && htx.dir === 'tx' && htx.addr === '10.174.0.36:5060' && /CSeq: 17917 OPTIONS/.test(htx.raw), 'pjsip_history_entry parses Sent to (TX) packet', JSON.stringify(htx));
+  check(load('base', 'history.badent').found === false, 'pjsip_history_entry refuses unsafe entry number');
+  check(load('base', 'history.on').ok === true && load('base', 'history.badact').ok === false, 'pjsip_history_control allows only on/off/clear');
 }
 
 console.log('== unreachable / stopped / disabled / not installed ==');

@@ -33,8 +33,8 @@ Overview banner about a configuration file changed after the last load points he
 - The daemon card: version, PJPROJECT version, uptime, last reload, process id and resident memory, call counters and
   limit, what is exposed (AMI, AMI over HTTP, realtime), whether CDR has a backend, the logger channels, the directories,
   and, in a card of their own below it, the loaded modules as chips (their descriptions are tooltips).
-- The transports and the SIP sections (registrations, signalling, endpoints, AORs, contacts; the read of SIP happens only while one of them is on show, and the endpoint filter by text and role appears beside the menu only on Endpoints), and the recent warnings and errors of `/var/log/asterisk/messages.log`
-  (the last 30; NOTICE lines are kept because the reason of a failed call is often one). A known harmless line is marked
+- The transports and the SIP sections (registrations, signalling, endpoints, AORs, contacts; the read of SIP happens only while one of them is on show, and the endpoint filter by text and role appears beside the menu only on Endpoints), the recent warnings and errors of `/var/log/asterisk/messages.log`
+  (the last 30; NOTICE lines are kept because the reason of a failed call is often one), and **PJSIP Logger** (under *Log*): a live SIP packet trace backed by Asterisk's in-memory `res_pjsip_history.so` ring buffer (`pjsip set history on/off/clear`, `pjsip show history`, `pjsip show history entry <n>`), polled every 2 s while capturing, with direction/text filters and a side panel showing the full SIP message on row click. A known harmless line is marked
   *harmless* and raises no finding: on OpenWrt (musl) Asterisk cannot read the nameservers, so it logs "There are no local
   system nameservers configured" at every start and reload and resolves through the system resolver, which works.
 

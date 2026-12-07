@@ -25,6 +25,7 @@ export function createSections({ prefix, label, items, current, onPick = () => {
   let on = items.some(i => i.id === current) ? current : items[0].id;
   const tabs = {};
   const panels = {};
+  let rightPane = null;
 
   const avatar = (active, iconName) => h('span', { className: `avatar avatar-sm flex-shrink-0 ${active ? 'bg-primary text-primary-fg' : 'bg-primary-lt'}` }, icon(iconName, 18));
 
@@ -42,6 +43,23 @@ export function createSections({ prefix, label, items, current, onPick = () => {
   };
   latest.set(prefix, show);
 
+  // Scrolls the active panel (or the right-hand pane if the panel loads lazily) into view when its top is hidden above the sticky header or below the fold.
+  const reveal = id => {
+    const el = panels[id] ?? rightPane;
+    if (!el || typeof window === 'undefined') return;
+    requestAnimationFrame(() => {
+      const stickyBottom = [...document.querySelectorAll('.fl-pin, .navbar, .fl-banner')].reduce((max, node) => {
+        const style = getComputedStyle(node);
+        if (style.position !== 'sticky' && style.position !== 'fixed') return max;
+        const r = node.getBoundingClientRect();
+        return r.height > 0 && r.top <= 1 ? Math.max(max, r.bottom) : max;
+      }, 0);
+      const rect = el.getBoundingClientRect();
+      if (rect.top < stickyBottom || rect.top > window.innerHeight - 40)
+        window.scrollBy({ top: rect.top - stickyBottom - 16, behavior: 'smooth' });
+    });
+  };
+
   // Switches to section `id` and records a browser history entry (plus scroll position) so Back returns here.
   const jump = id => {
     if (!tabs[id] || id === on) return;
@@ -54,6 +72,7 @@ export function createSections({ prefix, label, items, current, onPick = () => {
       });
     }
     show(id);
+    reveal(id);
   };
 
   const tab = item => {
@@ -84,9 +103,10 @@ export function createSections({ prefix, label, items, current, onPick = () => {
         group = item.group ?? null;
         list.push(tab(item));
       }
+      rightPane = h('div', { className: 'col-lg-8 col-xl-9' }, items.map(i => panels[i.id]).filter(Boolean));
       return h('div', { className: 'row g-3' },
         h('div', { className: 'col-lg-4 col-xl-3' }, h('div', { className: 'card' }, h('div', { className: 'list-group list-group-flush flex-row flex-wrap flex-lg-column', role: 'tablist', ariaLabel: label }, list), footer ? h('div', { className: 'card-footer' }, footer) : null)),
-        h('div', { className: 'col-lg-8 col-xl-9' }, items.map(i => panels[i.id]).filter(Boolean)));
+        rightPane);
     },
     show,
     jump,

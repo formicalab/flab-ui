@@ -61,10 +61,28 @@ function scenario(name, fn) {
   const dir = path.join(work, name);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.cpSync(real, dir, { recursive: true });
-  for (const c of ['core reload', 'dialplan reload', 'module reload res_pjsip.so']) write(dir, `${cliName(c)}.txt`, '');
+  for (const c of ['core reload', 'dialplan reload', 'module reload res_pjsip.so', 'pjsip set history on', 'pjsip set history off', 'pjsip set history clear']) write(dir, `${cliName(c)}.txt`, '');
   write(dir, 'file__var_log_asterisk_cdr_csv_Master_csv.txt', callHistory(+read(dir, 'clock.txt')));
   // Whatever the real router did last, no file is newer than the last reload (an hour ago) unless the scenario says so.
   const clock = +read(dir, 'clock.txt');
+  write(dir, `${cliName('pjsip show history')}.txt`, [
+    'No.   Timestamp  (Dir) Address                  SIP Message',
+    '===== ========== ============================== ===================================',
+    `00000 ${clock - 5} * <== [2a01:827:2443:6f02:df13 SIP/2.0 200 Ok`,
+    `00001 ${clock - 2} * ==> 10.174.0.36:5060         OPTIONS sip:+390691602383@ims.vodafone.it SIP/2.0`,
+  ].join('\n'));
+  write(dir, `${cliName('pjsip show history entry 0')}.txt`, [
+    `<--- History Entry 0 Received from [2a01:827:2443:6f02:df13:6611:7c7d:1f57]:57137 at ${clock - 5} --->`,
+    'SIP/2.0 200 Ok',
+    'CSeq: 17916 OPTIONS',
+    'Content-Length:  0',
+  ].join('\n'));
+  write(dir, `${cliName('pjsip show history entry 1')}.txt`, [
+    `<--- History Entry 1 Sent to 10.174.0.36:5060 at ${clock - 2} --->`,
+    'OPTIONS sip:+390691602383@ims.vodafone.it SIP/2.0',
+    'CSeq: 17917 OPTIONS',
+    'Content-Length:  0',
+  ].join('\n'));
   edit(dir, 'core show uptime seconds', t => t.replace(/Last reload: \d+/, 'Last reload: 3600'));
   json(dir, 'conf_index.json', index => { for (const f of index) f.mtime = clock - 7200; });
   fn?.(dir);

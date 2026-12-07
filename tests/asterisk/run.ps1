@@ -73,6 +73,12 @@ $baseOnly = [ordered]@{
     'resolve.badnum'  = @('resolve', '{"context":"from-internal","exten":"1 2"}')
     'endpoint.bad'    = @('endpoint', '{"name":"-x; reboot"}')
     'config.bad'      = @('config', '{"file":"../shadow"}')
+    'history'         = @('pjsip_history', '{}')
+    'history.entry'   = @('pjsip_history_entry', '{"num":0}')
+    'history.txentry' = @('pjsip_history_entry', '{"num":1}')
+    'history.badent'  = @('pjsip_history_entry', '{"num":"0; reboot"}')
+    'history.on'      = @('pjsip_history_control', '{"action":"on"}')
+    'history.badact'  = @('pjsip_history_control', '{"action":"on; reboot"}')
 }
 
 function Invoke-Remote {

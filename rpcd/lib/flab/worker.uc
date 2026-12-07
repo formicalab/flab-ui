@@ -41,7 +41,7 @@ function reserve_worker_slot() {
 const MUTATING = [
 	'control', 'start', 'stop', 'wake', 'cable_test', 'wps', 'power', 'disconnect', 'steer', 'ntp_sync', 'action',
 	'backup_create', 'backup_begin', 'backup_upload',
-	'backup_restore', 'backup_cancel', 'reload', 'signin_failed',
+	'backup_restore', 'backup_cancel', 'reload', 'pjsip_history_control', 'signin_failed',
 ];
 
 // Wraps the `call` of every method in `objects` ({ object: { method: { args, call } } }) and returns `objects`.

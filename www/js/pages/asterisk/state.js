@@ -17,7 +17,15 @@ export const state = {
   test: { from: '', digits: '', local: undefined, server: null, asking: false },
   // Configuration files: the file shown, the line to jump to, the file filter.
   file: null, line: null, lineScrolled: false, hideEmpty: true,
+  // Overview, PJSIP Logger section: whether capture is active, in-flight control state, and filters.
+  historyOn: false, historyBusy: false, hfilter: '', hdir: 'all',
 };
+
+// Cached PJSIP history entries (num -> { num, at, dir, addr, message, raw }), updated incrementally across polls.
+export const historyEntries = new Map();
+
+// Packet numbers expanded inline in Compact view.
+export const historyExpanded = new Set();
 
 // Round-trip history of the contacts, filled on every PJSIP poll (see pjsipmodel.recordRtt).
 export const rtt = new Map();

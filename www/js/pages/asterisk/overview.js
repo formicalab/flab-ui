@@ -8,6 +8,7 @@ import { aorsCard, contactsCard, flowDiagram, registrationCards, endpointsCard, 
 import { acard, chip, chips, facts, sectioned } from './parts.js';
 import { activeNodes } from './activecalls.js';
 import { historyView } from './calls.js';
+import { pjsipLoggerCard } from './pjsiplogger.js';
 import { reload } from './state.js';
 
 // What the commonly seen modules are for, as a tooltip on the module chips; anything else shows its own description.
@@ -109,6 +110,7 @@ function problemsCard(s) {
 // The sections that need more than the status, and what each reads (see index.js): the page reads that data only while the section is on show.
 export const CALL_SECTIONS = ['live', 'history'];
 export const SIP_SECTIONS = ['transports', 'registrations', 'signalling', 'endpoints', 'aors', 'contacts'];
+export const LOG_SECTIONS = ['pjsip-logger'];
 
 // The Overview tab's nodes for a reply of `flab.asterisk status` and, for the section on show, the data it needs: `extra` is { section, c, pjsip, active }
 // (`calls`, `pjsip` and `active` for the calls, `pjsip` for the SIP sections).
@@ -130,6 +132,7 @@ export function overviewView(s, extra = {}) {
     { id: 'live', title: 'Calls in progress', iconName: 'telephone', blurb: running ? (s.calls.active ? t('{n} now', { n: s.calls.active }) : 'none now') : 'not available', group: 'Calls' },
     { id: 'history', title: 'Recent calls', iconName: 'clock-history', blurb: s.cdr?.backends?.length ? 'from the call records' : 'no call history', group: 'Calls' },
     { id: 'problems', title: 'Warnings and errors', iconName: 'journal-text', blurb: s.problems.available ? t('{n} in the log', { n: s.problems.entries.length }) : 'no log file', group: 'Log' },
+    ...(sip ? [{ id: 'pjsip-logger', title: 'PJSIP Logger', iconName: 'list-ul', blurb: 'Live SIP packet capture', group: 'Log' }] : []),
   ];
   const on = id => extra.section === id;
   return [
@@ -146,6 +149,7 @@ export function overviewView(s, extra = {}) {
       if (on('live') && extra.c) layout.panelOf('live', ...activeNodes(extra.active, extra.pjsip));
       if (on('history') && extra.c) layout.panelOf('history', ...historyView(extra.c, extra.pjsip));
       layout.panelOf('problems', problemsCard(s));
+      if (on('pjsip-logger')) layout.panelOf('pjsip-logger', pjsipLoggerCard(extra.hist, running));
     }, { onPick: () => reload() }),
   ];
 }

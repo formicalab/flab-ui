@@ -17,7 +17,7 @@
 'use strict';
 
 import { deferred } from 'flab.worker';
-import { readfile, writefile, stat, open, lsdir } from 'fs';
+import { readfile, writefile, stat, open, lsdir, unlink } from 'fs';
 import { command_result, fixture_time, process_age, sysfs, uci_all, record_file } from 'flab.util';
 
 const BINARY = '/usr/sbin/asterisk';
@@ -1098,6 +1098,107 @@ function reload(request) {
 		writefile(`${RELOAD_MARK}.${what}`, `${time()}`);
 	return { ok: r.ok, what, command: RELOADS[what], output: trim(r.output), error: r.ok ? null : 'Asterisk did not answer.' };
 }
+
+//#region PJSIP history (in-memory ring buffer)
+
+const HISTORY_MARK = '/tmp/flab-asterisk-pjsip-history';
+const MAX_HISTORY_DETAIL = 30;
+const HISTORY_CMDS = {
+	on: 'pjsip set history on',
+	off: 'pjsip set history off',
+	clear: 'pjsip set history clear',
+};
+
+// `pjsip show history` -> [{ num, at, dir, addr, message }].
+// Rows look like: `00000 1796662186 * <== [2a01:827:2443:6f02:df13 SIP/2.0 200 Ok`.
+function parse_pjsip_history(text) {
+	let rows = [];
+	if (!text) return rows;
+	for (let line in split(text, '\n')) {
+		let m = match(line, /^(\d+)\s+(\d+)\s+(\*\s+)?(<==|==>)\s+(\S+)\s+(.+)$/);
+		if (!m) continue;
+		push(rows, {
+			num: +m[1],
+			at: +m[2],
+			dir: m[4] == '<==' ? 'rx' : 'tx',
+			addr: m[5],
+			message: trim(m[6]),
+		});
+	}
+	return rows;
+}
+
+// `pjsip show history entry <num>` -> { found, num, dir, addr, at, raw }.
+function parse_pjsip_history_entry(text) {
+	if (!text) return { found: false };
+	let lines = split(text, '\n');
+	let m = match(lines[0] ?? '', /^<---\s+History Entry (\d+) (Received from|Sent to|Transmitted to) (\S+) at (\d+)\s+--->$/);
+	if (!m) return { found: false };
+	let body = trim(join('\n', slice(lines, 1)), '\r\n');
+	return {
+		found: true,
+		num: +m[1],
+		dir: m[2] == 'Received from' ? 'rx' : 'tx',
+		addr: m[3],
+		at: +m[4],
+		raw: body,
+	};
+}
+
+function history_enabled(up) {
+	if (FIXTURES) return trim(readfile(HISTORY_MARK) ?? '') != '';
+	let st = stat(HISTORY_MARK);
+	if (!st) return false;
+	// If Asterisk restarted after the marker was written, its in-memory history is off again.
+	if (up?.uptime != null && st.mtime < time() - up.uptime) {
+		unlink(HISTORY_MARK);
+		return false;
+	}
+	return true;
+}
+
+function pjsip_history(request) {
+	let up = parse_uptime(cli('core show uptime seconds'));
+	let r = cli_result('pjsip show history');
+	if (!r.ok) return { available: false, enabled: false, nums: [], entries: [] };
+	let enabled = history_enabled(up);
+	let all = parse_pjsip_history(r.output);
+	let nums = map(all, e => e.num);
+	let since = (type(request?.args?.since) == 'int') ? request.args.since : -1;
+	let wanted = filter(all, e => e.num > since);
+	if (length(wanted) > MAX_HISTORY_DETAIL)
+		wanted = slice(wanted, length(wanted) - MAX_HISTORY_DETAIL);
+	for (let e in wanted) {
+		let det = parse_pjsip_history_entry(cli(`pjsip show history entry ${e.num}`, 65536));
+		if (det.found) {
+			e.addr = det.addr;
+			e.raw = det.raw;
+		}
+	}
+	return { available: true, enabled, nums, entries: wanted };
+}
+
+function pjsip_history_entry(request) {
+	let raw_num = request?.args?.num;
+	let num = (type(raw_num) == 'int') ? `${raw_num}` : (type(raw_num) == 'string' && match(raw_num, /^\d+$/)) ? raw_num : null;
+	if (num == null) return { found: false, error: 'Entry number must be a non-negative integer.' };
+	let r = cli_result(`pjsip show history entry ${num}`, 65536);
+	if (!r.ok) return { found: false, error: 'Asterisk did not answer.' };
+	return parse_pjsip_history_entry(r.output);
+}
+
+function pjsip_history_control(request) {
+	let action = request?.args?.action;
+	if (type(action) != 'string' || !HISTORY_CMDS[action])
+		return { ok: false, action, enabled: false, output: '', error: 'Action must be on, off or clear.' };
+	let r = cli_result(HISTORY_CMDS[action]);
+	if (r.ok && !FIXTURES) {
+		if (action == 'on') writefile(HISTORY_MARK, `${time()}`);
+		else if (action == 'off') unlink(HISTORY_MARK);
+	}
+	let up = r.ok ? parse_uptime(cli('core show uptime seconds')) : null;
+	return { ok: r.ok, action, enabled: r.ok ? history_enabled(up) : false, output: trim(r.output), error: r.ok ? null : 'Asterisk did not answer.' };
+}
 //#endregion
 
 // rpcd registration: ubus object flab.asterisk. Every method but `reload` only reads. `status` is the Overview, `pjsip` the SIP objects, `endpoint` takes
@@ -1153,6 +1254,24 @@ return deferred({
 			call: function(request) {
 				let up = parse_uptime(cli('core show uptime seconds'));
 				return config(request, reload_epoch(fixture_time(), up));
+			},
+		},
+		pjsip_history: {
+			args: { since: 0 },
+			call: function(request) {
+				return pjsip_history(request);
+			},
+		},
+		pjsip_history_entry: {
+			args: { num: '' },
+			call: function(request) {
+				return pjsip_history_entry(request);
+			},
+		},
+		pjsip_history_control: {
+			args: { action: '' },
+			call: function(request) {
+				return pjsip_history_control(request);
 			},
 		},
 	},

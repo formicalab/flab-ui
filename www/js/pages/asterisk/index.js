@@ -10,14 +10,14 @@ import { emptyState } from '../../core/ui.js';
 import { pauseControl, searchControl, selectControl, tabsControl } from '../../core/controls.js';
 import { buildMap } from './dialplanmodel.js';
 import { recordRtt } from './pjsipmodel.js';
-import { CALL_SECTIONS, SIP_SECTIONS, overviewView, summaryTiles } from './overview.js';
+import { CALL_SECTIONS, LOG_SECTIONS, SIP_SECTIONS, overviewView, summaryTiles } from './overview.js';
 import { browseView, dialplanStats } from './dialplan.js';
 import { mapView } from './map.js';
 import { sources, testerView } from './tester.js';
 import { configView, loadConfig } from './config.js';
 import { reloadControl } from './actions.js';
 import { recordActive } from './callsmodel.js';
-import { bind, qos, rtt, state } from './state.js';
+import { bind, historyEntries, historyExpanded, qos, rtt, state } from './state.js';
 
 // The live view first, then what the PBX is made of.
 const TABS = [['overview', 'Overview'], null, ['dialplan', 'Dialplan'], null, ['config', 'Configuration files']];
@@ -42,6 +42,24 @@ async function load() {
         recordRtt(rtt, pjsip.available ? pjsip : null);
         return { tab: 'overview', s, extra: { section, pjsip } };
       }
+      if (LOG_SECTIONS.includes(section)) {
+        const since = historyEntries.size ? Math.max(...historyEntries.keys()) : -1;
+        const [hist, s] = await Promise.all([ubus('flab.asterisk', 'pjsip_history', { since }), status]);
+        state.historyOn = Boolean(hist?.enabled);
+        if (hist?.available) {
+          const active = new Set(hist.nums ?? []);
+          for (const k of historyEntries.keys()) if (!active.has(k)) { historyEntries.delete(k); historyExpanded.delete(k); }
+          for (const e of hist.entries ?? []) historyEntries.set(e.num, e);
+          // If history was cleared and restarted at a lower number while we had a higher `since`, re-fetch from -1.
+          if (hist.nums?.length && !historyEntries.size) {
+            const full = await ubus('flab.asterisk', 'pjsip_history', { since: -1 });
+            for (const e of full.entries ?? []) historyEntries.set(e.num, e);
+          }
+        } else {
+          historyEntries.clear();
+        }
+        return { tab: 'overview', s, extra: { section, hist } };
+      }
       if (!CALL_SECTIONS.includes(section)) return { tab: 'overview', s: await status };
       const [c, pjsip, active, s] = await Promise.all([ubus('flab.asterisk', 'calls'), optional(ubus('flab.asterisk', 'pjsip')), optional(ubus('flab.asterisk', 'active')), status]);
       recordActive(qos, active);
@@ -62,9 +80,14 @@ function dialplanTab(data) {
 
 // Page object registered in pages/index.js (contract documented there).
 export default {
-  interval: () => state.tab === 'config' ? null : state.tab === 'overview' && state.sec.overview === 'live' ? 3000 : 10000,
+  interval: () => {
+    if (state.tab === 'config') return null;
+    if (state.tab === 'overview' && state.sec.overview === 'pjsip-logger' && state.historyOn) return 2000;
+    if (state.tab === 'overview' && state.sec.overview === 'live') return 3000;
+    return 10000;
+  },
   // The Configuration files tab is not polled; the number tester must not lose what is being typed.
-  isPaused: () => state.paused || state.tab === 'config' || Boolean(document.activeElement?.closest?.('.ast-tester, .ast-filter')),
+  isPaused: () => state.paused || state.tab === 'config' || Boolean(document.activeElement?.closest?.('.ast-tester, .ast-filter, .ast-pjsip-filter')),
 
   load,
 

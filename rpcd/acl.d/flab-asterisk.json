@@ -3,12 +3,12 @@
     "description": "flab-ui Asterisk page",
     "read": {
       "ubus": {
-        "flab.asterisk": ["status", "pjsip", "endpoint", "dialplan", "resolve", "config", "calls", "active"]
+        "flab.asterisk": ["status", "pjsip", "endpoint", "dialplan", "resolve", "config", "calls", "active", "pjsip_history", "pjsip_history_entry"]
       }
     },
     "write": {
       "ubus": {
-        "flab.asterisk": ["reload"]
+        "flab.asterisk": ["reload", "pjsip_history_control"]
       }
     }
   }
