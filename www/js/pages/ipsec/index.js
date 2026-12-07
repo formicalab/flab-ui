@@ -106,7 +106,7 @@ export default {
       { id: 'daemon', title: 'strongSwan daemon', iconName: 'cpu', blurb: data.daemon.running ? t('running · version {version}', { version: data.daemon.version ?? '?' }) : t('not running'), group: 'Daemon' },
       { id: 'score', title: 'Security score', iconName: 'shield-check', blurb: 'how the grade is worked out', group: 'Daemon' },
       { id: 'overview', title: 'All connections', iconName: 'list-ul', blurb: `${tn('{n} connection', '{n} connections', conns.length)} · ${t('{up} established', { up })}`, group: 'Overview' },
-      ...conns.map(c => ({ id: connId(c), title: connTitle(c), iconName: 'shield-lock', blurb: t('{state} · grade {grade}', { state: c.state.toLowerCase(), grade: c.rating.grade }), group: 'Connections' })),
+      ...conns.map(c => ({ id: connId(c), title: connTitle(c), iconName: 'shield-lock', blurb: t('{state} · grade {grade}', { state: t(c.state.toLowerCase()), grade: c.rating.grade }), group: 'Connections' })),
     ];
     const layout = createSections({ prefix: 'ipsec', label: 'IPsec sections', items, current: state.section, onPick: id => { state.section = id; } });
     shown = layout;

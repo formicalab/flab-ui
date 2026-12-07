@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.13 - 2026-12-07
+
+### Complete IPsec Italian Translation (`it-IT`)
+
+- **Translated remaining IPsec dynamic & backend strings (`pages/ipsec/*.js`, `www/i18n/it-IT.json`):**
+  - Translated sidebar connection states (`established`, `connecting`, `deleting`, `down`), backend rating notes
+    (`part.note`, including the PQC / ML-KEM and PSK entropy notes), backend warnings (`w.text`), state badge tooltips,
+    Toolbox button tooltips, and interface/packet labels (`via`, `pkts`).
+
 ## 0.2.12 - 2026-12-07
 
 ### IPsec Italian Translation (`it-IT`)

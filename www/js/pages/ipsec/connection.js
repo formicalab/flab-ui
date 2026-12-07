@@ -30,12 +30,12 @@ export const connTitle = conn => conn.instance != null ? `${conn.name} #${conn.i
 // The badges of a connection: IKE SA id, IKE version, state (unless `withState` is false: a table that has a column for it), and the warnings (not in the configuration, NAT, NAT-T port).
 export function stateBadges(conn, withState = true) {
   return [
-    conn.instance != null ? badge(`IKE SA #${conn.instance}`, '', 'This connection has several IKE SAs; each is shown separately') : null,
+    conn.instance != null ? badge(t('IKE SA #{id}', { id: conn.instance }), '', t('This connection has several IKE SAs; each is shown separately')) : null,
     conn.version ? badge(conn.version, 'info') : null,
     withState ? badge(conn.state, stateKind(conn.state)) : null,
-    conn.orphan ? badge('Not in configuration', 'warning', 'The SA is still up but its connection is no longer loaded') : null,
-    conn.ike?.nat ? badge('NAT detected', 'warning', 'A NAT device was detected between the peers') : null,
-    conn.ike?.floated ? badge('IKE on UDP/4500', '', 'IKE moved to the NAT-T port') : null,
+    conn.orphan ? badge('Not in configuration', 'warning', t('The SA is still up but its connection is no longer loaded')) : null,
+    conn.ike?.nat ? badge('NAT detected', 'warning', t('A NAT device was detected between the peers')) : null,
+    conn.ike?.floated ? badge('IKE on UDP/4500', '', t('IKE moved to the NAT-T port')) : null,
   ];
 }
 
@@ -59,9 +59,9 @@ function headCard(conn) {
       iconName: 'shield-lock', tone: up ? 'success' : 'danger', title: connTitle(conn), subtitle: where,
       end: [
         ...stateBadges(conn),
-        peer ? button('Ping', 'activity', () => openTool('ping', peer), 'btn-outline-secondary', { title: `Ping remote gateway ${peer} in the Toolbox` }) : null,
-        peer ? button('Traceroute', 'signpost-split', () => openTool('traceroute', peer), 'btn-outline-secondary', { title: `Trace the route to ${peer} in the Toolbox` }) : null,
-        h('span', { className: `grade badge fs-3 bg-${GRADE_KIND[r.grade] ?? 'secondary'}-lt`, title: `Security score ${r.score}/100` },
+        peer ? button('Ping', 'activity', () => openTool('ping', peer), 'btn-outline-secondary', { title: t('Ping remote gateway {peer} in the Toolbox', { peer }) }) : null,
+        peer ? button('Traceroute', 'signpost-split', () => openTool('traceroute', peer), 'btn-outline-secondary', { title: t('Trace the route to {peer} in the Toolbox', { peer }) }) : null,
+        h('span', { className: `grade badge fs-3 bg-${GRADE_KIND[r.grade] ?? 'secondary'}-lt`, title: t('Security score {score}/100', { score: r.score }) },
           r.grade, h('span', { className: 'fw-normal ms-1' }, `${r.score}/100`)),
       ],
     }),
@@ -69,7 +69,7 @@ function headCard(conn) {
       connectionDiagram(conn),
       warnings.length ? h('ul', { className: 'warnings list-unstyled vstack gap-2 mt-3 mb-0 pt-3 border-top' },
         warnings.map(w => h('li', { className: `${w.level} d-flex align-items-center gap-2 ${w.level === 'bad' ? 'text-danger' : 'text-warning'}` },
-          h('span', { className: 'flex-shrink-0' }, icon(w.level === 'bad' ? 'shield-exclamation' : 'exclamation-triangle')), w.text))) : null));
+          h('span', { className: 'flex-shrink-0' }, icon(w.level === 'bad' ? 'shield-exclamation' : 'exclamation-triangle')), t(w.text)))) : null));
 }
 //#endregion
 
@@ -99,7 +99,7 @@ function algoRow(badgeNode, detail, part) {
       part ? h('span', { className: 'text-secondary small fw-semibold' }, t('{score}/{max} pts', { score: Math.round(part.score * 10) / 10, max: part.max })) : null),
     part ? h('div', { style: 'max-width: 14rem' }, levelBar(part.score, part.max, part.level, part.label)) : null,
     detail ? h('div', { className: 'text-secondary small' }, detail) : null,
-    part?.note ? h('div', { className: 'text-secondary small' }, part.note) : null);
+    part?.note ? h('div', { className: 'text-secondary small' }, t(part.note)) : null);
 }
 
 function proposalList(proposals, { includePfs = false } = {}) {

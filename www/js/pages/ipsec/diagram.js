@@ -59,7 +59,7 @@ function localIfaceInfo(children) {
       : null;
   }
   return h('div', { className: 'vstack gap-2 mt-2 pt-2 border-top text-start small' }, ifaces.map(ifc => {
-    const meta = [ifc.mtu != null ? `MTU ${ifc.mtu}` : null, ifc.zone ? `zone ${ifc.zone}` : null, ifc.tunlink ? `via ${ifc.tunlink}` : null].filter(Boolean).join(' · ');
+    const meta = [ifc.mtu != null ? `MTU ${ifc.mtu}` : null, ifc.zone ? t('zone {zone}', { zone: ifc.zone }) : null, ifc.tunlink ? t('via {link}', { link: ifc.tunlink }) : null].filter(Boolean).join(' · ');
     return h('div', { className: 'vstack gap-1' },
       h('div', { className: 'd-flex align-items-center justify-content-between gap-2' },
         mono(ifc.name),
@@ -81,8 +81,8 @@ function localIfaceCounters(children) {
     const drops = (ifc.rx_dropped ?? 0) + (ifc.tx_dropped ?? 0);
     return h('div', { className: 'vstack gap-1' },
       h('div', { className: 'd-flex flex-wrap justify-content-between gap-1 text-secondary' },
-        h('span', {}, `↓ ${fmtBytes(ifc.rx_bytes)} (${fmtNum(ifc.rx_packets)} pkts)`),
-        h('span', {}, `↑ ${fmtBytes(ifc.tx_bytes)} (${fmtNum(ifc.tx_packets)} pkts)`)),
+        h('span', {}, `↓ ${fmtBytes(ifc.rx_bytes)} (${fmtNum(ifc.rx_packets)} ${t('pkts')})`),
+        h('span', {}, `↑ ${fmtBytes(ifc.tx_bytes)} (${fmtNum(ifc.tx_packets)} ${t('pkts')})`)),
       (errs || drops) ? h('div', { className: 'text-warning' },
         `${errs ? `errors ${fmtNum(ifc.rx_errors)}/${fmtNum(ifc.tx_errors)}` : ''}${errs && drops ? ' · ' : ''}${drops ? `dropped ${fmtNum(ifc.rx_dropped)}/${fmtNum(ifc.tx_dropped)}` : ''}`) : null);
   }));
@@ -194,7 +194,7 @@ export function connectionDiagram(conn) {
         dirTrack('right', 'out', now.tx, s.tx, 'text-green'),
         dirTrack('left', 'in', now.rx, s.rx, 'text-primary'),
         h('div', { className: 'd-flex flex-wrap justify-content-between gap-2 text-secondary small pt-1 border-top' },
-          h('span', {}, `${t('Child SA (since rekey):')} ↑ ${fmtBytes(csa.bytes_out)} (${fmtNum(csa.packets_out)} pkts) · ↓ ${fmtBytes(csa.bytes_in)} (${fmtNum(csa.packets_in)} pkts)`),
+          h('span', {}, `${t('Child SA (since rekey):')} ↑ ${fmtBytes(csa.bytes_out)} (${fmtNum(csa.packets_out)} ${t('pkts')}) · ↓ ${fmtBytes(csa.bytes_in)} (${fmtNum(csa.packets_in)} ${t('pkts')})`),
           h('span', {}, t('used {out} / {in} ago', { out: fmtSpan(csa.use_out), in: fmtSpan(csa.use_in) }))));
     })
     : [h('div', { className: 'border rounded bg-surface-secondary p-2 vstack gap-2 text-start' },
