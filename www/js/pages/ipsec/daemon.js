@@ -1,6 +1,7 @@
 // The daemon status card and the explanation of the security score: the two sections of the page that are about strongSwan as a whole rather than one connection.
 
 import { h } from '../../core/dom.js';
+import { t } from '../../core/i18n.js';
 import { badge, cardHead, datagrid } from '../../core/ui.js';
 import { alg, levelBar } from './parts.js';
 
@@ -34,26 +35,26 @@ export function daemonCard(daemon) {
     return h('div', { className: 'card' },
       head(daemon.configured === false ? 'Not running, nothing to run' : 'Not running', daemon.configured === false ? 'secondary' : 'danger'),
       daemon.configured === false
-        ? h('div', { className: 'card-body text-secondary' }, 'strongSwan is not running because no connection is configured (/etc/config/swanctl is empty). Add a connection there and start the ipsec service.')
-        : h('div', { className: 'card-body text-danger' }, 'charon is not running or its VICI socket is unreachable.'));
+        ? h('div', { className: 'card-body text-secondary' }, t('strongSwan is not running because no connection is configured (/etc/config/swanctl is empty). Add a connection there and start the ipsec service.'))
+        : h('div', { className: 'card-body text-danger' }, t('charon is not running or its VICI socket is unreachable.')));
   }
   const w = daemon.workers;
   const active = Object.entries(w.active ?? {}).map(([k, v]) => `${k} ${v}`).join(' · ');
 
   return h('div', { className: 'card' },
-    head(`Running · version ${daemon.version ?? '?'}`, 'success'),
+    head(t('Running · version {version}', { version: daemon.version ?? '?' }), 'success'),
     h('div', { className: 'card-body vstack gap-4' },
       datagrid([
         ['Status', badge('running', 'success')],
         ['Version', `strongSwan ${daemon.version ?? '?'}`],
-        ['Daemon uptime', `${daemon.uptime ?? '–'} (since ${daemon.since ?? '–'})`],
-        ['IKE SAs', `${daemon.ike_sas.total} total · ${daemon.ike_sas.half_open} half-open`],
-        ['Worker threads', h('div', {}, levelBar(w.total - w.idle, w.total, 'good', 'Worker threads in use'),
-          h('div', { className: 'text-secondary small mt-1' }, `${w.idle} idle of ${w.total} · active: ${active}`))],
+        ['Daemon uptime', `${daemon.uptime ?? '–'} (${t('since {time}', { time: daemon.since ?? '–' })})`],
+        ['IKE SAs', t('{total} total · {half} half-open', { total: daemon.ike_sas.total, half: daemon.ike_sas.half_open })],
+        ['Worker threads', h('div', {}, levelBar(w.total - w.idle, w.total, 'good', t('Worker threads in use')),
+          h('div', { className: 'text-secondary small mt-1' }, t('{idle} idle of {total} · active: {active}', { idle: w.idle, total: w.total, active })))],
         ['Scheduled jobs', String(daemon.scheduled ?? '–')],
       ]),
-      h('div', {}, h('div', { className: 'subheader mb-2' }, 'Loaded plugins'),
-        h('div', { className: 'badge-list' }, daemon.plugins.map(p => alg(p, 'info', PLUGIN_ROLE[p] ?? ''))))));
+      h('div', {}, h('div', { className: 'subheader mb-2' }, t('Loaded plugins')),
+        h('div', { className: 'badge-list' }, daemon.plugins.map(p => alg(p, 'info', PLUGIN_ROLE[p] ? t(PLUGIN_ROLE[p]) : ''))))));
 }
 
 // How the security score and grade are computed (static text, SCORE_MODEL), as a table.
@@ -61,7 +62,7 @@ export function scoringCard() {
   return h('div', { className: 'card' },
     cardHead({ iconName: 'shield-check', title: 'How the security score is calculated', subtitle: 'Each connection gets up to 100 points from the algorithms it negotiated' }),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table score-model' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Part'), h('th', { className: 'text-end' }, 'Points'), h('th', {}, 'What scores'))),
-      h('tbody', {}, SCORE_MODEL.map(([name, max, text]) => h('tr', {}, h('td', { className: 'text-nowrap fw-medium' }, name), h('td', { className: 'text-end' }, String(max)), h('td', { className: 'text-secondary' }, text)))))),
-    h('div', { className: 'card-footer text-secondary' }, 'Grades: A+ ≥ 95, A ≥ 85, B ≥ 70, C ≥ 50, otherwise D. The negotiated algorithms are rated; weaker algorithms that the configuration also offers are listed as warnings.'));
+      h('thead', {}, h('tr', {}, h('th', {}, t('Part')), h('th', { className: 'text-end' }, t('Points')), h('th', {}, t('What scores')))),
+      h('tbody', {}, SCORE_MODEL.map(([name, max, text]) => h('tr', {}, h('td', { className: 'text-nowrap fw-medium' }, t(name)), h('td', { className: 'text-end' }, String(max)), h('td', { className: 'text-secondary' }, t(text))))))),
+    h('div', { className: 'card-footer text-secondary' }, t('Grades: A+ ≥ 95, A ≥ 85, B ≥ 70, C ≥ 50, otherwise D. The negotiated algorithms are rated; weaker algorithms that the configuration also offers are listed as warnings.')));
 }

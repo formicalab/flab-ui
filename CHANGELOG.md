@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.12 - 2026-12-07
+
+### IPsec Italian Translation (`it-IT`)
+
+- **Complete `it-IT` localization for IPsec (`pages/ipsec/*.js`, `www/i18n/it-IT.json`):**
+  - Wired `t()` / `tn()` across `index.js`, `daemon.js`, `overview.js`, `connection.js`, `diagram.js`, and `names.js`
+    (covering the VPN topology map, Phase 1 / Phase 2 diagrams, algorithm details, DPD/close actions, PQC-aligned
+    security score table, and health findings).
+  - Added all corresponding Italian translations to `www/i18n/it-IT.json` (verified by `tests/shell/i18n.test.mjs`).
+
 ## 0.2.11 - 2026-12-07
 
 ### IPsec VPN Revamp & PQC-Aligned Security Scoring

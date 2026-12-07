@@ -3,6 +3,7 @@
 // nothing is computed here except presentation (names, units, throughput).
 
 import { h } from '../../core/dom.js';
+import { t } from '../../core/i18n.js';
 import { icon } from '../../core/icons.js';
 import { badge, button, cardHead, datagrid, muted, mono, GRADE_KIND } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
@@ -87,7 +88,7 @@ const scoreBadge = (conn, keys) => {
   if (!s) return null;
   const pct = s.got / s.max;
   const tone = pct >= 0.85 ? 'success' : pct >= 0.6 ? 'warning' : 'danger';
-  return badge(`${s.got} / ${s.max} pts`, tone, 'Points earned in this phase');
+  return badge(t('{got} / {max} pts', { got: s.got, max: s.max }), tone, t('Points earned in this phase'));
 };
 
 // Renders an algorithm badge alongside its dynamic explanation and, when a scored part is attached, its inline score bar.
@@ -95,7 +96,7 @@ function algoRow(badgeNode, detail, part) {
   return h('div', { className: 'vstack gap-1' },
     h('div', { className: 'd-flex flex-wrap align-items-center gap-2' },
       badgeNode,
-      part ? h('span', { className: 'text-secondary small fw-semibold' }, `${Math.round(part.score * 10) / 10}/${part.max} pts`) : null),
+      part ? h('span', { className: 'text-secondary small fw-semibold' }, t('{score}/{max} pts', { score: Math.round(part.score * 10) / 10, max: part.max })) : null),
     part ? h('div', { style: 'max-width: 14rem' }, levelBar(part.score, part.max, part.level, part.label)) : null,
     detail ? h('div', { className: 'text-secondary small' }, detail) : null,
     part?.note ? h('div', { className: 'text-secondary small' }, part.note) : null);
@@ -104,10 +105,10 @@ function algoRow(badgeNode, detail, part) {
 function proposalList(proposals, { includePfs = false } = {}) {
   if (!proposals?.length) return muted('none configured');
   return h('div', { className: 'vstack gap-2' }, proposals.map(p => h('div', { className: 'vstack gap-1 border rounded p-2 bg-surface-secondary' },
-    p.encr?.length ? h('div', { className: 'badge-list align-items-center' }, h('span', { className: 'text-secondary small me-1' }, 'Encryption:'), ...p.encr.map(e => chip(e.replace(/_/g, '-')))) : null,
-    p.integ?.length ? h('div', { className: 'badge-list align-items-center' }, h('span', { className: 'text-secondary small me-1' }, 'Integrity:'), ...p.integ.map(e => chip(hashName(e)))) : null,
-    p.prf?.length ? h('div', { className: 'badge-list align-items-center' }, h('span', { className: 'text-secondary small me-1' }, 'PRF:'), ...p.prf.map(e => chip(hashName(e)))) : null,
-    p.ke?.length ? h('div', { className: 'badge-list align-items-center' }, h('span', { className: 'text-secondary small me-1' }, includePfs ? 'PFS:' : 'Key exchange:'), ...p.ke.map(e => chip(keName(e)))) : null)));
+    p.encr?.length ? h('div', { className: 'badge-list align-items-center' }, h('span', { className: 'text-secondary small me-1' }, t('Encryption:')), ...p.encr.map(e => chip(e.replace(/_/g, '-')))) : null,
+    p.integ?.length ? h('div', { className: 'badge-list align-items-center' }, h('span', { className: 'text-secondary small me-1' }, t('Integrity:')), ...p.integ.map(e => chip(hashName(e)))) : null,
+    p.prf?.length ? h('div', { className: 'badge-list align-items-center' }, h('span', { className: 'text-secondary small me-1' }, t('PRF:')), ...p.prf.map(e => chip(hashName(e)))) : null,
+    p.ke?.length ? h('div', { className: 'badge-list align-items-center' }, h('span', { className: 'text-secondary small me-1' }, t(includePfs ? 'PFS:' : 'Key exchange:')), ...p.ke.map(e => chip(keName(e)))) : null)));
 }
 //#endregion
 
@@ -121,7 +122,7 @@ function ikeCard(conn) {
   const card = (subtitle, rows) => h('div', { className: 'card' },
     cardHead({ iconName: 'key', title: 'Phase 1 · IKE security association', subtitle, end: [scoreBadge(conn, p1Keys)] }),
     h('div', { className: 'card-body' },
-      h('p', { className: 'text-secondary small mb-3' }, 'Authenticated control channel between the two gateways: verifies peer identities, negotiates keys, and manages rekeying.'),
+      h('p', { className: 'text-secondary small mb-3' }, t('Authenticated control channel between the two gateways: verifies peer identities, negotiates keys, and manages rekeying.')),
       datagrid(rows)));
 
   if (!ike) {
@@ -130,12 +131,13 @@ function ikeCard(conn) {
       ['Authentication', algoRow(chip(authName(authClass), lvl(conn, 'ike_auth'), authClass), authDetail(authClass), partOf(conn, 'ike_auth'))],
       ...(remoteId ? [['Remote ID', copyValue(remoteId)]] : []),
       ['Rekey interval', fmtSpan(cfg.rekey_time)],
-      ['Liveness (DPD)', cfg.dpd_delay ? `probe every ${cfg.dpd_delay}s` : badge('disabled', 'warning')],
+      ['Liveness (DPD)', cfg.dpd_delay ? t('probe every {s}s', { s: cfg.dpd_delay }) : badge('disabled', 'warning')],
     ]);
   }
 
   const aead = isAead(ike.encr);
-  return card(`${ike.initiator ? 'Initiated by this router' : 'Initiated by remote gateway'} · established ${fmtSpan(ike.established)} ago`, [
+  const who = ike.initiator ? t('Initiated by this router') : t('Initiated by remote gateway');
+  return card(`${who} · ${t('established {time} ago', { time: fmtSpan(ike.established) })}`, [
     ['Encryption', algoRow(chip(encName(ike.encr, ike.keysize), lvl(conn, 'ike_enc'), ike.encr), encDetail(ike.encr, ike.keysize), partOf(conn, 'ike_enc'))],
     ...(!aead && ike.integ ? [['Integrity', algoRow(chip(hashName(ike.integ), lvl(conn, 'ike_prf'), ike.integ), hashDetail(ike.integ, 'integ'))]] : []),
     ['PRF', algoRow(chip(hashName(ike.prf), lvl(conn, 'ike_prf'), ike.prf), hashDetail(ike.prf, 'prf'), partOf(conn, 'ike_prf'))],
@@ -143,8 +145,8 @@ function ikeCard(conn) {
     ['Authentication', algoRow(chip(authName(authClass), lvl(conn, 'ike_auth'), authClass), authDetail(authClass), partOf(conn, 'ike_auth'))],
     ['SPIs', copyValue(`${ike.initiator_spi} / ${ike.responder_spi}`)],
     ['Lifetime', h('div', {}, lifetime({ elapsed: ike.established, rekeyIn: ike.rekey_time }),
-      h('div', { className: 'text-secondary small mt-1' }, `rekey in ${fmtSpan(ike.rekey_time)} · interval ${fmtSpan(cfg.rekey_time)}${cfg.reauth_time ? ` · reauth ${fmtSpan(cfg.reauth_time)}` : ''}`))],
-    ['Liveness (DPD)', cfg.dpd_delay ? `probe every ${cfg.dpd_delay}s` : badge('disabled', 'warning')],
+      h('div', { className: 'text-secondary small mt-1' }, `${t('rekey in {time}', { time: fmtSpan(ike.rekey_time) })} · ${t('interval {time}', { time: fmtSpan(cfg.rekey_time) })}${cfg.reauth_time ? ` · ${t('reauth {time}', { time: fmtSpan(cfg.reauth_time) })}` : ''}`))],
+    ['Liveness (DPD)', cfg.dpd_delay ? t('probe every {s}s', { s: cfg.dpd_delay }) : badge('disabled', 'warning')],
   ]);
 }
 //#endregion
@@ -158,25 +160,25 @@ const ACTION_DESC = {
 };
 
 const actionCell = val => val
-  ? h('div', {}, mono(val), ACTION_DESC[val] ? h('div', { className: 'text-secondary small' }, ACTION_DESC[val]) : null)
+  ? h('div', {}, mono(val), ACTION_DESC[val] ? h('div', { className: 'text-secondary small' }, t(ACTION_DESC[val])) : null)
   : muted('–');
 
 // The tunnel (Phase 2 / child SA) card: data-plane ESP/XFRM tunnel + Phase 2 security score & algorithm details.
 function tunnelCard(conn, child) {
-  const title = `Phase 2 · Tunnel · ${child.name}${child.orphan ? ' (not in configuration)' : ''}`;
+  const title = t('Phase 2 · Tunnel · {name}', { name: `${child.name}${child.orphan ? ` (${t('not in configuration')})` : ''}` });
   const sa = child.sas[0];
   const selectors = `${child.local_ts.join(', ')} ⇄ ${child.remote_ts.join(', ')}`;
   const closing = [['On DPD failure', actionCell(child.dpd_action)], ['On close', actionCell(child.close_action)]];
   const rekeyLimits = [
-    child.rekey_time ? `every ${fmtSpan(child.rekey_time)}` : null,
-    child.rekey_bytes ? `${fmtBytes(child.rekey_bytes)} limit` : null,
-    child.rekey_packets ? `${fmtNum(child.rekey_packets)} pkts limit` : null,
+    child.rekey_time ? t('every {time}', { time: fmtSpan(child.rekey_time) }) : null,
+    child.rekey_bytes ? t('{bytes} limit', { bytes: fmtBytes(child.rekey_bytes) }) : null,
+    child.rekey_packets ? t('{pkts} pkts limit', { pkts: fmtNum(child.rekey_packets) }) : null,
   ].filter(Boolean).join(' · ');
   const p2Keys = ['esp_enc', 'esp_pfs', 'hygiene'];
   const card = (subtitle, rows) => h('div', { className: 'card' },
     cardHead({ iconName: 'arrows-exchange', title, subtitle, end: [scoreBadge(conn, p2Keys)] }),
     h('div', { className: 'card-body' },
-      h('p', { className: 'text-secondary small mb-3' }, 'Data-plane IPsec tunnel installed in the Linux kernel (XFRM): encrypts and authenticates IP packets matching the traffic selectors.'),
+      h('p', { className: 'text-secondary small mb-3' }, t('Data-plane IPsec tunnel installed in the Linux kernel (XFRM): encrypts and authenticates IP packets matching the traffic selectors.')),
       datagrid(rows)));
 
   if (!sa) {
@@ -189,29 +191,30 @@ function tunnelCard(conn, child) {
   }
 
   const kin = sa.kernel.inbound, kout = sa.kernel.outbound;
-  const esn = (child.esp_proposals[0]?.sn ?? []).some(s => s !== 'NO_EXT_SEQ') ? 'On (64-bit sequence numbers)' : 'Off (32-bit sequence numbers)';
+  const esnOn = (child.esp_proposals[0]?.sn ?? []).some(s => s !== 'NO_EXT_SEQ');
+  const esn = esnOn ? t('On (64-bit sequence numbers)') : t('Off (32-bit sequence numbers)');
   const failed = (kin?.replay_failed ?? 0) + (kout?.replay_failed ?? 0);
   const aead = isAead(sa.encr);
   const k = kin?.aead ?? kin?.enc;
   const hygiene = partOf(conn, 'hygiene');
 
-  return card(`${sa.protocol} · ${sa.mode} · installed ${fmtSpan(sa.install_time)} ago`, [
-    ...(child.sas.length > 1 ? [['Rekey overlap', badge(`${child.sas.length} SAs (rekeying)`, 'info')]] : []),
+  return card(`${sa.protocol} · ${sa.mode} · ${t('installed {time} ago', { time: fmtSpan(sa.install_time) })}`, [
+    ...(child.sas.length > 1 ? [['Rekey overlap', badge(t('{n} SAs (rekeying)', { n: child.sas.length }), 'info')]] : []),
     ['ESP encryption', algoRow(chip(encName(sa.encr, sa.keysize), lvl(conn, 'esp_enc'), sa.encr), encDetail(sa.encr, sa.keysize), partOf(conn, 'esp_enc'))],
     ...(!aead && sa.integ ? [['Integrity', algoRow(chip(hashName(sa.integ), '', sa.integ), hashDetail(sa.integ, 'integ'))]] : []),
     ['Forward secrecy (PFS)', algoRow(sa.ke ? chip(keName(sa.ke), lvl(conn, 'esp_pfs'), sa.ke) : chip('none', 'weak'), keDetail(sa.ke), partOf(conn, 'esp_pfs'))],
     ...(k ? [['Kernel XFRM cipher', mono(`${k.name} · ${k.bits}-bit${k.icv ? ` · ICV ${k.icv}` : ''}`)]] : []),
-    ['ESN & replay window', h('span', {}, `${esn} · in ${kin?.replay_window ?? '–'} · out ${kout?.replay_window ?? '–'} `,
-      failed ? badge(`${failed} failed`, 'danger') : badge('0 failed', 'success'))],
-    ['Encapsulation', kin?.encap ? `UDP ${kin.encap.sport} → ${kin.encap.dport} (NAT-T)` : 'Native ESP (IP protocol 50)'],
-    ['Crypto offload', kin?.offload ? badge(`Hardware · ${kin.offload}`, 'success') : 'Software'],
+    ['ESN & replay window', h('span', {}, `${esn} · ${t('in {in} · out {out}', { in: kin?.replay_window ?? '–', out: kout?.replay_window ?? '–' })} `,
+      failed ? badge(t('{n} failed', { n: failed }), 'danger') : badge('0 failed', 'success'))],
+    ['Encapsulation', kin?.encap ? `UDP ${kin.encap.sport} → ${kin.encap.dport} (NAT-T)` : t('Native ESP (IP protocol 50)')],
+    ['Crypto offload', kin?.offload ? badge(t('Hardware · {name}', { name: kin.offload }), 'success') : t('Software')],
     ['SPI in / out', copyValue(`${sa.spi_in} / ${sa.spi_out}`)],
     ['XFRM if_id', mono(hex(sa.if_id))],
     ['Traffic selectors', copyValue(selectors)],
     ['Lifetime & hygiene', algoRow(
       h('div', { className: 'w-100' },
         lifetime({ elapsed: sa.install_time, rekeyIn: sa.rekey_time, expiresIn: sa.life_time }),
-        h('div', { className: 'text-secondary small mt-1' }, `rekey in ${fmtSpan(sa.rekey_time)} · hard expiry in ${fmtSpan(sa.life_time)}${rekeyLimits ? ` · ${rekeyLimits}` : ''}`)),
+        h('div', { className: 'text-secondary small mt-1' }, `${t('rekey in {time}', { time: fmtSpan(sa.rekey_time) })} · ${t('hard expiry in {time}', { time: fmtSpan(sa.life_time) })}${rekeyLimits ? ` · ${rekeyLimits}` : ''}`)),
       null, hygiene)],
     ...closing,
   ]);

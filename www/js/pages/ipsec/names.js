@@ -1,4 +1,5 @@
 // Human-readable names for strongSwan / IANA algorithm identifiers.
+import { t } from '../../core/i18n.js';
 
 // strongSwan DH/KE transform names -> IANA group numbers (RFC 3526 MODP, RFC 5903/8031 ECP and Curve*).
 const DH_GROUP = {
@@ -23,20 +24,20 @@ export const isAead = alg => /GCM|CCM|CHACHA20/.test(alg ?? '');
 // Detailed, algorithm-specific description for an encryption transform.
 export function encDetail(alg, keysize) {
   if (!alg) return '';
-  const bits = keysize ? `${keysize}-bit key` : 'default key size';
+  const bits = keysize ? t('{n}-bit key', { n: keysize }) : t('default key size');
   let m = alg.match(/^AES_(GCM|CCM)_(\d+)$/);
   if (m) {
     const icv = Number(m[2]) * 8;
-    const mode = m[1] === 'GCM' ? 'Galois/Counter Mode' : 'Counter with CBC-MAC';
-    return `AEAD (${mode}) · ${bits} · ${icv}-bit ICV (authenticates & encrypts in one pass)`;
+    const mode = m[1] === 'GCM' ? t('Galois/Counter Mode') : t('Counter with CBC-MAC');
+    return t('AEAD ({mode}) · {bits} · {icv}-bit ICV (authenticates & encrypts in one pass)', { mode, bits, icv });
   }
   m = alg.match(/^AES_(CBC|CTR)$/);
   if (m) {
-    const mode = m[1] === 'CBC' ? 'Cipher Block Chaining' : 'Counter Mode';
-    return `${mode} · ${bits} · requires separate integrity algorithm`;
+    const mode = m[1] === 'CBC' ? t('Cipher Block Chaining') : t('Counter Mode');
+    return t('{mode} · {bits} · requires separate integrity algorithm', { mode, bits });
   }
-  if (alg === 'CHACHA20_POLY1305') return 'AEAD stream cipher · 256-bit key · 128-bit Poly1305 ICV (constant-time in software)';
-  if (/3DES|DES/.test(alg)) return 'Legacy 64-bit block cipher — weak, avoid';
+  if (alg === 'CHACHA20_POLY1305') return t('AEAD stream cipher · 256-bit key · 128-bit Poly1305 ICV (constant-time in software)');
+  if (/3DES|DES/.test(alg)) return t('Legacy 64-bit block cipher — weak, avoid');
   return `${alg.replace(/_/g, '-')} · ${bits}`;
 }
 
@@ -54,14 +55,14 @@ export function hashDetail(name, role = 'prf') {
   const clean = name.replace(/^PRF_/, '');
   const m = clean.match(/^HMAC_SHA(\d)_(\d+)(?:_(\d+))?$/);
   if (m) {
-    const fam = m[1] === '1' ? 'Legacy SHA-1 (weak)' : `SHA-${m[1]} family`;
-    const digest = `${m[2]}-bit digest`;
-    const icv = m[3] ? ` · ${m[3]}-bit ICV` : '';
-    const purpose = role === 'integ' ? 'packet authentication' : 'key derivation';
+    const fam = m[1] === '1' ? t('Legacy SHA-1 (weak)') : t('SHA-{n} family', { n: m[1] });
+    const digest = t('{n}-bit digest', { n: m[2] });
+    const icv = m[3] ? ` · ${t('{n}-bit ICV', { n: m[3] })}` : '';
+    const purpose = role === 'integ' ? t('packet authentication') : t('key derivation');
     return `${fam} · ${digest}${icv} · ${purpose}`;
   }
-  if (/AES.*XCBC/i.test(clean)) return `AES-XCBC MAC · ${role === 'integ' ? '96-bit ICV' : 'key derivation'}`;
-  if (/MD5/i.test(clean)) return 'Legacy MD5 — cryptographically broken';
+  if (/AES.*XCBC/i.test(clean)) return `AES-XCBC MAC · ${role === 'integ' ? t('96-bit ICV') : t('key derivation')}`;
+  if (/MD5/i.test(clean)) return t('Legacy MD5 — cryptographically broken');
   return clean.replace(/_/g, '-');
 }
 
@@ -91,26 +92,26 @@ const KE_DETAIL = {
 
 // Detailed description for a key-exchange / PFS group.
 export function keDetail(name) {
-  if (!name) return 'No per-tunnel key exchange — Child SA keys derive from Phase 1';
-  if (KE_DETAIL[name]) return KE_DETAIL[name];
-  if (/ML_KEM|KYBER/i.test(name)) return 'Post-quantum ML-KEM key encapsulation';
+  if (!name) return t('No per-tunnel key exchange — Child SA keys derive from Phase 1');
+  if (KE_DETAIL[name]) return t(KE_DETAIL[name]);
+  if (/ML_KEM|KYBER/i.test(name)) return t('Post-quantum ML-KEM key encapsulation');
   return name.replace(/_/g, '-');
 }
 
 // Authentication class reported by strongSwan ("pre-shared key", "public key"...) as a plain label.
 export function authName(cls) {
   if (!cls) return '–';
-  if (/pre-shared/i.test(cls)) return 'Pre-shared key';
-  if (/public key/i.test(cls)) return 'Certificate';
+  if (/pre-shared/i.test(cls)) return t('Pre-shared key');
+  if (/public key/i.test(cls)) return t('Certificate');
   return cls;
 }
 
 // Detailed description for peer authentication method.
 export function authDetail(cls) {
   if (!cls) return '';
-  if (/pre-shared/i.test(cls)) return 'Symmetric shared secret (key entropy cannot be observed by the router)';
-  if (/public key/i.test(cls)) return 'Asymmetric signature (X.509 certificate or raw public key)';
-  if (/eap/i.test(cls)) return 'Extensible Authentication Protocol';
+  if (/pre-shared/i.test(cls)) return t('Symmetric shared secret (key entropy cannot be observed by the router)');
+  if (/public key/i.test(cls)) return t('Asymmetric signature (X.509 certificate or raw public key)');
+  if (/eap/i.test(cls)) return t('Extensible Authentication Protocol');
   return cls;
 }
 

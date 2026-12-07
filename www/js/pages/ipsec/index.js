@@ -3,6 +3,7 @@
 // its details and traffic), the strongSwan daemon, and the explanation of the security score. The page only reads: it changes nothing on the router.
 // Throughput is derived in the browser from successive counter samples (rates.js), which is why every poll goes through record() before the data is rendered.
 import { h } from '../../core/dom.js';
+import { t, tn } from '../../core/i18n.js';
 import { ubus } from '../../core/ubus.js';
 import { healthBanner, statCard, statCards, GRADE_KIND } from '../../core/ui.js';
 import { createSections } from '../../core/sections.js';
@@ -51,13 +52,13 @@ function summary(data) {
   const gradeTone = worst ? GRADE_KIND[worst.rating.grade] ?? 'secondary' : 'secondary';
 
   return statCards(
-    statCard('Tunnels established', `${up} / ${conns.length}`, allUp ? (conns.length ? 'all connections up' : 'no connections configured') : `${conns.length - up} down`,
+    statCard('Tunnels established', `${up} / ${conns.length}`, allUp ? (conns.length ? t('all connections up') : t('no connections configured')) : t('{n} down', { n: conns.length - up }),
       { iconName: 'shield-lock', tone: !conns.length ? 'secondary' : allUp ? 'success' : 'danger', valueClass: allUp ? '' : 'text-danger' }),
-    statCard('Weakest security grade', worst ? `${worst.rating.grade} (${worst.rating.score})` : '–', worst ? connTitle(worst) : 'no connection to rate',
+    statCard('Weakest security grade', worst ? `${worst.rating.grade} (${worst.rating.score})` : '–', worst ? connTitle(worst) : t('no connection to rate'),
       { iconName: 'shield-check', tone: gradeTone, valueClass: worst && gradeTone !== 'success' && gradeTone !== 'secondary' ? `text-${gradeTone}` : '' }),
-    statCard('Live throughput', anyRate ? `↓ ${fmtBps(rx)}` : '–', anyRate ? `↑ ${fmtBps(tx)} · all tunnels` : 'measuring…', { iconName: 'activity' }),
-    statCard('Total traffic', `↓ ${fmtBytes(totalRx)}`, `↑ ${fmtBytes(totalTx)} · since up`, { iconName: 'arrows-exchange' }),
-    statCard('Next rekey', nextRekey ? fmtSpan(nextRekey.s) : '–', nextRekey ? nextRekey.what : 'no tunnel is up', { iconName: 'clock-history' }));
+    statCard('Live throughput', anyRate ? `↓ ${fmtBps(rx)}` : '–', anyRate ? t('↑ {rate} · all tunnels', { rate: fmtBps(tx) }) : t('measuring…'), { iconName: 'activity' }),
+    statCard('Total traffic', `↓ ${fmtBytes(totalRx)}`, t('↑ {bytes} · since up', { bytes: fmtBytes(totalTx) }), { iconName: 'arrows-exchange' }),
+    statCard('Next rekey', nextRekey ? fmtSpan(nextRekey.s) : '–', nextRekey ? nextRekey.what : t('no tunnel is up'), { iconName: 'clock-history' }));
 }
 
 // What needs attention, as { level, text }: a stopped daemon, a connection that is not established, one that is not in the loaded configuration,
@@ -66,14 +67,14 @@ function findings(data) {
   const out = [];
   const d = data.daemon;
   if (!d.running) out.push(d.configured === false
-    ? { level: 'info', text: 'strongSwan is not running because no connection is configured in /etc/config/swanctl.' }
-    : { level: 'bad', text: 'charon, the strongSwan daemon, is not running or its VICI socket is unreachable, so no tunnel can come up.' });
+    ? { level: 'info', text: t('strongSwan is not running because no connection is configured in /etc/config/swanctl.') }
+    : { level: 'bad', text: t('charon, the strongSwan daemon, is not running or its VICI socket is unreachable, so no tunnel can come up.') });
   for (const c of data.connections) {
     const name = connTitle(c);
-    if (c.state !== 'ESTABLISHED') out.push({ level: 'bad', text: `Connection ${name} is ${c.state.toLowerCase()}: no IKE SA is established with the remote gateway.` });
-    if (c.orphan) out.push({ level: 'warn', text: `${name} is up but its connection is not in the loaded configuration, so its authentication and lifetimes cannot be rated.` });
+    if (c.state !== 'ESTABLISHED') out.push({ level: 'bad', text: t('Connection {name} is {state}: no IKE SA is established with the remote gateway.', { name, state: c.state.toLowerCase() }) });
+    if (c.orphan) out.push({ level: 'warn', text: t('{name} is up but its connection is not in the loaded configuration, so its authentication and lifetimes cannot be rated.', { name }) });
     const failed = c.children.flatMap(ch => ch.sas).reduce((n, sa) => n + (sa.kernel.inbound?.replay_failed ?? 0) + (sa.kernel.outbound?.replay_failed ?? 0), 0);
-    if (failed) out.push({ level: 'bad', text: `Connection ${name}: the kernel rejected ${failed} packet${failed === 1 ? '' : 's'} as replays. Look at its tunnel details.` });
+    if (failed) out.push({ level: 'bad', text: tn('Connection {name}: the kernel rejected {n} packet as a replay. Look at its tunnel details.', 'Connection {name}: the kernel rejected {n} packets as replays. Look at its tunnel details.', failed, { name }) });
   }
   return out;
 }
@@ -102,10 +103,10 @@ export default {
     const conns = data.connections;
     const up = conns.filter(c => c.state === 'ESTABLISHED').length;
     const items = [
-      { id: 'daemon', title: 'strongSwan daemon', iconName: 'cpu', blurb: data.daemon.running ? `running · version ${data.daemon.version ?? '?'}` : 'not running', group: 'Daemon' },
+      { id: 'daemon', title: 'strongSwan daemon', iconName: 'cpu', blurb: data.daemon.running ? t('running · version {version}', { version: data.daemon.version ?? '?' }) : t('not running'), group: 'Daemon' },
       { id: 'score', title: 'Security score', iconName: 'shield-check', blurb: 'how the grade is worked out', group: 'Daemon' },
-      { id: 'overview', title: 'All connections', iconName: 'list-ul', blurb: `${conns.length} connection${conns.length === 1 ? '' : 's'} · ${up} established`, group: 'Overview' },
-      ...conns.map(c => ({ id: connId(c), title: connTitle(c), iconName: 'shield-lock', blurb: `${c.state.toLowerCase()} · grade ${c.rating.grade}`, group: 'Connections' })),
+      { id: 'overview', title: 'All connections', iconName: 'list-ul', blurb: `${tn('{n} connection', '{n} connections', conns.length)} · ${t('{up} established', { up })}`, group: 'Overview' },
+      ...conns.map(c => ({ id: connId(c), title: connTitle(c), iconName: 'shield-lock', blurb: t('{state} · grade {grade}', { state: c.state.toLowerCase(), grade: c.rating.grade }), group: 'Connections' })),
     ];
     const layout = createSections({ prefix: 'ipsec', label: 'IPsec sections', items, current: state.section, onPick: id => { state.section = id; } });
     shown = layout;
@@ -127,7 +128,7 @@ export default {
 
     return [
       summary(data),
-      healthBanner(findings(data), conns.length ? 'All connections are established and the daemon is running.' : 'Nothing needs attention.'),
+      healthBanner(findings(data), conns.length ? t('All connections are established and the daemon is running.') : t('Nothing needs attention.')),
       h('div', {}, layout.build()),
     ];
   },

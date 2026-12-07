@@ -5,6 +5,7 @@
 //    each remote gateway with live status, throughput/grade, and moving-dot animation on established links.
 
 import { h, onActivate } from '../../core/dom.js';
+import { t, tn } from '../../core/i18n.js';
 import { icon } from '../../core/icons.js';
 import { badge, cardHead, mono, trend } from '../../core/ui.js';
 import { fmtBps, fmtBytes, fmtNum, fmtSpan } from '../../core/format.js';
@@ -34,7 +35,7 @@ function endpointNode(iconName, title, addr, id, extra = null, footer = null) {
   return h('div', { className: 'border rounded bg-surface-secondary p-3 text-center h-100 d-flex flex-column gap-1' },
     h('div', { className: 'my-auto d-flex flex-column gap-1' },
       h('span', { className: 'text-primary' }, icon(iconName, 28)),
-      h('div', { className: 'fw-semibold' }, title),
+      h('div', { className: 'fw-semibold' }, t(title)),
       h('div', { className: 'font-monospace small text-break' }, addr),
       id ? h('div', { className: 'text-secondary small text-break' }, `ID ${id}`) : null,
       extra),
@@ -54,7 +55,7 @@ function localIfaceInfo(children) {
   const ifaces = uniqueIfaces(children);
   if (!ifaces.length) {
     return children.some(c => c.sas.length)
-      ? h('div', { className: 'text-secondary small mt-2 pt-2 border-top' }, 'No bound tunnel interface')
+      ? h('div', { className: 'text-secondary small mt-2 pt-2 border-top' }, t('No bound tunnel interface'))
       : null;
   }
   return h('div', { className: 'vstack gap-2 mt-2 pt-2 border-top text-start small' }, ifaces.map(ifc => {
@@ -92,7 +93,7 @@ function remoteSelectorsSummary(children) {
   const active = children.filter(c => c.sas.length);
   if (!active.length) return null;
   return h('div', { className: 'vstack gap-1 mt-2 pt-2 border-top text-start small' },
-    h('div', { className: 'text-secondary fw-semibold' }, 'Remote networks'),
+    h('div', { className: 'text-secondary fw-semibold' }, t('Remote networks')),
     active.map(c => h('div', { className: 'text-break' },
       active.length > 1 ? h('span', { className: 'text-secondary me-1' }, `${c.name}:`) : null,
       mono(c.remote_ts.join(', ')))));
@@ -147,14 +148,14 @@ export function connectionDiagram(conn) {
 
   const p1Box = h('div', { className: 'border rounded bg-surface-secondary p-2 vstack gap-2 text-start' },
     h('div', { className: 'd-flex flex-wrap justify-content-between align-items-center gap-2 small' },
-      h('span', { className: 'fw-semibold text-body' }, `Phase 1 · ${conn.version ?? 'IKE'} control channel`),
-      h('span', { className: 'text-secondary' }, up ? (ike?.floated ? 'UDP/4500 NAT-T' : `UDP/${ike?.local_port ?? 500}`) : 'Down')),
+      h('span', { className: 'fw-semibold text-body' }, t('Phase 1 · {version} control channel', { version: conn.version ?? 'IKE' })),
+      h('span', { className: 'text-secondary' }, up ? (ike?.floated ? 'UDP/4500 NAT-T' : `UDP/${ike?.local_port ?? 500}`) : t('Down'))),
     h('div', { className: 'd-flex align-items-center gap-2 small' },
-      h('span', { className: `text-nowrap ${up ? 'text-primary' : 'text-danger'}` }, up ? 'Control IKE' : 'Control down'),
+      h('span', { className: `text-nowrap ${up ? 'text-primary' : 'text-danger'}` }, t(up ? 'Control IKE' : 'Control down')),
       h('div', { className: 'flex-fill' }, inlineLine({
         dir: 'bidi',
         toneClass: up ? 'text-primary' : 'text-danger',
-        label: up ? 'Bidirectional IKE control traffic' : 'Control channel down',
+        label: t(up ? 'Bidirectional IKE control traffic' : 'Control channel down'),
         dashed: !up,
         animate: false,
       }))),
@@ -167,15 +168,15 @@ export function connectionDiagram(conn) {
   const activeChildren = conn.children.filter(c => c.sas.length);
   const dirTrack = (dir, label, now, values, cls) => h('div', { className: 'rate vstack gap-1' },
     h('div', { className: 'd-flex align-items-center gap-2 small' },
-      h('span', { className: `text-nowrap ${cls}` }, dir === 'right' ? 'Router → Peer' : 'Peer → Router'),
+      h('span', { className: `text-nowrap ${cls}` }, t(dir === 'right' ? 'Router → Peer' : 'Peer → Router')),
       h('div', { className: 'flex-fill' }, inlineLine({
         dir,
         toneClass: cls,
-        label: dir === 'right' ? 'Outbound traffic from router to peer' : 'Inbound traffic from peer to router',
+        label: t(dir === 'right' ? 'Outbound traffic from router to peer' : 'Inbound traffic from peer to router'),
         animate,
       })),
-      h('span', { className: 'text-nowrap' }, h('b', {}, fmtBps(now)), h('span', { className: 'text-secondary' }, ` ${label}`))),
-    trend(values, { min: 0, label: `Throughput ${label}`, cls, height: '2rem' }));
+      h('span', { className: 'text-nowrap' }, h('b', {}, fmtBps(now)), h('span', { className: 'text-secondary' }, ` ${t(label)}`))),
+    trend(values, { min: 0, label: t('Throughput {dir}', { dir: t(label) }), cls, height: '2rem' }));
 
   const p2Boxes = activeChildren.length
     ? activeChildren.map(child => {
@@ -193,14 +194,14 @@ export function connectionDiagram(conn) {
         dirTrack('right', 'out', now.tx, s.tx, 'text-green'),
         dirTrack('left', 'in', now.rx, s.rx, 'text-primary'),
         h('div', { className: 'd-flex flex-wrap justify-content-between gap-2 text-secondary small pt-1 border-top' },
-          h('span', {}, `Child SA (since rekey): ↑ ${fmtBytes(csa.bytes_out)} (${fmtNum(csa.packets_out)} pkts) · ↓ ${fmtBytes(csa.bytes_in)} (${fmtNum(csa.packets_in)} pkts)`),
-          h('span', {}, `used ${fmtSpan(csa.use_out)} / ${fmtSpan(csa.use_in)} ago`)));
+          h('span', {}, `${t('Child SA (since rekey):')} ↑ ${fmtBytes(csa.bytes_out)} (${fmtNum(csa.packets_out)} pkts) · ↓ ${fmtBytes(csa.bytes_in)} (${fmtNum(csa.packets_in)} pkts)`),
+          h('span', {}, t('used {out} / {in} ago', { out: fmtSpan(csa.use_out), in: fmtSpan(csa.use_in) }))));
     })
     : [h('div', { className: 'border rounded bg-surface-secondary p-2 vstack gap-2 text-start' },
       h('div', { className: 'd-flex justify-content-between align-items-center small' },
-        h('span', { className: 'fw-semibold text-body' }, 'Phase 2 · Data tunnel'),
-        h('span', { className: 'text-danger' }, up ? 'Not installed' : 'Tunnel is not established')),
-      inlineLine({ dir: 'bidi', toneClass: 'text-danger', label: 'Tunnel is not established', dashed: true, animate: false }),
+        h('span', { className: 'fw-semibold text-body' }, t('Phase 2 · Data tunnel')),
+        h('span', { className: 'text-danger' }, t(up ? 'Not installed' : 'Tunnel is not established'))),
+      inlineLine({ dir: 'bidi', toneClass: 'text-danger', label: t('Tunnel is not established'), dashed: true, animate: false }),
       enc.encr ? h('div', { className: 'badge-list' }, chip(`ESP · ${encName(enc.encr, enc.keysize)}`, partLvl('esp_enc'))) : null)];
 
   return h('div', { className: 'row g-3 align-items-stretch' },
@@ -268,7 +269,7 @@ export function topologyCard(conns, open) {
 
     const installed = conn.children.filter(c => c.sas.length).length;
     const linkText = up
-      ? `${installed}/${conn.children.length} tunnel${conn.children.length === 1 ? '' : 's'} up`
+      ? tn('{installed}/{total} tunnel up', '{installed}/{total} tunnels up', conn.children.length, { installed, total: conn.children.length })
       : conn.state;
 
     const go = () => open(conn);
@@ -317,15 +318,15 @@ export function topologyCard(conns, open) {
       x: hubX - hubW / 2, y: hubY - hubH / 2, width: hubW, height: hubH, rx: 10,
       style: 'fill: var(--tblr-bg-surface); stroke: var(--tblr-primary)', 'stroke-width': 2,
     }),
-    svgEl('text', { x: hubX, y: hubY - 5, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, style: 'fill: var(--tblr-body-color)' }, 'This router'),
-    svgEl('text', { x: hubX, y: hubY + 13, 'text-anchor': 'middle', 'font-size': 11, style: 'fill: var(--tblr-secondary-color)' }, `${upCount} / ${conns.length} established`));
+    svgEl('text', { x: hubX, y: hubY - 5, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, style: 'fill: var(--tblr-body-color)' }, t('This router')),
+    svgEl('text', { x: hubX, y: hubY + 13, 'text-anchor': 'middle', 'font-size': 11, style: 'fill: var(--tblr-secondary-color)' }, t('{up} / {total} established', { up: upCount, total: conns.length })));
 
   return h('div', { className: 'card' },
     cardHead({
       iconName: 'diagram-3',
       title: 'VPN topology',
       subtitle: 'Live view of all configured gateways — click any peer or link to inspect its Phase 1 & Phase 2 details',
-      end: [badge(`${upCount} up`, upCount === conns.length ? 'success' : 'warning')],
+      end: [badge(t('{n} up', { n: upCount }), upCount === conns.length ? 'success' : 'warning')],
     }),
     h('div', { className: 'card-body' }, svg));
 }
