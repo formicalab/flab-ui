@@ -3,6 +3,7 @@
 // through "peer down", IPv6, changed announcements and peer add/remove WITHOUT touching the router's BGP.
 // Usage: node live.mjs <dir with scenario JSON>   (env: FLAB_SID, FLAB_URL, FLAB_SHOTS)
 import { chromium } from 'playwright-core';
+import { firePolls, installPollHook, waitRefresh } from '../pw-helpers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -79,11 +80,12 @@ const tile = async i => (await page.locator('.tile .value').nth(i).innerText()).
 // Texts of the health-card findings.
 const findings = () => page.locator('.findings li').allInnerTexts();
 // Clicks Refresh and waits for the page to re-render.
-const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(700); };
+const refresh = async () => { await waitRefresh(page); };
 // Switches the intercepted backend response to `data` (null = real router) and refreshes the page.
 const stage = async (label, data) => { console.log(`\n== ${label} ==`); current = data; await refresh(); };
 
 // Start signed in, the way a real sign-in leaves the tab: the session id and its ACLs in sessionStorage.
+await installPollHook(page);
 await page.addInitScript(([id, granted]) => {
   sessionStorage.setItem('sid', id);
   sessionStorage.setItem('acls', JSON.stringify(granted));
@@ -116,11 +118,11 @@ check(await page.evaluate(() => { const b = document.querySelector('.cfg-code');
 await page.click('#bgp-cfg-check');
 await page.waitForSelector('.cfg-check.ok, .cfg-check.bad');
 check(await page.locator('.cfg-check.ok').count() === 1 && /accepts this configuration/.test(await page.locator('.cfg-check').innerText()), 'Check asks BIRD to parse the file and reports that it is accepted', await page.locator('.cfg-check').innerText());
-await page.waitForTimeout(6000);
+await firePolls(page);
 check(await page.locator('.cfg-check.ok').count() === 1 && await page.locator('.cfg-line').count() >= 170 && await page.locator('.cfg-hit').count() > 0, 'the outcome, the highlight and the file survive the redraw of a poll');
 await page.click('#bgp-cfg-outcome-close');
 check(await page.locator('.cfg-check').count() === 0 && await page.locator('.cfg-line').count() >= 170, 'the check outcome can be closed, and the file stays');
-await page.waitForTimeout(6000);
+await firePolls(page);
 check(await page.locator('.cfg-check').count() === 0, 'a closed outcome does not come back with the next poll');
 
 console.log('\n== where a peer comes from ==');
@@ -131,7 +133,7 @@ await peerCfg.locator('button', { hasText: 'Protocol block' }).click();
 check((await onShow()).join() === 'bgp-panel-config' && (await page.locator('.cfg-hit').allInnerTexts()).some(t => /neighbor 10\.0\.0\.12 as AZURE_AS/.test(t)), 'the Protocol block button puts the Configuration section on show with the block highlighted', (await onShow()).join());
 await peerCfg.locator('button', { hasText: 'Filter bgp_azure_export' }).click();
 check((await page.locator('.cfg-hit').allInnerTexts()).some(t => /net = 192\.168\.0\.0\/16/.test(t)), 'and the Filter button highlights the source of its export filter');
-await page.waitForTimeout(6000);
+await firePolls(page);
 check((await onShow()).join() === 'bgp-panel-config' && await page.locator('.cfg-hit').count() > 0, 'the section on show and the highlight stay across a poll');
 
 console.log('\n== protocol filters ==');
@@ -200,7 +202,7 @@ check((await onShow()).join() === 'bgp-panel-config' && (await page.locator('.cf
 await page.locator('#bgp-tab-overview').click();
 await flowSvg.locator('.flow-lane', { hasText: '×4' }).click();
 check(await flowSvg.locator('.flow-lane').count() === 8 && await flowSvg.locator('.flow-edge').count() === 14, 'a click on the group shows its four sessions with their own edges');
-await page.waitForTimeout(6000);
+await firePolls(page);
 check(await flowSvg.locator('.flow-lane').count() === 8, 'and it stays open across a poll');
 await flowSvg.locator('.flow-lane', { hasText: 'azure_xfrm2' }).click();
 check(await flowSvg.locator('.flow-lane').count() === 5, 'a click on one of the sessions groups them again');
@@ -225,7 +227,7 @@ check(/192\.168\.0\.0\/16/.test(staticRoutes) && /blackhole/.test(staticRoutes),
 check(/5 local routes/.test(await protoCard.locator('.card-header').innerText()), 'the card header counts the local routes');
 await protoCard.locator('#bgp-proto-static1').click();
 check(await protoCard.locator('#bgp-proto-static1[aria-expanded="false"]').count() === 1 && await protoCard.locator('tr.bgp-sub').count() === 1, 'a click on the name hides the routes of that protocol only');
-await page.waitForTimeout(6000);
+await firePolls(page);
 check(await protoCard.locator('#bgp-proto-static1[aria-expanded="false"]').count() === 1 && await protoCard.locator('tr.bgp-sub').count() === 1, 'and it stays hidden across a poll');
 await protoCard.locator('#bgp-proto-static1').click();
 check(await protoCard.locator('tr.bgp-sub').count() === 2, 'and opens again');

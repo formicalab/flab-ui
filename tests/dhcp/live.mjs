@@ -8,11 +8,17 @@
 // Usage: node live.mjs   (env: FLAB_SID and FLAB_ACLS from tests/TestSession.ps1, FLAB_URL, FLAB_SHOTS)
 import { chromium } from 'playwright-core';
 import path from 'node:path';
+import { firePolls, installPollHook, waitRefresh } from '../pw-helpers.mjs';
+import { readLocalModules, startStaticServer } from '../local-server.mjs';
 
-const baseUrl = process.env.FLAB_URL ?? 'https://openwrt.lab.formicalab.casa/flab/';
-const sid = process.env.FLAB_SID;
-const rootAcls = JSON.parse(process.env.FLAB_ACLS);   // what the session may call, like the ACLs of a real sign-in
+const mockOnly = process.env.FLAB_MOCK_ONLY === '1';
+const wwwDir = path.resolve(import.meta.dirname, '../../www');
+const localSrv = mockOnly ? await startStaticServer(wwwDir) : null;
+const baseUrl = localSrv?.url ?? process.env.FLAB_URL ?? 'https://openwrt.lab.formicalab.casa/flab/';
+const sid = process.env.FLAB_SID || '0'.repeat(32);
+const rootAcls = process.env.FLAB_ACLS ? JSON.parse(process.env.FLAB_ACLS) : { ubus: { '*': ['*'] }, uci: { '*': ['read', 'write'] }, file: { '/tmp/*.leases': ['read'] } };
 const shots = process.env.FLAB_SHOTS;
+const localModules = mockOnly ? readLocalModules(wwwDir) : null;
 
 let failed = 0;
 // Prints PASS/FAIL for one condition (with detail on failure) and counts failures for the exit code.
@@ -55,7 +61,7 @@ const LEASES6 = { interface: { lan: { device: 'br-lan', leases: [
 const RA = { interface: { lan: { device: 'br-lan', prefixes: [{ prefix: '2a01:827::1', length: 60, stale: false }, { prefix: 'fd92::1', length: 60, stale: true }] } } };
 
 const WRITES = ['set', 'add', 'delete', 'apply', 'confirm', 'rollback', 'revert', 'commit', 'order', 'rename'];
-const mock = { on: false, cfg: baseCfg(), net: baseNet(), staged: [], restage: [], snapshot: null, calls: [], dropWrites: false, confirmFails: false, expired: false, noDaemon: false, dnsmasq: false, leaseFile: null, unsafe: [], networkGets: [], realGets: [], realConfigReads: 0 };
+const mock = { on: mockOnly, cfg: baseCfg(), net: baseNet(), staged: [], restage: [], snapshot: null, calls: [], dropWrites: false, confirmFails: false, expired: false, noDaemon: false, dnsmasq: false, leaseFile: null, unsafe: [], networkGets: [], realGets: [], realConfigReads: 0 };
 let nextId = 1;
 
 // The staged edits are [op, section, option or type, value, config]; an edit without a config belongs to dhcp.
@@ -148,8 +154,11 @@ function answer(body) {
   if (obj === 'file' && method === 'read') return ok([0, { data: mock.leaseFile }]);
   if (obj === 'network.interface' && method === 'dump') return ok([0, DUMP]);
   if (obj === 'system' && method === 'board') return ok([0, { hostname: 'openwrt', model: 'GL.iNet GL-MT6000' }]);
+  if (obj === 'system' && method === 'info') return ok([0, { uptime: 3600, load: [1000, 1000, 1000] }]);
+  if (obj === 'flab.system' && method === 'modules' && mockOnly) return ok([0, localModules]);
+  if (obj === 'session' && method === 'list' && mockOnly) return ok([0, { ubus_rpc_session: sid, timeout: 1800, expires: 1800, acls: rootAcls, data: { username: 'root' } }]);
   if (obj === 'service' && method === 'list') return ok([0, mock.noDaemon ? {} : { odhcpd: { instances: { instance1: { running: true } } }, ...(mock.dnsmasq ? { dnsmasq: { instances: { cfg01: { running: true } } } } : {}) }]);
-  return null;
+  return mockOnly ? ok([0, {}]) : null;
 }
 //#endregion
 
@@ -169,6 +178,7 @@ const open = async acls => {
   p.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   // The page shows one section at a time; the checks below work on all of them, so every panel is shown at once (a stylesheet made in the page, which its CSP allows).
   p.on('domcontentloaded', () => p.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('.dhcp-panel[hidden] { display: block !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }).catch(() => {}));
+  await installPollHook(p);
   await p.addInitScript(([id, a]) => {
     sessionStorage.setItem('sid', id);
     sessionStorage.setItem('acls', JSON.stringify(a));
@@ -229,44 +239,48 @@ const errorCount = () => bar().locator('.set-note.bad').count();
 const shot = async label => { if (shots) await page.screenshot({ path: path.join(shots, `dhcp-${label.replace(/\W+/g, '-')}.png`), fullPage: true }); };
 // Waits for the save bar to report the result of a save and returns its text.
 const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').last(); await n.waitFor({ timeout: 20000 }); return (await n.innerText()).trim(); };
-// Clicks Refresh and gives the page a moment to redraw.
-const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(700); };
+// Clicks Refresh and waits for the redraw to finish.
+const refresh = async () => { await waitRefresh(page); };
 // Throws the open edits away (the bell's Discard edits).
-const discard = async () => { await openBell(); await page.locator('.set-pending button:has-text("Discard edits")').last().click(); await page.waitForTimeout(600); };
+const discard = async () => { await openBell(); await waitRefresh(page, () => page.locator('.set-pending button:has-text("Discard edits")').last().click()); };
 
 //#region Navigation and the real router (read only)
 console.log('== navigation ==');
 const nav = (await page.locator('.fl-menu .dropdown-item').allInnerTexts()).map(t => t.trim());
 check(nav.includes('DHCP') && nav.includes('DNS') && (await page.locator('.page-title').innerText()).trim() === 'DHCP', 'DHCP is in the navigation and the page title says so', nav.join(' | '));
 
-console.log('\n== the real router (read only, nothing is written) ==');
-const real = await page.evaluate(async () => {
-  const sid = sessionStorage.getItem('sid');
-  // One ubus call from the page with its session, returning the data of the reply.
-  const call = async (obj, method, args = {}) => (await (await fetch('/ubus', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'call', params: [sid, obj, method, args] }) })).json()).result[1];
-  const cfg = (await call('uci', 'get', { config: 'dhcp' })).values;
-  // The number of leases across all the interfaces or devices of a DHCP lease reply.
-  const count = r => Object.values(r?.interface ?? r?.device ?? {}).reduce((n, d) => n + (d.leases?.length ?? 0), 0);
-  return {
-    hosts: Object.values(cfg).filter(s => s['.type'] === 'host').length, pools: Object.values(cfg).filter(s => s['.type'] === 'dhcp').length,
-    v4: count(await call('dhcp', 'ipv4leases')), v6: count(await call('dhcp', 'ipv6leases')),
-  };
-});
-check(real.pools >= 1 && real.hosts >= 1, 'the router has pools and static leases to show', JSON.stringify(real));
-check(await tile(0) === 'Running' && await tile(1) === String(real.v4) && await tile(2) === String(real.v6) && await tile(3) === String(real.hosts), 'the stat cards show the real daemon state, lease counts and static leases', `${await tile(0)} ${await tile(1)} ${await tile(2)} ${await tile(3)} vs ${JSON.stringify(real)}`);
-const realClients = await clientRows().count();
-check(realClients >= Math.max(real.v4, real.v6, real.hosts) && realClients <= real.v4 + real.v6 + real.hosts, 'every lease and static lease is in the clients list, with a client holding several of them once', `${realClients} clients for ${JSON.stringify(real)}`);
-check(await hostRows().count() === real.hosts && await page.locator('.dhcp-panel[id^="dhcp-panel-pool-"]').count() === real.pools, 'every static lease is a row and every pool is a section');
-check(await saveBtn().isDisabled() && await hostRows().first().locator('button[aria-label="Static lease settings"]').isEnabled() && await hostRows().first().locator('button[aria-label="Remove this static lease"]').count() === 1, 'the router login may edit; nothing is pending and Save is disabled until something changes');
-check(await page.locator('.dhcp-client-id').evaluateAll(els => els.some(e => e.textContent.includes(':'))), 'clients show their MAC addresses');
-check(mock.realConfigReads >= 1 && !mock.realGets.some(g => g.config === 'network'), 'the server DUID was read through flab.network config, and the network config never with uci get', JSON.stringify({ reads: mock.realConfigReads, gets: mock.realGets }));
-await shot('real');
+if (!mockOnly) {
+  console.log('\n== the real router (read only, nothing is written) ==');
+  const real = await page.evaluate(async () => {
+    const sid = sessionStorage.getItem('sid');
+    // One ubus call from the page with its session, returning the data of the reply.
+    const call = async (obj, method, args = {}) => (await (await fetch('/ubus', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'call', params: [sid, obj, method, args] }) })).json()).result[1];
+    const cfg = (await call('uci', 'get', { config: 'dhcp' })).values;
+    // The number of leases across all the interfaces or devices of a DHCP lease reply.
+    const count = r => Object.values(r?.interface ?? r?.device ?? {}).reduce((n, d) => n + (d.leases?.length ?? 0), 0);
+    return {
+      hosts: Object.values(cfg).filter(s => s['.type'] === 'host').length, pools: Object.values(cfg).filter(s => s['.type'] === 'dhcp').length,
+      v4: count(await call('dhcp', 'ipv4leases')), v6: count(await call('dhcp', 'ipv6leases')),
+    };
+  });
+  check(real.pools >= 1 && real.hosts >= 1, 'the router has pools and static leases to show', JSON.stringify(real));
+  check(await tile(0) === 'Running' && await tile(1) === String(real.v4) && await tile(2) === String(real.v6) && await tile(3) === String(real.hosts), 'the stat cards show the real daemon state, lease counts and static leases', `${await tile(0)} ${await tile(1)} ${await tile(2)} ${await tile(3)} vs ${JSON.stringify(real)}`);
+  const realClients = await clientRows().count();
+  check(realClients >= Math.max(real.v4, real.v6, real.hosts) && realClients <= real.v4 + real.v6 + real.hosts, 'every lease and static lease is in the clients list, with a client holding several of them once', `${realClients} clients for ${JSON.stringify(real)}`);
+  check(await hostRows().count() === real.hosts && await page.locator('.dhcp-panel[id^="dhcp-panel-pool-"]').count() === real.pools, 'every static lease is a row and every pool is a section');
+  check(await saveBtn().isDisabled() && await hostRows().first().locator('button[aria-label="Static lease settings"]').isEnabled() && await hostRows().first().locator('button[aria-label="Remove this static lease"]').count() === 1, 'the router login may edit; nothing is pending and Save is disabled until something changes');
+  check(await page.locator('.dhcp-client-id').evaluateAll(els => els.some(e => e.textContent.includes(':'))), 'clients show their MAC addresses');
+  check(mock.realConfigReads >= 1 && !mock.realGets.some(g => g.config === 'network'), 'the server DUID was read through flab.network config, and the network config never with uci get', JSON.stringify({ reads: mock.realConfigReads, gets: mock.realGets }));
+  await shot('real');
+}
 //#endregion
 
 //#region Mock: reading
-mock.on = true;
-await page.reload();
-await page.waitForSelector('.dhcp-form');
+if (!mockOnly) {
+  mock.on = true;
+  await page.reload();
+  await page.waitForSelector('.dhcp-form');
+}
 console.log('\n== reading (mock router) ==');
 check(await tile(0) === 'Running' && /main DHCPv4 server/.test(await tileSub(0)) && await tile(1) === '4' && /1 static · 3 dynamic/.test(await tileSub(1)) && await tile(2) === '2' && /1 static · 1 dynamic/.test(await tileSub(2)) && await tile(3) === '4' && /2 with a lease now/.test(await tileSub(3)), 'stat cards: daemon, 4 DHCPv4 leases (1 static), 2 DHCPv6 leases, 4 static leases (2 with a lease now)', `${await tile(0)} ${await tile(1)} ${await tileSub(1)} ${await tile(2)} ${await tileSub(2)} ${await tile(3)} ${await tileSub(3)}`);
 const tabs = (await page.locator('.dhcp-tab').allInnerTexts()).map(norm);
@@ -414,11 +428,11 @@ await shot('mock-pools');
 
 //#region Saving
 console.log('\n== saving ==');
-await page.waitForTimeout(11500);
+await firePolls(page);
 check(await hostRows().count() === 6 && await fieldIn(daemon, 'Log level (0 to 7)').locator('input').inputValue() === '5', 'the page does not poll over unsaved edits');
 await openHost('SkyQ-L2-Mesh');
 await input('Name').fill('SkyQ-Mesh');
-await page.waitForTimeout(11500);
+await firePolls(page);
 check(await drawer().count() === 1 && await input('Name').inputValue() === 'SkyQ-Mesh', 'nor does it redraw under an open side panel');
 await done();
 await hostRow('homeassistant').locator('button[aria-label="Remove this static lease"]').click();
@@ -604,5 +618,6 @@ check(mock.networkGets.length === 0, 'the page never asked for the network confi
 check(errors.length === 0, 'no console or page errors', errors.slice(0, 3).join(' | '));
 
 await browser.close();
+await localSrv?.close();
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall DHCP browser checks passed');
 process.exit(failed ? 1 : 0);

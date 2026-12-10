@@ -91,31 +91,19 @@ FLAB_PLUGIN=@REMOTE@/p.uc FLAB_CASES=@REMOTE@/live-cases.json ucode -L "@REMOTE@
 find /etc/init.d -maxdepth 1 -type f -perm /111 | sed 's#.*/##' > real-init.txt
 ls -1 /etc/rc.d > real-rc.txt
 '@ -replace '@REMOTE@', $remote -replace '@SCENARIOS@', ($scenarios -join ' '))
-    foreach ($sc in $scenarios) {
-        Invoke-Native 'scp' @('-O', "${Router}:$remote/out-$sc.json", (Join-Path $work "out\$sc.json"))
-    }
-    Invoke-Native 'scp' @('-O', "${Router}:$remote/out-real.json", (Join-Path $work 'out\real.json'))
-    Invoke-Native 'scp' @('-O', "${Router}:$remote/real-init.txt", "${Router}:$remote/real-rc.txt", (Join-Path $work 'out'))
+    Copy-FromRouter -Router $Router -RemoteDir $remote -Pattern 'out-*.json real-init.txt real-rc.txt' -Destination (Join-Path $work 'out')
+    Get-ChildItem (Join-Path $work 'out') -Filter 'out-*.json' | Rename-Item -NewName { $_.Name -replace '^out-', '' }
     Invoke-Native 'node' @((Join-Path $here 'assert.mjs'), (Join-Path $work 'out'))
     #endregion
 
     if ($Browser) {
         Write-Host '3/3 Browser test'
-        Copy-Item (Join-Path $here 'live.mjs') $work
-        Push-Location $work
-        try {
-            Invoke-Native 'npm' @('init', '-y', '--silent')
-            Invoke-Native 'npm' @('install', '--silent', 'playwright-core')
-            $session = New-TestSession -Router $Router
-            $sid = $session.Sid
-            $env:FLAB_URL = $Url
-            $env:FLAB_SID = $sid
-            $env:FLAB_ACLS = $session.Acls
-            Invoke-Native 'node' @('live.mjs')
-        }
-        finally {
-            Pop-Location
-        }
+        $session = New-TestSession -Router $Router
+        $sid = $session.Sid
+        $env:FLAB_URL = $Url
+        $env:FLAB_SID = $sid
+        $env:FLAB_ACLS = $session.Acls
+        Invoke-PlaywrightNode -Script (Join-Path $here 'live.mjs')
     }
 }
 finally {

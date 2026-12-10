@@ -25,12 +25,16 @@ Base URL of the deployed UI (used by -Browser).
 
 .PARAMETER Browser
 Also run the browser test.
+
+.PARAMETER MockOnly
+With -Browser, serve www/ locally and run only the mocked browser assertions (no router or SSH needed).
 #>
 [CmdletBinding()]
 param(
     [string]$Router = 'root@openwrt.lab.formicalab.casa',
     [string]$Url = 'https://openwrt.lab.formicalab.casa/flab/',
-    [switch]$Browser
+    [switch]$Browser,
+    [switch]$MockOnly
 )
 
 Set-StrictMode -Version Latest
@@ -51,23 +55,19 @@ try {
 
     if ($Browser) {
         Write-Host '2/2 Browser test'
-        Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
-        New-Item -ItemType Directory $work -Force | Out-Null
-        Copy-Item (Join-Path $here 'live.mjs') $work
-        Push-Location $work
-        try {
-            Invoke-Native 'npm' @('init', '-y', '--silent')
-            Invoke-Native 'npm' @('install', '--silent', 'playwright-core')
+        if ($MockOnly) {
+            $env:FLAB_MOCK_ONLY = '1'
+            $env:FLAB_SID = $null
+            $env:FLAB_ACLS = $null
+        } else {
+            $env:FLAB_MOCK_ONLY = $null
             $session = New-TestSession -Router $Router
             $sid = $session.Sid
             $env:FLAB_URL = $Url
             $env:FLAB_SID = $sid
             $env:FLAB_ACLS = $session.Acls
-            Invoke-Native 'node' @('live.mjs')
         }
-        finally {
-            Pop-Location
-        }
+        Invoke-PlaywrightNode -Script (Join-Path $here 'live.mjs')
     }
 }
 finally {

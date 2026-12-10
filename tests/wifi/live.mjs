@@ -8,6 +8,7 @@
 //    login that may not write, the dark theme and an expired session - WITHOUT touching the router's wireless config.
 // Usage: node live.mjs   (env: FLAB_SID and FLAB_ACLS from tests/TestSession.ps1, FLAB_URL, FLAB_SHOTS)
 import { chromium } from 'playwright-core';
+import { firePolls, installPollHook, waitRefresh } from '../pw-helpers.mjs';
 import path from 'node:path';
 
 const baseUrl = process.env.FLAB_URL ?? 'https://openwrt.lab.formicalab.casa/flab/';
@@ -156,6 +157,7 @@ const open = async acls => {
   const p = await ctx.newPage();
   p.on('pageerror', e => errors.push(String(e)));
   p.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await installPollHook(p);
   await p.addInitScript(([id, a]) => {
     sessionStorage.setItem('sid', id);
     sessionStorage.setItem('acls', JSON.stringify(a));
@@ -203,7 +205,7 @@ const shot = async label => { if (shots) await page.screenshot({ path: path.join
 // Waits for the save to end and returns its outcome message.
 const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').last(); await n.waitFor({ timeout: 40000 }); return (await n.innerText()).trim(); };
 // Clicks Refresh and waits for the page to settle.
-const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(700); };
+const refresh = async () => { await waitRefresh(page); };
 
 //#region The real router (read only)
 console.log('== the real router: the picker from its own channel lists ==');
@@ -295,7 +297,7 @@ check(/radio0: channel: 6 → 11/.test(await page.locator('.set-changes').last()
 //#region Saving
 console.log('\n== saving ==');
 const before = mock.radioCalls;
-await page.waitForTimeout(11000);
+await firePolls(page);
 check(await has((await tile('radio1', 36)), 'sel') && mock.radioCalls === before, 'the page does not poll over unsaved edits');
 mock.calls = [];
 await save();

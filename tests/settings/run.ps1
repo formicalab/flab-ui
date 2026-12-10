@@ -81,21 +81,12 @@ if [ -s err.txt ]; then cat err.txt; exit 1; fi
     if ($Browser) {
         Write-Host '3/3 Browser test'
         Remove-Item (Join-Path $work '*') -Recurse -Force -ErrorAction SilentlyContinue
-        Copy-Item (Join-Path $here 'live.mjs') $work
-        Push-Location $work
-        try {
-            Invoke-Native 'npm' @('init', '-y', '--silent')
-            Invoke-Native 'npm' @('install', '--silent', 'playwright-core')
-            $session = New-TestSession -Router $Router
-            $sid = $session.Sid
-            $env:FLAB_URL = $Url
-            $env:FLAB_SID = $sid
-            $env:FLAB_ACLS = $session.Acls
-            Invoke-Native 'node' @('live.mjs')
-        }
-        finally {
-            Pop-Location
-        }
+        $session = New-TestSession -Router $Router
+        $sid = $session.Sid
+        $env:FLAB_URL = $Url
+        $env:FLAB_SID = $sid
+        $env:FLAB_ACLS = $session.Acls
+        Invoke-PlaywrightNode -Script (Join-Path $here 'live.mjs')
     }
 }
 finally {

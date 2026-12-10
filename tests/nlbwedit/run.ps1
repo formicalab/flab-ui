@@ -99,21 +99,12 @@ nlbw -c list 2>/dev/null | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}`$' | tr -d '-' >
 
     if ($Browser) {
         Write-Host '3/3 Browser test'
-        Copy-Item (Join-Path $here 'live.mjs') $work
-        Push-Location $work
-        try {
-            Invoke-Native 'npm' @('init', '-y', '--silent')
-            Invoke-Native 'npm' @('install', '--silent', 'playwright-core')
-            $session = New-TestSession -Router $Router
-            $sid = $session.Sid
-            $env:FLAB_URL = $Url
-            $env:FLAB_SID = $sid
-            $env:FLAB_ACLS = $session.Acls
-            Invoke-Native 'node' @('live.mjs')
-        }
-        finally {
-            Pop-Location
-        }
+        $session = New-TestSession -Router $Router
+        $sid = $session.Sid
+        $env:FLAB_URL = $Url
+        $env:FLAB_SID = $sid
+        $env:FLAB_ACLS = $session.Acls
+        Invoke-PlaywrightNode -Script (Join-Path $here 'live.mjs')
     }
 }
 finally {

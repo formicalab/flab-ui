@@ -96,7 +96,7 @@ for p in $($plugins -join ' '); do
   FLAB_RECORD=$remote/fx-real FLAB_PLUGIN=$remote/`$p.uc ucode -L "$remote/*.uc" harness.uc > /dev/null
 done
 "@
-    Invoke-Native 'scp' @('-O', '-r', "${Router}:$remote/fx-real", $work)
+    Copy-FromRouter -Router $Router -RemoteDir $remote -Pattern 'fx-real' -Destination $work
     #endregion
 
     #region Build scenarios and run the plugins against them on the router
@@ -105,26 +105,34 @@ done
     $scenarios = @(Get-Content (Join-Path $work 'scenarios.json') -Raw | ConvertFrom-Json)
 
     Write-Host '4/5 Running the plugins against each scenario on the router'
-    Invoke-Native 'scp' (@('-O', '-r') + @($scenarios | ForEach-Object { Join-Path $work $_ }) + "${Router}:$remote/")
+    Copy-ToRouter -Router $Router -SourceDir $work -Items $scenarios -RemoteDir $remote
     Invoke-Remote @"
 set -e
 cd $remote
-for sc in $($scenarios -join ' '); do
+run_sc() {
+  sc="`$1"
   for p in $($plugins -join ' '); do
-    FLAB_PLUGIN=$remote/`$p.uc FLAB_FIXTURES=$remote/`$sc ucode -L "$remote/*.uc" harness.uc > out-`$sc.`$p.json 2> err-`$sc.`$p.txt || { echo "`$sc/`$p failed:"; cat err-`$sc.`$p.txt; exit 1; }
-    if [ -s err-`$sc.`$p.txt ]; then echo "`$sc/`$p wrote to stderr:"; cat err-`$sc.`$p.txt; exit 1; fi
+    FLAB_PLUGIN=$remote/`$p.uc FLAB_FIXTURES=$remote/`$sc ucode -L "$remote/*.uc" harness.uc > out-`$sc.`$p.json 2> err-`$sc.`$p.txt || { echo "`$sc/`$p failed:"; cat err-`$sc.`$p.txt; return 1; }
+    if [ -s err-`$sc.`$p.txt ]; then echo "`$sc/`$p wrote to stderr:"; cat err-`$sc.`$p.txt; return 1; fi
   done
+}
+pids=""; n=0
+for sc in $($scenarios -join ' '); do
+  run_sc "`$sc" &
+  pids="`$pids `$!"
+  n=`$((n + 1))
+  if [ "`$n" -ge 4 ]; then
+    for pid in `$pids; do wait "`$pid" || exit 1; done
+    pids=""; n=0
+  fi
 done
+for pid in `$pids; do wait "`$pid" || exit 1; done
 # The cable-test calls (fixtures only: the harness refuses to run without them, so no cable is tested and no link drops).
 FLAB_PLUGIN=$remote/flab.network.uc FLAB_FIXTURES=$remote/n-cable FLAB_CASES=$remote/n-cable/cable-cases.json ucode -L "$remote/*.uc" cable-harness.uc > out-cable.json 2> err-cable.txt || { echo "cable test failed:"; cat err-cable.txt; exit 1; }
 if [ -s err-cable.txt ]; then echo "cable test wrote to stderr:"; cat err-cable.txt; exit 1; fi
 "@
-    foreach ($sc in $scenarios) {
-        foreach ($p in $plugins) {
-            Invoke-Native 'scp' @('-O', "${Router}:$remote/out-$sc.$p.json", (Join-Path $work "out\$sc.$p.json"))
-        }
-    }
-    Invoke-Native 'scp' @('-O', "${Router}:$remote/out-cable.json", (Join-Path $work 'out\cable.json'))
+    Copy-FromRouter -Router $Router -RemoteDir $remote -Pattern 'out-*.json' -Destination (Join-Path $work 'out')
+    Get-ChildItem (Join-Path $work 'out') -Filter 'out-*.json' | Rename-Item -NewName { $_.Name -replace '^out-', '' }
     Copy-Item (Join-Path $work 'expect.json') (Join-Path $work 'out\expect.json')
     #endregion
 
@@ -134,21 +142,12 @@ if [ -s err-cable.txt ]; then echo "cable test wrote to stderr:"; cat err-cable.
 
     if ($Browser) {
         Write-Host 'Browser test'
-        Copy-Item (Join-Path $here 'live.mjs') $work
-        Push-Location $work
-        try {
-            Invoke-Native 'npm' @('init', '-y', '--silent')
-            Invoke-Native 'npm' @('install', '--silent', 'playwright-core')
-            $env:FLAB_URL = $Url
-            $session = New-TestSession -Router $Router
-            $sid = $session.Sid
-            $env:FLAB_SID = $sid
-            $env:FLAB_ACLS = $session.Acls
-            Invoke-Native 'node' @('live.mjs', (Join-Path $work 'out'))
-        }
-        finally {
-            Pop-Location
-        }
+        $session = New-TestSession -Router $Router
+        $sid = $session.Sid
+        $env:FLAB_URL = $Url
+        $env:FLAB_SID = $sid
+        $env:FLAB_ACLS = $session.Acls
+        Invoke-PlaywrightNode -Script (Join-Path $here 'live.mjs') -Arguments @((Join-Path $work 'out'))
     }
     #endregion
 }

@@ -5,6 +5,7 @@
 // ever reads.
 // Usage: node live.mjs <work dir with out/<case>.json>   (env: FLAB_SID, FLAB_ACLS, FLAB_URL, FLAB_SHOTS)
 import { chromium } from 'playwright-core';
+import { firePolls, installPollHook, waitRefresh } from '../pw-helpers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -114,6 +115,7 @@ page.on('pageerror', e => errors.push(String(e)));
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 // The Connections, Usage and Settings tabs show one section at a time; the checks below work on all of them, so every panel is shown at once (a stylesheet made in the page, which its CSP allows).
 page.on('domcontentloaded', () => page.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('.cn-panel[hidden], .us-panel[hidden] { display: block !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }).catch(() => {}));
+await installPollHook(page);
 await page.addInitScript(([id, granted]) => {
   sessionStorage.setItem('sid', id);
   sessionStorage.setItem('acls', JSON.stringify(granted));
@@ -133,8 +135,8 @@ const bannerClass = () => page.locator('.net-health').first().getAttribute('clas
 const tabNames = () => page.locator('select.cmd-view option').allInnerTexts().then(t => t.map(x => x.trim()));
 // The label of the selected tab.
 const activeTab = () => page.locator('select.cmd-view').evaluate(s => s.selectedOptions[0]?.textContent.trim());
-// Clicks Refresh and waits `ms` for the page to settle.
-const refresh = async (ms = 800) => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(ms); };
+// Clicks Refresh and waits for the page to settle.
+const refresh = async () => { await waitRefresh(page); };
 // Opens the tab labeled `name` and waits for its data.
 const openTab = async name => { await page.locator('select.cmd-view').selectOption({ label: name }); await page.waitForTimeout(900); };
 // The command-bar dropdown that offers an option containing `text`.
@@ -207,10 +209,10 @@ mock.extraPorts = 0;
 await refresh();
 await page.click('button:has-text("Pause")');
 const before = mock.calls.network;
-await page.waitForTimeout(3600);
+await firePolls(page);
 check(mock.calls.network === before && (await page.locator('button:has-text("Resume")').count()) === 1, 'Pause stops the polling', `${before} -> ${mock.calls.network}`);
 await page.click('button:has-text("Resume")');
-await page.waitForTimeout(3600);
+await firePolls(page);
 check(mock.calls.network > before, 'Resume polls again');
 mock.noPlugin = true;
 await refresh();
@@ -373,7 +375,7 @@ mock.connFixed = null;
 await selectOf('300 rows').selectOption('300').catch(() => {});
 await refresh();
 const settled = mock.calls.connections.length;
-await page.waitForTimeout(4000);
+await firePolls(page);
 check(mock.calls.connections.length === settled, 'polls within ten seconds reuse the last answer (no new request)', `${settled} -> ${mock.calls.connections.length}`);
 await refresh();
 check(mock.calls.connections.length === settled + 1, 'Refresh asks the router again', `${settled} -> ${mock.calls.connections.length}`);

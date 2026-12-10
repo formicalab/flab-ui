@@ -255,22 +255,12 @@ rm -rf @REMOTE@/jobs
 
     if ($Browser) {
         Write-Host 'Browser test'
-        foreach ($f in 'live.mjs', 'samples.mjs', 'samples-tools.mjs') { Copy-Item (Join-Path $here $f) $work }
-        Copy-Item (Join-Path $here 'fixtures') $work -Recurse
-        Push-Location $work
-        try {
-            Invoke-Native 'npm' @('init', '-y', '--silent')
-            Invoke-Native 'npm' @('install', '--silent', 'playwright-core')
-            $env:FLAB_URL = $Url
-            $session = New-TestSession -Router $Router
-            $sid = $session.Sid
-            $env:FLAB_SID = $sid
-            $env:FLAB_ACLS = $session.Acls
-            Invoke-Native 'node' @('live.mjs')
-        }
-        finally {
-            Pop-Location
-        }
+        $session = New-TestSession -Router $Router
+        $sid = $session.Sid
+        $env:FLAB_URL = $Url
+        $env:FLAB_SID = $sid
+        $env:FLAB_ACLS = $session.Acls
+        Invoke-PlaywrightNode -Script (Join-Path $here 'live.mjs')
     }
 }
 finally {

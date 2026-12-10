@@ -104,31 +104,19 @@ echo $leaks > real-leaks.txt
 wc -l < secrets.txt | tr -d ' ' > real-checked.txt
 rm -f secrets.txt
 '@ -replace '@REMOTE@', $remote -replace '@SCENARIOS@', ($scenarios -join ' '))
-    foreach ($sc in $scenarios) {
-        Invoke-Native 'scp' @('-O', "${Router}:$remote/out-$sc.json", (Join-Path $work "out\$sc.json"))
-    }
-    Invoke-Native 'scp' @('-O', "${Router}:$remote/out-real.json", "${Router}:$remote/real-leaks.txt", "${Router}:$remote/real-checked.txt", (Join-Path $work 'out'))
-    Rename-Item (Join-Path $work 'out\out-real.json') 'real.json' -ErrorAction SilentlyContinue
+    Copy-FromRouter -Router $Router -RemoteDir $remote -Pattern 'out-*.json real-leaks.txt real-checked.txt' -Destination (Join-Path $work 'out')
+    Get-ChildItem (Join-Path $work 'out') -Filter 'out-*.json' | Rename-Item -NewName { $_.Name -replace '^out-', '' }
     Invoke-Native 'node' @((Join-Path $here 'assert.mjs'), (Join-Path $work 'out'))
     #endregion
 
     if ($Browser) {
         Write-Host '3/3 Browser test'
-        Copy-Item (Join-Path $here 'live.mjs') $work
-        Push-Location $work
-        try {
-            Invoke-Native 'npm' @('init', '-y', '--silent')
-            Invoke-Native 'npm' @('install', '--silent', 'playwright-core')
-            $session = New-TestSession -Router $Router
-            $sid = $session.Sid
-            $env:FLAB_URL = $Url
-            $env:FLAB_SID = $sid
-            $env:FLAB_ACLS = $session.Acls
-            Invoke-Native 'node' @('live.mjs')
-        }
-        finally {
-            Pop-Location
-        }
+        $session = New-TestSession -Router $Router
+        $sid = $session.Sid
+        $env:FLAB_URL = $Url
+        $env:FLAB_SID = $sid
+        $env:FLAB_ACLS = $session.Acls
+        Invoke-PlaywrightNode -Script (Join-Path $here 'live.mjs')
     }
 }
 finally {

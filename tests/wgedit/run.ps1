@@ -102,32 +102,20 @@ echo $leaks > real-leaks.txt
 uci -X show network | sed -n 's/^network\.\(cfg[0-9a-f]*\)=wireguard_.*/\1/p' > real-peers.txt
 echo "${SSH_CLIENT%% *}" > real-client.txt
 '@ -replace '@REMOTE@', $remote -replace '@SCENARIOS@', ($scenarios -join ' '))
-    foreach ($sc in $scenarios) {
-        Invoke-Native 'scp' @('-O', "${Router}:$remote/out-$sc.json", (Join-Path $work "out\$sc.json"))
-    }
-    Invoke-Native 'scp' @('-O', "${Router}:$remote/out-real.json", (Join-Path $work 'out\real.json'))
-    Invoke-Native 'scp' @('-O', "${Router}:$remote/real-leaks.txt", "${Router}:$remote/real-peers.txt", "${Router}:$remote/real-client.txt", (Join-Path $work 'out'))
+    Copy-FromRouter -Router $Router -RemoteDir $remote -Pattern 'out-*.json real-leaks.txt real-peers.txt real-client.txt' -Destination (Join-Path $work 'out')
+    Get-ChildItem (Join-Path $work 'out') -Filter 'out-*.json' | Rename-Item -NewName { $_.Name -replace '^out-', '' }
     Copy-Item (Join-Path $work 'fx\keys.json') (Join-Path $work 'out')
     Invoke-Native 'node' @((Join-Path $here 'assert.mjs'), (Join-Path $work 'out'))
     #endregion
 
     if ($Browser) {
         Write-Host '3/3 Browser test'
-        Copy-Item (Join-Path $here 'live.mjs') $work
-        Push-Location $work
-        try {
-            Invoke-Native 'npm' @('init', '-y', '--silent')
-            Invoke-Native 'npm' @('install', '--silent', 'playwright-core')
-            $session = New-TestSession -Router $Router
-            $sid = $session.Sid
-            $env:FLAB_URL = $Url
-            $env:FLAB_SID = $sid
-            $env:FLAB_ACLS = $session.Acls
-            Invoke-Native 'node' @('live.mjs')
-        }
-        finally {
-            Pop-Location
-        }
+        $session = New-TestSession -Router $Router
+        $sid = $session.Sid
+        $env:FLAB_URL = $Url
+        $env:FLAB_SID = $sid
+        $env:FLAB_ACLS = $session.Acls
+        Invoke-PlaywrightNode -Script (Join-Path $here 'live.mjs')
     }
 }
 finally {

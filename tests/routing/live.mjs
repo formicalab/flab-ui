@@ -5,6 +5,7 @@
 // the real router; the page only ever reads.
 // Usage: node live.mjs <dir with the backend output>   (env: FLAB_SID, FLAB_ACLS, FLAB_URL, FLAB_SHOTS)
 import { chromium } from 'playwright-core';
+import { firePolls, installPollHook, waitRefresh } from '../pw-helpers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -71,6 +72,7 @@ await ctx.route('**/ubus', async route => {
 const page = await ctx.newPage();
 page.on('pageerror', e => errors.push(String(e)));
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+await installPollHook(page);
 await page.addInitScript(([id, granted]) => {
   sessionStorage.setItem('sid', id);
   sessionStorage.setItem('acls', JSON.stringify(granted));
@@ -104,7 +106,7 @@ const result = () => page.locator('.rt-result');
 // (the datagrid labels are upper case on screen, so the text is read from the DOM, with a space after each element)
 const resultText = async () => (await result().evaluate(e => { const c = e.cloneNode(true); c.querySelectorAll('*').forEach(n => n.append(' ')); return c.textContent; })).replace(/\s+/g, ' ');
 // Presses Refresh and waits for the page to redraw.
-const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(700); };
+const refresh = async () => { await waitRefresh(page); };
 // Saves a full-page screenshot named after `label` when FLAB_SHOTS is set.
 const shot = async label => { if (shots) await page.screenshot({ path: path.join(shots, `routing-${label.replace(/\W+/g, '-')}.png`), fullPage: true }); };
 // Fills the lookup form and presses Look up.
@@ -249,10 +251,10 @@ mock.answers['1.1.1.1||'] = answers['1.1.1.1||'];
 // A poll must not take the focus away from the form: polling pauses while a field is focused.
 await dst().focus();
 const polled = mock.statusCalls;
-await page.waitForTimeout(5800);
+await firePolls(page);
 check(mock.statusCalls === polled && await dst().evaluate(e => e === document.activeElement), 'polling pauses while the form is focused, and the field keeps its focus', `${mock.statusCalls - polled} polls`);
 await page.locator('main').click({ position: { x: 5, y: 5 } });
-await page.waitForTimeout(5800);
+await firePolls(page);
 check(mock.statusCalls > polled, 'polling resumes when the form loses focus');
 await page.click('button:has-text("Clear")');
 const cleared = mock.lookups.length;

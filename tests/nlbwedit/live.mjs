@@ -7,6 +7,7 @@
 //    that may not write, no nlbwmon, no plugin, an expired session - WITHOUT touching the router's configuration or its daemon.
 // Usage: node live.mjs   (env: FLAB_SID and FLAB_ACLS from tests/TestSession.ps1, FLAB_URL, FLAB_SHOTS)
 import { chromium } from 'playwright-core';
+import { firePolls, installPollHook, waitRefresh } from '../pw-helpers.mjs';
 import path from 'node:path';
 
 const baseUrl = process.env.FLAB_URL ?? 'https://openwrt.lab.formicalab.casa/flab/';
@@ -189,6 +190,7 @@ const open = async (acls, tab = 'Settings') => {
   // The form shows one section at a time; the checks below work on all of them, so every panel is shown at once (a stylesheet made in the page, which its CSP allows).
   page.on('domcontentloaded', () => page.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('.nlbw-panel[hidden] { display: block !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; }).catch(() => {}));
   page.on('console', m => { if (m.type() === 'error' && !/the server responded with a status of/.test(m.text())) errors.push(m.text()); });
+  await installPollHook(page);
   await page.addInitScript(([id, a]) => {
     sessionStorage.setItem('sid', id);
     sessionStorage.setItem('acls', JSON.stringify(a));
@@ -233,7 +235,7 @@ const shot = async label => { if (shots) await page.screenshot({ path: path.join
 // Waits for the save bar to report the result of a save and returns its text.
 const outcome = async () => { await openBell(); const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').last(); await n.waitFor({ timeout: 90000 }); return (await n.innerText()).trim(); };
 // Clicks Refresh and gives the page a moment to redraw.
-const refresh = async () => { if (await bell().getAttribute('aria-expanded') === 'true') await bell().click(); await page.click('button:has-text("Refresh")'); await page.waitForTimeout(900); };
+const refresh = async () => { if (await bell().getAttribute('aria-expanded') === 'true') await bell().click(); await waitRefresh(page); };
 // Starts a mock scenario: a fresh config and a daemon that follows it, and a freshly opened Settings tab.
 const fresh = async (acls, tab) => {
   mock.cfg = baseCfg(); mock.staged = []; mock.restage = []; mock.snapshot = null; mock.mode = 'follow';
@@ -605,7 +607,7 @@ await page.locator('select.cmd-view').selectOption({ label: 'Settings' });
 await page.waitForSelector('.nlbw-form');
 check(await input('Commit interval').inputValue() === '6h', 'and the edit is still in the form when coming back');
 mock.calls = [];
-await page.waitForTimeout(7000);
+await firePolls(page);
 check(!mock.calls.includes('uci.get') && !mock.calls.includes('service.list'), 'the tab does not poll over unsaved edits', mock.calls.join(' '));
 await discard();
 

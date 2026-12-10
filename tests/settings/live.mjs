@@ -7,6 +7,7 @@
 //    router's configuration.
 // Usage: node live.mjs   (env: FLAB_SID and FLAB_ACLS from tests/TestSession.ps1, FLAB_URL, FLAB_SHOTS)
 import { chromium } from 'playwright-core';
+import { firePolls, installPollHook, waitRefresh } from '../pw-helpers.mjs';
 import path from 'node:path';
 
 const baseUrl = process.env.FLAB_URL ?? 'https://openwrt.lab.formicalab.casa/flab/';
@@ -158,6 +159,7 @@ const open = async acls => {
   const p = await ctx.newPage();
   p.on('pageerror', e => errors.push(String(e)));
   p.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  await installPollHook(p);
   await p.addInitScript(([id, a]) => {
     sessionStorage.setItem('sid', id);
     sessionStorage.setItem('acls', JSON.stringify(a));
@@ -199,7 +201,7 @@ const bell = () => page.locator('a[aria-label^="Show pending changes"]');
 // Opens the bell's menu (it stays open until a click outside it).
 const openBell = async () => { if (await bell().getAttribute('aria-expanded') !== 'true') await bell().click(); };
 // Clicks Refresh and gives the page a moment to redraw.
-const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(700); };
+const refresh = async () => { await waitRefresh(page); };
 
 //#region Navigation and the real router (read only)
 console.log('== navigation ==');
@@ -223,7 +225,7 @@ check(await page.locator('.set-panel:not([hidden])').count() === 1 && await page
 const columnTitles = await page.locator('#set-panel-time h3.subheader').evaluateAll(nodes => nodes.map(x => x.textContent.trim()));
 const columnAligned = await page.evaluate(() => { const c = [...document.querySelectorAll('#set-panel-time section')].map(e => e.getBoundingClientRect().top); return c.every(t => Math.abs(t - c[0]) < 2); });
 check(await page.locator('#set-panel-time section').count() === 3 && columnTitles.join(' | ') === 'NTP client | Time zone | NTP server for the network' && columnAligned, 'the time section has NTP client, Time zone and NTP server side by side in operational order', `${columnTitles.join(' | ')} / aligned=${columnAligned}`);
-await page.waitForTimeout(11000);
+await firePolls(page);
 check(await page.locator('#set-panel-time').isVisible(), 'the section on show stays after the page has redrawn');
 check(await page.locator('.set-field').count() === 23 && await page.locator('.set-check').count() === 6, 'every option of the wiki is there: 21 fields and 2 for the zone, 6 checkboxes', `${await page.locator('.set-field').count()} / ${await page.locator('.set-check').count()}`);
 await expand(page);
@@ -320,7 +322,7 @@ check(/not a POSIX time zone rule/.test(await notes()) && await saveBtn().isDisa
 await input('POSIX rule').fill('EST5EDT,M3.2.0,M11.1.0');
 check(/Time zone: Europe\/Rome → EST5EDT/.test(await review()) && !/not a POSIX/.test(await notes()), 'a good custom rule is accepted and shown in the review');
 await shot('mock-edited');
-await page.waitForTimeout(11500);
+await firePolls(page);
 check(await input('Hostname').inputValue() === 'router2', 'the page does not poll over unsaved edits');
 await openBell(); await page.click('button:has-text("Discard edits")');
 await page.waitForTimeout(700);

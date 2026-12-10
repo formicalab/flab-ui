@@ -98,8 +98,8 @@ run() { FLAB_PLUGIN=$remote/flab.routing.uc FLAB_FIXTURES=$remote/`$1 FLAB_METHO
 for sc in $($scenarios -join ' '); do run `$sc status '' out-`$sc.status.json; done
 for l in $($lookups -join ' '); do run rich lookup "`$(cat lookups/`$l.json)" out-rich.lookup-`$l.json; done
 "@
-    foreach ($sc in $scenarios) { Invoke-Native 'scp' @('-O', "${Router}:$remote/out-$sc.status.json", (Join-Path $work "out\$sc.status.json")) }
-    foreach ($l in $lookups) { Invoke-Native 'scp' @('-O', "${Router}:$remote/out-rich.lookup-$l.json", (Join-Path $work "out\rich.lookup-$l.json")) }
+    Copy-FromRouter -Router $Router -RemoteDir $remote -Pattern 'out-*.json' -Destination (Join-Path $work 'out')
+    Get-ChildItem (Join-Path $work 'out') -Filter 'out-*.json' | Rename-Item -NewName { $_.Name -replace '^out-', '' }
     Copy-Item (Join-Path $work 'lookup-names.json') (Join-Path $work 'out')
 
     Write-Host '4/4 Asserting'
@@ -107,21 +107,12 @@ for l in $($lookups -join ' '); do run rich lookup "`$(cat lookups/`$l.json)" ou
 
     if ($Browser) {
         Write-Host 'Browser test'
-        Copy-Item (Join-Path $here 'live.mjs') $work
-        Push-Location $work
-        try {
-            Invoke-Native 'npm' @('init', '-y', '--silent')
-            Invoke-Native 'npm' @('install', '--silent', 'playwright-core')
-            $env:FLAB_URL = $Url
-            $session = New-TestSession -Router $Router
-            $sid = $session.Sid
-            $env:FLAB_SID = $sid
-            $env:FLAB_ACLS = $session.Acls
-            Invoke-Native 'node' @('live.mjs', (Join-Path $work 'out'))
-        }
-        finally {
-            Pop-Location
-        }
+        $session = New-TestSession -Router $Router
+        $sid = $session.Sid
+        $env:FLAB_URL = $Url
+        $env:FLAB_SID = $sid
+        $env:FLAB_ACLS = $session.Acls
+        Invoke-PlaywrightNode -Script (Join-Path $here 'live.mjs') -Arguments @((Join-Path $work 'out'))
     }
 }
 finally {
