@@ -41,18 +41,18 @@ const DUMP = { interface: [
   { interface: 'wan', up: true, l3_device: 'eth1', 'ipv4-address': [{ address: '203.0.113.7', mask: 29 }] },
   { interface: 'guest', up: true, l3_device: 'br-guest', 'ipv4-address': [{ address: '192.168.50.1', mask: 24 }] },
 ] };
-const LEASES4 = { device: { 'br-lan': { leases: [
+const LEASES4 = { interface: { lan: { device: 'br-lan', leases: [
   { mac: '88aedd661605', hostname: 'flabn01', flags: ['bound', 'static'], address: '192.168.1.2', valid: 19688 },
   { mac: 'aabbccddeeff', hostname: 'laptop', flags: ['bound'], address: '192.168.1.150', valid: 3600 },
   { mac: '112233445566', hostname: '', flags: ['bound', 'broken-hostname'], address: '192.168.1.140', valid: 100 },
-] }, 'br-lan.100': { leases: [{ mac: '665544332211', hostname: 'iot', flags: ['bound'], address: '192.168.100.130', valid: 7000 }] } } };
-const LEASES6 = { device: { 'br-lan': { leases: [
+] }, lan100: { device: 'br-lan.100', leases: [{ mac: '665544332211', hostname: 'iot', flags: ['bound'], address: '192.168.100.130', valid: 7000 }] } } };
+const LEASES6 = { interface: { lan: { device: 'br-lan', leases: [
   { duid: '000100011ee0f1ed4cbad7bba6ae', iaid: 7, hostname: 'soundbar', flags: ['bound', 'static'], valid: 4544,
     'ipv6-addr': [{ address: '2a01:827::11', 'preferred-lifetime': 1844, 'valid-lifetime': 4544 }, { address: 'fd92::11', 'preferred-lifetime': 1844, 'valid-lifetime': 4544 }],
     'ipv6-prefix': [{ address: 'fd00:1:2:3::', 'prefix-length': 64, 'preferred-lifetime': 10, 'valid-lifetime': 20 }] },
   { duid: '00030001aabbccddeeff', iaid: 9, hostname: '', flags: ['bound'], valid: 3000, 'ipv6-addr': [{ address: '2a01:827::596', 'preferred-lifetime': 1000, 'valid-lifetime': 3000 }] },
 ] } } };
-const RA = { interfaces: { 'br-lan': [{ prefix: '2a01:827::1', length: 60, stale: false }, { prefix: 'fd92::1', length: 60, stale: true }] } };
+const RA = { interface: { lan: { device: 'br-lan', prefixes: [{ prefix: '2a01:827::1', length: 60, stale: false }, { prefix: 'fd92::1', length: 60, stale: true }] } } };
 
 const WRITES = ['set', 'add', 'delete', 'apply', 'confirm', 'rollback', 'revert', 'commit', 'order', 'rename'];
 const mock = { on: false, cfg: baseCfg(), net: baseNet(), staged: [], restage: [], snapshot: null, calls: [], dropWrites: false, confirmFails: false, expired: false, noDaemon: false, dnsmasq: false, leaseFile: null, unsafe: [], networkGets: [], realGets: [], realConfigReads: 0 };
@@ -245,8 +245,8 @@ const real = await page.evaluate(async () => {
   // One ubus call from the page with its session, returning the data of the reply.
   const call = async (obj, method, args = {}) => (await (await fetch('/ubus', { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'call', params: [sid, obj, method, args] }) })).json()).result[1];
   const cfg = (await call('uci', 'get', { config: 'dhcp' })).values;
-  // The number of leases across all the devices of a DHCP lease reply.
-  const count = r => Object.values(r?.device ?? {}).reduce((n, d) => n + (d.leases?.length ?? 0), 0);
+  // The number of leases across all the interfaces or devices of a DHCP lease reply.
+  const count = r => Object.values(r?.interface ?? r?.device ?? {}).reduce((n, d) => n + (d.leases?.length ?? 0), 0);
   return {
     hosts: Object.values(cfg).filter(s => s['.type'] === 'host').length, pools: Object.values(cfg).filter(s => s['.type'] === 'dhcp').length,
     v4: count(await call('dhcp', 'ipv4leases')), v6: count(await call('dhcp', 'ipv6leases')),

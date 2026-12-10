@@ -90,6 +90,11 @@ const anonymous6 = { device: { 'br-lan': { leases: [{ ...v6.device['br-lan'].lea
 const correlated = m.readDhcp(cfg(), v4, anonymous6, ra, dump, svc).leases6[0];
 check(correlated.hostname === 'flabn01' && correlated.mac === '88:ae:dd:66:16:05', 'a DHCPv6 lease with a link-layer DUID is named from the matching DHCPv4 client');
 check(d.ra[0].iface === 'lan' && d.ra[0].prefixes.length === 2 && d.ra[0].prefixes[1].stale === true, 'announced prefixes per interface');
+const v4New = { interface: { lan: { device: 'br-lan', leases: v4.device['br-lan'].leases }, lan100: { device: 'br-lan.100', leases: [] } } };
+const v6New = { interface: { lan: { device: 'br-lan', leases: v6.device['br-lan'].leases }, lan100: { device: 'br-lan.100', leases: [] } } };
+const raNew = { interface: { lan: { device: 'br-lan', prefixes: ra.interfaces['br-lan'] }, lan100: { device: 'br-lan.100', prefixes: [] } } };
+const dNew = m.readDhcp(cfg(), v4New, v6New, raNew, dump, svc);
+check(dNew.leases4.length === 3 && dNew.leases4[0].iface === 'lan' && dNew.leases4[0].device === 'br-lan' && dNew.leases6.length === 1 && dNew.leases6[0].iface === 'lan' && dNew.leases6[0].device === 'br-lan' && dNew.ra.length === 2 && dNew.ra[0].iface === 'lan' && dNew.ra[0].device === 'br-lan' && dNew.ra[0].prefixes.length === 2 && dNew.ra[1].iface === 'lan100' && dNew.ra[1].prefixes.length === 0, 'odhcpd interface-keyed ubus format (ipv4leases, ipv6leases, ipv6ra) is parsed identically', j([dNew.leases4[0], dNew.leases6[0], dNew.ra]));
 const empty = m.readDhcp({}, null, null, null, null, null);
 check(empty.pools.length === 0 && empty.hosts.length === 0 && empty.daemon.section === null && empty.leases4.length === 0, 'nothing known: everything empty, no error');
 check(d.hosts[2].values.mac.length === 2 && m.draftFrom(d).hosts[2].values.mac === '02:F0:F4:50:6B:7D 02:F0:F4:50:6B:7E', 'a list of MACs is edited as one text');

@@ -23,7 +23,7 @@ import { deferred } from 'flab.worker';
 
 import { connect } from 'ubus';
 import { readfile, writefile } from 'fs';
-import { fixture, record_file, run, command_result, ubus_call, uci_all, sysfs, sysfs_raw, safe_ifname, num, as_list, normalize_mac, dhcpv6_by_mac } from 'flab.util';
+import { fixture, record_file, run, command_result, ubus_call, uci_all, sysfs, sysfs_raw, safe_ifname, num, as_list, normalize_mac, dhcpv6_by_mac, odhcpd_leases } from 'flab.util';
 
 // Names of the kernel's bridge port STP states, indexed by the number in brport/state.
 const STP_STATES = [ 'disabled', 'listening', 'learning', 'forwarding', 'blocking' ];
@@ -244,12 +244,11 @@ function bridge_view(name, d, devices, conn) {
 function ethernet_leases(conn) {
 	let map = {};
 	let reply = ubus_call(conn, 'dhcp', 'ipv4leases', {}) ?? {};
-	for (let dev, value in reply.device ?? {})
-		for (let lease in value.leases ?? []) {
-			let mac = normalize_mac(lease.mac ?? '');
-			if (mac)
-				map[mac] = lease;
-		}
+	for (let lease in odhcpd_leases(reply)) {
+		let mac = normalize_mac(lease.mac ?? '');
+		if (mac)
+			map[mac] = lease;
+	}
 	for (let line in split(readfile('/tmp/dhcp.leases') ?? '', '\n')) {
 		let p = split(line, /\s+/);
 		let mac = length(p) >= 5 ? normalize_mac(p[1]) : null;

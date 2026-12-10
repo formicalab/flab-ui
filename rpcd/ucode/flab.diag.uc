@@ -43,7 +43,7 @@ import { launch_job, MAX_JOB_OUTPUT } from 'flab.jobs';
 import { command_line, int_in, is_address, valid_host, valid_iface, whole } from 'flab.diag-validation';
 import { download_job, new_job_id, read_job, stop_job, sweep_jobs } from 'flab.diag-jobs';
 
-import { run, command_result, uci_all, ubus_call, as_list } from 'flab.util';
+import { run, command_result, uci_all, ubus_call, as_list, odhcpd_leases } from 'flab.util';
 import { connect } from 'ubus';
 import { mkdir, readfile, writefile, lsdir } from 'fs';
 
@@ -1103,11 +1103,10 @@ function wol_hosts() {
 		}
 	}
 	let v4 = ubus_call(connect(), 'dhcp', 'ipv4leases', {}) ?? {};
-	for (let dev, d in v4.device ?? {})
-		for (let l in d.leases ?? []) {
-			put(l.mac, 'name', l.hostname);
-			put(l.mac, 'ip', l.address);
-		}
+	for (let l in odhcpd_leases(v4)) {
+		put(l.mac, 'name', l.hostname);
+		put(l.mac, 'ip', l.address);
+	}
 	for (let line in split(readfile('/tmp/dhcp.leases') ?? '', '\n')) {
 		let f = split(trim(line), /[ \t]+/);
 		if (length(f) >= 4 && index(f[2], ':') < 0) {

@@ -14,6 +14,7 @@ import { badge, button, datagrid, datagridItem, GRADE_KIND, muted, SECURITY_KIND
 import { dhcpAvailable, openTool, toolboxAvailable } from '../pages/index.js';
 
 const normMac = m => (m ? String(m).trim().toLowerCase() : null);
+// Locally administered MACs (bit 1 of the first octet set) indicate Wi-Fi privacy / randomized addresses.
 export const isRandomizedMac = m => Boolean(m && /^[0-9a-f]{2}:/.test(m) && (parseInt(m.slice(0, 2), 16) & 2) !== 0);
 const part = (title, body) => h('div', {}, h('div', { className: 'subheader mb-2' }, t(title)), body);
 const grid = items => datagrid(items.filter(Boolean).map(([k, v, n]) => datagridItem(t(k), v, { note: n })), { width: '11rem', padding: '0.85rem' });
@@ -35,14 +36,16 @@ function findWired(wired, mac) {
   return wired.clients.find(w => normMac(w.mac) === mac) ?? null;
 }
 
-function findLeases(v4, v6, mac, ipSet) {
+// Collect DHCPv4 and DHCPv6 leases matching `mac` or any address in `ipSet`.
+// Handles both current odhcpd (`interface.<name>.leases`) and legacy (`device.<dev>.leases`) ubus replies.
+export function findLeases(v4, v6, mac, ipSet) {
   const res4 = [], res6 = [];
-  for (const [iface, d] of Object.entries(v4?.device ?? {})) {
+  for (const [iface, d] of Object.entries(v4?.interface ?? v4?.device ?? {})) {
     for (const l of d.leases ?? []) {
       if ((mac && normMac(l.mac) === mac) || (l.address && ipSet.has(l.address))) res4.push({ iface, ...l });
     }
   }
-  for (const [iface, d] of Object.entries(v6?.device ?? {})) {
+  for (const [iface, d] of Object.entries(v6?.interface ?? v6?.device ?? {})) {
     for (const l of d.leases ?? []) {
       const addrs = (l['ipv6-addr'] ?? []).map(a => a.address).filter(Boolean);
       if ((mac && normMac(l.mac) === mac) || addrs.some(a => ipSet.has(a))) res6.push({ iface, ...l, addrs });

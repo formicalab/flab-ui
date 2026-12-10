@@ -193,7 +193,8 @@ const UCI_DHCP = { values: {
   printer: { '.type': 'host', '.name': 'printer', name: 'printer', ip: '192.168.1.20', mac: 'aa:bb:cc:00:00:20' },
   nas: { '.type': 'host', '.name': 'nas', name: 'nas.lan', ip: '192.168.1.50', mac: ['AA:BB:CC:00:00:50'] },
 } };
-const IPV4LEASES = { device: { 'br-lan': { leases: [{ mac: 'aa:bb:cc:00:00:12', hostname: 'phone', address: '192.168.1.12', valid: 3000 }] } } };
+// Exercise both odhcpd ubus reply shapes: current `interface.<name>` (IPv4) and legacy `device.<dev>` (IPv6).
+const IPV4LEASES = { interface: { lan: { device: 'br-lan', leases: [{ mac: 'aa:bb:cc:00:00:12', hostname: 'phone', address: '192.168.1.12', valid: 3000 }] }, lan100: { device: 'br-lan.100', leases: [] } } };
 const IPV6LEASES = { device: { 'br-lan': { leases: [{ duid: '0001', hostname: 'phone', 'ipv6-addr': [{ address: '2001:db8:1::12', 'preferred-lifetime': 100 }] }] } } };
 const ETHERS = 'aa:bb:cc:00:00:11 tv\n';
 // What the plugin must resolve in the rich scenario.

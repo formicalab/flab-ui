@@ -21,7 +21,7 @@ import { deferred } from 'flab.worker';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { readfile } from 'fs';
-import { run, safe_ifname, normalize_mac, security_label, dhcpv6_by_mac } from 'flab.util';
+import { run, safe_ifname, normalize_mac, security_label, dhcpv6_by_mac, odhcpd_leases } from 'flab.util';
 
 // IEEE 802.11 AKM suite selectors (OUI-type as hostapd prints them) -> short authentication names.
 const AKM_NAMES = {
@@ -278,12 +278,10 @@ function ipv6_by_mac(devices, assigned) {
 function lease_map(ubus) {
 	let map = {};
 	let res = ubus.call('dhcp', 'ipv4leases') ?? {};
-	for (let dev, d in res.device ?? {}) {
-		for (let l in d.leases ?? []) {
-			let mac = normalize_mac(l.mac ?? '');
-			if (mac)
-				map[mac] = l;
-		}
+	for (let l in odhcpd_leases(res)) {
+		let mac = normalize_mac(l.mac ?? '');
+		if (mac)
+			map[mac] = l;
 	}
 	return map;
 }

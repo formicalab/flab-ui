@@ -179,6 +179,16 @@ export function normalize_mac(raw) {
 	return join(':', slice(match(hex, /(..)(..)(..)(..)(..)(..)/), 1));
 };
 
+// All leases from an odhcpd `dhcp ipv4leases` / `dhcp ipv6leases` ubus reply.
+// Accepts both the current `interface.<name>.leases` shape and the legacy `device.<dev>.leases` shape.
+export function odhcpd_leases(reply) {
+	let out = [];
+	for (let _, d in reply?.interface ?? reply?.device ?? {})
+		for (let l in d.leases ?? [])
+			push(out, l);
+	return out;
+};
+
 // What odhcpd's DHCPv6 server has handed out, per client MAC, as { mac: { addresses: [...], prefixes: ['2001:db8:1::/64', ...] } }: the addresses of the IA_NA leases and the
 // prefixes delegated through IA_PD (a phone that shares its connection, a router behind this one). A lease is by DUID, not by MAC, so it is tied to a device two ways: a
 // link-layer DUID (type 1, LLT, or type 3, LL, with an Ethernet address) has the MAC in its last six bytes, and any other DUID is matched through its hostname with
@@ -187,8 +197,7 @@ export function normalize_mac(raw) {
 export function dhcpv6_by_mac(conn, hosts) {
 	let out = {};
 	let reply = ubus_call(conn, 'dhcp', 'ipv6leases', {}) ?? {};
-	for (let dev, d in reply.device ?? {})
-		for (let l in d.leases ?? []) {
+	for (let l in odhcpd_leases(reply)) {
 			let mac = null;
 			let duid = lc(l.duid ?? '');
 			let m = match(duid, /^00010001[0-9a-f]{8}([0-9a-f]{12})$/) ?? match(duid, /^00030001([0-9a-f]{12})$/);
@@ -208,7 +217,7 @@ export function dhcpv6_by_mac(conn, hosts) {
 				if (p.address && index(out[mac].prefixes, text) < 0)
 					push(out[mac].prefixes, text);
 			}
-		}
+	}
 	return out;
 };
 

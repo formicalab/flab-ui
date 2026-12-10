@@ -36,7 +36,7 @@
 import { deferred } from 'flab.worker';
 import { connect } from 'ubus';
 import { realpath, lsdir, stat, open } from 'fs';
-import { run, fixture, sysfs, sysfs_raw, ubus_call, uci_all, normalize_mac, as_list } from 'flab.util';
+import { run, fixture, sysfs, sysfs_raw, ubus_call, uci_all, normalize_mac, as_list, odhcpd_leases } from 'flab.util';
 
 // The kernel's connection table and the netfilter settings next to it.
 const CT_FILE = '/proc/net/nf_conntrack';
@@ -202,16 +202,14 @@ function name_maps() {
 
 	// Leases served by odhcpd.
 	let v4 = ubus_call(conn, 'dhcp', 'ipv4leases', {}) ?? {};
-	for (let dev, d in v4.device ?? {})
-		for (let l in d.leases ?? []) {
-			put_name(by_mac, normalize_mac(l.mac ?? ''), l.hostname);
-			put_name(by_ip, l.address, l.hostname);
-		}
+	for (let l in odhcpd_leases(v4)) {
+		put_name(by_mac, normalize_mac(l.mac ?? ''), l.hostname);
+		put_name(by_ip, l.address, l.hostname);
+	}
 	let v6 = ubus_call(conn, 'dhcp', 'ipv6leases', {}) ?? {};
-	for (let dev, d in v6.device ?? {})
-		for (let l in d.leases ?? [])
-			for (let a in l['ipv6-addr'] ?? [])
-				put_name(by_ip, canon(a.address ?? ''), l.hostname);
+	for (let l in odhcpd_leases(v6))
+		for (let a in l['ipv6-addr'] ?? [])
+			put_name(by_ip, canon(a.address ?? ''), l.hostname);
 
 	// dnsmasq's lease file: "expiry mac ip name clientid" for IPv4, "expiry iaid ip6 name duid" for IPv6.
 	for (let line in split(sysfs_raw('/tmp/dhcp.leases') ?? '', '\n')) {

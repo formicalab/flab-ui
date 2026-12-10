@@ -4,7 +4,8 @@ its DHCPv4 server too; it is configured in
 `/etc/config/dhcp`. It refreshes every 10 s (the Pause and Refresh buttons are the page's) and reads through the ubus `dhcp` object (`ipv4leases`,
 `ipv6leases`, `ipv6ra`), `network.interface dump` (which device belongs to which interface and its subnet),
 `service list odhcpd` and `service list dnsmasq`, rpcd's `uci` object (the dhcp config) and `flab.network config` (the server DUID); it needs only the ACL fragment
-`rpcd/acl.d/flab-dhcp.json`. Leases are keyed by device (`br-lan`) in the ubus replies and shown under their
+`rpcd/acl.d/flab-dhcp.json`. Both current odhcpd (`interface.<name>` with `device` and `leases`/`prefixes`) and
+legacy odhcpd (`device.<dev>` / `interfaces.<dev>`) ubus reply shapes are accepted and shown under their
 logical interface (`lan`). The layout is stat cards and the notes on top, then Tabler's settings layout
 (`core/sections.js`, prefix `dhcp`): the sections are listed on the left in three groups and the one picked is shown on the right (it stays picked
 across refreshes). **Live:** the clients and the advertised prefixes. **Server:** the odhcpd daemon and the network boot entries. **Pools:** one section

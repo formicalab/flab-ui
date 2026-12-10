@@ -137,31 +137,40 @@ export function readDhcp(cfg, v4, v6, ra, dump, svc, dns = {}, network = null) {
   // The interface name (such as lan) for a device (such as br-lan); the device itself when no interface uses it.
   const ifaceOf = device => byDevice.get(device)?.name ?? device;
 
+  // Normalize odhcpd ubus replies: newer odhcpd keys by logical interface (`{ interface: { lan: { device, leases|prefixes } } }`),
+  // older odhcpd keys by netdev (`{ device: { 'br-lan': { leases } } }` and `{ interfaces: { 'br-lan': [...] } }`).
+  const leaseGroups = reply => reply?.interface
+    ? Object.entries(reply.interface).map(([iface, d]) => ({ iface, device: d.device ?? '', leases: d.leases ?? [] }))
+    : Object.entries(reply?.device ?? {}).map(([device, d]) => ({ iface: ifaceOf(device), device, leases: d.leases ?? [] }));
+  const raGroups = reply => reply?.interface
+    ? Object.entries(reply.interface).map(([iface, d]) => ({ iface, device: d.device ?? '', prefixes: d.prefixes ?? [] }))
+    : Object.entries(reply?.interfaces ?? {}).map(([device, prefixes]) => ({ iface: ifaceOf(device), device, prefixes: prefixes ?? [] }));
+
   const server = dhcpv4Server(cfg, dns.svc);
   const hosts = sectionsOf(cfg, 'host');
   const leases4 = server === 'dnsmasq' ? dnsmasqLeases(dns.leases, dns.now ?? Date.now() / 1000, interfaces, hosts)
-    : Object.entries(v4?.device ?? {}).flatMap(([device, d]) => (d.leases ?? []).map(l => ({
-      device, iface: ifaceOf(device), address: l.address, mac: macOf(l.mac ?? ''), hostname: l.hostname ?? '',
+    : leaseGroups(v4).flatMap(({ iface, device, leases }) => leases.map(l => ({
+      device, iface, address: l.address, mac: macOf(l.mac ?? ''), hostname: l.hostname ?? '',
       duid: l.duid ?? '', flags: l.flags ?? [], static: (l.flags ?? []).includes('static'), valid: l.valid ?? null,
     })));
   const v4ByDuid = new Map(leases4.filter(l => l.duid).map(l => [l.duid, l]));
   const v4ByMac = new Map(leases4.filter(l => l.mac).map(l => [l.mac, l]));
   const v4ByHostname = new Map(leases4.filter(l => l.hostname).map(l => [l.hostname.toLowerCase(), l]));
-  const leases6 = Object.entries(v6?.device ?? {}).flatMap(([device, d]) => (d.leases ?? []).map(l => {
+  const leases6 = leaseGroups(v6).flatMap(({ iface, device, leases }) => leases.map(l => {
     const duid = l.duid ?? '';
     const hostname = l.hostname ?? '';
     const embeddedMac = macFromDuid(duid);
     const client = v4ByDuid.get(duid) ?? (embeddedMac ? v4ByMac.get(embeddedMac) : null) ?? v4ByHostname.get(hostname.toLowerCase()) ?? null;
     return {
-      device, iface: ifaceOf(device), duid, iaid: l.iaid ?? null, hostname: hostname || client?.hostname || '',
+      device, iface, duid, iaid: l.iaid ?? null, hostname: hostname || client?.hostname || '',
       mac: client?.mac ?? embeddedMac,
       flags: l.flags ?? [], static: (l.flags ?? []).includes('static'), valid: l.valid ?? null,
       addresses: (l['ipv6-addr'] ?? []).map(a => ({ address: a.address, preferred: a['preferred-lifetime'] ?? null, valid: a['valid-lifetime'] ?? null })),
       prefixes: (l['ipv6-prefix'] ?? []).map(p => ({ address: p.address, length: p['prefix-length'] ?? null, preferred: p['preferred-lifetime'] ?? null, valid: p['valid-lifetime'] ?? null })),
     };
   }));
-  const announced = Object.entries(ra?.interfaces ?? {}).map(([device, prefixes]) => ({
-    device, iface: ifaceOf(device), prefixes: prefixes.map(p => ({ prefix: p.prefix, length: p.length, stale: Boolean(p.stale) })),
+  const announced = raGroups(ra).map(({ iface, device, prefixes }) => ({
+    device, iface, prefixes: prefixes.map(p => ({ prefix: p.prefix, length: p.length, stale: Boolean(p.stale) })),
   }));
 
   const instances = Object.values(svc?.odhcpd?.instances ?? {});

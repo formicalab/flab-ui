@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.17 - 2026-12-10
+
+### odhcpd Interface-Keyed ubus Compatibility & Cleanup
+
+- **odhcpd ubus lease & RA compatibility (`rpcd/lib/flab/util.uc`, `flab.wifi.uc`, `flab.network.uc`, `flab.traffic.uc`, `flab.diag.uc`, `www/js/pages/dhcp/model.js`, `www/js/core/clientdrawer.js`):**
+  - Added shared `odhcpd_leases()` helper in `flab.util` and updated all backend plugins (`flab.wifi`, `flab.network`, `flab.traffic`, `flab.diag`, and `dhcpv6_by_mac`) to accept both the newer `interface.<name>.leases` shape and the legacy `device.<dev>.leases` shape from `dhcp ipv4leases` / `dhcp ipv6leases`.
+  - Updated `readDhcp()` (`pages/dhcp/model.js`) and `findLeases()` (`core/clientdrawer.js`) to support both the newer `interface.<name>` format (with `device` and `leases`/`prefixes`) and the legacy `device.<dev>` / `interfaces.<dev>` formats across `ipv4leases`, `ipv6leases`, and `ipv6ra`.
+- **Cleanup, tests & docs (`pages/ipsec/diagram.js`, `tests/dhcp/*`, `tests/network/clientdrawer.test.mjs`, `tests/traffic/mkfx.mjs`, `docs/pages/dhcp.md`, `docs/backend.md`):**
+  - Removed unused `connRate()` helper in `pages/ipsec/diagram.js` and added unit test coverage for both odhcpd ubus shapes across DHCP, Client 360°, and Traffic fixtures.
+  - Updated `docs/pages/dhcp.md` and `docs/backend.md` to document both odhcpd ubus formats and `flab.util` helpers.
+
 ## 0.2.16 - 2026-12-07
 
 ### Asterisk PJSIP Logger & Section Scroll-to-View

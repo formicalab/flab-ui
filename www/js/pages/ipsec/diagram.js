@@ -212,16 +212,6 @@ export function connectionDiagram(conn) {
     h('div', { className: 'col-md-3' }, endpointNode('cloud', 'Remote gateway', remote, ike?.remote_id, remoteSelectorsSummary(conn.children))));
 }
 
-// Live rate across all child SAs of one connection, or null before two samples exist.
-function connRate(conn) {
-  let rx = 0, tx = 0, any = false;
-  for (const child of conn.children) {
-    const r = latest(series(conn, child));
-    if (r.rx != null) { rx += r.rx; tx += r.tx; any = true; }
-  }
-  return any ? { rx, tx } : null;
-}
-
 // Hub-and-spoke VPN topology SVG for the All connections overview: This router on the left,
 // each connection's remote gateway on the right, with moving-dot animation on established links.
 export function topologyCard(conns, open) {
