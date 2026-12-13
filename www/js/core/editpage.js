@@ -103,12 +103,16 @@ export function createEditor(spec) {
         // A page whose changes can cut its own connection asks first (it shows the risks and resolves to false on Cancel).
         if (spec.confirmSave && !(await spec.confirmSave(base, draft))) return;
         const configs = configNames();
+        const ops = model.plan(base, draft);
         state.message = { kind: 'info', text: 'Applying the change…' };
         redraw();
-        await applyChange(uci, configs,
-          ed => stageOps(ed, model.plan(base, draft)),
-          async () => spec.verify(base, draft, spec.readAfter ? await spec.readAfter() : spec.readBack(await uci.get(configs[0]))),
-          { timeoutS: typeof spec.timeoutS === 'function' ? spec.timeoutS() : spec.timeoutS, settleMs: spec.settleMs });
+        if (ops.length) {
+          await applyChange(uci, configs,
+            ed => stageOps(ed, ops),
+            async () => spec.verify(base, draft, spec.readAfter ? await spec.readAfter() : spec.readBack(await uci.get(configs[0]))),
+            { timeoutS: typeof spec.timeoutS === 'function' ? spec.timeoutS() : spec.timeoutS, settleMs: spec.settleMs });
+        }
+        if (spec.saveExtra) await spec.saveExtra(base, draft);
         state.message = { kind: 'ok', text: 'Saved: the router applied the change and it was confirmed.' };
         state.draft = null;
       } catch (e) {

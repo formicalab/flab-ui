@@ -47,8 +47,8 @@ export const GROUPS = [
     ],
   },
   {
-    id: 'kernel', title: 'Kernel, cron and memory', icon: 'cpu',
-    legend: ['Verbosity of the kernel console and of cron, the kernel message buffer, and the compressed-RAM swap (ZRAM, only used when its package is installed).'],
+    id: 'kernel', title: 'Kernel and memory', icon: 'cpu',
+    legend: ['Verbosity of the kernel console, the kernel message buffer, and the compressed-RAM swap (ZRAM, only used when its package is installed).'],
   },
 ];
 

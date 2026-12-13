@@ -111,6 +111,16 @@ flab-ui-mod-ups)
 	compile /usr/share/rpcd/ucode/flab.ups.uc
 	acl_pair /usr/share/rpcd/ucode/flab.ups.uc
 	;;
+flab-ui-mod-cloudflared)
+	[ -s /www/flab/modules/cloudflared.json ] || exit 1
+	compile /usr/share/rpcd/ucode/flab.cloudflared.uc
+	acl_pair /usr/share/rpcd/ucode/flab.cloudflared.uc
+	;;
+flab-ui-mod-squid)
+	[ -s /www/flab/modules/squid.json ] || exit 1
+	compile /usr/share/rpcd/ucode/flab.squid.uc
+	acl_pair /usr/share/rpcd/ucode/flab.squid.uc
+	;;
 flab-ui-mod-metrics)
 	[ -s /www/flab/modules/metrics.json ] || exit 1
 	compile /usr/share/rpcd/ucode/flab.metrics.uc

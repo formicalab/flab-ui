@@ -1,13 +1,13 @@
 // SVG diagrams for the IPsec page:
 // 1. connectionDiagram(conn): two-layer Control Plane (Phase 1 IKE SA) vs. Data Plane (Phase 2 Child SA / Tunnel)
 //    between This router and Remote gateway, with the moving-dot-over-line animation on installed tunnels.
-// 2. topologyCard(conns, open): hub-and-spoke VPN map on the All connections overview, linking This router to
+// 2. topologyDiagram(conns, open): hub-and-spoke VPN map embedded at the top of the All connections card, linking This router to
 //    each remote gateway with live status, throughput/grade, and moving-dot animation on established links.
 
 import { h, onActivate } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
 import { icon } from '../../core/icons.js';
-import { badge, cardHead, mono, trend } from '../../core/ui.js';
+import { badge, mono, trend } from '../../core/ui.js';
 import { fmtBps, fmtBytes, fmtNum, fmtSpan } from '../../core/format.js';
 import { encName, hashName, keName, authName } from './names.js';
 import { series, latest } from './rates.js';
@@ -24,10 +24,11 @@ const svgEl = (tag, attrs = {}, ...kids) => {
 
 const prefersReducedMotion = () => Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 
-// Smooth GPU-composited packet dot traveling along `pathId`, matching the firewall zone-to-zone diagram.
-function packetDot(pathId, dur = 2.4, delay = 0) {
-  const motion = svgEl('animateMotion', { dur: `${dur}s`, begin: `${delay.toFixed(2)}s`, repeatCount: 'indefinite' },
-    svgEl('mpath', { href: `#${pathId}` }));
+// Smooth GPU-composited packet dot traveling along `pathId`, optionally in reverse (Peer -> Router).
+function packetDot(pathId, dur = 2.4, delay = 0, reverse = false) {
+  const attrs = { dur: `${dur}s`, begin: `${delay.toFixed(2)}s`, repeatCount: 'indefinite' };
+  if (reverse) { attrs.keyPoints = '1;0'; attrs.keyTimes = '0;1'; attrs.calcMode = 'linear'; }
+  const motion = svgEl('animateMotion', attrs, svgEl('mpath', { href: `#${pathId}` }));
   return svgEl('circle', { class: 'ipsec-packet-dot', r: 2.5, fill: 'currentColor', opacity: 0.9 }, motion);
 }
 
@@ -162,7 +163,8 @@ function inlineLine({ dir = 'bidi', toneClass = 'text-primary', label = '', dash
     'marker-start': dir === 'bidi' ? `url(#${markerId})` : null,
     'marker-end': `url(#${markerId})`,
   }),
-  animate ? packetDot(pathId, 2.0, 0) : null);
+  animate ? packetDot(pathId, 2.0, 0) : null,
+  animate && dir === 'bidi' ? packetDot(pathId, 2.0, -1.0, true) : null);
 }
 
 // Two-layer connector between This router and Remote gateway:
@@ -265,7 +267,7 @@ export function connectionDiagram(conn, bgpPeers = []) {
 
 // Hub-and-spoke VPN topology SVG for the All connections overview: This router on the left,
 // each connection's remote gateway on the right, with moving-dot animation on established links.
-export function topologyCard(conns, open) {
+export function topologyDiagram(conns, open) {
   if (!conns.length) return null;
 
   const W = 760;
@@ -324,9 +326,13 @@ export function topologyCard(conns, open) {
         'stroke-width': up ? 1.8 : 1.3,
         'stroke-dasharray': up ? null : '5 4',
         opacity: up ? 0.88 : 0.6,
+        'marker-start': `url(#ipsec-topo-${tone})`,
         'marker-end': `url(#ipsec-topo-${tone})`,
       }));
-    if (up && animate) edgeG.append(packetDot(pathId, 2.6, -(idx % 5) * 0.45));
+    if (up && animate) {
+      const phase = -(idx % 5) * 0.45;
+      edgeG.append(packetDot(pathId, 2.6, phase), packetDot(pathId, 2.6, phase - 1.3, true));
+    }
 
     // Pill label centered on the Bezier midpoint, plus a compact NAT-T / UDP/4500 pill when NAT-T is active.
     const mx = (startX + endX) / 2, my = (hubY + py) / 2;
@@ -374,15 +380,5 @@ export function topologyCard(conns, open) {
     svgEl('text', { x: hubX, y: hubY - 5, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, style: 'fill: var(--tblr-body-color)' }, t('This router')),
     svgEl('text', { x: hubX, y: hubY + 13, 'text-anchor': 'middle', 'font-size': 11, style: 'fill: var(--tblr-secondary-color)' }, t('{up} / {total} established', { up: upCount, total: conns.length })));
 
-  return h('div', { className: 'card' },
-    cardHead({
-      iconName: 'diagram-3',
-      title: 'VPN topology',
-      subtitle: 'Live view of all configured gateways — click any peer or link to inspect its Phase 1 & Phase 2 details',
-      end: [
-        nattCount ? badge(t('{n} NAT-T', { n: nattCount }), 'warning') : null,
-        badge(t('{n} up', { n: upCount }), upCount === conns.length ? 'success' : 'warning'),
-      ],
-    }),
-    h('div', { className: 'card-body' }, svg));
+  return { svg, nattCount, upCount };
 }

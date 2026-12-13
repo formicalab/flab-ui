@@ -19,6 +19,8 @@ full-install metapackage:
 | `flab-ui-mod-routing` | Routes and BGP |
 | `flab-ui-mod-asterisk` | Asterisk telephony (read only apart from reload and in-memory PJSIP Logger) |
 | `flab-ui-mod-ups` | Network UPS Tools (NUT) power and battery monitoring |
+| `flab-ui-mod-cloudflared` | Cloudflare Tunnel (`cloudflared`) status, logs, and write-only token config |
+| `flab-ui-mod-squid` | Squid HTTP proxy status, active clients, UCI settings, and validated `squid.conf` editor |
 | `flab-ui-mod-metrics` | Historical `collectd` RRD telemetry charts |
 | `flab-ui-mod-traffic` | Traffic, PPE/WED hardware offload, and nlbwmon |
 | `flab-ui-mod-toolbox` | Network diagnostic tools |

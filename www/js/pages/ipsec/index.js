@@ -1,7 +1,8 @@
-// IPsec page (route #ipsec): strongSwan status from the flab.ipsec plugin. Stat cards on top, then what needs attention, then Tabler's settings layout
-// (core/sections.js): the overview of all connections, one section per connection (its flow diagram, security score, IKE SA and, for each tunnel,
-// its details and traffic), the strongSwan daemon, and the explanation of the security score. The page only reads: it changes nothing on the router.
-// Throughput is derived in the browser from successive counter samples (rates.js), which is why every poll goes through record() before the data is rendered.
+// IPsec page (route #ipsec): strongSwan status, confirmed tunnel actions (flab.ipsec action), and rollback-protected
+// /etc/config/ipsec configuration editing (editor.js, write-only secrets). Stat cards on top, then health banner, then
+// Tabler's settings layout (core/sections.js): daemon info, security score, UCI configuration, unified topology +
+// connections overview, and one live status section per connection. Throughput is derived in the browser from
+// successive counter samples (rates.js), so every poll goes through record() before the data is rendered.
 import { h } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
 import { optional, ubus } from '../../core/ubus.js';
@@ -13,8 +14,8 @@ import { fmtBps, fmtBytes, fmtSpan } from '../../core/format.js';
 import { record, series, latest } from './rates.js';
 import { connectionCards, connId, connTitle } from './connection.js';
 import { daemonCard, scoringCard } from './daemon.js';
-import { topologyCard } from './diagram.js';
 import { overviewCard, STATES } from './overview.js';
+import { ipsecConfigBusy, ipsecConfigPanel, ipsecEditor } from './editor.js';
 import { routingAvailable } from '../index.js';
 
 // View state that must survive the redraw on every poll: the overview's filter (text and state), the section on show and the paused flag.
@@ -89,25 +90,26 @@ function findings(data) {
 // Page object registered in pages/index.js (contract documented there).
 export default {
   interval: 10000,
-  isPaused: () => state.paused,
+  isPaused: () => state.paused || ipsecConfigBusy(),
 
-  // Fetches the status (plus optional BGP peer status for cross-linking) and feeds the counters to the rate tracker.
+  // Fetches the status (plus optional BGP peer status and non-secret UCI config) and feeds the counters to the rate tracker.
   load: async () => {
-    const [data, bgp] = await Promise.all([
+    const [data, bgp, uciConfig] = await Promise.all([
       ubus('flab.ipsec', 'status'),
       routingAvailable() ? optional(ubus('flab.bgp', 'status')) : null,
+      optional(ubus('flab.ipsec', 'config')),
     ]);
     record(data);
-    return { ...data, bgp };
+    return ipsecEditor.withStaged({ ...data, bgp, uciConfig });
   },
 
-  // Command-bar controls, created once per visit: pause and refresh. The overview's filters are made here too and placed by its card.
+  // Command-bar controls, created once per visit: pause and the pending-changes editor. The overview's filters are made here too and placed by its card.
   controls({ rerender, reload }) {
     state.reload = reload;
     const filter = selectControl(state, 'filter', rerender, 'Connection state');
     filter.setOptions(STATES);
     filters = { search: searchControl(state, 'q', rerender, 'Filter connections…'), filter };
-    return { nodes: [pauseControl(state)] };
+    return { nodes: [pauseControl(state), ipsecEditor.attach(reload)] };
   },
 
   view(data, rerender) {
@@ -116,8 +118,9 @@ export default {
     const items = [
       { id: 'daemon', title: 'strongSwan daemon', iconName: 'cpu', blurb: data.daemon.running ? t('running · version {version}', { version: data.daemon.version ?? '?' }) : t('not running'), group: 'Daemon' },
       { id: 'score', title: 'Security score', iconName: 'shield-check', blurb: 'how the grade is worked out', group: 'Daemon' },
-      { id: 'overview', title: 'All connections', iconName: 'list-ul', blurb: `${tn('{n} connection', '{n} connections', conns.length)} · ${t('{up} established', { up })}`, group: 'Overview' },
-      ...conns.map(c => ({ id: connId(c), title: connTitle(c), iconName: 'shield-lock', blurb: t('{state} · grade {grade}', { state: t(c.state.toLowerCase()), grade: c.rating.grade }), group: 'Connections' })),
+      ...(data.uciConfig?.available ? [{ id: 'config', title: 'Configuration', iconName: 'gear', blurb: '/etc/config/ipsec', group: 'Daemon' }] : []),
+      { id: 'overview', title: 'All connections', iconName: 'list-ul', blurb: `${tn('{n} connection', '{n} connections', conns.length)} · ${t('{up} established', { up })}`, group: 'Current status: Overview' },
+      ...conns.map(c => ({ id: connId(c), title: connTitle(c), iconName: 'shield-lock', blurb: t('{state} · grade {grade}', { state: t(c.state.toLowerCase()), grade: c.rating.grade }), group: 'Current status: Connections' })),
     ];
     const layout = createSections({ prefix: 'ipsec', label: 'IPsec sections', items, current: state.section, onPick: id => { state.section = id; } });
     shown = layout;
@@ -131,7 +134,8 @@ export default {
 
     layout.panelOf('daemon', daemonCard(data.daemon));
     layout.panelOf('score', scoringCard());
-    layout.panelOf('overview', topologyCard(conns, open), overviewCard(conns, filters, state, open));
+    if (data.uciConfig?.available) layout.panelOf('config', ipsecConfigPanel(data, rerender));
+    layout.panelOf('overview', overviewCard(conns, filters, state, open));
     for (const c of conns) {
       layout.panelOf(connId(c), connectionCards(c, state.reload, data.bgp));
       layout.panels[connId(c)].classList.add('ipsec-conn', c.state === 'ESTABLISHED' ? 'is-up' : 'is-down');

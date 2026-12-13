@@ -23,6 +23,8 @@ peers are discovered at run time, so other boards are shown as they are, but the
 | Routing | Kernel routes and rules; edit the static routes; BGP when BIRD is installed. |
 | Asterisk | The Asterisk PBX when it is installed (read only apart from three reload buttons and an in-memory PJSIP Logger): daemon status, PJSIP registrations, endpoints and contacts, the calls in progress with their codecs, the recent calls, the loaded dialplan as a browser, a routing map and a number tester, and the configuration files with secrets hidden. |
 | UPS | Network UPS Tools (NUT) power and battery telemetry (`flab-ui-mod-ups`): online/battery state, charge, runtime, load, voltage, outlets, raw NUT variables, and Overview battery alerts. |
+| Cloudflare Tunnel | `cloudflared` tunnel status, edge PoP connections, connectivity precheck, sanitized logs, and write-only UCI config (`flab-ui-mod-cloudflared`). |
+| Squid proxy | Squid HTTP proxy status, active clients, ACL/`http_access` posture, rollback-safe UCI settings, and `squid -k parse`-validated `squid.conf` editor (`flab-ui-mod-squid`). |
 | Traffic | Bandwidth, connections, MediaTek PPE/WED hardware offload inspector, and nlbwmon usage; edit the nlbwmon settings. |
 | System settings | `/etc/config/system` (general, time zone and NTP, logging, kernel and cron), editable ACME TLS certificates (`ec384` recommended) and renewal, rollback-safe Web server (`/etc/config/uhttpd`) settings and self-signed defaults, Dropbear SSH settings and authorized keys, and configuration backup download and restore. |
 | Services | List, start, stop, restart, enable and disable services. |

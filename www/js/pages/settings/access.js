@@ -11,9 +11,52 @@ import { openDialog } from '../../core/modal.js';
 const KEY_RE = /^(ssh-ed25519|sk-ssh-ed25519@openssh\.com|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa|ssh-mldsa44-ed25519)\s+[A-Za-z0-9+/=]{32,2048}(\s+\S.*)?$/;
 const STRENGTH_KIND = { good: 'success', fair: 'warning', weak: 'danger' };
 
-const keyState = { busy: false, msg: null };
+const keyState = { busy: false, msg: null, pwMsg: null };
 
 export const accessBusy = () => keyState.busy;
+
+function openPasswordDialog(rerender, reload) {
+  const pw1 = h('input', { type: 'password', className: 'form-control form-control-sm', autocomplete: 'new-password', placeholder: t('At least 8 characters') });
+  const pw2 = h('input', { type: 'password', className: 'form-control form-control-sm', autocomplete: 'new-password', placeholder: t('Repeat new password') });
+  const showChk = h('input', {
+    type: 'checkbox', className: 'form-check-input',
+    onchange: () => { const tp = showChk.checked ? 'text' : 'password'; pw1.type = tp; pw2.type = tp; },
+  });
+  const errEl = h('div', { className: 'text-danger small', hidden: true });
+  const cancel = button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
+  const save = button('Change password', 'key', async () => {
+    if (pw1.value.length < 8 || pw1.value.length > 128) { errEl.textContent = t('Password must be between 8 and 128 characters.'); errEl.hidden = false; return; }
+    if (pw1.value !== pw2.value) { errEl.textContent = t('Passwords do not match.'); errEl.hidden = false; return; }
+    errEl.hidden = true;
+    const password = pw1.value;
+    dialog.close();
+    keyState.busy = true;
+    keyState.pwMsg = null;
+    rerender();
+    try {
+      const r = await ubus('flab.system', 'password_set', { password });
+      if (!r?.ok) throw new Error(r?.error || t('Could not update the root password.'));
+      keyState.pwMsg = { kind: 'success', text: t('Root password updated.') };
+    } catch (e) {
+      if (e instanceof AuthError) { reload?.(); return; }
+      keyState.pwMsg = { kind: 'danger', text: e.message };
+    } finally {
+      keyState.busy = false;
+      rerender();
+    }
+  }, 'btn-primary');
+  const dialog = openDialog({
+    title: t('Change root password'),
+    body: h('div', { className: 'vstack gap-3' },
+      h('p', { className: 'text-secondary small mb-0' }, t('Updates the router root password used for SSH and flab-ui sign-in.')),
+      h('div', {}, h('label', { className: 'form-label' }, t('New password')), pw1),
+      h('div', {}, h('label', { className: 'form-label' }, t('Confirm password')), pw2),
+      h('label', { className: 'form-check mb-0' }, showChk, h('span', { className: 'form-check-label small' }, t('Show password'))),
+      errEl),
+    footer: [cancel, save],
+    staticBackdrop: true,
+  });
+}
 
 async function saveKeys(lines, rerender, reload) {
   keyState.busy = true;
@@ -162,6 +205,16 @@ export function accessPanel(ctx) {
           canEditKeys ? h('td', { className: 'text-end' }, button('', 'trash', () => confirmRemoveKey(keys, idx, db?.password_auth !== false, ctx.rerender, ctx.reload), 'btn-icon btn-ghost-danger', { title: t('Remove key'), ariaLabel: t('Remove key') })) : null)))))
       : h('div', { className: 'text-secondary small' }, t('No SSH public keys are installed in /etc/dropbear/authorized_keys.')));
 
+  const canPassword = can('flab.system', 'password_set');
+  const passwordBlock = canPassword ? h('div', { className: 'vstack gap-2 pt-3 border-top' },
+    h('div', { className: 'd-flex flex-wrap justify-content-between align-items-center gap-2' },
+      h('div', {},
+        h('div', { className: 'subheader mb-0' }, t('Root password')),
+        h('div', { className: 'text-secondary small' }, t('Change the system root password for web UI and SSH access.'))),
+      button('Change root password', 'key', () => openPasswordDialog(ctx.rerender, ctx.reload), 'btn-outline-secondary btn-sm', { disabled: keyState.busy })),
+    keyState.pwMsg ? h('div', { className: `alert alert-${keyState.pwMsg.kind} alert-dismissible mb-0`, role: 'status' },
+      keyState.pwMsg.text, closeButton(() => { keyState.pwMsg = null; ctx.rerender(); }, 'Dismiss')) : null) : null;
+
   const webLink = ctx.data.uhttpd?.instances?.length ? h('div', { className: 'text-secondary small pt-3 border-top' },
     t('HTTP/HTTPS web server settings (uhttpd) are managed in the '),
     linkButton(t('Web server'), () => ctx.layout.jump('uhttpd'), 'p-0 align-baseline'),
@@ -170,5 +223,6 @@ export function accessPanel(ctx) {
   return h('div', { className: 'vstack gap-3' },
     dropbearCard(ctx, keys),
     keysBlock,
+    passwordBlock,
     webLink);
 }

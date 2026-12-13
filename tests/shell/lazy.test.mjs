@@ -152,7 +152,7 @@ test('login imports no page modules; successful sign-in resolves only the select
   await s.signIn();
   assert.deepEqual(s.calls, ['import:overview', 'load:overview']);
   const links = pageLinks(s.app);
-  assert.equal(links.map(n => n.href).join(','), '#overview,#network,#radios,#interfaces,#dhcp,#dns,#routing,#traffic,#firewall,#ipsec,#wireguard,#asterisk,#ups,#settings,#services,#metrics,#toolbox,#logs');
+  assert.equal(links.map(n => n.href).join(','), '#overview,#network,#radios,#interfaces,#dhcp,#dns,#routing,#traffic,#firewall,#ipsec,#wireguard,#asterisk,#ups,#cloudflared,#squid,#settings,#services,#metrics,#toolbox,#logs');
   assert.deepEqual(links.slice(8, 11).map(n => n.children.at(-1)), ['Firewall', 'VPN: IPsec', 'VPN: WireGuard']);
   assert.equal(links.at(-1).children.at(-1), 'Logs');
   assert.equal(links[0].ariaCurrent, 'page');

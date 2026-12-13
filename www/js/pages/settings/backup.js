@@ -4,7 +4,7 @@ import { icon } from '../../core/icons.js';
 import { saveFile } from '../../core/download.js';
 import { openDialog } from '../../core/modal.js';
 import { can, ubus } from '../../core/ubus.js';
-import { alert, button, closeButton, muted, spinner } from '../../core/ui.js';
+import { alert, button, cardHead, closeButton, muted, spinner } from '../../core/ui.js';
 
 const MAX_BACKUP = 16 * 1024 * 1024;
 const UPLOAD_CHUNK = 32768;
@@ -218,12 +218,59 @@ export function backupPanel(rerender) {
         }, 'btn-outline-secondary', { disabled: Boolean(state.busy) }),
         button('Restore and reboot…', 'arrow-counterclockwise', () => confirmRestore(rerender), 'btn-danger', { disabled: Boolean(state.busy) })),
     ] : null);
+  const canReboot = can('flab.system', 'reboot');
+  const confirmReboot = () => {
+    const cancel = button('Cancel', 'x-lg', () => dlg.close(), 'btn-outline-secondary');
+    const go = button('Reboot now', 'power', async () => {
+      dlg.close();
+      state.busy = 'Requesting router reboot…';
+      rerender();
+      try {
+        const r = await ubus('flab.system', 'reboot', {});
+        if (!r?.ok) throw new Error(r?.error || 'Could not request reboot.');
+        let secs = 0;
+        const statusLine = h('div', { className: 'text-secondary small' }, 'Waiting for the router to restart…');
+        openDialog({
+          title: 'Rebooting router…',
+          body: h('div', { className: 'd-flex align-items-center gap-3' },
+            spinner('Rebooting router'),
+            h('div', {},
+              h('div', { className: 'fw-medium' }, 'The router is restarting.'),
+              statusLine)),
+          footer: [],
+          staticBackdrop: true,
+        });
+        const timer = setInterval(async () => {
+          secs += 3;
+          statusLine.textContent = `Waiting for the router to respond (${secs} s)…`;
+          if (secs < 12) return;
+          try {
+            const res = await fetch('/ubus', { method: 'POST', body: '{"jsonrpc":"2.0","id":1,"method":"list","params":[]}' });
+            if (res.ok) { clearInterval(timer); location.reload(); }
+          } catch { /* still rebooting */ }
+        }, 3000);
+      } catch (err) {
+        state.busy = '';
+        setMessage(rerender, 'error', err.message);
+      }
+    }, 'btn-danger');
+    const dlg = openDialog({
+      title: 'Reboot router?',
+      body: h('p', { className: 'mb-0' }, 'Reboots the router immediately. Active network, Wi-Fi, VPN and phone connections will drop for about 30–60 seconds; this page will reconnect automatically once the router is back.'),
+      footer: [cancel, go],
+      staticBackdrop: true,
+    });
+  };
+
   return h('div', { className: 'vstack gap-3' },
     alert('warning', 'shield-exclamation', null, 'Backups contain /etc configuration, installed-package selections and other files saved by OpenWrt. The unencrypted archive can contain passwords and private keys.'),
     h('div', { className: 'row g-3' },
       half('download', 'primary', 'Back up', 'Download the router\'s configuration as one archive, to keep or to restore later.',
         h('div', {}, button(state.busy ? 'Working…' : 'Create backup', 'download', () => download(rerender), 'btn-primary', { disabled: off }))),
       half('upload', 'warning', 'Restore', 'Choose an OpenWrt backup; it is checked and listed here before anything changes.', restore)),
+    canReboot ? h('div', { className: 'card border' },
+      cardHead({ iconName: 'power', tone: 'danger', title: 'Reboot router', subtitle: 'Restart OpenWrt cleanly and wait automatically for the router to come back online.',
+        end: button('Reboot router…', 'power', confirmReboot, 'btn-outline-danger', { disabled: Boolean(state.busy) }) })) : null,
     state.busy ? h('div', { className: 'd-flex align-items-center gap-2 text-primary', role: 'status', ariaLive: 'polite' },
       spinner('Transferring configuration backup'),
       state.status = h('span', {}, state.busy)) : null,

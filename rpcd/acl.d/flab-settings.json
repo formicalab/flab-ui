@@ -4,14 +4,14 @@
     "read": {
       "ubus": {
         "uci": ["get", "changes"],
-        "flab.system": ["certs", "access_config"]
+        "flab.system": ["certs", "access_config", "tasks"]
       },
       "uci": ["system", "dropbear", "uhttpd"]
     },
     "write": {
       "ubus": {
         "uci": ["set", "add", "delete", "revert", "apply", "confirm", "rollback"],
-        "flab.system": ["ntp_sync", "acme_renew", "acme_abort", "ssh_keys_save", "backup_create", "backup_download", "backup_begin", "backup_upload", "backup_inspect", "backup_restore", "backup_cancel"]
+        "flab.system": ["ntp_sync", "acme_renew", "acme_abort", "ssh_keys_save", "cron_save", "startup_save", "password_set", "reboot", "backup_create", "backup_download", "backup_begin", "backup_upload", "backup_inspect", "backup_restore", "backup_cancel"]
       },
       "uci": ["system", "dropbear", "uhttpd"]
     }

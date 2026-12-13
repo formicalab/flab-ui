@@ -7,6 +7,7 @@ import { fmtBps, fmtSpan } from '../../core/format.js';
 import { stateKind } from './names.js';
 import { series, latest } from './rates.js';
 import { connTitle, stateBadges } from './connection.js';
+import { topologyDiagram } from './diagram.js';
 
 // What the state filter offers, as [value, label] pairs.
 export const STATES = [['all', 'All connections'], ['up', 'Established'], ['down', 'Down']];
@@ -63,15 +64,25 @@ function row(conn, open) {
 export function overviewCard(all, { search, filter }, state, open) {
   const shown = all.filter(c => passes(c, state));
   const up = all.filter(c => c.state === 'ESTABLISHED').length;
+  const topo = topologyDiagram(all, open);
   const body = shown.length
     ? shown.map(c => row(c, open))
     : [h('tr', {}, h('td', { colSpan: 8, className: 'text-secondary' }, t(all.length ? 'No connection matches the filter.' : 'No IPsec connections are configured. Add them in /etc/config/swanctl.')))];
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'shield-lock', title: 'IPsec connections', subtitle: t('{shown} of {total} shown · {up} established', { shown: shown.length, total: all.length, up }) }),
+    cardHead({
+      iconName: 'shield-lock',
+      title: 'IPsec connections',
+      subtitle: t('{shown} of {total} shown · {up} established', { shown: shown.length, total: all.length, up }),
+      end: topo ? [
+        topo.nattCount ? badge(t('{n} NAT-T', { n: topo.nattCount }), 'warning') : null,
+        badge(t('{n} up', { n: topo.upCount }), topo.upCount === all.length ? 'success' : 'warning'),
+      ] : null,
+    }),
+    topo ? h('div', { className: 'card-body border-bottom' }, topo.svg) : null,
     h('div', { className: 'card-body border-bottom d-flex flex-wrap align-items-center gap-2' },
       h('div', { className: 'flex-grow-1', style: 'min-width: 14rem; max-width: 28rem' }, search), filter.node),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover', style: 'min-width: 52rem' },
       h('thead', {}, h('tr', {}, ['Connection', 'State', 'Remote gateway', 'Tunnels', 'Live rate', 'Next rekey', 'Grade', ''].map((col, i) => h('th', { className: i === 4 || i === 5 ? 'text-end' : '' }, col ? t(col) : '')))),
       h('tbody', {}, body))),
-    h('p', { className: 'card-footer text-secondary mb-0' }, t('Each row is one IKE SA with its tunnels (child SAs). Click a row, or its arrow, for the IKE and tunnel details, the traffic and the score. Live rates are measured in this browser between polls.')));
+    h('p', { className: 'card-footer text-secondary mb-0' }, t('Each row is one IKE SA with its tunnels (child SAs). Click a peer, link, or row for the IKE and tunnel details, the traffic and the score. Live rates are measured in this browser between polls.')));
 }

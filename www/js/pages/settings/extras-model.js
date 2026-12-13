@@ -7,8 +7,10 @@ import {
   plan as uhttpdPlan,
   problems as uhttpdProblems,
 } from './uhttpd-model.js';
+import { parseCrontab, validateCronSchedule } from './cron-model.js';
 
 const str = v => (v == null ? '' : String(v).trim());
+const normLf = v => String(v ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 const listEq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 const PROFILE_STR_OPTS = ['key_type', 'validation_method', 'dns', 'days', 'calias', 'dalias', 'dns_wait', 'acme_server', 'listen_port'];
@@ -55,8 +57,12 @@ export function extraDraftFrom(base) {
   } : null;
 
   const uhttpd = base?.uhttpd?.instances?.length ? uhttpdDraftFrom(base.uhttpd) : null;
+  const tasks = base?.tasks ? {
+    crontab: normLf(base.tasks.crontab),
+    rc_local: normLf(base.tasks.rc_local),
+  } : null;
 
-  return { acme, dropbear, uhttpd };
+  return { acme, dropbear, uhttpd, tasks };
 }
 
 function profileDiffs(orig, cur) {
@@ -122,6 +128,17 @@ export function extraChangesOf(base, draft) {
     for (const c of uhttpdChangesOf(base.uhttpd, draft.uhttpd))
       out.push({ ...c, key: `uhttpd.${c.key}`, label: `Web server · ${c.label}` });
   }
+  if (base?.tasks && draft?.tasks) {
+    const baseCron = normLf(base.tasks.crontab);
+    const curCron = normLf(draft.tasks.crontab);
+    if (baseCron !== curCron) {
+      const fromJobs = parseCrontab(baseCron).filter(e => e.kind === 'job').length;
+      const toJobs = parseCrontab(curCron).filter(e => e.kind === 'job').length;
+      out.push({ key: 'tasks.crontab', label: 'Scheduled tasks (cron): /etc/crontabs/root', from: `${fromJobs} job(s)`, to: `${toJobs} job(s) (edited)` });
+    }
+    if (normLf(base.tasks.rc_local) !== normLf(draft.tasks.rc_local))
+      out.push({ key: 'tasks.rc_local', label: 'Local startup: /etc/rc.local', from: 'current', to: 'edited' });
+  }
   return out;
 }
 
@@ -151,6 +168,26 @@ export function extraProblems(base, draft) {
     const found = uhttpdProblems(base.uhttpd, draft.uhttpd, { isHttps: globalThis.location?.protocol === 'https:' });
     for (const e of found.errors) errors.push({ ...e, key: `uhttpd.${e.key}` });
     for (const w of found.warnings) warnings.push({ ...w, key: `uhttpd.${w.key}` });
+  }
+  if (base?.tasks && draft?.tasks) {
+    const curCron = normLf(draft.tasks.crontab);
+    if (normLf(base.tasks.crontab) !== curCron) {
+      const lines = curCron.split('\n');
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i].trim();
+        if (!line || line.startsWith('#')) continue;
+        const special = line.match(/^(@[a-z]+)\s+(.+)$/);
+        const std = line.match(/^(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.+)$/);
+        const err = special ? validateCronSchedule(special[1]) : std ? validateCronSchedule(std[1]) : 'Invalid cron line.';
+        if (err) {
+          errors.push({ key: 'tasks.crontab', message: `Crontab line ${i + 1}: ${err}` });
+          break;
+        }
+      }
+    }
+    const curRc = normLf(draft.tasks.rc_local);
+    if (normLf(base.tasks.rc_local) !== curRc && !/(^|\n)\s*exit\s+0\s*(\n|$)/.test(curRc))
+      warnings.push({ key: 'tasks.rc_local', message: '/etc/rc.local usually ends with "exit 0".' });
   }
   return { errors, warnings };
 }

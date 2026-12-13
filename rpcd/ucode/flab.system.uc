@@ -26,7 +26,7 @@
 import { deferred } from 'flab.worker';
 import { as_list, command_result, one_line, uci_all } from 'flab.util';
 
-import { mkdir, open, readfile, writefile, lsdir, stat, chmod, readlink, realpath, rename, unlink } from 'fs';
+import { mkdir, open, popen, readfile, writefile, lsdir, stat, chmod, readlink, realpath, rename, unlink } from 'fs';
 import { openlog, syslog, LOG_PID, LOG_AUTHPRIV, LOG_NOTICE, LOG_WARNING } from 'log';
 
 // Order of the columns on a "cpu" line in /proc/stat (guest times are already part of user/nice).
@@ -1212,6 +1212,124 @@ function ssh_keys_save(request) {
 
 //#endregion
 
+//#region Scheduled tasks (cron), Startup (/etc/rc.local), Password & Reboot
+
+const CRONTAB_PATH = '/etc/crontabs/root';
+const RCLOCAL_PATH = '/etc/rc.local';
+const CRON_FIELD_RE = /^(\*|[0-9]+(-[0-9]+)?)(\/[1-9][0-9]*)?(,(\*|[0-9]+(-[0-9]+)?)(\/[1-9][0-9]*)?)*$/;
+const CRON_SPECIAL_RE = /^@(reboot|yearly|annually|monthly|weekly|daily|midnight|hourly)$/;
+
+function valid_cron_line(line) {
+	let parts = split(line, /[ \t]+/);
+	if (length(parts) >= 2 && match(parts[0], CRON_SPECIAL_RE))
+		return true;
+	if (length(parts) < 6)
+		return false;
+	for (let i = 0; i < 5; i++)
+		if (!match(parts[i], CRON_FIELD_RE))
+			return false;
+	return true;
+}
+
+function tasks() {
+	let cron_running = trim(command_result('pidof crond 2>/dev/null', { timeout: 3 }).output ?? '') != '';
+	return {
+		generated: time(),
+		cron_running,
+		crontab: readfile(CRONTAB_PATH, 65536) ?? '',
+		rc_local: readfile(RCLOCAL_PATH, 65536) ?? '',
+	};
+}
+
+function cron_save(request) {
+	let content = request?.args?.content;
+	if (type(content) != 'string')
+		return { ok: false, error: 'content must be a string.' };
+	if (length(content) > 32768)
+		return { ok: false, error: 'Crontab exceeds 32 KiB limit.' };
+	if (index(content, '\0') >= 0)
+		return { ok: false, error: 'Crontab contains invalid NUL bytes.' };
+	let norm = replace(content, /\r\n/g, '\n');
+	norm = replace(norm, /\r/g, '\n');
+	let lines = split(norm, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		let t = trim(lines[i]);
+		if (t == '' || substr(t, 0, 1) == '#')
+			continue;
+		if (!valid_cron_line(t))
+			return { ok: false, error: `Invalid cron expression on line ${i + 1}.` };
+	}
+	if (length(norm) > 0 && substr(norm, length(norm) - 1, 1) != '\n')
+		norm += '\n';
+	mkdir('/etc/crontabs', 0755);
+	let tmp = `${CRONTAB_PATH}.flab.tmp`;
+	if (!writefile(tmp, norm))
+		return { ok: false, error: 'Could not write temporary crontab file.' };
+	chmod(tmp, 0600);
+	if (!rename(tmp, CRONTAB_PATH)) {
+		unlink(tmp);
+		return { ok: false, error: 'Could not replace crontab.' };
+	}
+	if (stat('/etc/init.d/cron')) {
+		let r = command_result('/etc/init.d/cron reload 2>&1 || /etc/init.d/cron restart 2>&1', { timeout: 10 });
+		if (!r.ok)
+			return { ok: true, warning: trim(r.output ?? '') || 'Saved crontab, but cron reload returned an error.', crontab: norm };
+	}
+	return { ok: true, crontab: norm };
+}
+
+function startup_save(request) {
+	let content = request?.args?.content;
+	if (type(content) != 'string')
+		return { ok: false, error: 'content must be a string.' };
+	if (length(content) > 32768)
+		return { ok: false, error: 'Startup script exceeds 32 KiB limit.' };
+	if (index(content, '\0') >= 0)
+		return { ok: false, error: 'Startup script contains invalid NUL bytes.' };
+	let norm = replace(content, /\r\n/g, '\n');
+	norm = replace(norm, /\r/g, '\n');
+	if (length(norm) > 0 && substr(norm, length(norm) - 1, 1) != '\n')
+		norm += '\n';
+	let tmp = `${RCLOCAL_PATH}.flab.tmp`;
+	if (!writefile(tmp, norm))
+		return { ok: false, error: 'Could not write temporary /etc/rc.local file.' };
+	chmod(tmp, 0755);
+	if (!rename(tmp, RCLOCAL_PATH)) {
+		unlink(tmp);
+		return { ok: false, error: 'Could not replace /etc/rc.local.' };
+	}
+	return { ok: true, rc_local: norm };
+}
+
+function password_set(request) {
+	let pw = request?.args?.password;
+	if (type(pw) != 'string')
+		return { ok: false, error: 'password must be a string.' };
+	if (length(pw) < 8 || length(pw) > 128)
+		return { ok: false, error: 'Password must be between 8 and 128 characters.' };
+	if (match(pw, /[[:cntrl:]]/))
+		return { ok: false, error: 'Password cannot contain control or newline characters.' };
+	let p = popen('/bin/passwd root >/dev/null 2>&1', 'w');
+	if (!p)
+		return { ok: false, error: 'Could not start /bin/passwd.' };
+	p.write(`${pw}\n${pw}\n`);
+	let rc = p.close();
+	if (rc != 0)
+		return { ok: false, error: 'passwd failed to update the root password.' };
+	openlog('flab-ui', LOG_PID, LOG_AUTHPRIV);
+	syslog(LOG_NOTICE, 'root password changed via flab-ui');
+	return { ok: true };
+}
+
+function do_reboot() {
+	openlog('flab-ui', LOG_PID, LOG_AUTHPRIV);
+	syslog(LOG_NOTICE, 'router reboot requested via flab-ui');
+	command_result('(sleep 2 && reboot) >/dev/null 2>&1 </dev/null &', { timeout: 5 });
+	return { ok: true, delay_s: 2 };
+}
+
+//#endregion
+
 // rpcd registration: ubus object flab.system.
 return deferred({
 	'flab.system': {
@@ -1254,6 +1372,34 @@ return deferred({
 			args: { keys: [] },
 			call: function(request) {
 				return ssh_keys_save(request);
+			},
+		},
+		tasks: {
+			call: function() {
+				return tasks();
+			},
+		},
+		cron_save: {
+			args: { content: '' },
+			call: function(request) {
+				return cron_save(request);
+			},
+		},
+		startup_save: {
+			args: { content: '' },
+			call: function(request) {
+				return startup_save(request);
+			},
+		},
+		password_set: {
+			args: { password: '' },
+			call: function(request) {
+				return password_set(request);
+			},
+		},
+		reboot: {
+			call: function() {
+				return do_reboot();
 			},
 		},
 		ntp_sync: {

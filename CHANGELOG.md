@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.2.20 - 2026-12-13
+
+### Scheduled Tasks (cron), Maintenance (Reboot & Root Password), Editable IPsec & Cloudflare Tunnel / Squid Modules
+
+- **Scheduled tasks (cron) & local startup (`flab.system`, `pages/settings/{tasks.js,cron-model.js,extras-model.js,schema.js}`, `core/editpage.js`):**
+  - Added `flab.system` `tasks`, `cron_save` (server-side 5-field / `@special` validation, atomic writes, automatic `cron` reload), and `startup_save` (`/etc/rc.local`).
+  - Added **Scheduled tasks (cron)** section to **System settings** with human-readable schedule descriptions (including ranges, lists, weekday ranges, and explicit day-OR-weekday gotcha warning), preset-assisted Add/Edit side drawer with field & symbol legend, raw crontab view, and `/etc/rc.local` editor.
+  - Moved `Cron log level` (`system.cronloglevel`) into **Scheduled tasks (cron)** and renamed **Kernel, cron and memory** to **Kernel and memory**.
+  - Added optional `saveExtra()` hook to `core/editpage.js` so `/etc/crontabs/root`, `/etc/rc.local`, and `cronloglevel` all flow through the unified top-bar pending-changes bell with no inline Save buttons.
+- **System maintenance — Confirmed Reboot & Root Password (`flab.system`, `pages/settings/{access.js,backup.js}`):**
+  - Added `flab.system password_set` (pipes credentials via `popen('/bin/passwd root')` stdin — never in `argv` or logs) with a **Change root password** dialog under **Remote access**.
+  - Added `flab.system reboot` (2 s delayed detached reboot) with a confirmed **Reboot router** card under **Backup & restore** and automatic reconnect polling until the router returns.
+- **Editable IPsec (`strongswan-swanctl`) & unified bidirectional topology (`flab.ipsec`, `rpcd/acl.d/flab-ipsec.json`, `pages/ipsec/{model.js,editor.js,diagram.js,overview.js,index.js}`):**
+  - Added non-secret `flab.ipsec config` and write-only staged UCI editing on `/etc/config/ipsec` (no `uci get ipsec`; `'ipsec'` enforced in `security.test.mjs` `secretConfigs`).
+  - Added **Configuration** section (`Rollback · 30 s`) with dropdown + chip pickers for proposals/tunnels/auth rounds, algorithm dropdowns with recommended/optimal labels, cross-reference validation, explanatory field hints, and write-only pre-shared secrets.
+  - Merged the IPsec topology SVG and connections table into a single unified card, added bidirectional arrows and animated traffic dots in both directions across the overview and per-connection diagrams, and prefixed live-status sidebar groups with **Current status:**.
+- **Optional Cloudflare Tunnel module (`flab-ui-mod-cloudflared`, route `#cloudflared` under Apps):**
+  - Added `rpcd/ucode/flab.cloudflared.uc`, write-only `rpcd/acl.d/flab-cloudflared.json` (`'cloudflared'` enforced in `secretConfigs`, never exposing `--token` from `service list`), `www/modules/cloudflared.json`, and `pages/cloudflared/{index.js,model.js,diagram.js}`.
+  - Displays a 3-tier bidirectional animated SVG tunnel diagram (`Local services` ↔ `cloudflared` ↔ `Cloudflare Edge PoPs`), remotely managed ingress routes, HA edge PoP connections, connectivity precheck results, sanitized structured logs, and rollback-protected `/etc/config/cloudflared` editing.
+- **Optional Squid proxy module (`flab-ui-mod-squid`, route `#squid` under Apps):**
+  - Added `rpcd/ucode/flab.squid.uc`, `rpcd/acl.d/flab-squid.json`, `www/modules/squid.json`, and `pages/squid/{index.js,model.js}`.
+  - Shows live service status/RSS, active TCP proxy clients, parsed `http_access` / `acl` rules, rollback-protected `/etc/config/squid` editing, and a `squid -k parse`-validated `/etc/squid/squid.conf` editor.
+- **Localization, docs & tests (`www/i18n/it-IT.json`, `docs/*`, `tests/*`):**
+  - Added complete Italian (`it-IT`) translations and unit tests for cron, IPsec, cloudflared, and squid models.
+
 ## 0.2.19 - 2026-12-13
 
 ### UPS & Metrics Modules, Hardware Offload/WED, Unified System Settings (ACME, uhttpd, SSH) & Rollback Badges

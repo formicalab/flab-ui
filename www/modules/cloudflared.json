@@ -1,0 +1,12 @@
+{
+  "entries": [
+    {
+      "id": "cloudflared",
+      "label": "Cloudflare Tunnel",
+      "icon": "cloud",
+      "order": 97,
+      "module": "./cloudflared/index.js",
+      "group": "Apps"
+    }
+  ]
+}

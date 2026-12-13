@@ -19,6 +19,7 @@ import { backupPanel, busy as backupBusy } from './backup.js';
 import { certsPanel, certsBusy } from './certs.js';
 import { uhttpdPanel } from './uhttpd.js';
 import { accessPanel, accessBusy } from './access.js';
+import { tasksPanel, tasksBusy } from './tasks.js';
 import { readUhttpd } from './uhttpd-model.js';
 import { extraChangesOf, extraCheckApplied, extraDraftFrom, extraPlan, extraProblems } from './extras-model.js';
 import { CONFIG, changesOf, checkApplied, currentValue, draftFrom, fmtDate, fmtOffset, fmtTime, isDirty, plan, problems, readSettings, ruleOf, zoneGroups } from './model.js';
@@ -51,7 +52,7 @@ const editor = createEditor({
   jump: key => {
     const el = [shown?.inputs[key]].flat()[0];
     const id = el?.closest('.set-panel')?.id.replace('set-panel-', '')
-      ?? (key.startsWith('acme.') ? 'certs' : key.startsWith('uhttpd.') ? 'uhttpd' : key.startsWith('dropbear.') ? 'access' : null);
+      ?? (key.startsWith('acme.') ? 'certs' : key.startsWith('uhttpd.') ? 'uhttpd' : key.startsWith('dropbear.') ? 'access' : key.startsWith('tasks.') || key === 'cronloglevel' ? 'tasks' : null);
     if (id) shown.layout.jump(id);
     el?.scrollIntoView({ block: 'center' });
     el?.focus({ preventScroll: true });
@@ -75,6 +76,18 @@ const editor = createEditor({
     if (plan(base, draft).length) checkApplied(base, after, draft);
     extraCheckApplied(base, after, draft);
   },
+  saveExtra: async (base, draft) => {
+    if (!base?.tasks || !draft?.tasks) return;
+    const norm = v => String(v ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    if (norm(base.tasks.crontab) !== norm(draft.tasks.crontab)) {
+      const r = await ubus('flab.system', 'cron_save', { content: draft.tasks.crontab });
+      if (!r?.ok) throw new Error(r?.error || 'Could not save crontab.');
+    }
+    if (norm(base.tasks.rc_local) !== norm(draft.tasks.rc_local)) {
+      const r = await ubus('flab.system', 'startup_save', { content: draft.tasks.rc_local });
+      if (!r?.ok) throw new Error(r?.error || 'Could not save /etc/rc.local.');
+    }
+  },
   afterSave: (base, draft) => {
     if (!changesOf(base, draft).some(c => c.key === 'hostname')) return false;
     dispatchEvent(new Event('hashchange'));
@@ -91,11 +104,12 @@ const BLURB = {
   general: 'Hostname, description, console',
   time: 'Time zone and NTP servers',
   log: 'Log size and remote syslog',
-  kernel: 'Kernel log, cron and ZRAM',
+  kernel: 'Kernel log and ZRAM',
   certs: 'TLS certificates and ACME automation',
   uhttpd: 'uhttpd HTTP/HTTPS listeners and TLS',
-  access: 'Dropbear SSH server and authorized keys',
-  backup: 'Download or restore everything',
+  access: 'Dropbear SSH server, keys and root password',
+  tasks: 'Cron jobs, cron log level and /etc/rc.local',
+  backup: 'Download, restore or reboot the router',
 };
 // The Pause button's flag (the editor's state is separate).
 const live = { paused: false };
@@ -105,19 +119,21 @@ let reloadPage = () => {};
 // Reads the config, the clock and the NTP client state, plus how many changes are already staged in this
 // session (applying would commit those too, so the page warns about them).
 async function load() {
-  const [cfg, info, svc, dump, certs, access, uhttpdCfg, uhttpdSvc] = await Promise.all([
+  const [cfg, info, svc, dump, certs, access, tasks, uhttpdCfg, uhttpdSvc] = await Promise.all([
     uci.get(CONFIG),
     ubus('system', 'info'),
     optional(ubus('service', 'list', { name: 'sysntpd' })),
     optional(ubus('network.interface', 'dump')),
     optional(ubus('flab.system', 'certs')),
     optional(ubus('flab.system', 'access_config')),
+    optional(ubus('flab.system', 'tasks')),
     optional(uci.get('uhttpd')),
     optional(ubus('service', 'list', { name: 'uhttpd' })),
   ]);
   const data = readSettings(cfg, info, svc);
   data.certs = certs;
   data.access = access;
+  data.tasks = tasks;
   const uh = uhttpdCfg ? readUhttpd(uhttpdCfg, uhttpdSvc, certs) : null;
   data.uhttpd = uh?.instances?.length ? uh : null;
   data.interfaces = (dump?.interface ?? [])
@@ -239,7 +255,8 @@ function ntpStatus(ctx) {
 // the ones that are not on show are hidden.
 function groupPanel(ctx, g) {
   // Controls of this group's fields, restricted to one column when `col` is given.
-  const fieldsOf = col => FIELDS.filter(f => f.group === g.id && (col == null || f.col === col)).map(f => control(ctx, f));
+  // cronloglevel moves to the Scheduled tasks (cron) panel whenever that panel is present.
+  const fieldsOf = col => FIELDS.filter(f => f.group === g.id && (col == null || f.col === col) && !(f.key === 'cronloglevel' && ctx.data.tasks)).map(f => control(ctx, f));
   const body = g.columns
     ? h('div', { className: 'row g-4' }, g.columns.map(c => h('section', { className: 'col-md-6 col-xxl-4 vstack gap-3 align-self-start' },
       h('h3', { className: 'subheader mb-0' }, c.title),
@@ -258,7 +275,7 @@ export default {
   // Shown at the bottom of the navigation pane, next to Sign out.
   nav: 'bottom',
   interval: 30000,
-  isPaused: () => live.paused || backupBusy() || accessBusy() || certsBusy() || editor.paused('.settings-form'),
+  isPaused: () => live.paused || backupBusy() || accessBusy() || certsBusy() || tasksBusy() || editor.paused('.settings-form'),
 
   load,
 
@@ -274,6 +291,7 @@ export default {
       ...(data.certs ? [{ id: 'certs', title: 'Certificates', iconName: 'shield-check', blurb: BLURB.certs }] : []),
       ...(data.uhttpd ? [{ id: 'uhttpd', title: 'Web server', iconName: 'globe2', blurb: BLURB.uhttpd }] : []),
       ...(data.access ? [{ id: 'access', title: 'Remote access', iconName: 'key', blurb: BLURB.access }] : []),
+      ...(data.tasks ? [{ id: 'tasks', title: 'Scheduled tasks (cron)', iconName: 'clock', blurb: BLURB.tasks }] : []),
       { id: 'backup', title: 'Backup & restore', iconName: 'download', blurb: BLURB.backup },
     ];
     const layout = createSections({ prefix: 'set', label: 'Settings sections', items, current: section, onPick: id => { section = id; } });
@@ -283,6 +301,10 @@ export default {
     if (data.certs) layout.panel('certs', cardHead({ iconName: 'shield-check', title: 'TLS certificates & ACME', subtitle: BLURB.certs, end: rollbackBadge(30) }), certsPanel(ctx));
     if (data.uhttpd) layout.panel('uhttpd', cardHead({ iconName: 'globe2', title: 'Web server', subtitle: BLURB.uhttpd, end: rollbackBadge(45) }), uhttpdPanel(ctx));
     if (data.access) layout.panel('access', cardHead({ iconName: 'key', title: 'Remote access & SSH', subtitle: BLURB.access, end: rollbackBadge(30) }), accessPanel(ctx));
+    if (data.tasks) {
+      const cronLogField = FIELDS.find(f => f.key === 'cronloglevel');
+      layout.panel('tasks', cardHead({ iconName: 'clock', title: 'Scheduled tasks (cron)', subtitle: BLURB.tasks }), tasksPanel(ctx, cronLogField ? control(ctx, cronLogField) : null));
+    }
     layout.panel('backup', cardHead({ iconName: 'download', title: 'Configuration backup & restore', subtitle: BLURB.backup }), backupPanel(rerender));
     const form = h('div', { className: 'settings-form' }, layout.build());
 

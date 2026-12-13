@@ -60,6 +60,8 @@ function buildValidPackage(dir) {
     ['logs', 'logs', 'logs', 'logs'],
     ['asterisk', 'asterisk', 'asterisk', 'asterisk'],
     ['ups', 'ups', 'ups', 'ups'],
+    ['cloudflared', 'cloudflared', 'cloudflared', 'cloudflared'],
+    ['squid', 'squid', 'squid', 'squid'],
     ['metrics', 'metrics', 'metrics', 'metrics'],
   ].map(([m, pages, plugins, acls]) => [
     `define Package/flab-ui-mod-${m}/install`,

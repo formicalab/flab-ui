@@ -173,7 +173,7 @@ export const aliases = { bridges: 'interfaces', wifi: 'radios', mesh: 'radios', 
 const menuGroups = [
   { name: 'Network', icon: 'diagram-3', pages: ['network', 'radios', 'interfaces', 'dhcp', 'dns', 'routing', 'traffic'] },
   { name: 'Security', icon: 'shield-lock', pages: ['firewall', 'ipsec', 'wireguard'] },
-  { name: 'Apps', icon: 'grid-3x3-gap', dropdown: true, pages: ['asterisk', 'ups'] },
+  { name: 'Apps', icon: 'grid-3x3-gap', dropdown: true, pages: ['asterisk', 'ups', 'cloudflared', 'squid'] },
   { name: 'System', icon: 'gear', pages: ['settings', 'services', 'metrics', 'toolbox', 'logs'] },
 ];
 

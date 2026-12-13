@@ -218,7 +218,7 @@ const real = await page.evaluate(async () => {
 const realSystem = Object.values(real.cfg).find(s => s['.type'] === 'system');
 check(await tile(0) === realSystem.hostname && await tile(0) === real.board.hostname, 'the tiles and the Hostname field show the router\'s own hostname', `${await tile(0)} / ${real.board.hostname}`);
 check(await input('Hostname').inputValue() === realSystem.hostname && await input('Zone').inputValue() === realSystem.zonename, 'the form starts from the router (hostname and zone)');
-check(await page.locator('.set-tab .fw-medium').allInnerTexts().then(t => t.map(x => x.trim()).join(' | ')) === 'General | Time zone and NTP | System log | Kernel, cron and memory | Certificates | Web server | Remote access | Backup & restore', 'the sections are listed on the left in order');
+check(await page.locator('.set-tab .fw-medium').allInnerTexts().then(t => t.map(x => x.trim()).join(' | ')) === 'General | Time zone and NTP | System log | Kernel and memory | Certificates | Web server | Remote access | Scheduled tasks (cron) | Backup & restore', 'the sections are listed on the left in order');
 check(await page.locator('.set-panel:not([hidden])').count() === 1 && await page.locator('#set-panel-general').isVisible(), 'one section is on show at a time, General first');
 await page.locator('#set-tab-time').click();
 check(await page.locator('.set-panel:not([hidden])').count() === 1 && await page.locator('#set-panel-time').isVisible() && await page.locator('#set-tab-time').getAttribute('aria-selected') === 'true' && await page.locator('#set-tab-general').getAttribute('aria-selected') === 'false', 'picking a section shows it and hides the other');

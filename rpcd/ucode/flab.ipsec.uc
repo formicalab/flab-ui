@@ -16,7 +16,8 @@ import { deferred } from 'flab.worker';
 
 import { connect } from 'ubus';
 import { cursor } from 'uci';
-import { run, command_result, fixture, safe_ifname, one_line, num, uci_all } from 'flab.util';
+import { stat } from 'fs';
+import { as_list, run, command_result, fixture, safe_ifname, one_line, num, uci_all } from 'flab.util';
 import { query, events, reply } from 'flab.vici';
 
 //#region Algorithm strength tables (fraction of the maximum score, 0..1)
@@ -656,14 +657,110 @@ function run_action(args) {
 		error: r.ok ? null : (r.timed_out ? 'The command timed out.' : (out || 'swanctl returned an error.')),
 	};
 }
+
+// Reads /etc/config/ipsec (strongswan-swanctl UCI schema) while omitting all secret/PSK values.
+function read_config() {
+	let all = uci_all('ipsec');
+	let globals = null;
+	let proposals = [];
+	let children = [];
+	let connections = [];
+	let auths = [];
+	let secrets = [];
+	for (let name, s in all) {
+		let tp = s['.type'];
+		if (tp == 'globals' && !globals) {
+			globals = {
+				section: name,
+				interface: as_list(s.interface),
+				zone: as_list(s.zone),
+				listen: as_list(s.listen),
+				debug: s.debug ?? '',
+			};
+		} else if (tp == 'crypto_proposal') {
+			push(proposals, {
+				name,
+				is_esp: s.is_esp == '1',
+				encryption_algorithm: s.encryption_algorithm ?? '',
+				hash_algorithm: s.hash_algorithm ?? '',
+				dh_group: s.dh_group ?? '',
+				prf_algorithm: s.prf_algorithm ?? '',
+			});
+		} else if (tp == 'child') {
+			push(children, {
+				name,
+				if_id: s.if_id ?? '',
+				crypto_proposal: as_list(s.crypto_proposal),
+				hw_offload: s.hw_offload ?? '',
+				mode: s.mode ?? 'tunnel',
+				dpd_action: s.dpd_action ?? '',
+				start_action: s.start_action ?? '',
+				close_action: s.close_action ?? '',
+				local_ts: as_list(s.local_ts),
+				remote_ts: as_list(s.remote_ts),
+				rekey_time: s.rekey_time ?? '',
+				life_time: s.life_time ?? '',
+			});
+		} else if (tp == 'connection') {
+			push(connections, {
+				name,
+				enabled: s.enabled != '0',
+				keyexchange: s.keyexchange ?? 'ikev2',
+				remote_addrs: as_list(s.remote_addrs),
+				local_addrs: as_list(s.local_addrs),
+				crypto_proposal: as_list(s.crypto_proposal),
+				child: as_list(s.child),
+				local: as_list(s.local),
+				remote: as_list(s.remote),
+				dpd_delay: s.dpd_delay ?? '',
+				keyingtries: s.keyingtries ?? '',
+				fragmentation: s.fragmentation ?? '',
+				mobike: s.mobike ?? '',
+				unique: s.unique ?? '',
+				rekey_time: s.rekey_time ?? '',
+			});
+		} else if (tp == 'local' || tp == 'remote') {
+			push(auths, {
+				name,
+				kind: tp,
+				auth: s.auth ?? 'psk',
+				id: s.id ?? '',
+				certs: as_list(s.certs),
+				cacerts: as_list(s.cacerts),
+			});
+		} else if (tp == 'secret') {
+			push(secrets, {
+				name,
+				type: s.type ?? 'ike',
+				id: as_list(s.id),
+				secret_set: s.secret != null && s.secret != '',
+			});
+		}
+	}
+	let by_name = (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+	return {
+		available: length(keys(all)) > 0 || stat('/etc/config/ipsec') != null,
+		globals,
+		proposals: sort(proposals, by_name),
+		children: sort(children, by_name),
+		connections: sort(connections, by_name),
+		auths: sort(auths, by_name),
+		secrets: sort(secrets, by_name),
+	};
+}
 //#endregion
 
-// rpcd registration: ubus object flab.ipsec (`status` reads, `action` runs confirmed swanctl controls).
+// rpcd registration: ubus object flab.ipsec (`status` and `config` read, `action` runs confirmed swanctl controls).
 return deferred({
 	'flab.ipsec': {
 		status: {
 			call: function() {
 				return collect();
+			},
+		},
+		config: {
+			call: function() {
+				return read_config();
 			},
 		},
 		action: {

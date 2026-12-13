@@ -1,15 +1,19 @@
 {
   "flab": {
-    "description": "flab-ui IPsec page (status and confirmed rekey/initiate/terminate actions)",
+    "description": "flab-ui IPsec page (status, non-secret config read, confirmed rekey/initiate/terminate actions, and write-only staged UCI edits on ipsec)",
     "read": {
       "ubus": {
-        "flab.ipsec": ["status"]
-      }
+        "flab.ipsec": ["status", "config"],
+        "uci": ["changes"]
+      },
+      "uci": ["ipsec"]
     },
     "write": {
       "ubus": {
-        "flab.ipsec": ["action"]
-      }
+        "flab.ipsec": ["action"],
+        "uci": ["set", "add", "delete", "revert", "apply", "confirm", "rollback"]
+      },
+      "uci": ["ipsec"]
     }
   }
 }

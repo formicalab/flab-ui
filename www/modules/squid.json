@@ -1,0 +1,12 @@
+{
+  "entries": [
+    {
+      "id": "squid",
+      "label": "Squid proxy",
+      "icon": "globe2",
+      "order": 98,
+      "module": "./squid/index.js",
+      "group": "Apps"
+    }
+  ]
+}
