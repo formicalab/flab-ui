@@ -34,6 +34,7 @@ export function createEditor(spec) {
   // what it found (the DNS page edits /etc/config/unbound or /etc/config/dhcp, whichever resolver the router uses);
   // null means there is nothing to edit.
   const configNames = () => [].concat((typeof spec.config === 'function' ? spec.config() : spec.config) ?? []);
+  let stagedHereConfigs = [];
   // What the form holds (`draft`) and the data it was made from (`base`), kept here so they survive the redraw on
   // every poll. `message` is the outcome of the last save or discard ({ kind: ok | bad | info, text }).
   const state = { base: null, draft: null, busy: false, message: null };
@@ -73,7 +74,7 @@ export function createEditor(spec) {
     return exclusive(async () => {
       redraw();
       try {
-        for (const config of configNames()) await uci.revert(config);
+        for (const config of (stagedHereConfigs.length ? stagedHereConfigs : configNames())) await uci.revert(config);
         state.message = { kind: 'ok', text: "This page's staged changes were discarded; other configurations were left untouched." };
       } catch (e) {
         if (e instanceof AuthError) return location.reload();
@@ -107,7 +108,7 @@ export function createEditor(spec) {
         await applyChange(uci, configs,
           ed => stageOps(ed, model.plan(base, draft)),
           async () => spec.verify(base, draft, spec.readAfter ? await spec.readAfter() : spec.readBack(await uci.get(configs[0]))),
-          { timeoutS: spec.timeoutS, settleMs: spec.settleMs });
+          { timeoutS: typeof spec.timeoutS === 'function' ? spec.timeoutS() : spec.timeoutS, settleMs: spec.settleMs });
         state.message = { kind: 'ok', text: 'Saved: the router applied the change and it was confirmed.' };
         state.draft = null;
       } catch (e) {
@@ -151,7 +152,8 @@ export function createEditor(spec) {
       const configs = configNames();
       const changes = configs.length && can('uci', 'set') ? await uci.changes() : {};
       data.staged = Object.values(changes).reduce((n, list) => n + list.length, 0);
-      data.stagedHere = configs.reduce((n, name) => n + (changes[name]?.length ?? 0), 0);
+      stagedHereConfigs = configs.filter(name => (changes[name]?.length ?? 0) > 0);
+      data.stagedHere = stagedHereConfigs.reduce((n, name) => n + changes[name].length, 0);
       return data;
     },
 

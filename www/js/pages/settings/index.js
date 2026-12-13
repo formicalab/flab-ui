@@ -9,30 +9,72 @@
 import { h } from '../../core/dom.js';
 import { createSections } from '../../core/sections.js';
 import { can, optional, ubus } from '../../core/ubus.js';
-import { badge, button, cardHead, closeButton, datagrid, mono, muted, spinner, statCard, statCards } from '../../core/ui.js';
+import { badge, button, cardHead, closeButton, datagrid, mono, muted, rollbackBadge, spinner, statCard, statCards } from '../../core/ui.js';
 import { pauseControl } from '../../core/controls.js';
 import { fieldRow } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
 import { uci } from '../../core/uci.js';
 import { FIELDS, GROUPS } from './schema.js';
 import { backupPanel, busy as backupBusy } from './backup.js';
+import { certsPanel, certsBusy } from './certs.js';
+import { uhttpdPanel } from './uhttpd.js';
+import { accessPanel, accessBusy } from './access.js';
+import { readUhttpd } from './uhttpd-model.js';
+import { extraChangesOf, extraCheckApplied, extraDraftFrom, extraPlan, extraProblems } from './extras-model.js';
 import { CONFIG, changesOf, checkApplied, currentValue, draftFrom, fmtDate, fmtOffset, fmtTime, isDirty, plan, problems, readSettings, ruleOf, zoneGroups } from './model.js';
+
+const fullDraftFrom = data => ({ ...draftFrom(data), ...extraDraftFrom(data) });
+const fullChangesOf = (base, draft) => [...changesOf(base, draft), ...extraChangesOf(base, draft)];
+const fullIsDirty = (base, draft) => isDirty(base, draft) || extraChangesOf(base, draft).length > 0;
+const fullProblems = (base, draft) => {
+  const a = problems(base, draft);
+  const b = extraProblems(base, draft);
+  return { errors: [...a.errors, ...b.errors], warnings: [...a.warnings, ...b.warnings] };
+};
+const fullPlan = (base, draft) => [...plan(base, draft), ...extraPlan(base, draft)];
+
+function activeConfigs() {
+  if (editor?.state?.base && editor?.state?.draft) {
+    const ops = fullPlan(editor.state.base, editor.state.draft);
+    const touched = [...new Set(ops.map(o => o.config))];
+    if (touched.length) return touched;
+  }
+  return [CONFIG, 'uhttpd', 'dropbear', 'acme'];
+}
 
 // The draft, the review banner, saving and discarding, shared with the other editing pages (core/editpage.js).
 // `afterSave`: a new hostname is shown in the navigation header, which the shell only reads when it routes.
 const editor = createEditor({
-  config: CONFIG,
+  config: activeConfigs,
+  timeoutS: () => (activeConfigs().includes('uhttpd') ? 45 : 30),
   // The Show button of an error or a change in the review: puts the section that holds the control on show and moves the focus there.
   jump: key => {
     const el = [shown?.inputs[key]].flat()[0];
-    const id = el?.closest('.set-panel')?.id.replace('set-panel-', '');
+    const id = el?.closest('.set-panel')?.id.replace('set-panel-', '')
+      ?? (key.startsWith('acme.') ? 'certs' : key.startsWith('uhttpd.') ? 'uhttpd' : key.startsWith('dropbear.') ? 'access' : null);
     if (id) shown.layout.jump(id);
     el?.scrollIntoView({ block: 'center' });
     el?.focus({ preventScroll: true });
   },
-  readBack: cfg => readSettings(cfg),
-  model: { draftFrom, changesOf, isDirty, problems, plan },
-  verify: (base, draft, after) => checkApplied(base, after, draft),
+  readAfter: async () => {
+    const cfgs = activeConfigs();
+    const [sysCfg, uhttpdCfg, certs, access] = await Promise.all([
+      cfgs.includes(CONFIG) ? uci.get(CONFIG) : null,
+      cfgs.includes('uhttpd') ? uci.get('uhttpd') : null,
+      cfgs.includes('acme') ? optional(ubus('flab.system', 'certs')) : null,
+      cfgs.includes('dropbear') ? optional(ubus('flab.system', 'access_config')) : null,
+    ]);
+    const out = sysCfg ? readSettings(sysCfg) : {};
+    if (uhttpdCfg) out.uhttpd = readUhttpd(uhttpdCfg);
+    if (certs) out.certs = certs;
+    if (access) out.access = access;
+    return out;
+  },
+  model: { draftFrom: fullDraftFrom, changesOf: fullChangesOf, isDirty: fullIsDirty, problems: fullProblems, plan: fullPlan },
+  verify: (base, draft, after) => {
+    if (plan(base, draft).length) checkApplied(base, after, draft);
+    extraCheckApplied(base, after, draft);
+  },
   afterSave: (base, draft) => {
     if (!changesOf(base, draft).some(c => c.key === 'hostname')) return false;
     dispatchEvent(new Event('hashchange'));
@@ -40,12 +82,21 @@ const editor = createEditor({
   },
 });
 const { state } = editor;
-// The section on show (a group id, or 'backup'); the page redraws on every poll and keeps it.
+// The section on show (a group id, or 'certs' / 'uhttpd' / 'access' / 'backup'); the page redraws on every poll and keeps it.
 let section = 'general';
 // The page on screen (its controls and tabs), for the review's Show buttons.
 let shown = null;
 // What each section is, under its name in the list on the left.
-const BLURB = { general: 'Hostname, description, console', time: 'Time zone and NTP servers', log: 'Log size and remote syslog', kernel: 'Kernel log, cron and ZRAM', backup: 'Download or restore everything' };
+const BLURB = {
+  general: 'Hostname, description, console',
+  time: 'Time zone and NTP servers',
+  log: 'Log size and remote syslog',
+  kernel: 'Kernel log, cron and ZRAM',
+  certs: 'TLS certificates and ACME automation',
+  uhttpd: 'uhttpd HTTP/HTTPS listeners and TLS',
+  access: 'Dropbear SSH server and authorized keys',
+  backup: 'Download or restore everything',
+};
 // The Pause button's flag (the editor's state is separate).
 const live = { paused: false };
 const ntpAction = { busy: false, message: null };
@@ -54,13 +105,21 @@ let reloadPage = () => {};
 // Reads the config, the clock and the NTP client state, plus how many changes are already staged in this
 // session (applying would commit those too, so the page warns about them).
 async function load() {
-  const [cfg, info, svc, dump] = await Promise.all([
+  const [cfg, info, svc, dump, certs, access, uhttpdCfg, uhttpdSvc] = await Promise.all([
     uci.get(CONFIG),
     ubus('system', 'info'),
     optional(ubus('service', 'list', { name: 'sysntpd' })),
     optional(ubus('network.interface', 'dump')),
+    optional(ubus('flab.system', 'certs')),
+    optional(ubus('flab.system', 'access_config')),
+    optional(uci.get('uhttpd')),
+    optional(ubus('service', 'list', { name: 'uhttpd' })),
   ]);
   const data = readSettings(cfg, info, svc);
+  data.certs = certs;
+  data.access = access;
+  const uh = uhttpdCfg ? readUhttpd(uhttpdCfg, uhttpdSvc, certs) : null;
+  data.uhttpd = uh?.instances?.length ? uh : null;
   data.interfaces = (dump?.interface ?? [])
     .map(i => i.interface)
     .filter(name => typeof name === 'string' && name)
@@ -187,7 +246,7 @@ function groupPanel(ctx, g) {
       ...(c.id === 'zone' ? zoneRows(ctx) : fieldsOf(c.id)),
       c.id === 'client' ? ntpStatus(ctx) : null)))
     : h('div', { className: 'row g-3' }, fieldsOf().map(node => h('div', { className: node.classList.contains('wide') ? 'col-12' : 'col-md-6 col-xl-4' }, node)));
-  return ctx.layout.panel(g.id, cardHead({ iconName: g.icon, title: g.title, subtitle: BLURB[g.id] }),
+  return ctx.layout.panel(g.id, cardHead({ iconName: g.icon, title: g.title, subtitle: BLURB[g.id], end: rollbackBadge(30) }),
     h('div', { className: 'vstack gap-3' },
       h('div', { className: 'text-secondary small' }, g.legend.map((p, i) => h('p', { className: i === g.legend.length - 1 ? 'mb-0' : 'mb-2' }, p))),
       body));
@@ -199,7 +258,7 @@ export default {
   // Shown at the bottom of the navigation pane, next to Sign out.
   nav: 'bottom',
   interval: 30000,
-  isPaused: () => live.paused || backupBusy() || editor.paused('.settings-form'),
+  isPaused: () => live.paused || backupBusy() || accessBusy() || certsBusy() || editor.paused('.settings-form'),
 
   load,
 
@@ -210,10 +269,20 @@ export default {
 
   view(data, rerender) {
     const canEdit = editor.begin(data, rerender);
-    const items = [...GROUPS.map(g => ({ id: g.id, title: g.title, iconName: g.icon, blurb: BLURB[g.id] })), { id: 'backup', title: 'Backup & restore', iconName: 'download', blurb: BLURB.backup }];
+    const items = [
+      ...GROUPS.map(g => ({ id: g.id, title: g.title, iconName: g.icon, blurb: BLURB[g.id] })),
+      ...(data.certs ? [{ id: 'certs', title: 'Certificates', iconName: 'shield-check', blurb: BLURB.certs }] : []),
+      ...(data.uhttpd ? [{ id: 'uhttpd', title: 'Web server', iconName: 'globe2', blurb: BLURB.uhttpd }] : []),
+      ...(data.access ? [{ id: 'access', title: 'Remote access', iconName: 'key', blurb: BLURB.access }] : []),
+      { id: 'backup', title: 'Backup & restore', iconName: 'download', blurb: BLURB.backup },
+    ];
     const layout = createSections({ prefix: 'set', label: 'Settings sections', items, current: section, onPick: id => { section = id; } });
-    const ctx = { data, canEdit, inputs: {}, ruleAfter: null, sync: () => {}, rerender, reload: reloadPage, layout };
+    const ctx = { data, get draft() { return state.draft; }, canEdit, inputs: {}, ruleAfter: null, sync: () => {}, touched: () => {}, rerender, reload: reloadPage, layout };
+    ctx.touched = editor.touched(ctx);
     for (const g of GROUPS) groupPanel(ctx, g);
+    if (data.certs) layout.panel('certs', cardHead({ iconName: 'shield-check', title: 'TLS certificates & ACME', subtitle: BLURB.certs, end: rollbackBadge(30) }), certsPanel(ctx));
+    if (data.uhttpd) layout.panel('uhttpd', cardHead({ iconName: 'globe2', title: 'Web server', subtitle: BLURB.uhttpd, end: rollbackBadge(45) }), uhttpdPanel(ctx));
+    if (data.access) layout.panel('access', cardHead({ iconName: 'key', title: 'Remote access & SSH', subtitle: BLURB.access, end: rollbackBadge(30) }), accessPanel(ctx));
     layout.panel('backup', cardHead({ iconName: 'download', title: 'Configuration backup & restore', subtitle: BLURB.backup }), backupPanel(rerender));
     const form = h('div', { className: 'settings-form' }, layout.build());
 

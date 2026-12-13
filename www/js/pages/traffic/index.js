@@ -16,6 +16,7 @@ import { pauseControl, searchControl, selectControl, tabsControl } from '../../c
 import { loadWired } from '../network/shared.js';
 import { liveView } from './live.js';
 import { connectionsView } from './connections.js';
+import { offloadView } from './offload.js';
 import { usageView } from './usage.js';
 import { loadSettings, settingsEditor, settingsView } from './settings.js';
 import { filterError, periodOptions, protocolOptions } from './model.js';
@@ -27,6 +28,8 @@ const state = {
   // Connections tab: filter text, protocol, scope (all, internet, internal), sort, rows to fetch (a string, as selects
   // hold strings) and whether every fetched row is drawn; `csec` is the section on show (the table or a top list).
   q: '', proto: 'all', scope: 'all', sort: 'bytes', limit: '300', all: false, csec: null,
+  // Offload tab: filter text for PPE bound flows.
+  oq: '',
   // Usage tab: accounting period, host filter, host sort, whether every host row is drawn and the section on show.
   period: 'current', hq: '', hsort: { key: 'total', dir: -1 }, hall: false, usec: null,
   // Set by the command-bar controls: filter the connection table to one host (the top lists call it).
@@ -34,7 +37,7 @@ const state = {
 };
 
 // How old the last answer of a tab may be before a poll asks the router again (Live always does).
-const MIN_AGE = { connections: 10000, usage: 30000, settings: 10000 };
+const MIN_AGE = { connections: 10000, offload: 5000, usage: 30000, settings: 10000 };
 // The last answer of each tab with the request it answered and when it arrived.
 const cache = new Map();
 // Set by the Refresh button so the next poll skips the cache.
@@ -62,6 +65,12 @@ async function loadUsage() {
   return { tab: 'usage', status, periods, period, hosts, l7 };
 }
 
+// The Hardware offload tab: PPE/WED state and bound flows.
+async function loadOffload() {
+  const [status, offload] = await Promise.all([ubus('flab.traffic', 'status'), ubus('flab.traffic', 'offload')]);
+  return { tab: 'offload', status, offload };
+}
+
 // Reads what the open tab shows. Live: the interface counters and the status (optional, so the tab still works when the
 // plugin is not installed). The others reuse a recent answer to the same request.
 async function load() {
@@ -74,7 +83,10 @@ async function load() {
   const key = state.tab === 'connections' ? JSON.stringify([state.q, state.proto, state.scope, state.sort, state.limit]) : state.tab === 'usage' ? state.period : state.tab;
   const hit = cache.get(state.tab);
   if (!force && hit && hit.key === key && Date.now() - hit.at < MIN_AGE[state.tab]) return hit.data;
-  const data = state.tab === 'connections' ? await loadConnections() : state.tab === 'usage' ? await loadUsage() : await loadSettings();
+  const data = state.tab === 'connections' ? await loadConnections()
+    : state.tab === 'offload' ? await loadOffload()
+    : state.tab === 'usage' ? await loadUsage()
+    : await loadSettings();
   cache.set(state.tab, { key, at: Date.now(), data });
   return data;
 }
@@ -92,7 +104,7 @@ export default {
   // Command-bar controls are created once per visit; `update` runs after every load so the tab strip and the selectors
   // follow what the router has. Each tab shows its own filters.
   controls({ rerender, reload }) {
-    const nodes = { connections: [], usage: [] };
+    const nodes = { connections: [], offload: [], usage: [] };
     // Shows the controls of the open tab and hides the others.
     const show = () => { for (const [tab, list] of Object.entries(nodes)) list.forEach(n => { n.hidden = state.tab !== tab; }); };
     const tabs = tabsControl(state, 'tab', () => { state.all = false; state.hall = false; show(); reload(); });
@@ -117,23 +129,26 @@ export default {
     const period = selectControl(state, 'period', () => { state.hall = false; reload(); }, 'Accounting period');
     period.setOptions([['current', 'Current period']]);
     const hosts = searchControl(state, 'hq', rerender, 'Filter hosts…');
+    const offloadSearch = searchControl(state, 'oq', rerender, 'Filter flows: IP, port, VLAN…');
 
     // A click on a host in the top lists filters the table to it (`state.pick`).
     const input = search.querySelector('input');
     state.pick = addr => { state.q = addr; input.value = addr; again(); };
 
     nodes.connections.push(search, proto.node, scope.node, sort.node, limit.node);
+    nodes.offload.push(offloadSearch);
     nodes.usage.push(period.node, hosts);
     show();
     // The review banner of the Settings tab; saving or discarding there must not be answered from the cache.
     const banner = settingsEditor.attach(() => { cache.delete('settings'); reload(); });
     return {
-      nodes: [tabs.node, ...nodes.connections, ...nodes.usage, pauseControl(state), banner],
+      nodes: [tabs.node, ...nodes.connections, ...nodes.offload, ...nodes.usage, pauseControl(state), banner],
       // Offers the tabs the router supports and fills the selectors from the last answer.
       update(data) {
         const status = data.status;
         const options = [['live', 'Live']];
         if (status && status.conntrack !== false) options.push(['connections', 'Connections']);
+        if (status?.offload) options.push(['offload', 'Hardware offload']);
         if (status?.nlbw) options.push(['usage', 'Usage']);
         if (status) options.push(['settings', 'Settings']);
         tabs.setOptions(options);
@@ -150,6 +165,7 @@ export default {
   view(data, rerender) {
     if (data.tab === 'live') return liveView(data, state, rerender);
     if (data.tab === 'connections') return connectionsView(data.conn, state, rerender, state.pick);
+    if (data.tab === 'offload') return offloadView(data, state);
     if (data.tab === 'settings') return settingsView(data, rerender);
     return usageView(data, state, rerender);
   },

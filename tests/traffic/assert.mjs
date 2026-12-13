@@ -29,11 +29,11 @@ console.log('== the plugin source and its ACL ==');
 const source = fs.readFileSync(path.join(here, '../../rpcd/ucode/flab.traffic.uc'), 'utf8');
 // Every command the plugin can run: all fixed strings but the nlbw one, whose parts come from allow-lists.
 const commands = [...source.matchAll(/\brun\(('[^']*'|[a-z]+ \+ '[^']*')/g)].map(m => m[1]);
-check(same(commands.sort(), ["'command -v nlbw 2>/dev/null'", "'ip -6 neigh show 2>/dev/null'", "'ls /tmp/hosts 2>/dev/null'", "'nlbw -c list 2>/dev/null'", "'pidof nlbwmon 2>/dev/null'", "cmd + ' 2>/dev/null'"].sort()), 'the plugin runs six commands, five of them fixed strings', j(commands));
+check(same(commands.sort(), ["'command -v nlbw 2>/dev/null'", "'ip -6 neigh show 2>/dev/null'", "'ls /tmp/hosts 2>/dev/null'", "'nlbw -c list 2>/dev/null'", "'pidof bridger 2>/dev/null'", "'pidof nlbwmon 2>/dev/null'", "cmd + ' 2>/dev/null'"].sort()), 'the plugin runs seven commands, six of them fixed strings', j(commands));
 check(!/\brun\(`/.test(source) && !/popen|system\(|exec/.test(source.replace(/\/\/.*$/gm, '')), 'no template string reaches run(), and nothing else starts a program', '');
 check(/let cmd = `nlbw -c json -g \$\{GROUPS\[gi\]\}`;/.test(source) && /cmd \+= ` -t \$\{listed\}`;/.test(source), 'the nlbw command is built from the allow-list entry and a period taken from nlbw\'s own list only');
 const acl = JSON.parse(fs.readFileSync(path.join(here, '../../rpcd/acl.d/flab-traffic.json'), 'utf8'));
-check(same(Object.keys(acl), ['flab']) && same(acl.flab.read.ubus['flab.traffic'], ['status', 'connections', 'usage_periods', 'usage', 'nlbwmon_paths']) && same(acl.flab.read.uci, ['nlbwmon']) && same(Object.keys(acl.flab.read), ['ubus', 'uci']), 'the ACL grants the five methods of flab.traffic and the nlbwmon config for reading (its writes are checked by the nlbwedit suite)', j(acl));
+check(same(Object.keys(acl), ['flab']) && same(acl.flab.read.ubus['flab.traffic'], ['status', 'connections', 'offload', 'usage_periods', 'usage', 'nlbwmon_paths']) && same(acl.flab.read.uci, ['nlbwmon']) && same(Object.keys(acl.flab.read), ['ubus', 'uci']), 'the ACL grants the six methods of flab.traffic and the nlbwmon config for reading (its writes are checked by the nlbwedit suite)', j(acl));
 //#endregion
 
 //#region status and features

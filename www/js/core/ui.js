@@ -12,6 +12,12 @@ const tr = v => (typeof v === 'string' ? t(v) : v);
 const BADGE = { success: 'bg-success-lt', warning: 'bg-warning-lt', danger: 'bg-danger-lt', info: 'bg-info-lt' };
 export const badge = (text, kind = '', title = '') => h('span', { className: `badge ${BADGE[kind] ?? 'bg-secondary-lt'}`, title: title ? t(title) : '' }, tr(text));
 
+// Compact pill shown in the header of every section/card that saves through the pending-changes bell with UCI rollback.
+export const rollbackBadge = (timeoutS = 30) => h('span', {
+  className: 'badge bg-info-lt d-inline-flex align-items-center gap-1 fw-normal text-nowrap',
+  title: t('Changes are staged in the pending-changes bell and applied with a {s} s automatic rollback timer if the router cannot be reached afterwards.', { s: timeoutS }),
+}, icon('shield-check', 14), t('Rollback · {s} s', { s: timeoutS }));
+
 // A Tabler alert, marked up as in the docs (https://docs.tabler.io/ui/components/alert): the icon, then a heading (optional) and the
 // description. `kind` is success, info, warning or danger; `actions` (optional) are buttons under the text; `props` sets other properties
 // (an id, a role); `className` adds utilities (the page's columns already space the alerts, so there is no bottom margin by default).

@@ -30,12 +30,16 @@ import { routesCard } from './routes.js';
 import { announcedCard } from './announced.js';
 import { healthCard, protocolsCard, daemonCard, memoryCard } from './system.js';
 import { configCard } from './config.js';
+import { ipsecAvailable } from '../../index.js';
 
-// Reads the BIRD state (flab.bgp status) and the configuration file (flab.bgp config, absent from an older package, in
-// which case the page simply has no configuration card).
+// Reads the BIRD state (flab.bgp status), configuration file, and optional IPsec status (for tunnel cross-links).
 export async function loadBgp() {
-  const [status, config] = await Promise.all([ubus('flab.bgp', 'status'), optional(ubus('flab.bgp', 'config'))]);
-  return { ...status, config };
+  const [status, config, ipsec] = await Promise.all([
+    ubus('flab.bgp', 'status'),
+    optional(ubus('flab.bgp', 'config')),
+    ipsecAvailable() ? optional(ubus('flab.ipsec', 'status')) : null,
+  ]);
+  return { ...status, config, ipsec };
 }
 
 // The options of the peer selector for the peers in `data`.

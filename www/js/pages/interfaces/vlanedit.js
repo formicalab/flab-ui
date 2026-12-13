@@ -3,12 +3,12 @@
 // the review banner and the rollback countdown are the shared editor's (vlanpage.js). Tabler's card, table, form controls and form switch;
 // the `vlan-*` classes are hooks for the tests and the editor.
 import { h, onEnter } from '../../core/dom.js';
-import { badge, button, cardHead, muted } from '../../core/ui.js';
+import { badge, button, cardHead, muted, rollbackBadge } from '../../core/ui.js';
 import { legend, note } from '../../core/forms.js';
 import { STATE_LABEL, addRow, cellKey, removeRow, switchVid } from './vlanmodel.js';
 
 // The card of a VLAN table: its header (an icon, the title, a line of where the table is read from, the state badge and the buttons at the right) over the body.
-export const vlanCard = ({ title, state, note: where, end = [], body }) => h('div', { className: 'card' }, cardHead({ iconName: 'diagram-2', title, subtitle: where, end: [state, ...end] }), body);
+export const vlanCard = ({ title, state, note: where, end = [], body }) => h('div', { className: 'card' }, cardHead({ iconName: 'diagram-2', title, subtitle: where, end: [rollbackBadge(30), state, ...end] }), body);
 
 // What was typed into each table's "add a VLAN" box and the problem with it, by table key, so a redraw keeps them.
 const adding = {};

@@ -32,7 +32,7 @@ for (const file of readdirSync(aclDir).filter(file => file.endsWith('.json'))) {
 // PPPoE passwords, WireGuard keys, DDNS tokens). Those configs are read through their plugins (flab.network config, flab.radio config,
 // flab.ddns status), which leave the secrets out. Checked per fragment; rpcd merges the groups of a session, so a login that holds every
 // fragment still has `get` from the fragments of the other configs plus the read scope that `uci changes` needs (see "Secrets" in docs/backend.md).
-const secretConfigs = ['network', 'wireless', 'ddns'];
+const secretConfigs = ['network', 'wireless', 'ddns', 'acme', 'nut_server', 'nut_monitor'];
 const getAllowed = new Map(); // `file:config` -> why it may be read with uci get
 for (const file of readdirSync(aclDir).filter(file => file.endsWith('.json'))) {
   const acl = JSON.parse(readFileSync(path.join(aclDir, file), 'utf8'));

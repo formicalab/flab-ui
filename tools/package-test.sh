@@ -17,7 +17,8 @@ flab-ui-base)
 	for f in /www/flab/index.html /www/flab/css/app.css /www/flab/js/main.js \
 		/www/flab/js/core/ubus.js /www/flab/LICENSE \
 		/usr/share/rpcd/acl.d/flab-base.json \
-		/usr/share/rpcd/acl.d/flab-settings.json; do
+		/usr/share/rpcd/acl.d/flab-settings.json \
+		/usr/share/rpcd/acl.d/flab-acme.json; do
 		[ -s "$f" ] || { echo "missing $f" >&2; exit 1; }
 	done
 	for lib in util exec vici jobs worker diag-jobs diag-validation; do
@@ -104,6 +105,16 @@ flab-ui-mod-asterisk)
 	[ -s /www/flab/modules/asterisk.json ] || exit 1
 	compile /usr/share/rpcd/ucode/flab.asterisk.uc
 	acl_pair /usr/share/rpcd/ucode/flab.asterisk.uc
+	;;
+flab-ui-mod-ups)
+	[ -s /www/flab/modules/ups.json ] || exit 1
+	compile /usr/share/rpcd/ucode/flab.ups.uc
+	acl_pair /usr/share/rpcd/ucode/flab.ups.uc
+	;;
+flab-ui-mod-metrics)
+	[ -s /www/flab/modules/metrics.json ] || exit 1
+	compile /usr/share/rpcd/ucode/flab.metrics.uc
+	acl_pair /usr/share/rpcd/ucode/flab.metrics.uc
 	;;
 flab-ui-i18n-it)
 	[ -s /www/flab/i18n/it-IT.json ] || { echo "missing /www/flab/i18n/it-IT.json" >&2; exit 1; }

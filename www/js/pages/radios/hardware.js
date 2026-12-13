@@ -40,8 +40,13 @@ function capacity(limits) {
 export function hardwareInfo(r) {
   const hw = r.hardware ?? {}, caps = r.caps ?? {};
   const modes = hw.hwmodes ?? ((r.standards ?? []).length ? (r.standards ?? []).map(s => s.replace('802.', '')).join(', ') : null);
-  const features = [caps.mu_mimo ? badge('MU-MIMO', 'info', 'Serves several clients at the same time') : null, caps.su_beamformer ? badge('Beamforming', 'info', 'Focuses the signal on the client') : null,
-    caps.twt ? badge('TWT', 'info', 'Target wake time: clients sleep between agreed wake-ups') : null].filter(Boolean);
+  const features = [
+    hw.wed === true ? badge('WED', 'success', 'Wireless Ethernet Dispatch: Wi-Fi frames offloaded to hardware PPE')
+      : hw.wed === false ? badge('WED off', 'warning', 'Wireless Ethernet Dispatch is supported by the driver but disabled') : null,
+    caps.mu_mimo ? badge('MU-MIMO', 'info', 'Serves several clients at the same time') : null,
+    caps.su_beamformer ? badge('Beamforming', 'info', 'Focuses the signal on the client') : null,
+    caps.twt ? badge('TWT', 'info', 'Target wake time: clients sleep between agreed wake-ups') : null,
+  ].filter(Boolean);
   const items = [
     fact('Driver', hw.driver ? [hw.driver, hw.bus].filter(Boolean).join(' · ') : null, hw.pci_id ?? hw.usb_id ?? null),
     fact('Device', hw.compatible ?? r.config?.path ?? null, [r.phy, hw.compatible ? r.config?.path : null].filter(Boolean).join(' · ')),

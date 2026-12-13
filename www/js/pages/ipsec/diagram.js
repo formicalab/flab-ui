@@ -12,6 +12,7 @@ import { fmtBps, fmtBytes, fmtNum, fmtSpan } from '../../core/format.js';
 import { encName, hashName, keName, authName } from './names.js';
 import { series, latest } from './rates.js';
 import { alg as chip } from './parts.js';
+import { openBgpPeer } from '../index.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const svgEl = (tag, attrs = {}, ...kids) => {
@@ -106,15 +107,29 @@ function localIfaceCounters(children) {
   }));
 }
 
-// Remote traffic selectors summary rendered inside the remote gateway node.
-function remoteSelectorsSummary(children) {
+// Remote traffic selectors and optional BGP session links rendered inside the remote gateway node.
+function remoteSelectorsSummary(children, bgpPeers = []) {
   const active = children.filter(c => c.sas.length);
-  if (!active.length) return null;
-  return h('div', { className: 'vstack gap-1 mt-2 pt-2 border-top text-start small' },
-    h('div', { className: 'text-secondary fw-semibold' }, t('Remote networks')),
-    active.map(c => h('div', { className: 'text-break' },
-      active.length > 1 ? h('span', { className: 'text-secondary me-1' }, `${c.name}:`) : null,
-      mono(c.remote_ts.join(', ')))));
+  if (!active.length && !bgpPeers.length) return null;
+  return h('div', { className: 'vstack gap-2 mt-2 pt-2 border-top text-start small' },
+    active.length ? h('div', { className: 'vstack gap-1' },
+      h('div', { className: 'text-secondary fw-semibold' }, t('Remote networks')),
+      active.map(c => h('div', { className: 'text-break' },
+        active.length > 1 ? h('span', { className: 'text-secondary me-1' }, `${c.name}:`) : null,
+        mono(c.remote_ts.join(', '))))) : null,
+    bgpPeers.length ? h('div', { className: 'vstack gap-1' },
+      h('div', { className: 'text-secondary fw-semibold' }, t('BGP over tunnel')),
+      h('div', { className: 'badge-list' }, bgpPeers.map(p => {
+        const up = p.state === 'Established';
+        const imported = (p.channels ?? []).reduce((n, ch) => n + (ch.routes?.imported ?? 0), 0);
+        const label = up ? `${p.name} · ${tn('{n} route', '{n} routes', imported)}` : `${p.name} · ${p.state ?? t('down')}`;
+        return h('button', {
+          type: 'button',
+          className: `badge bg-${up ? 'success' : 'danger'}-lt text-${up ? 'success' : 'danger'} border-0 cursor-pointer`,
+          title: t('Open BGP peer {name}', { name: p.name }),
+          onclick: () => openBgpPeer(p.name),
+        }, label);
+      }))) : null);
 }
 
 // Tiny inline SVG line: bidi (Phase 1 control) or unidirectional left/right with moving packet dot (Phase 2 data).
@@ -153,7 +168,7 @@ function inlineLine({ dir = 'bidi', toneClass = 'text-primary', label = '', dash
 // Two-layer connector between This router and Remote gateway:
 // - Top box: Phase 1 · IKE SA (authenticated control channel) with solid bidirectional blue line & Phase 1 algos
 // - Bottom box(es): Phase 2 · Tunnel (data plane) with directional inline arrows + moving dots, sparklines, algos & SA counters.
-export function connectionDiagram(conn) {
+export function connectionDiagram(conn, bgpPeers = []) {
   const ike = conn.ike, cfg = conn.config;
   const sa = conn.children.find(c => c.sas.length)?.sas[0];
   const up = conn.state === 'ESTABLISHED';
@@ -244,7 +259,7 @@ export function connectionDiagram(conn) {
       ...p2Boxes),
     h('div', { className: 'col-md-3' }, endpointNode('cloud', 'Remote gateway', remote, ike?.remote_id, {
       behindNat: Boolean(ike?.nat_remote),
-      extra: remoteSelectorsSummary(conn.children),
+      extra: remoteSelectorsSummary(conn.children, bgpPeers),
     })));
 }
 

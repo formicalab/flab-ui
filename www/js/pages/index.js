@@ -43,15 +43,24 @@
 //   onRefresh()  called when the user presses the shell's Refresh button, before the page is loaded again (a page that reuses an answer for a while drops it here)
 //   teardown()  called when the user leaves the route or signs out, so page-owned timers stop at once
 let pendingTool = null;
-// Whether the Toolbox or DHCP modules are installed (optional packages); set when the installed modules are read.
+let pendingIpsec = null;
+let pendingBgpPeer = null;
+let pendingMetric = null;
+// Whether optional modules are installed; set when the installed modules are read.
 let toolboxInstalled = false;
 let dhcpInstalled = false;
+let ipsecInstalled = false;
+let routingInstalled = false;
+let metricsInstalled = false;
 
-// Whether links into the Toolbox or DHCP can be offered.
+// Whether links into optional modules can be offered.
 export const toolboxAvailable = () => toolboxInstalled;
 export const dhcpAvailable = () => dhcpInstalled;
+export const ipsecAvailable = () => ipsecInstalled;
+export const routingAvailable = () => routingInstalled;
+export const metricsAvailable = () => metricsInstalled;
 
-// Lightweight deep-link bridge: importing this from another page must not fetch Toolbox's implementation.
+// Lightweight deep-link bridges: importing these from another page must not fetch the target page's implementation.
 export function openTool(tool, host, options) {
   if (!toolboxInstalled) return false;
   pendingTool = { tool, host, options };
@@ -59,13 +68,55 @@ export function openTool(tool, host, options) {
   return true;
 }
 
-// Called by the shell only after the Toolbox import completes and this navigation is still current.
+export function openIpsec(connKey) {
+  if (!ipsecInstalled) return false;
+  pendingIpsec = connKey;
+  location.hash = '#ipsec';
+  return true;
+}
+
+export function openBgpPeer(peerName) {
+  if (!routingInstalled) return false;
+  pendingBgpPeer = peerName;
+  location.hash = '#routing';
+  return true;
+}
+
+export function openMetric(sectionId) {
+  if (!metricsInstalled) return false;
+  pendingMetric = sectionId;
+  location.hash = '#metrics';
+  return true;
+}
+
+// Called by the shell only after the target page import completes and this navigation is still current.
 function activateToolbox(module) {
   if (!pendingTool) return;
   const { tool, host, options } = pendingTool;
   pendingTool = null;
   if (options !== undefined) module.openTool(tool, host, options);
   else module.openTool(tool, host);
+}
+
+function activateIpsec(module) {
+  if (!pendingIpsec) return;
+  const key = pendingIpsec;
+  pendingIpsec = null;
+  module.openConnection?.(key);
+}
+
+function activateRouting(module) {
+  if (!pendingBgpPeer) return;
+  const peer = pendingBgpPeer;
+  pendingBgpPeer = null;
+  module.openBgpPeer?.(peer);
+}
+
+function activateMetrics(module) {
+  if (!pendingMetric) return;
+  const id = pendingMetric;
+  pendingMetric = null;
+  module.openMetric?.(id);
 }
 
 // Keep this module free of page imports, including Toolbox's openTool helper, so that pages can import it without pulling in the Toolbox.
@@ -92,6 +143,9 @@ export function installedPages(manifests = []) {
         ...entry,
         resolve: () => import(entry.module),
         activate: entry.activation === 'toolbox' ? activateToolbox
+          : entry.id === 'ipsec' ? activateIpsec
+          : entry.id === 'routing' ? activateRouting
+          : entry.id === 'metrics' ? activateMetrics
           : entry.tab ? module => module.openTab?.(entry.tab)
           : undefined,
       });
@@ -99,6 +153,9 @@ export function installedPages(manifests = []) {
   }
   toolboxInstalled = installed.some(p => p.id === 'toolbox');
   dhcpInstalled = installed.some(p => p.id === 'dhcp');
+  ipsecInstalled = installed.some(p => p.id === 'ipsec');
+  routingInstalled = installed.some(p => p.id === 'routing');
+  metricsInstalled = installed.some(p => p.id === 'metrics');
   return [
     ...basePages.filter(p => p.nav !== 'bottom'),
     ...installed.sort((a, b) => a.order - b.order),
@@ -106,8 +163,8 @@ export function installedPages(manifests = []) {
   ];
 }
 
-// Routes that were pages once and now open another page: #bridges is part of the Devices and Interfaces board, #wifi and #mesh are part of the Wi-Fi radios page.
-export const aliases = { bridges: 'interfaces', wifi: 'radios', mesh: 'radios' };
+// Routes that were pages once and now open another page: #bridges is part of the Devices and Interfaces board, #wifi and #mesh are part of the Wi-Fi radios page, #uhttpd is a section of System settings.
+export const aliases = { bridges: 'interfaces', wifi: 'radios', mesh: 'radios', uhttpd: 'settings' };
 
 // The horizontal menu: the group each page sits under, in menu order. A group with one installed page is a plain link, a group with
 // several is a drop-down (`dropdown: true` makes it one whatever the count, for a group that is a home for more to come, like Apps), and a
@@ -116,8 +173,8 @@ export const aliases = { bridges: 'interfaces', wifi: 'radios', mesh: 'radios' }
 const menuGroups = [
   { name: 'Network', icon: 'diagram-3', pages: ['network', 'radios', 'interfaces', 'dhcp', 'dns', 'routing', 'traffic'] },
   { name: 'Security', icon: 'shield-lock', pages: ['firewall', 'ipsec', 'wireguard'] },
-  { name: 'Apps', icon: 'grid-3x3-gap', dropdown: true, pages: ['asterisk'] },
-  { name: 'System', icon: 'gear', pages: ['services', 'toolbox', 'logs', 'settings'] },
+  { name: 'Apps', icon: 'grid-3x3-gap', dropdown: true, pages: ['asterisk', 'ups'] },
+  { name: 'System', icon: 'gear', pages: ['settings', 'services', 'metrics', 'toolbox', 'logs'] },
 ];
 
 // The menu for the registered pages: [{ name, icon, items: [page] }], Overview first as a group of its own. `hidden` routes have no entry.
@@ -129,8 +186,13 @@ export function buildMenu(pages) {
   const first = visible[0];
   if (first) menu.push({ name: first.label, icon: first.icon, items: [first] });
   for (const name of order) {
+    const grp = menuGroups.find(g => g.name === name);
     const items = visible.filter(p => p !== first && groupOf(p) === name);
-    if (items.length) menu.push({ name, icon: menuGroups.find(g => g.name === name)?.icon ?? 'list-ul', dropdown: Boolean(menuGroups.find(g => g.name === name)?.dropdown), items });
+    if (grp && items.length > 1) {
+      const rank = id => { const i = grp.pages.indexOf(id); return i < 0 ? grp.pages.length : i; };
+      items.sort((a, b) => rank(a.id) - rank(b.id));
+    }
+    if (items.length) menu.push({ name, icon: grp?.icon ?? 'list-ul', dropdown: Boolean(grp?.dropdown), items });
   }
   return menu;
 }

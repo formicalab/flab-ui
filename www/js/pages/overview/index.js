@@ -5,7 +5,7 @@
 // both are optional here so that a missing plugin or ACL only hides its own section.
 import { sleep } from '../../core/dom.js';
 import { ubus, optional } from '../../core/ubus.js';
-import { statCard, statCards } from '../../core/ui.js';
+import { healthBanner, statCard, statCards } from '../../core/ui.js';
 import { pauseControl } from '../../core/controls.js';
 import { createSections } from '../../core/sections.js';
 import { pushEntry } from '../../core/backnav.js';
@@ -77,10 +77,11 @@ export default {
 
   // One round of calls. The flab.* calls are optional so the standard system data still renders without them.
   load: async () => {
-    const [board, info, sensors, firstCpu, network, storage] = await Promise.all([
+    const [board, info, sensors, firstCpu, network, storage, certs, ups] = await Promise.all([
       ubus('system', 'board'), ubus('system', 'info'), optional(ubus('flab.sensors', 'status')),
       optional(ubus('flab.system', 'cpu')), optional(ubus('network.interface', 'dump')),
-      optional(ubus('flab.system', 'storage'))]);
+      optional(ubus('flab.system', 'storage')), optional(ubus('flab.system', 'certs')),
+      optional(ubus('flab.ups', 'status'))]);
 
     let cpu = firstCpu;
     if (cpu) {
@@ -93,7 +94,7 @@ export default {
         if (again) { record(again); cpu = again; }
       }
     }
-    return { board, info, sensors, cpu, network: readOverviewNetwork(network), storage };
+    return { board, info, sensors, cpu, network: readOverviewNetwork(network), storage, certs, ups };
   },
 
   // Memory "used" excludes buffers and cache, like `free`.
@@ -125,6 +126,20 @@ export default {
     layout.panelOf('performance', cpu ? cpuCard(cpu) : null, memoryCard(mem, used, info.swap));
     if (sensors) layout.panelOf('temperatures', temperatureCard(sensors));
     layout.panelOf('storage', storageCards(storage));
-    return [statRow.row, layout.build()];
+    const alerts = [];
+    for (const c of data.certs?.certs ?? []) {
+      if (c.expired) alerts.push({ level: 'bad', text: t('TLS certificate {cn} has expired.', { cn: c.cn || c.path }) });
+      else if (c.days_left != null && c.days_left <= 7) alerts.push({ level: 'bad', text: tn('TLS certificate {cn} expires in {n} day.', 'TLS certificate {cn} expires in {n} days.', c.days_left, { cn: c.cn || c.path }) });
+      else if (c.days_left != null && c.days_left <= 30) alerts.push({ level: 'warn', text: tn('TLS certificate {cn} expires in {n} day.', 'TLS certificate {cn} expires in {n} days.', c.days_left, { cn: c.cn || c.path }) });
+    }
+    for (const u of data.ups?.units ?? []) {
+      const st = u.status_codes ?? [];
+      if (u.timer_shutdown != null) alerts.push({ level: 'bad', text: t('UPS {name}: shutdown timer active ({s}s).', { name: u.name, s: u.timer_shutdown }) });
+      if (u.alarm) alerts.push({ level: 'bad', text: t('UPS {name} alarm: {alarm}', { name: u.name, alarm: u.alarm }) });
+      if (st.includes('LB')) alerts.push({ level: 'bad', text: t('UPS {name}: battery is critically low ({charge}%).', { name: u.name, charge: u.battery_charge ?? '?' }) });
+      else if (st.includes('OB')) alerts.push({ level: 'warn', text: t('UPS {name} is running on battery ({charge}%).', { name: u.name, charge: u.battery_charge ?? '?' }) });
+      else if (st.includes('OVER') || st.includes('RB') || st.includes('ALARM')) alerts.push({ level: 'bad', text: t('UPS {name} reports a hardware alert ({status}).', { name: u.name, status: u.status }) });
+    }
+    return [statRow.row, alerts.length ? healthBanner(alerts) : null, layout.build()].filter(Boolean);
   },
 };

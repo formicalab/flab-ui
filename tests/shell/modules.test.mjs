@@ -19,7 +19,7 @@ test('installed feature manifests create one ordered, unique registry', () => {
   assert.equal(pages.at(-1).id, 'settings');
   assert.equal(new Set(pages.map(p => p.id)).size, pages.length);
   assert.deepEqual(pages.slice(1, -1).map(p => p.id),
-    ['network', 'radios', 'firewall', 'ipsec', 'wireguard', 'interfaces', 'dhcp', 'dns', 'ddns', 'routing', 'asterisk', 'traffic', 'services', 'toolbox', 'logs']);
+    ['network', 'radios', 'firewall', 'ipsec', 'wireguard', 'interfaces', 'dhcp', 'dns', 'ddns', 'routing', 'asterisk', 'ups', 'traffic', 'metrics', 'services', 'toolbox', 'logs']);
 });
 
 test('invalid and duplicate module entries are ignored and base pages remain', () => {

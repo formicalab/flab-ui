@@ -1,0 +1,174 @@
+// Remote access & SSH hardening section of System settings:
+// - Dropbear SSH configuration (PasswordAuth, RootPasswordAuth, Port, Interface) wired into the page's unified
+//   pending-changes bell (core/editpage.js) with lockout protection
+// - /etc/dropbear/authorized_keys management (add/remove public keys with strength badges and lockout warnings).
+import { h } from '../../core/dom.js';
+import { t, tn } from '../../core/i18n.js';
+import { AuthError, can, ubus } from '../../core/ubus.js';
+import { alert, badge, button, closeButton, linkButton, mono, muted } from '../../core/ui.js';
+import { openDialog } from '../../core/modal.js';
+
+const KEY_RE = /^(ssh-ed25519|sk-ssh-ed25519@openssh\.com|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa|ssh-mldsa44-ed25519)\s+[A-Za-z0-9+/=]{32,2048}(\s+\S.*)?$/;
+const STRENGTH_KIND = { good: 'success', fair: 'warning', weak: 'danger' };
+
+const keyState = { busy: false, msg: null };
+
+export const accessBusy = () => keyState.busy;
+
+async function saveKeys(lines, rerender, reload) {
+  keyState.busy = true;
+  keyState.msg = null;
+  rerender();
+  try {
+    const r = await ubus('flab.system', 'ssh_keys_save', { keys: lines });
+    if (!r?.ok) throw new Error(r?.error || t('Could not save SSH keys.'));
+    keyState.msg = { kind: 'success', text: tn('{n} SSH key saved to /etc/dropbear/authorized_keys.', '{n} SSH keys saved to /etc/dropbear/authorized_keys.', r.count) };
+    await reload();
+  } catch (e) {
+    if (e instanceof AuthError) { reload?.(); return; }
+    keyState.msg = { kind: 'danger', text: e.message };
+  } finally {
+    keyState.busy = false;
+    rerender();
+  }
+}
+
+function openAddKeyDialog(existing, rerender, reload) {
+  const input = h('textarea', {
+    className: 'form-control font-monospace small',
+    rows: 4,
+    placeholder: 'ssh-ed25519 AAAA... user@host',
+    spellcheck: false,
+  });
+  const errEl = h('div', { className: 'text-danger small mt-2', hidden: true });
+  const validate = () => {
+    const val = input.value.trim();
+    if (!val) { errEl.hidden = true; return null; }
+    if (val.includes('\n') || val.includes('\r')) { errEl.textContent = t('Paste one single-line OpenSSH public key.'); errEl.hidden = false; return null; }
+    if (!KEY_RE.test(val)) { errEl.textContent = t('Unsupported or malformed OpenSSH public key.'); errEl.hidden = false; return null; }
+    errEl.hidden = true;
+    return val;
+  };
+  input.oninput = validate;
+  const cancel = button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
+  const add = button('Add key', 'plus-lg', () => {
+    const valid = validate();
+    if (!valid) { errEl.hidden = false; if (!errEl.textContent) errEl.textContent = t('Enter an OpenSSH public key.'); return; }
+    dialog.close();
+    saveKeys([...existing.map(k => k.raw), valid], rerender, reload);
+  }, 'btn-primary');
+  const dialog = openDialog({
+    title: t('Add SSH authorized key'),
+    body: h('div', {},
+      h('p', { className: 'text-secondary small' }, t('Paste an OpenSSH public key line (for example ecdsa-sha2-nistp384, sk-ssh-ed25519@openssh.com, or ssh-ed25519).')),
+      input,
+      errEl),
+    footer: [cancel, add],
+    staticBackdrop: true,
+  });
+}
+
+function confirmRemoveKey(keys, idx, passwordAuthOn, rerender, reload) {
+  const target = keys[idx];
+  const lastKeyLockout = keys.length === 1 && !passwordAuthOn;
+  const cancel = button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
+  const del = button('Remove key', 'trash', () => {
+    dialog.close();
+    saveKeys(keys.filter((_, i) => i !== idx).map(k => k.raw), rerender, reload);
+  }, 'btn-danger');
+  const dialog = openDialog({
+    title: t('Remove SSH key?'),
+    body: h('div', { className: 'vstack gap-2' },
+      h('p', { className: 'mb-0' }, t('Remove {type} ({comment}) from /etc/dropbear/authorized_keys?', { type: target.type, comment: target.comment || t('no comment') })),
+      lastKeyLockout ? alert('danger', 'shield-exclamation', t('Lockout risk'), t('Password authentication is disabled and this is the last authorized SSH key. Removing it will lock you out of SSH.')) : null),
+    footer: [cancel, del],
+    staticBackdrop: true,
+  });
+}
+
+function dropbearCard(ctx, keys) {
+  const dv = ctx.draft.dropbear;
+  if (!dv) return h('div', { className: 'text-secondary' }, t('No Dropbear SSH configuration found.'));
+  const dis = !ctx.canEdit;
+  const portInput = h('input', {
+    type: 'number', min: 1, max: 65535, className: 'form-control form-control-sm', value: String(dv.port ?? '22'), disabled: dis,
+    oninput: e => { dv.port = e.target.value; ctx.touched(); },
+  });
+  ctx.inputs['dropbear.port'] = portInput;
+  const ifaceSelect = h('select', {
+    className: 'form-select form-select-sm', disabled: dis,
+    onchange: e => { dv.interface = e.target.value; ctx.touched(); },
+  },
+  h('option', { value: '' }, t('Every interface')),
+  ...(ctx.data.interfaces ?? []).map(n => h('option', { value: n, selected: n === dv.interface }, n)));
+  ctx.inputs['dropbear.interface'] = ifaceSelect;
+  const pwCheck = h('input', {
+    type: 'checkbox', className: 'form-check-input', checked: Boolean(dv.password_auth), disabled: dis,
+    onchange: e => { dv.password_auth = e.target.checked; syncWarn(); ctx.touched(); },
+  });
+  ctx.inputs['dropbear.password_auth'] = pwCheck;
+  const rootPwCheck = h('input', {
+    type: 'checkbox', className: 'form-check-input', checked: Boolean(dv.root_password_auth), disabled: dis,
+    onchange: e => { dv.root_password_auth = e.target.checked; syncWarn(); ctx.touched(); },
+  });
+  ctx.inputs['dropbear.root_password_auth'] = rootPwCheck;
+  const warnBox = h('div', {});
+
+  const syncWarn = () => {
+    const noPw = !pwCheck.checked || !rootPwCheck.checked;
+    warnBox.replaceChildren(...(noPw && keys.length === 0
+      ? [alert('danger', 'shield-exclamation', t('Add an SSH key first'), t('Disabling password authentication with zero authorized keys will lock out SSH access.'))]
+      : []));
+  };
+  syncWarn();
+
+  return h('div', { className: 'vstack gap-3' },
+    h('div', { className: 'subheader mb-0' }, t('Dropbear SSH server')),
+    h('div', { className: 'row g-3' },
+      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('SSH port')), portInput),
+      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('Listen interface')), ifaceSelect)),
+    h('div', { className: 'vstack gap-2' },
+      h('label', { className: 'form-check form-switch mb-0' }, pwCheck, h('span', { className: 'form-check-label' }, t('Allow password authentication'))),
+      h('label', { className: 'form-check form-switch mb-0' }, rootPwCheck, h('span', { className: 'form-check-label' }, t('Allow root password authentication')))),
+    warnBox);
+}
+
+export function accessPanel(ctx) {
+  const acc = ctx.data.access;
+  if (!acc) return h('div', { className: 'text-secondary' }, t('Remote access configuration is not available on this router.'));
+  const db = ctx.draft.dropbear ?? acc.dropbear?.[0] ?? null;
+  const keys = acc.authorized_keys ?? [];
+  const canEditKeys = can('flab.system', 'ssh_keys_save');
+
+  const keysBlock = h('div', { className: 'vstack gap-2 pt-3 border-top' },
+    h('div', { className: 'd-flex flex-wrap justify-content-between align-items-center gap-2' },
+      h('div', {},
+        h('div', { className: 'subheader mb-0' }, t('Authorized SSH keys')),
+        h('div', { className: 'text-secondary small' }, mono('/etc/dropbear/authorized_keys'))),
+      canEditKeys ? button('Add SSH key', 'plus-lg', () => openAddKeyDialog(keys, ctx.rerender, ctx.reload), 'btn-outline-primary', { disabled: keyState.busy }) : null),
+    keyState.msg ? h('div', { className: `alert alert-${keyState.msg.kind} alert-dismissible mb-0`, role: 'status' },
+      keyState.msg.text, closeButton(() => { keyState.msg = null; ctx.rerender(); }, 'Dismiss')) : null,
+    keys.length
+      ? h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter mb-0' },
+        h('thead', {}, h('tr', {},
+          h('th', {}, t('Type')),
+          h('th', {}, t('Comment')),
+          h('th', {}, t('Key')),
+          canEditKeys ? h('th', { className: 'text-end' }, '') : null)),
+        h('tbody', {}, keys.map((k, idx) => h('tr', {},
+          h('td', {}, badge(k.type, STRENGTH_KIND[k.strength] ?? '')),
+          h('td', { className: 'text-break' }, k.comment || muted(t('no comment'))),
+          h('td', { className: 'font-monospace small text-secondary' }, k.key.length > 28 ? `${k.key.slice(0, 14)}…${k.key.slice(-10)}` : k.key),
+          canEditKeys ? h('td', { className: 'text-end' }, button('', 'trash', () => confirmRemoveKey(keys, idx, db?.password_auth !== false, ctx.rerender, ctx.reload), 'btn-icon btn-ghost-danger', { title: t('Remove key'), ariaLabel: t('Remove key') })) : null)))))
+      : h('div', { className: 'text-secondary small' }, t('No SSH public keys are installed in /etc/dropbear/authorized_keys.')));
+
+  const webLink = ctx.data.uhttpd?.instances?.length ? h('div', { className: 'text-secondary small pt-3 border-top' },
+    t('HTTP/HTTPS web server settings (uhttpd) are managed in the '),
+    linkButton(t('Web server'), () => ctx.layout.jump('uhttpd'), 'p-0 align-baseline'),
+    t(' section.')) : null;
+
+  return h('div', { className: 'vstack gap-3' },
+    dropbearCard(ctx, keys),
+    keysBlock,
+    webLink);
+}

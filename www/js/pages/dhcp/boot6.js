@@ -2,7 +2,7 @@
 // boot file (IPv6 PXE) the address of one, by the client's architecture code. A row is edited in the side panel (drawers.js); editing happens in the draft
 // (see model.js) and nothing is written until the review in the bell is saved. Tabler's card table.
 import { h } from '../../core/dom.js';
-import { badge, button, cardHead, mono, muted } from '../../core/ui.js';
+import { badge, button, cardHead, mono, muted, rollbackBadge } from '../../core/ui.js';
 import { rowAction, rowClass, settingsButton } from './rows.js';
 
 // The text of an architecture code.
@@ -26,7 +26,7 @@ export function bootCard(ctx) {
   const count = ctx.draft.boot6.filter(r => !r.removed).length;
   const add = button('Add entry', 'plus-lg', () => ctx.openBoot(null), 'btn-outline-primary', { disabled: !ctx.canEdit });
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'hdd-network', title: 'Network boot (PXE)', subtitle: `${count} boot file${count === 1 ? '' : 's'} for DHCPv6 clients`, end: add }),
+    cardHead({ iconName: 'hdd-network', title: 'Network boot (PXE)', subtitle: `${count} boot file${count === 1 ? '' : 's'} for DHCPv6 clients`, end: [rollbackBadge(30), add] }),
     h('div', { className: 'card-body border-bottom text-secondary small' }, 'The boot file address odhcpd hands to DHCPv6 clients that ask for one (IPv6 PXE), for example tftp://[fd11::1]/pxe.efi. The architecture code is the one the client reports: 7 is EFI x64, 11 is EFI Arm 64. An entry without a code is used for every client that has no entry of its own.'),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table' },
       h('thead', {}, h('tr', {}, ['Boot file address', 'For', 'State', ''].map(t => h('th', {}, t)))),

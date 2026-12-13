@@ -4,7 +4,7 @@
 // otherwise. An Add menu in the header adds a network on a radio.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { badge, button, cardHead, muted } from '../../core/ui.js';
+import { badge, button, cardHead, muted, rollbackBadge } from '../../core/ui.js';
 import { latest } from '../../core/rates.js';
 import { fmtLine } from '../../core/format.js';
 import { MODE_BADGE } from '../wifi/editors.js';
@@ -89,6 +89,6 @@ export function networksTable(rows, radios, edit, ctx, actions, selectedId) {
     : h('div', { className: 'card-body' }, muted('No access point, client network or mesh point is configured. Use Add network to create one.'));
   return h('div', { className: 'card rd-card' },
     cardHead({ iconName: 'wifi', title: 'Wireless networks', subtitle: 'Access points, client networks and mesh points of every radio; click a row or its cogwheel to change one',
-      end: [badge(String(rows.length), rows.length ? 'info' : ''), edit?.wifi?.editable ? addMenu(radios, actions, edit.canEdit) : null] }),
+      end: [edit?.wifi?.editable ? rollbackBadge(30) : null, badge(String(rows.length), rows.length ? 'info' : ''), edit?.wifi?.editable ? addMenu(radios, actions, edit.canEdit) : null] }),
     body);
 }

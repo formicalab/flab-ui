@@ -44,6 +44,14 @@ const state = {
 // Whether BIRD is installed, from the last Routes poll (it decides whether the BGP tab is offered).
 let hasBird = false;
 
+// Deep-link target called by pages/index.js when navigating directly to a BGP peer from another page (such as IPsec).
+export function openBgpPeer(name) {
+  if (!name) return;
+  hasBird = true;
+  state.tab = 'bgp';
+  state.bsec = `peer-${name}`;
+}
+
 // Asks the kernel about a query. A failure (an ACL that was not granted, an old plugin) becomes an answer the
 // card shows instead of failing the whole page; an expired session is still raised.
 const ask = query => ubus('flab.routing', 'lookup', query).catch(e => {

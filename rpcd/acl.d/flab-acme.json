@@ -1,0 +1,17 @@
+{
+  "flab": {
+    "description": "flab-ui ACME certificate editing via staged UCI edits with automatic rollback (no uci get: credentials are write-only)",
+    "read": {
+      "ubus": {
+        "uci": ["changes"]
+      },
+      "uci": ["acme"]
+    },
+    "write": {
+      "ubus": {
+        "uci": ["set", "add", "delete", "revert", "apply", "confirm", "rollback"]
+      },
+      "uci": ["acme"]
+    }
+  }
+}

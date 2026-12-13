@@ -6,7 +6,7 @@
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { fmtSpan } from '../../core/format.js';
-import { badge, button, cardHead, mono, muted } from '../../core/ui.js';
+import { badge, button, cardHead, mono, muted, rollbackBadge } from '../../core/ui.js';
 import { openTool, toolboxAvailable } from '../index.js';
 import { openClientDrawer } from '../../core/clientdrawer.js';
 import { clientList, hostNorm, staticFrom } from './model.js';
@@ -145,7 +145,7 @@ export function clientsCard(ctx, filter, { controls }) {
     ? shown.map(c => clientRow(ctx, c))
     : [h('tr', {}, h('td', { colSpan: 7, className: 'text-secondary' }, all.length ? 'No client matches the filter.' : 'No clients and no static leases.'))];
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'laptop', title: 'DHCP clients', subtitle: `${shown.length} of ${all.length} · ${statics} static lease${statics === 1 ? '' : 's'}`, end: add }),
+    cardHead({ iconName: 'laptop', title: 'DHCP clients', subtitle: `${shown.length} of ${all.length} · ${statics} static lease${statics === 1 ? '' : 's'}`, end: [rollbackBadge(30), add] }),
     h('div', { className: 'card-body border-bottom d-flex flex-wrap align-items-center gap-2' },
       h('div', { className: 'flex-grow-1', style: 'min-width: 14rem; max-width: 28rem' }, controls.search), controls.iface.node, controls.type.node),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table dhcp-clients' },

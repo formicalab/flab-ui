@@ -4,7 +4,7 @@
 // Tabler's card table, badges, status and form switch.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { badge, button, cardHead, muted } from '../../core/ui.js';
+import { badge, button, cardHead, muted, rollbackBadge } from '../../core/ui.js';
 import { fmtBytes, fmtNum } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
 import { describeMatch, packetsPerSec, fmtPps, ruleKey } from './util.js';
@@ -158,6 +158,7 @@ export function rulesCard(fw, ctx = null) {
       title: 'Traffic rules',
       subtitle: tn('{n} rule in the order the firewall evaluates them · a rule with no destination is about the router itself', '{n} rules in the order the firewall evaluates them · a rule with no destination is about the router itself', fw.rules.length),
       end: [
+        ctx ? rollbackBadge(30) : null,
         allRows.length ? zoneSel : null,
         allRows.length ? searchInput : null,
         ctx ? addButton(t('Add rule'), () => ctx.edit('rules', null), ctx.canEdit) : null,
@@ -173,7 +174,7 @@ export function redirectsCard(fw, ctx = null) {
   const rows = fw.rows?.redirects ?? fw.redirects;
   return h('div', { className: 'card' },
     cardHead({ iconName: 'arrow-left-right', title: 'Port forwards and NAT', subtitle: t('{n} configured · a port forward (DNAT) sends traffic that arrives at the router to a host inside', { n: fw.redirects.length }),
-      end: ctx ? addButton(t('Add port forward'), () => ctx.edit('redirects', null), ctx.canEdit) : null }),
+      end: ctx ? [rollbackBadge(30), addButton(t('Add port forward'), () => ctx.edit('redirects', null), ctx.canEdit)] : null }),
     table(cols, rows.map(r => redirectRow(r, rows, ctx)), t('No port forwards or NAT rules are configured. Add a port forward to make a service inside reachable from outside.')),
     ctx ? h('div', { className: 'card-footer text-secondary small' }, t('Click a port forward, or its cogwheel, for every option. A NAT section of the file is listed here and edited in the file.')) : null);
 }

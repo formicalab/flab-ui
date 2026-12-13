@@ -54,13 +54,29 @@ function remotePeerHost(conn) {
   return raw && raw !== '%any' && raw !== '0.0.0.0' && raw !== '::' && !raw.includes('/') && !raw.startsWith('%') ? raw : null;
 }
 
+// Finds BGP peers (from optional flab.bgp status) carried over any xfrm interface or peer address of `conn`.
+function matchingBgpPeers(conn, bgp) {
+  const peers = bgp?.daemon?.running ? (bgp.peers ?? []) : [];
+  if (!peers.length) return [];
+  const ifaces = new Set();
+  const ips = new Set();
+  for (const ch of conn.children) {
+    for (const sa of ch.sas) {
+      if (sa.iface?.name) ifaces.add(sa.iface.name);
+      if (sa.iface?.peer) ips.add(sa.iface.peer);
+    }
+  }
+  return peers.filter(p => (p.iface && ifaces.has(p.iface)) || (p.neighbor && ips.has(p.neighbor)));
+}
+
 // The first card of a connection: its name, state and grade, and the two-layer Phase 1 / Phase 2 diagram.
-function headCard(conn, onReload) {
+function headCard(conn, onReload, bgp) {
   const up = conn.state === 'ESTABLISHED';
   const r = conn.rating;
   const cfg = conn.config;
   const where = conn.ike ? `${conn.ike.local_host} ⇄ ${conn.ike.remote_host}` : `${cfg.local_addrs[0] ?? '%any'} ⇄ ${cfg.remote_addrs[0] ?? '%any'}`;
   const peer = toolboxAvailable() ? remotePeerHost(conn) : null;
+  const bgpPeers = matchingBgpPeers(conn, bgp);
   const warnings = r.warnings.filter(w => !/Authenticated with a pre-shared key/i.test(w.text));
   return h('div', { className: 'card ipsec-head' },
     h('div', { className: `card-status-top bg-${up ? 'success' : 'danger'}` }),
@@ -76,7 +92,7 @@ function headCard(conn, onReload) {
       ],
     }),
     h('div', { className: 'card-body' },
-      connectionDiagram(conn),
+      connectionDiagram(conn, bgpPeers),
       warnings.length ? h('ul', { className: 'warnings list-unstyled vstack gap-2 mt-3 mb-0 pt-3 border-top' },
         warnings.map(w => h('li', { className: `${w.level} d-flex align-items-center gap-2 ${w.level === 'bad' ? 'text-danger' : 'text-warning'}` },
           h('span', { className: 'flex-shrink-0' }, icon(w.level === 'bad' ? 'shield-exclamation' : 'exclamation-triangle')), t(w.text)))) : null));
@@ -254,6 +270,6 @@ function tunnelCard(conn, child, onReload) {
 
 //#region traffic
 // The cards of a connection's section, one under the other: header and unified diagram (with interface, live traffic sparkline, and counters), Phase 1 IKE SA, then Phase 2 tunnel for each child SA.
-export function connectionCards(conn, onReload) {
-  return [headCard(conn, onReload), ikeCard(conn), ...conn.children.map(c => tunnelCard(conn, c, onReload))];
+export function connectionCards(conn, onReload, bgp = null) {
+  return [headCard(conn, onReload, bgp), ikeCard(conn), ...conn.children.map(c => tunnelCard(conn, c, onReload))];
 }

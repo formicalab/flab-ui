@@ -27,8 +27,8 @@
 
 'use strict';
 import { deferred } from 'flab.worker';
-
 import { connect } from 'ubus';
+import { lsdir } from 'fs';
 import { run, ubus_call, uci_all, sysfs, safe_ifname, num, security_label, iw_channel_info } from 'flab.util';
 
 // Options of a wireless section that hold a secret: never returned. The WPA passphrase and WEP keys, the SAE password,
@@ -310,6 +310,18 @@ function phy_device(phy) {
 	let bus = match(trim(run(`readlink ${base}/subsystem 2>/dev/null`) ?? ''), /\/([a-z0-9_-]+)$/);
 	if (bus)
 		out.bus = bus[1];
+	if (out.driver && match(out.driver, /^[A-Za-z0-9_-]+$/)) {
+		let wed = sysfs(`/sys/module/${out.driver}/parameters/wed_enable`);
+		if (wed == null && match(out.driver, /^mt7/)) {
+			// Platform drivers (e.g. mt798x-wmac, mt7622-wmac) expose wed_enable on the loaded mt76*/mt79* module.
+			for (let mod in sort(lsdir('/sys/module') ?? [])) {
+				let v = sysfs(`/sys/module/${mod}/parameters/wed_enable`);
+				if (v != null) { wed = v; break; }
+			}
+		}
+		if (wed != null)
+			out.wed = (wed == 'Y' || wed == '1');
+	}
 	return out;
 }
 

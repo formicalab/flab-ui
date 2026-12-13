@@ -1,7 +1,7 @@
 // The global defaults (the first `defaults` section of /etc/config/firewall): the default policies card (placed directly above the zone matrix so
 // verdict changes preview live in the matrix) and the Global settings panel (protections, flow offloading and kernel switches).
 import { h } from '../../core/dom.js';
-import { badge, cardHead } from '../../core/ui.js';
+import { badge, cardHead, rollbackBadge } from '../../core/ui.js';
 import { fieldRow } from '../../core/forms.js';
 import { t } from '../../core/i18n.js';
 import { DEFAULT_FIELDS, DEFAULT_GROUPS } from './schema.js';
@@ -58,7 +58,7 @@ export function defaultPoliciesCard(ctx) {
     h('div', {}, t('Without a value the firewall drops (OpenWrt\'s own configuration sets input and forward to REJECT and output to ACCEPT).')),
   ];
   return h('div', { className: 'card fw-defaults' },
-    cardHead({ iconName: 'shield-lock', title: g.title, subtitle }),
+    cardHead({ iconName: 'shield-lock', title: g.title, subtitle, end: rollbackBadge(30) }),
     h('div', { className: 'card-body' }, h('div', { className: 'row g-3' }, fields.map(f => policyPicker(f, ctx)))));
 }
 
@@ -71,6 +71,7 @@ export function defaultsHead(draft) {
     iconName: 'gear', title: 'Global settings',
     subtitle: 'Protections, flow offloading and kernel switches',
     end: [
+      rollbackBadge(30),
       badge(`input ${inp}`, VERDICT_BADGE[inp] ?? '', 'Default policy for traffic to the router, for a zone with none of its own'),
       badge(`forward ${fwd}`, VERDICT_BADGE[fwd] ?? '', 'Default policy for unforwarded inter-zone traffic and zones with none of their own'),
       d.flow_offloading ? badge(d.flow_offloading_hw ? t('hardware offloading') : t('software offloading'), 'success') : null,

@@ -22,11 +22,13 @@ peers are discovered at run time, so other boards are shown as they are, but the
 | Devices and Interfaces | The network as a board, from cable to interface, with bridges; edit it. Additional views show bridge/switch VLANs and connected Wi-Fi and Ethernet devices (with Client 360°). The ports and the radios open their own pages. |
 | Routing | Kernel routes and rules; edit the static routes; BGP when BIRD is installed. |
 | Asterisk | The Asterisk PBX when it is installed (read only apart from three reload buttons and an in-memory PJSIP Logger): daemon status, PJSIP registrations, endpoints and contacts, the calls in progress with their codecs, the recent calls, the loaded dialplan as a browser, a routing map and a number tester, and the configuration files with secrets hidden. |
-| Traffic | Bandwidth, connections and nlbwmon usage; edit the nlbwmon settings. |
+| UPS | Network UPS Tools (NUT) power and battery telemetry (`flab-ui-mod-ups`): online/battery state, charge, runtime, load, voltage, outlets, raw NUT variables, and Overview battery alerts. |
+| Traffic | Bandwidth, connections, MediaTek PPE/WED hardware offload inspector, and nlbwmon usage; edit the nlbwmon settings. |
+| System settings | `/etc/config/system` (general, time zone and NTP, logging, kernel and cron), editable ACME TLS certificates (`ec384` recommended) and renewal, rollback-safe Web server (`/etc/config/uhttpd`) settings and self-signed defaults, Dropbear SSH settings and authorized keys, and configuration backup download and restore. |
 | Services | List, start, stop, restart, enable and disable services. |
+| Metrics | Historical `collectd` RRD telemetry charts (`flab-ui-mod-metrics`): CPU, load, memory, temperatures, interfaces, Wi-Fi, and UPS trends over 1 h to 30 d. |
 | Toolbox | Ping, traceroute, MTR, DNS, TLS checks, a packet capture with pcap download, an iperf3 server and Wake-on-LAN. |
 | Logs | System and kernel log. |
-| System settings | `/etc/config/system`: general, time zone and NTP, logging, kernel and cron; configuration backup download and restore. |
 
 Each page reads from the program it manages (`swanctl`, `birdc`, `asterisk`, `wg`, `nft`, `iw`, `nlbw`, `unbound-control` and so
 on). These are optional: install the ones for the pages you use.

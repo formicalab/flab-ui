@@ -3,7 +3,7 @@
 // side panel (a click on the row or its cogwheel), has a remove (or Undo) button, a button adds a zone, and a row shows when it was changed and not saved yet.
 // Tabler's card table, badges and button list.
 import { h } from '../../core/dom.js';
-import { badge, button, cardHead, muted } from '../../core/ui.js';
+import { badge, button, cardHead, muted, rollbackBadge } from '../../core/ui.js';
 import { fmtBytes, fmtNum } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
 import { packetsPerSec, fmtPps } from './util.js';
@@ -83,7 +83,7 @@ export function zonesCard(fw, ctx = null) {
   ];
   const rows = fw.rows?.zones ?? fw.zones;
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'shield-check', title: 'Zones', subtitle: tn('{n} zone · policies are defaults, specific rules are exceptions', '{n} zones · policies are defaults, specific rules are exceptions', fw.zones.length), end: ctx ? addButton(t('Add zone'), () => ctx.edit('zones', null), ctx.canEdit) : null }),
+    cardHead({ iconName: 'shield-check', title: 'Zones', subtitle: tn('{n} zone · policies are defaults, specific rules are exceptions', '{n} zones · policies are defaults, specific rules are exceptions', fw.zones.length), end: ctx ? [rollbackBadge(30), addButton(t('Add zone'), () => ctx.edit('zones', null), ctx.canEdit)] : null }),
     h('div', { className: 'card-body border-bottom text-secondary small' },
       h('p', { className: 'mb-0' }, h('strong', { className: 'text-body' }, 'ACCEPT'), ' ', t('allows packets by default.'), ' ', h('strong', { className: 'text-body' }, 'REJECT'), ' ', t('refuses with a reply (TCP RST / ICMP unreachable).'), ' ', h('strong', { className: 'text-body' }, 'DROP'), ' ', t('silently discards with no reply. Replies to allowed connections are always permitted.'))),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table card-table table-vcenter fw-table' },

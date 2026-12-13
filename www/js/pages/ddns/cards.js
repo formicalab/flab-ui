@@ -3,7 +3,7 @@
 // core/forms.js (fields.js); the values, the rules and the status verdicts are in model.js.
 import { h, sleep } from '../../core/dom.js';
 import { AuthError, can, ubus } from '../../core/ubus.js';
-import { alert, badge, button, cardHead, datagrid, extraOptions, mono, muted, spinner } from '../../core/ui.js';
+import { alert, badge, button, cardHead, datagrid, extraOptions, mono, muted, rollbackBadge, spinner } from '../../core/ui.js';
 import { GLOBAL_FIELDS, SERVICE_FIELDS } from './schema.js';
 import { ago, currentIp, effective, isNoteworthy, parseLog, removeService, restoreService, spanWords, timing, verdictOf } from './model.js';
 import { controlFor } from './fields.js';
@@ -202,7 +202,7 @@ export function serviceHead(ctx, svc) {
     ? button('Undo', 'arrow-counterclockwise', () => { restoreService(ctx.draft, svc.id); ctx.touched(); ctx.redraw(); })
     : button(svc.isNew ? 'Discard' : 'Remove', 'trash', () => { removeService(ctx.draft, svc.id); ctx.touched(); ctx.redraw(); }, 'btn-outline-secondary',
       { disabled: !ctx.canEdit, title: svc.isNew ? 'Throw this service away' : `Stop updating ${svc.name} and delete this service` });
-  return cardHead({ iconName: off ? 'trash' : 'cloud', tone: off ? 'danger' : 'primary', title: svc.name || 'New service', subtitle: describe(ctx, svc), end: [state, settings, remove] });
+  return cardHead({ iconName: off ? 'trash' : 'cloud', tone: off ? 'danger' : 'primary', title: svc.name || 'New service', subtitle: describe(ctx, svc), end: [rollbackBadge(30), state, settings, remove] });
 }
 
 // The body of a service's panel: its status and actions (the options are in the side panel). A service that is not saved yet, or is to be removed,
@@ -223,7 +223,7 @@ export function globalHead(ctx) {
   return cardHead({
     iconName: 'gear', title: 'Global settings',
     subtitle: `ddns-scripts ${d.version ?? ''} · ${d.atBoot ? 'starts at boot' : 'does not start at boot'} · run files in ${d.rundir}`,
-    end: badge(d.running ? 'updater running' : 'updater not running', d.running ? 'success' : 'warning'),
+    end: [rollbackBadge(30), badge(d.running ? 'updater running' : 'updater not running', d.running ? 'success' : 'warning')],
   });
 }
 

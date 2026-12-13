@@ -4,7 +4,7 @@
 // Throughput is derived in the browser from successive counter samples (rates.js), which is why every poll goes through record() before the data is rendered.
 import { h } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
-import { ubus } from '../../core/ubus.js';
+import { optional, ubus } from '../../core/ubus.js';
 import { healthBanner, statCard, statCards, GRADE_KIND } from '../../core/ui.js';
 import { createSections } from '../../core/sections.js';
 import { searchControl, selectControl, pauseControl } from '../../core/controls.js';
@@ -15,9 +15,16 @@ import { connectionCards, connId, connTitle } from './connection.js';
 import { daemonCard, scoringCard } from './daemon.js';
 import { topologyCard } from './diagram.js';
 import { overviewCard, STATES } from './overview.js';
+import { routingAvailable } from '../index.js';
 
 // View state that must survive the redraw on every poll: the overview's filter (text and state), the section on show and the paused flag.
 const state = { q: '', filter: 'all', section: 'daemon', paused: false, reload: null };
+
+// Deep-link target called by pages/index.js when navigating directly to one connection from another page (such as BGP).
+export function openConnection(key) {
+  if (!key) return;
+  state.section = key.startsWith('conn-') ? key : `conn-${String(key).replace(/[^A-Za-z0-9_-]/g, '_')}`;
+}
 
 // The layout on screen, for the Back button to put the section it left on show again.
 let shown = null;
@@ -84,11 +91,14 @@ export default {
   interval: 10000,
   isPaused: () => state.paused,
 
-  // Fetches the status and feeds the counters to the rate tracker before anything is rendered.
+  // Fetches the status (plus optional BGP peer status for cross-linking) and feeds the counters to the rate tracker.
   load: async () => {
-    const data = await ubus('flab.ipsec', 'status');
+    const [data, bgp] = await Promise.all([
+      ubus('flab.ipsec', 'status'),
+      routingAvailable() ? optional(ubus('flab.bgp', 'status')) : null,
+    ]);
     record(data);
-    return data;
+    return { ...data, bgp };
   },
 
   // Command-bar controls, created once per visit: pause and refresh. The overview's filters are made here too and placed by its card.
@@ -123,7 +133,7 @@ export default {
     layout.panelOf('score', scoringCard());
     layout.panelOf('overview', topologyCard(conns, open), overviewCard(conns, filters, state, open));
     for (const c of conns) {
-      layout.panelOf(connId(c), connectionCards(c, state.reload));
+      layout.panelOf(connId(c), connectionCards(c, state.reload, data.bgp));
       layout.panels[connId(c)].classList.add('ipsec-conn', c.state === 'ESTABLISHED' ? 'is-up' : 'is-down');
     }
 

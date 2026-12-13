@@ -1,0 +1,11 @@
+{
+  "flab": {
+    "description": "flab-ui Metrics page: read-only historical collectd RRD time-series telemetry",
+    "read": {
+      "ubus": {
+        "flab.metrics": ["list", "series"]
+      }
+    },
+    "write": {}
+  }
+}

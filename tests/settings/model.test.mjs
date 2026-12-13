@@ -137,5 +137,42 @@ console.log('== formatting ==');
 check(m.fmtOffset(3600) === 'UTC+01:00' && m.fmtOffset(-18000) === 'UTC-05:00' && m.fmtOffset(19800) === 'UTC+05:30' && m.fmtOffset(0) === 'UTC+00:00', 'offsets as UTC±hh:mm');
 check(m.fmtLocal(1794401624) === '2026-11-11 12:53:44' && m.fmtDate(1794401624) === '2026-11-11' && m.fmtTime(1794401624) === '12:53:44', 'local seconds as a date and a time, without a browser time zone shift', m.fmtLocal(1794401624));
 
+console.log('== acme and dropbear extras ==');
+const ex = await import(pathToFileURL(path.resolve(import.meta.dirname, '../../www/js/pages/settings/extras-model.js')).href);
+const extBase = {
+  certs: {
+    acme: {
+      installed: true, global_section: 'cfg01', account_email: 'a@example.com', debug: false,
+      configs: [{ name: 'main', enabled: true, staging: false, domains: ['r.example.com'], key_type: 'rsa2048', validation_method: 'dns', dns: 'dns_cf', credential_names: ['CF_Token'] }],
+    },
+  },
+  access: {
+    dropbear: [{ section: 'cfg01', port: '22', interface: '', password_auth: true, root_password_auth: true }],
+    authorized_keys: [],
+  },
+};
+const extDraft = ex.extraDraftFrom(extBase);
+check(ex.extraChangesOf(extBase, extDraft).length === 0, 'clean acme/dropbear draft has no changes');
+extDraft.acme.account_email = 'bad-email';
+check(ex.extraProblems(extBase, extDraft).errors.some(e => e.key === 'acme.account_email'), 'invalid acme email is an error');
+extDraft.acme.account_email = 'b@example.com';
+extDraft.acme.profiles.main.key_type = 'ec384';
+extDraft.acme.profiles.main.credentials = ['CF_Token=super-secret-value'];
+const acmeChanges = ex.extraChangesOf(extBase, extDraft);
+check(acmeChanges.some(c => c.key === 'acme.profile.main' && !c.to.includes('super-secret-value') && c.to.includes('hidden')), 'write-only acme credentials never leak into change diff', j(acmeChanges));
+const acmeOps = ex.extraPlan(extBase, extDraft);
+check(acmeOps.some(o => o.config === 'acme' && o.section === 'main' && o.values?.key_type === 'ec384' && o.values?.credentials?.[0] === 'CF_Token=super-secret-value'), 'acme plan stages key_type and credentials', j(acmeOps));
+check(!acmeOps.some(o => o.op === 'delete'), 'acme plan never emits delete for absent options (avoids ubus code 4)', j(acmeOps));
+extBase.certs.acme.configs[0].legacy_options = ['keylength'];
+extBase.certs.acme.configs[0].calias = 'old.example.com';
+const extDraftDel = ex.extraDraftFrom(extBase);
+extDraftDel.acme.profiles.main.calias = '';
+const acmeDelOps = ex.extraPlan(extBase, extDraftDel);
+check(acmeDelOps.some(o => o.op === 'delete' && o.options.includes('keylength') && o.options.includes('calias') && !o.options.includes('dalias')), 'acme plan deletes only legacy/cleared options that existed in UCI', j(acmeDelOps));
+extDraft.dropbear.password_auth = false;
+check(ex.extraProblems(extBase, extDraft).errors.some(e => e.key === 'dropbear.password_auth'), 'disabling ssh password auth with 0 authorized keys is blocked');
+extBase.access.authorized_keys.push({ raw: 'ssh-ed25519 AAAA test' });
+check(ex.extraProblems(extBase, extDraft).errors.length === 0, 'disabling ssh password auth is allowed once a key exists');
+
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nall model checks passed');
 process.exit(failed ? 1 : 0);

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.19 - 2026-12-13
+
+### UPS & Metrics Modules, Hardware Offload/WED, Unified System Settings (ACME, uhttpd, SSH) & Rollback Badges
+
+- **Optional UPS module (`flab-ui-mod-ups`, route `#ups` under Apps):**
+  - Added `rpcd/ucode/flab.ups.uc` (`status`, `command`), `rpcd/acl.d/flab-ups.json`, `www/modules/ups.json`, and `pages/ups/index.js` for Network UPS Tools (NUT) standalone, netserver, and remote netclient monitoring (`upsc -l`, `upsc <target>`, `upsc -c`, `upscmd -l`).
+  - Displays online/battery/alarm posture, charge, runtime, load, input/output voltage, frequency, float power factor, outlets, connected NUT clients, raw variables, Overview battery/hardware alerts, and confirmed safe-only `upscmd` actions (`beeper.*`, `test.battery.*`) while hard-blocking power-cutting commands.
+- **Optional Metrics module (`flab-ui-mod-metrics`, route `#metrics` under System):**
+  - Added `rpcd/ucode/flab.metrics.uc` (`list`, `series`), `rpcd/acl.d/flab-metrics.json`, `www/modules/metrics.json`, and `pages/metrics/{index.js,chart.js}` serving downsampled `collectd` RRD time-series (strictly `lsdir()`-allowlisted) rendered as interactive pure-SVG charts across `1 h` to `30 d` ranges.
+- **Multi-router Hardware Offload & WED Inspector (`flab.traffic offload`, `flab.radio`, `pages/traffic/offload.js`, `pages/radios/hardware.js`):**
+  - Generalized Wireless Ethernet Dispatch (WED) discovery across all `/sys/module/*/parameters/wed_enable` drivers (`mt7615e`, `mt7915e`, `mt7996e`), `/sys/kernel/debug/wed*/{txinfo,rxinfo}` hardware TX/RX counters, MediaTek `ppe*` bound flows, `fw4` software/hardware offload + `bridger` prerequisites, and `WED` badges on `#radios`.
+- **IPsec ↔ BGP cross-linking (`pages/ipsec/*`, `pages/routing/bgp/*`, `pages/index.js`):**
+  - Linked BGP sessions traversing IPsec tunnels bidirectionally via clickable `BGP over tunnel` badges in IPsec diagrams and `IPsec · <name>` badges in BGP peer cards.
+- **Unified System settings — Certificates & ACME, Web server (`uhttpd`), and Remote access (`dropbear`):**
+  - Added `flab.system` `certs`, `acme_renew`, `acme_abort`, `access_config`, and `ssh_keys_save` plus dedicated write-only `rpcd/acl.d/flab-acme.json` (no `uci get acme`, keeping DNS API credentials write-only).
+  - Added **Certificates** (X.509 expiry table + Overview expiry alerts, ACME global settings, side-drawer profile editor with all 214 discovered `acme.sh` DNS API providers and per-provider variable hints, `ec384` recommendation, RSA⇄ECDSA symlink warning, and confirmed Renew/Abort), **Web server** (`/etc/config/uhttpd` instances, TLS cert picker, and self-signed defaults with 45 s rollback and self-lockout guards), and **Remote access** (Dropbear SSH + `/etc/dropbear/authorized_keys` with lockout protection).
+  - Unified `system`, `acme`, `uhttpd`, and `dropbear` edits under `#settings`'s single top-bar pending-changes bell (`settings/extras-model.js`, `settings/uhttpd-model.js`) and improved `core/editpage.js` to only revert configs with staged changes and support dynamic rollback timeouts.
+- **System menu ordering & consistent Rollback badges (`pages/index.js`, `core/ui.js`, all 10 editable pages):**
+  - Reordered the **System** menu logically (`System settings`, `Services`, `Metrics`, `Toolbox`, `Logs`) and folded `uhttpd` into **System settings** (`#uhttpd` kept as an alias).
+  - Added a compact shared `rollbackBadge()` pill (`Rollback · 30 s` / `45 s` / `90 s`) to every editable section/card header across all 10 rollback-protected pages, plus full Italian (`it-IT`) translations and unit/browser test coverage.
+
 ## 0.2.18 - 2026-12-13
 
 ### IPsec NAT-T, Initial-SA PFS, Tunnel Actions & Hardening

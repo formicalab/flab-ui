@@ -11,7 +11,7 @@
 // control or a save in progress (the Traffic page's isPaused asks `settingsEditor.paused`).
 import { h } from '../../core/dom.js';
 import { AuthError, optional, ubus } from '../../core/ubus.js';
-import { cardHead, statCard, statCards } from '../../core/ui.js';
+import { cardHead, rollbackBadge, statCard, statCards } from '../../core/ui.js';
 import { createSections } from '../../core/sections.js';
 import { fieldRow, note } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
@@ -202,7 +202,7 @@ export function settingsView(data, rerender) {
     prefix: 'nlbw', label: 'nlbwmon sections', current: ui.section, onPick: id => { ui.section = id; },
     items: GROUPS.map(g => ({ id: g.id, title: g.title, iconName: g.icon, blurb: BLURB[g.id], group: 'Settings' })),
   });
-  for (const g of GROUPS) layout.panel(g.id, cardHead({ iconName: g.icon, title: g.title }), groupBody(ctx, g));
+  for (const g of GROUPS) layout.panel(g.id, cardHead({ iconName: g.icon, title: g.title, end: rollbackBadge(30) }), groupBody(ctx, g));
   // Called after every edit: marks the controls that hold an error and the sections that hold one, refreshes the banner and the effect lines, and asks about
   // a path that was typed.
   ctx.sync = () => {

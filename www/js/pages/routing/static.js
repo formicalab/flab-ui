@@ -11,7 +11,7 @@
 import { h, sleep } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { AuthError, optional, ubus } from '../../core/ubus.js';
-import { badge, button, card, mono, statCard } from '../../core/ui.js';
+import { badge, button, card, mono, rollbackBadge, statCard } from '../../core/ui.js';
 import { note } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
 import { openDialog } from '../../core/modal.js';
@@ -192,7 +192,7 @@ function familyCard(ctx, fam, choices) {
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter card-table text-nowrap rt-static-table' },
       h('thead', {}, h('tr', {}, ...['Target', 'Gateway', 'Interface', 'Metric', 'Table', 'Type'].map(c => h('th', {}, c)), h('th', { title: 'The table the route lands in, and the policy rules that look it up' }, 'Consulted by'), h('th', {}, 'State'), h('th', {}))),
       h('tbody', {}, rows.length ? rows.map(r => routeRow(ctx, r, choices)) : h('tr', {}, h('td', { colSpan: 9, className: 'text-secondary' }, `No ${fam.label} static routes.`))))),
-    '', add);
+    '', h('div', { className: 'd-flex align-items-center gap-2' }, rollbackBadge(30), add));
 }
 //#endregion
 

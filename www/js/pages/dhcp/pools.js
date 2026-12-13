@@ -1,7 +1,7 @@
 // The panels of the interface pools (one `dhcp` section of /etc/config/dhcp each) and of the odhcpd daemon on the DHCP page. A pool's panel shows what it
 // serves; its options are edited in the side panel (drawers.js), as the zones of the DNS resolver are. The daemon's few options are in its panel.
 import { h } from '../../core/dom.js';
-import { alert, badge, button, cardHead, datagrid, extraOptions, mono, muted } from '../../core/ui.js';
+import { alert, badge, button, cardHead, datagrid, extraOptions, mono, muted, rollbackBadge } from '../../core/ui.js';
 import { DAEMON_FIELDS, GLOBAL_FIELDS } from './schema.js';
 import { poolRange, poolValue, removePool, restorePool } from './model.js';
 import { controlFor, inColumns } from './fields.js';
@@ -45,7 +45,7 @@ export function poolHead(ctx, pool) {
     ? button('Undo', 'arrow-counterclockwise', () => { restorePool(ctx.draft, pool.section); ctx.touched(); ctx.redraw(); })
     : button(pool.isNew ? 'Discard' : 'Remove', 'trash', () => { removePool(ctx.draft, pool.section); ctx.touched(); ctx.redraw(); }, 'btn-outline-secondary',
       { disabled: !ctx.canEdit, title: pool.isNew ? 'Throw this pool away' : `Stop serving ${pool.iface} and delete this pool` });
-  return cardHead({ iconName: off ? 'trash' : 'ethernet', tone: off ? 'danger' : 'primary', title: `Pool ${pool.iface}`, subtitle: off ? null : describe(ctx, pool), end: [state, settings, remove] });
+  return cardHead({ iconName: off ? 'trash' : 'ethernet', tone: off ? 'danger' : 'primary', title: `Pool ${pool.iface}`, subtitle: off ? null : describe(ctx, pool), end: [rollbackBadge(30), state, settings, remove] });
 }
 
 // The body of a pool's panel: what it serves and who holds a lease on it now. The options are in the side panel.
@@ -79,7 +79,7 @@ export function daemonHead(ctx) {
   return cardHead({
     iconName: 'cpu', title: 'odhcpd daemon',
     subtitle: `${d.maindhcp ? 'main DHCPv4 server' : 'not the main DHCPv4 server'} · log level ${d.loglevel === '' ? `${DAEMON_FIELDS.find(f => f.key === 'loglevel').default} (default)` : d.loglevel}`,
-    end: running == null ? muted('state not available') : badge(running ? 'running' : 'not running', running ? 'success' : 'danger'),
+    end: [rollbackBadge(30), running == null ? muted('state not available') : badge(running ? 'running' : 'not running', running ? 'success' : 'danger')],
   });
 }
 

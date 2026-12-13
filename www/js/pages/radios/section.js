@@ -2,7 +2,7 @@
 // use and the networks it carries) and a card with the radio as hardware. The radio's settings are edited in the side panel (core/drawer.js), opened by the Settings button
 // in the card's header; a network of the list opens its own panel. Tinted in the color of the band (parts.js bandColor).
 import { h } from '../../core/dom.js';
-import { badge, button, cardHead, healthBanner, muted } from '../../core/ui.js';
+import { badge, button, cardHead, healthBanner, muted, rollbackBadge } from '../../core/ui.js';
 import { airtimeBlock, bandColor, bandOf, channelStrip, hero, regulatoryNote, stateOf } from './parts.js';
 import { hardwareInfo, hardwareSummary } from './hardware.js';
 import { scanButton, spectrumSection } from './spectrum.js';
@@ -32,7 +32,7 @@ function radioHead(r, info, canConfigure, selected, actions) {
     : null;
   return cardHead({
     iconName: 'broadcast', tone: bandColor(r) ?? 'secondary', title: r.name, subtitle: hardwareSummary(r) || r.phy,
-    end: [badge(bandOf(r), 'info'), badge(state[0], state[1]), powerError(r.name), problemBadge(info.findings), powerMenu(r, info, actions.redraw), scanButton(r, actions.redraw), settings],
+    end: [canConfigure ? rollbackBadge(30) : null, badge(bandOf(r), 'info'), badge(state[0], state[1]), powerError(r.name), problemBadge(info.findings), powerMenu(r, info, actions.redraw), scanButton(r, actions.redraw), settings],
   });
 }
 

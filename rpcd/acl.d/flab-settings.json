@@ -1,18 +1,19 @@
 {
   "flab": {
-    "description": "flab-ui System settings page: edit /etc/config/system and create, download, validate or restore configuration backups. The write group includes restoring a backup, which can replace system files (credentials, startup scripts, programs) and is therefore root-equivalent: give it to administrators only",
+    "description": "flab-ui System settings and Web server pages: edit /etc/config/system, /etc/config/dropbear and /etc/config/uhttpd, manage SSH authorized keys, inspect/renew TLS certificates, and create, download, validate or restore configuration backups. The write group is root-equivalent: give it to administrators only",
     "read": {
       "ubus": {
-        "uci": ["get", "changes"]
+        "uci": ["get", "changes"],
+        "flab.system": ["certs", "access_config"]
       },
-      "uci": ["system"]
+      "uci": ["system", "dropbear", "uhttpd"]
     },
     "write": {
       "ubus": {
         "uci": ["set", "add", "delete", "revert", "apply", "confirm", "rollback"],
-        "flab.system": ["ntp_sync", "backup_create", "backup_download", "backup_begin", "backup_upload", "backup_inspect", "backup_restore", "backup_cancel"]
+        "flab.system": ["ntp_sync", "acme_renew", "acme_abort", "ssh_keys_save", "backup_create", "backup_download", "backup_begin", "backup_upload", "backup_inspect", "backup_restore", "backup_cancel"]
       },
-      "uci": ["system"]
+      "uci": ["system", "dropbear", "uhttpd"]
     }
   }
 }

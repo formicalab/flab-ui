@@ -287,9 +287,46 @@ function conntrack_info() {
 	return { count: nf_number('nf_conntrack_count'), max: nf_number('nf_conntrack_max'), acct: acct == null ? null : acct == 1 };
 }
 
+// Discovers debugfs directories matching `prefix` (e.g. ppe0/ppe1 or wed0/wed1); empty in fixtures or on other boards.
+function debugfs_dirs(pattern) {
+	if (getenv('FLAB_FIXTURES')) return [];
+	let dirs = [];
+	for (let name in lsdir('/sys/kernel/debug') ?? [])
+		if (match(name, pattern))
+			push(dirs, name);
+	return sort(dirs);
+}
+
+// Checks Wireless Ethernet Dispatch (WED) across ALL loaded kernel modules (mt7615e on MT7622, mt7915e on
+// MT7981/MT7986, mt7996e on MT7988, and any future WED-capable driver).
+function wed_status() {
+	if (getenv('FLAB_FIXTURES')) return { supported: false, enabled: false, drivers: [], driver: null };
+	let drivers = [];
+	let enabled = false;
+	for (let mod in sort(lsdir('/sys/module') ?? [])) {
+		let v = sysfs(`/sys/module/${mod}/parameters/wed_enable`);
+		if (v == null) continue;
+		let on = (v == 'Y' || v == '1');
+		push(drivers, { name: mod, enabled: on });
+		if (on) enabled = true;
+	}
+	return { supported: length(drivers) > 0, enabled, drivers, driver: drivers[0]?.name ?? null };
+}
+
+// Firewall4 flow offloading settings from /etc/config/firewall (@defaults).
+function fw4_offload() {
+	if (getenv('FLAB_FIXTURES')) return { sw: false, hw: false };
+	for (let name, s in uci_all('firewall')) {
+		if (s['.type'] == 'defaults')
+			return { sw: s.flow_offloading == '1', hw: s.flow_offloading == '1' && s.flow_offloading_hw == '1' };
+	}
+	return { sw: false, hw: false };
+}
+
 // The reply of `status`: what exists on this router.
 function status() {
 	let ct = conntrack_info();
+	let fw = fw4_offload();
 	return {
 		generated: time(),
 		conntrack: ct.count != null,
@@ -298,6 +335,7 @@ function status() {
 		acct: ct.acct,
 		nlbw: has_nlbw(),
 		nlbwmon_running: nlbwmon_running(),
+		offload: length(debugfs_dirs(/^ppe[0-9]+$/)) > 0 || length(debugfs_dirs(/^wed[0-9]+$/)) > 0 || wed_status().supported || fw.sw,
 	};
 }
 
@@ -1062,6 +1100,133 @@ function nlbwmon_paths(args) {
 
 //#endregion
 
+//#region Hardware offload (MediaTek PPE / WED)
+
+// Splits "host:port" at the last colon so IPv6 addresses keep their colons.
+function split_endpoint(ep) {
+	if (!ep) return { addr: '', port: null };
+	let ci = rindex(ep, ':');
+	if (ci < 0) return { addr: ep, port: null };
+	let addr = substr(ep, 0, ci);
+	if (substr(addr, 0, 1) == '[' && substr(addr, length(addr) - 1, 1) == ']')
+		addr = substr(addr, 1, length(addr) - 2);
+	return { addr, port: +substr(ep, ci + 1) };
+}
+
+// Parses one line of /sys/kernel/debug/ppeN/bind into a flow entry, or null for non-flow lines.
+function parse_ppe_flow(ppe, line) {
+	let m = match(line, /^([0-9a-f]+)[ ]+BND[ ]+(IPv[46])[ ]+([^ ]+)[ ]+orig=([^ ]+)->([^ ]+)[ ]+new=([^ ]+)->([^ ]+)/);
+	if (!m) return null;
+	let os = split_endpoint(m[4]), od = split_endpoint(m[5]);
+	let ns = split_endpoint(m[6]), nd = split_endpoint(m[7]);
+	let vm = match(line, /vlan=([0-9]+)/);
+	let pm = match(line, /packets=([0-9]+)/);
+	let bm = match(line, /bytes=([0-9]+)/);
+	return {
+		ppe, id: m[1], family: m[2], mode: m[3],
+		orig_src: os.addr, orig_sport: os.port, orig_dst: od.addr, orig_dport: od.port,
+		new_src: ns.addr, new_sport: ns.port, new_dst: nd.addr, new_dport: nd.port,
+		vlan: vm && +vm[1] > 0 ? +vm[1] : null,
+		packets: pm ? +pm[1] : 0,
+		bytes: bm ? +bm[1] : 0,
+	};
+}
+
+// Counts conntrack flows by offload tier (HW_OFFLOAD, SW OFFLOAD, or CPU-processed) in a single pass.
+function conntrack_offload_counts() {
+	let total = 0, hw = 0, sw = 0;
+	let f = open('/proc/net/nf_conntrack', 'r');
+	if (!f) return { total: 0, hw_offload: 0, sw_offload: 0, cpu: 0 };
+	let line;
+	while ((line = f.read('line')) != null && length(line) > 0) {
+		total++;
+		if (index(line, '[HW_OFFLOAD]') >= 0) hw++;
+		else if (index(line, '[OFFLOAD]') >= 0) sw++;
+	}
+	f.close();
+	return { total, hw_offload: hw, sw_offload: sw, cpu: total - hw - sw };
+}
+
+// Reads summed hex frame counters from one WED debugfs file (txinfo: WED_TX_MIB; rxinfo: WED_WPDMA_RX_D_MIB).
+function sum_wed_mib(path, prefix_re) {
+	let f = open(path, 'r');
+	if (!f) return null;
+	let sum = 0, seen = false, line;
+	while ((line = f.read('line')) != null && length(line) > 0) {
+		let m = match(line, prefix_re);
+		if (m) { sum += hex(m[1]); seen = true; }
+	}
+	f.close();
+	return seen ? sum : null;
+}
+
+// Hardware offload snapshot: WED engines/counters, MediaTek PPE tables & top bound flows, fw4 & bridger state, and conntrack offload breakdown.
+function offload() {
+	let ppe_list = debugfs_dirs(/^ppe[0-9]+$/);
+	let wed_list = debugfs_dirs(/^wed[0-9]+$/);
+	let wed = wed_status();
+	let fw4 = fw4_offload();
+	let bridger = {
+		installed: !getenv('FLAB_FIXTURES') && stat('/etc/init.d/bridger') != null,
+		running: !getenv('FLAB_FIXTURES') && trim(run('pidof bridger 2>/dev/null') ?? '') != '',
+	};
+	let ct = conntrack_offload_counts();
+	let weds = [];
+	for (let w in wed_list) {
+		let tx = sum_wed_mib(`/sys/kernel/debug/${w}/txinfo`, /^WED_TX_MIB\([0-9]+\)[ \t]+([0-9a-fA-F]+)/);
+		let rx = sum_wed_mib(`/sys/kernel/debug/${w}/rxinfo`, /^WED_WPDMA_RX_D_MIB\([0-9]+\)[ \t]+([0-9a-fA-F]+)/);
+		if (tx != null || rx != null)
+			push(weds, { name: w, tx_frames: tx, rx_frames: rx });
+	}
+	let ppes = [];
+	let flows = [];
+	for (let ppe in ppe_list) {
+		let bound = 0, total = 0;
+		let bf = open(`/sys/kernel/debug/${ppe}/bind`, 'r');
+		if (bf) {
+			let line;
+			while ((line = bf.read('line')) != null && length(line) > 0) {
+				let flow = parse_ppe_flow(ppe, line);
+				if (flow) {
+					bound++;
+					if (length(flows) < 500) push(flows, flow);
+				}
+			}
+			bf.close();
+		}
+		let ef = open(`/sys/kernel/debug/${ppe}/entries`, 'r');
+		if (ef) {
+			let line;
+			while ((line = ef.read('line')) != null && length(line) > 0)
+				if (match(line, /^[0-9a-f]+[ ]+/)) total++;
+			ef.close();
+		}
+		push(ppes, { name: ppe, bound, total });
+	}
+	flows = sort(flows, (a, b) => b.bytes - a.bytes);
+	if (length(flows) > 200) flows = slice(flows, 0, 200);
+	let names = {};
+	let all_names = name_maps().ip ?? {};
+	for (let fl in flows) {
+		for (let ip in [fl.orig_src, fl.orig_dst, fl.new_src, fl.new_dst])
+			if (ip && all_names[ip]) names[ip] = all_names[ip];
+	}
+	return {
+		generated: time(),
+		available: length(ppe_list) > 0 || length(wed_list) > 0 || wed.supported || fw4.sw,
+		wed,
+		weds,
+		fw4,
+		bridger,
+		ppes,
+		conntrack: ct,
+		flows,
+		names,
+	};
+}
+
+//#endregion
+
 // rpcd registration: ubus object flab.traffic. The args objects name the accepted fields and their types.
 return deferred({
 	'flab.traffic': {
@@ -1074,6 +1239,11 @@ return deferred({
 			args: { q: '', limit: 0, sort: '', proto: '', scope: '' },
 			call: function(request) {
 				return connections(request.args);
+			},
+		},
+		offload: {
+			call: function(request) {
+				return offload();
 			},
 		},
 		usage_periods: {

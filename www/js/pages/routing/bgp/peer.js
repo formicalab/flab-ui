@@ -3,6 +3,7 @@
 // its facts as label/value lists, the timers and shares as Tabler progress bars.
 
 import { h } from '../../../core/dom.js';
+import { t } from '../../../core/i18n.js';
 import { icon } from '../../../core/icons.js';
 import { badge, muted, mono } from '../../../core/ui.js';
 import { fmtNum, fmtBytes } from '../../../core/format.js';
@@ -10,6 +11,7 @@ import { bar, block, facts } from '../parts.js';
 import { peerClass, peerColor, peerTitle, isUp, stateDot, stateKind, isPrivateAs } from './util.js';
 import { peerActions } from './actions.js';
 import { peerConfigSection } from './config.js';
+import { openIpsec } from '../../index.js';
 
 // Tooltip text for each capability name BIRD reports, with the defining RFC.
 const CAP_HELP = {
@@ -41,16 +43,30 @@ function sessionChips(session) {
   }));
 }
 
+// Finds the IPsec connection whose child SA carries this BGP peer (by xfrm interface name or peer tunnel IP).
+function matchingIpsec(p, ipsec) {
+  const conns = ipsec?.connections ?? [];
+  return conns.find(c => c.children?.some(ch => ch.sas?.some(sa =>
+    (p.iface && sa.iface?.name === p.iface) || (p.neighbor && sa.iface?.peer === p.neighbor)))) ?? null;
+}
+
 // Facts of the session: FSM state, both endpoints, timers, TX queue, and the last error or
 // the next connect attempt when the session is down. Optional rows are null and skipped by facts().
-function sessionBlock(p) {
+function sessionBlock(p, ipsec = null) {
+  const tunnel = matchingIpsec(p, ipsec);
+  const tunnelLink = tunnel ? h('button', {
+    type: 'button',
+    className: `badge bg-${tunnel.state === 'ESTABLISHED' ? 'success' : 'danger'}-lt text-${tunnel.state === 'ESTABLISHED' ? 'success' : 'danger'} border-0 cursor-pointer ms-2`,
+    title: t('Open IPsec tunnel {name}', { name: tunnel.name }),
+    onclick: () => openIpsec(tunnel.key),
+  }, `IPsec · ${tunnel.name}`) : null;
   return block('BGP session', facts([
     ['State', h('span', { className: 'badge-list' }, badge(p.state, stateKind(p.state)), p.state !== p.protocol_state && p.protocol_state ? badge(`protocol ${p.protocol_state}`, '') : null)],
     ['Neighbor', h('span', {}, mono(p.neighbor ?? '–'), ` · AS ${p.neighbor_as ?? '–'}`, isPrivateAs(p.neighbor_as) ? ' (private)' : '')],
     ['Neighbor ID', mono(p.router_id ?? '–')],
     ['Local', h('span', {}, mono(p.source_address ?? '–'), ` · AS ${p.local_as ?? '–'}`)],
     ['Session type', sessionChips(p.session)],
-    ['Carried over', p.iface ? h('span', {}, mono(p.iface), ' (xfrm interface of an IPsec tunnel)') : muted('unknown')],
+    ['Carried over', p.iface ? h('span', {}, mono(p.iface), tunnelLink ?? ' (xfrm interface of an IPsec tunnel)') : (tunnelLink ?? muted('unknown'))],
     ['Since', h('span', { title: 'BIRD prints only the date for sessions older than a day' }, p.since ?? '–')],
     ['Hold timer', timer(p.hold_timer, 'Session is declared dead when this reaches zero')],
     ['Keepalive timer', timer(p.keepalive_timer, 'Time until the next keepalive is sent')],
@@ -149,7 +165,7 @@ export function peerCard(p, data, ctx) {
         badge(p.neighbor ?? '–', 'info')),
       actions ? h('div', { className: 'card-actions' }, actions) : null),
     h('div', { className: 'card-body' }, h('div', { className: 'row g-4' },
-      h('div', { className: 'col-12 col-lg-6 col-xxl-4' }, sessionBlock(p)),
+      h('div', { className: 'col-12 col-lg-6 col-xxl-4' }, sessionBlock(p, data.ipsec)),
       h('div', { className: 'col-12 col-lg-6 col-xxl-4' }, capsBlock(p)),
       h('div', { className: 'col-12 col-xxl-4' }, h('div', { className: 'vstack gap-4' }, p.channels.length ? p.channels.map(c => channelBlock(c)) : channelBlock(null), config)))));
 }

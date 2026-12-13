@@ -5,7 +5,7 @@
 // light background colors, and a Tabler legend under the header.
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { badge, button, cardHead, mono } from '../../core/ui.js';
+import { badge, button, cardHead, mono, rollbackBadge } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
 import { buildMatrix, ROUTER } from './model.js';
 import { trafficMap } from './diagram.js';
@@ -308,7 +308,7 @@ export function matrixCard(fw, ctx = null, { focus = null, onFocus = () => {} } 
       subtitle: ctx?.inspectPath
         ? 'Click a zone to focus and edit its policies & forwardings inline, or click any arrow or cell to inspect matching rules.'
         : 'Default policy per zone pair. Click a zone to focus its traffic; hover a cell for the rules.',
-      end: map?.pills ?? null,
+      end: [ctx ? rollbackBadge(30) : null, map?.pills ?? null],
     }),
     h('div', { className: 'card-body border-bottom vstack gap-2' },
       h('div', { className: 'legend-list' },

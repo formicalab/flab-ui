@@ -5,7 +5,7 @@
 // Also exports the findings (what looks wrong) and the rate recorder.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { badge, button, cardHead, datagrid, muted, mono } from '../../core/ui.js';
+import { badge, button, cardHead, datagrid, muted, mono, rollbackBadge } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
 import { legend, note } from '../../core/forms.js';
 import { createTracker, latest } from '../../core/rates.js';
@@ -102,7 +102,7 @@ function ifaceHead(ctx, item) {
     ctx.touched();
     ctx.redraw();
   }, 'btn-outline-secondary', { disabled: !ctx.canEdit, title: item.isNew ? 'Throw this interface away' : `Remove ${name} and its peers` }) : null;
-  if (!i) return cardHead({ iconName: 'key', tone: 'info', title: name, subtitle: 'Not saved yet', end: [badge('new', 'info', 'Not saved yet'), settings, remove] });
+  if (!i) return cardHead({ iconName: 'key', tone: 'info', title: name, subtitle: 'Not saved yet', end: [rollbackBadge(30), badge('new', 'info', 'Not saved yet'), settings, remove] });
   const state = !i.enabled ? ['disabled', ''] : i.up ? ['up', 'success'] : ['down', 'danger'];
   const tone = !i.enabled ? 'secondary' : i.up ? 'success' : 'danger';
   const checkTunnel = i.up && toolboxAvailable() && i.peers.some(p => p.allowed_ips.some(a => /\/0$/.test(a)))
@@ -110,7 +110,7 @@ function ifaceHead(ctx, item) {
     : null;
   return cardHead({
     iconName: 'key', tone, title: i.name, subtitle: `${i.peers.length} peer${i.peers.length === 1 ? '' : 's'} · ${i.peers.filter(p => p.state === 'connected').length} connected`,
-    end: [badge(state[0], state[1]), i.zone ? badge(`zone ${i.zone}`, 'info', 'Firewall zone of this interface') : badge('no firewall zone', 'warning'), checkTunnel, settings, remove],
+    end: [item.editable ? rollbackBadge(30) : null, badge(state[0], state[1]), i.zone ? badge(`zone ${i.zone}`, 'info', 'Firewall zone of this interface') : badge('no firewall zone', 'warning'), checkTunnel, settings, remove],
   });
 }
 

@@ -1,0 +1,15 @@
+{
+  "flab": {
+    "description": "flab-ui UPS page: Network UPS Tools (NUT) telemetry and safe-only instant commands (beeper, battery self-test)",
+    "read": {
+      "ubus": {
+        "flab.ups": ["status"]
+      }
+    },
+    "write": {
+      "ubus": {
+        "flab.ups": ["command"]
+      }
+    }
+  }
+}

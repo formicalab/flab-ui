@@ -11,7 +11,7 @@
 // page redraws on every poll and after every edit; the open panel is rebuilt each time and keeps its scroll position and focus. Polling is paused
 // while a panel for an editable item is open, so the form is never replaced under the user's hands.
 import { h } from '../../core/dom.js';
-import { statCard, statCards, healthBanner, button, muted, spinner } from '../../core/ui.js';
+import { statCard, statCards, healthBanner, button, muted, rollbackBadge, spinner } from '../../core/ui.js';
 import { icon } from '../../core/icons.js';
 import { ubus, optional } from '../../core/ubus.js';
 import { pauseControl, tabsControl } from '../../core/controls.js';
@@ -24,7 +24,7 @@ import { buildBoard, editSource } from './boardmodel.js';
 import { boardView } from './board.js';
 import { livePanel, zonePanel } from './livepanel.js';
 import { editContext, editNotes, editor, loadNetworkEdit, onJump, safetyNote } from './editor.js';
-import { addDevice } from './model.js';
+import { APPLY_SECONDS, addDevice } from './model.js';
 import * as panels from './panels.js';
 import { wizardOpen } from './wizard.js';
 import { vlan } from './vlanpage.js';
@@ -191,7 +191,7 @@ function boardControls() {
   boardBar.settings = button('', 'gear', () => openItem('globals'), 'btn-outline-secondary btn-icon nb-settings',
     { title: 'Network-wide settings: the ULA prefix, packet steering and other options that apply to the whole network configuration', ariaLabel: 'Network-wide settings' });
   boardBar.settings.hidden = true;
-  boardBar.node = h('span', { className: 'gap-2 align-items-center', style: 'display: none' }, density, boardBar.settings);
+  boardBar.node = h('span', { className: 'gap-2 align-items-center', style: 'display: none' }, rollbackBadge(APPLY_SECONDS), density, boardBar.settings);
   return boardBar.node;
 }
 
