@@ -13,10 +13,10 @@ Dialplan (under *Routing* the Routing map and the Number tester; then All extens
 variables) and Configuration files (one per file).
 
 ## Reload
-Beside the view drop-down, labelled "Reload:", on every tab: **All** (`core reload`), **Dialplan** (`dialplan reload`, extensions.conf
+Beside the view drop-down, labeled "Reload:", on every tab: **All** (`core reload`), **Dialplan** (`dialplan reload`, extensions.conf
 only) and **PJSIP** (`module reload res_pjsip.so`, endpoints and registrations). A button asks first, says what will
 happen and which command runs, then shows what Asterisk answered and reads the page again. Calls in progress go on. The
-buttons are greyed when Asterisk is not running and absent when the login has no write access to `flab.asterisk reload`. Asterisk's
+buttons are grayed when Asterisk is not running and absent when the login has no write access to `flab.asterisk reload`. Asterisk's
 `Last reload` moves only on **All**, so a Dialplan or PJSIP reload leaves a time marker in `/tmp` (`flab-asterisk-reload.<what>`) and
 the "file changed after the last load" banner compares extensions*.conf and pjsip*.conf with it too. The
 Overview banner about a configuration file changed after the last load points here.
@@ -34,7 +34,7 @@ Overview banner about a configuration file changed after the last load points he
   limit, what is exposed (AMI, AMI over HTTP, realtime), whether CDR has a backend, the logger channels, the directories,
   and, in a card of their own below it, the loaded modules as chips (their descriptions are tooltips).
 - The transports and the SIP sections (registrations, signalling, endpoints, AORs, contacts; the read of SIP happens only while one of them is on show, and the endpoint filter by text and role appears beside the menu only on Endpoints), the recent warnings and errors of `/var/log/asterisk/messages.log`
-  (the last 30; NOTICE lines are kept because the reason of a failed call is often one), and **PJSIP Logger** (under *Log*): a live SIP packet trace backed by Asterisk's in-memory `res_pjsip_history.so` ring buffer (`pjsip set history on/off/clear`, `pjsip show history`, `pjsip show history entry <n>`), polled every 2 s while capturing, with direction/text filters and a side panel showing the full SIP message on row click. A known harmless line is marked
+  (the last 30; NOTICE lines are kept because the reason of a failed call is often one), and **PJSIP Logger** (under *Log*): a live SIP packet trace backed by Asterisk's in-memory `res_pjsip_history.so` ring buffer (`pjsip set history on/off/clear`, `pjsip show history`, `pjsip show history entry <n>`), polled every 2 s while capturing, with direction/text filters, Digest `response="..."` redaction on `Authorization`/`Proxy-Authorization` headers, and inline row expansion showing the full SIP message on row click. A known harmless line is marked
   *harmless* and raises no finding: on OpenWrt (musl) Asterisk cannot read the nameservers, so it logs "There are no local
   system nameservers configured" at every start and reload and resolves through the system resolver, which works.
 
@@ -42,7 +42,7 @@ Overview banner about a configuration file changed after the last load points he
 The Overview lists them as the group *Calls*; their data (`calls`, `pjsip`, `active`) is read only while one of them is on show, and the filter by kind and text appears beside the menu only on Recent calls.
 **Calls in progress** (polled every 3 s while on show) and **Recent calls** (every 10 s):
 - **Stat cards** over all calls: how many (by direction), how many channels Asterisk converts (and of those how many sit in a bridge, which is the
-  one that matters), the worst loss, the worst jitter, and how many calls are on hold. Loss and jitter are coloured green, amber or red.
+  one that matters), the worst loss, the worst jitter, and how many calls are on hold. Loss and jitter are colored green, amber or red.
 - **One block per call**, longest running first (the channels that share a bridge are the two sides of one call; a channel still ringing is a call of
   its own). It opens with a line with the **direction** (incoming: the trunk channel runs the dialplan; outgoing: the trunk channel is shown as `AppDial`;
   internal: no trunk), an **on hold** badge when the endpoint reports On Hold (music on hold is playing; Asterisk generates it in its own format, so the
@@ -58,7 +58,7 @@ The Overview lists them as the group *Calls*; their data (`calls`, `pjsip`, `act
   support; when the read and write codecs differ, both are named; under it the codecs *negotiated* with the far side when the call was set up, shown only when
   they say more than the codec in use, i.e. several of them or one that Asterisk converts; Asterisk does not keep the far side's own list), with a
   **transcoding** badge when Asterisk converts the audio (amber between the two sides of a call, which costs CPU and quality; blue for its own audio: a menu,
-  an announcement, music on hold, which is normal), the **RTP** quality with a coloured dot (loss, jitter and round trip in each direction, from
+  an announcement, music on hold, which is normal), the **RTP** quality with a colored dot (loss, jitter and round trip in each direction, from
   `pjsip show channelstats`; loss is counted from the packets, so a loss under 1 % shows; amber from 1 % loss, 30 ms jitter or 150 ms round trip, red from 5 %,
   80 ms or 300 ms; a trend line of the jitter over the last polls; a round trip appears only when the peer sends RTCP reports), the time the channel started
   (from the router's clock) and how long it has been up, with the time at which `TIMEOUT(absolute)` hangs it up. A call with direct media has no RTP numbers

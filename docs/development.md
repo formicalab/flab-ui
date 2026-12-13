@@ -42,7 +42,7 @@ Example: an `ntp` page.
    and a `live.mjs` browser pass), or add the plugin to `$plugins` in `tests/network/run.ps1`, scenarios to `tests/network/mkfx.mjs`,
    assertions to `assert.mjs` and a browser section to `live.mjs`. Pure `*.test.mjs` files are picked up by `node tests/run-pure.mjs`.
 6. **Install and test** with `tools/package.ps1`: `-Action Sync` copies `www/` (and with `-Backend` `rpcd/`) to the router
-   in about a second, `-Action Deploy` builds and installs the real apk; every file in `rpcd/` and `www/` is picked up
+   in about a second, `-Action Deploy` downloads and installs the CI-built release apks; every file in `rpcd/` and `www/` is picked up
    automatically (see [Package script](package.md#package-script)).
 
 Reuse before writing new code: if two pages need the same widget, move it to `core/ui.js`; if the same

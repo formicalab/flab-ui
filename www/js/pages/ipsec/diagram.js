@@ -30,16 +30,34 @@ function packetDot(pathId, dur = 2.4, delay = 0) {
   return svgEl('circle', { class: 'ipsec-packet-dot', r: 2.5, fill: 'currentColor', opacity: 0.9 }, motion);
 }
 
-// One endpoint card of the connection diagram: icon, title, "host:port", IKE identity, optional details, and optional bottom-aligned footer.
-function endpointNode(iconName, title, addr, id, extra = null, footer = null) {
+// One endpoint card of the connection diagram: icon, title, "host:port", IKE identity, optional NAT flag, optional details, and optional bottom-aligned footer.
+function endpointNode(iconName, title, addr, id, { behindNat = false, extra = null, footer = null } = {}) {
   return h('div', { className: 'border rounded bg-surface-secondary p-3 text-center h-100 d-flex flex-column gap-1' },
     h('div', { className: 'my-auto d-flex flex-column gap-1' },
       h('span', { className: 'text-primary' }, icon(iconName, 28)),
       h('div', { className: 'fw-semibold' }, t(title)),
       h('div', { className: 'font-monospace small text-break' }, addr),
       id ? h('div', { className: 'text-secondary small text-break' }, `ID ${id}`) : null,
+      behindNat ? h('div', { className: 'mt-1' }, badge('Behind NAT', 'warning', t('NAT was detected on this endpoint'))) : null,
       extra),
     footer);
+}
+
+// Phase 1 UDP transport + NAT-T summary for the diagram header.
+function p1Transport(ike) {
+  if (!ike) return h('span', { className: 'text-secondary' }, t('Down'));
+  const lp = ike.local_port ?? 500;
+  const rp = ike.remote_port ?? 500;
+  const ports = lp === rp ? `UDP/${lp}` : `UDP/${lp}→${rp}`;
+  if (ike.nat) {
+    const label = ike.nat_local && ike.nat_remote ? t('{ports} · NAT-T (both sides)', { ports })
+      : ike.nat_local ? t('{ports} · NAT-T (local NAT)', { ports })
+      : ike.nat_remote ? t('{ports} · NAT-T (remote NAT)', { ports })
+      : t('{ports} · NAT-T', { ports });
+    return badge(label, 'warning', t('A NAT device was detected between the peers'));
+  }
+  if (ike.floated) return badge(t('{ports} · NAT-T (no NAT)', { ports }), 'info', t('IKE moved to the NAT-T port without NAT detected'));
+  return h('span', { className: 'text-secondary', title: t('Direct IKE over UDP without NAT traversal') }, t('{ports} · Direct (no NAT)', { ports }));
 }
 
 function uniqueIfaces(children) {
@@ -149,7 +167,7 @@ export function connectionDiagram(conn) {
   const p1Box = h('div', { className: 'border rounded bg-surface-secondary p-2 vstack gap-2 text-start' },
     h('div', { className: 'd-flex flex-wrap justify-content-between align-items-center gap-2 small' },
       h('span', { className: 'fw-semibold text-body' }, t('Phase 1 · {version} control channel', { version: conn.version ?? 'IKE' })),
-      h('span', { className: 'text-secondary' }, up ? (ike?.floated ? 'UDP/4500 NAT-T' : `UDP/${ike?.local_port ?? 500}`) : t('Down'))),
+      up ? p1Transport(ike) : h('span', { className: 'text-secondary' }, t('Down'))),
     h('div', { className: 'd-flex align-items-center gap-2 small' },
       h('span', { className: `text-nowrap ${up ? 'text-primary' : 'text-danger'}` }, t(up ? 'Control IKE' : 'Control down')),
       h('div', { className: 'flex-fill' }, inlineLine({
@@ -183,14 +201,25 @@ export function connectionDiagram(conn) {
       const csa = child.sas[0];
       const s = series(conn, child);
       const now = latest(s);
+      const encap = csa.kernel?.inbound?.encap ?? csa.kernel?.outbound?.encap;
+      const encapChip = encap
+        ? chip(t('UDP-encap {sport}→{dport} (NAT-T)', { sport: encap.sport, dport: encap.dport }), 'info', t('ESP packets are encapsulated in UDP for NAT traversal'))
+        : csa.encap
+          ? chip(t('UDP-encap (NAT-T)'), 'info', t('ESP packets are encapsulated in UDP for NAT traversal'))
+          : chip(t('Native ESP · proto 50'), '', t('Direct IP protocol 50 encapsulation without UDP/NAT-T overhead'));
+      const pfsChip = csa.ke
+        ? chip(`PFS · ${keName(csa.ke)}`, partLvl('esp_pfs'))
+        : csa.ke_configured
+          ? chip(t('PFS · {ke} (on rekey)', { ke: keName(csa.ke_configured) }), partLvl('esp_pfs'), t('Initial IKEv2 child SA created during IKE_AUTH; PFS key exchange runs on the first rekey'))
+          : chip('No PFS', 'weak');
       return h('div', { className: 'border rounded bg-surface-secondary p-2 vstack gap-2 text-start' },
         h('div', { className: 'd-flex flex-wrap justify-content-between align-items-center gap-2 small' },
           h('span', { className: 'fw-semibold text-body' }, `Phase 2 · ${csa.protocol} ${csa.mode} · ${child.name}`),
           csa.iface ? mono(csa.iface.name) : null),
         h('div', { className: 'badge-list' },
           chip(`ESP · ${encName(csa.encr, csa.keysize)}`, partLvl('esp_enc')),
-          csa.ke ? chip(`PFS · ${keName(csa.ke)}`, partLvl('esp_pfs')) : chip('No PFS', 'weak'),
-          csa.kernel?.inbound?.encap ? chip(`UDP-encap ${csa.kernel.inbound.encap.sport}→${csa.kernel.inbound.encap.dport}`, 'info') : null),
+          pfsChip,
+          encapChip),
         dirTrack('right', 'out', now.tx, s.tx, 'text-green'),
         dirTrack('left', 'in', now.rx, s.rx, 'text-primary'),
         h('div', { className: 'd-flex flex-wrap justify-content-between gap-2 text-secondary small pt-1 border-top' },
@@ -205,11 +234,18 @@ export function connectionDiagram(conn) {
       enc.encr ? h('div', { className: 'badge-list' }, chip(`ESP · ${encName(enc.encr, enc.keysize)}`, partLvl('esp_enc'))) : null)];
 
   return h('div', { className: 'row g-3 align-items-stretch' },
-    h('div', { className: 'col-md-3' }, endpointNode('router', 'This router', local, ike?.local_id, localIfaceInfo(conn.children), localIfaceCounters(conn.children))),
+    h('div', { className: 'col-md-3' }, endpointNode('router', 'This router', local, ike?.local_id, {
+      behindNat: Boolean(ike?.nat_local),
+      extra: localIfaceInfo(conn.children),
+      footer: localIfaceCounters(conn.children),
+    })),
     h('div', { className: `vpn-link ${up ? 'up' : 'down'} col-md-6 vstack gap-2 justify-content-center` },
       p1Box,
       ...p2Boxes),
-    h('div', { className: 'col-md-3' }, endpointNode('cloud', 'Remote gateway', remote, ike?.remote_id, remoteSelectorsSummary(conn.children))));
+    h('div', { className: 'col-md-3' }, endpointNode('cloud', 'Remote gateway', remote, ike?.remote_id, {
+      behindNat: Boolean(ike?.nat_remote),
+      extra: remoteSelectorsSummary(conn.children),
+    })));
 }
 
 // Hub-and-spoke VPN topology SVG for the All connections overview: This router on the left,
@@ -277,12 +313,23 @@ export function topologyCard(conns, open) {
       }));
     if (up && animate) edgeG.append(packetDot(pathId, 2.6, -(idx % 5) * 0.45));
 
-    // Pill label centered on the Bezier midpoint.
+    // Pill label centered on the Bezier midpoint, plus a compact NAT-T / UDP/4500 pill when NAT-T is active.
     const mx = (startX + endX) / 2, my = (hubY + py) / 2;
+    const nattTag = up && conn.ike?.nat
+      ? `NAT-T · UDP/${conn.ike.local_port ?? 4500}`
+      : up && conn.ike?.floated ? 'UDP/4500' : null;
     const pw = Math.max(76, linkText.length * 6.2 + 16);
+    const pillY = nattTag ? my - 15 : my - 9;
     edgeG.append(
-      svgEl('rect', { x: mx - pw / 2, y: my - 9, width: pw, height: 18, rx: 4, style: 'fill: var(--tblr-bg-surface); stroke: currentColor', 'stroke-width': 1, 'stroke-dasharray': up ? null : '3 2' }),
-      svgEl('text', { x: mx, y: my + 3.5, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 600, fill: 'currentColor' }, linkText));
+      svgEl('rect', { x: mx - pw / 2, y: pillY, width: pw, height: 18, rx: 4, style: 'fill: var(--tblr-bg-surface); stroke: currentColor', 'stroke-width': 1, 'stroke-dasharray': up ? null : '3 2' }),
+      svgEl('text', { x: mx, y: pillY + 12.5, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 600, fill: 'currentColor' }, linkText));
+    if (nattTag) {
+      const nw = Math.max(58, nattTag.length * 5.8 + 12);
+      const nTone = conn.ike.nat ? 'warning' : 'info';
+      edgeG.append(
+        svgEl('rect', { x: mx - nw / 2, y: pillY + 20, width: nw, height: 15, rx: 3.5, style: `fill: var(--tblr-bg-surface); stroke: var(--tblr-${nTone})`, 'stroke-width': 1 }),
+        svgEl('text', { x: mx, y: pillY + 30.5, 'text-anchor': 'middle', 'font-size': 9, 'font-weight': 600, style: `fill: var(--tblr-${nTone})` }, nattTag));
+    }
     edgesG.append(edgeG);
 
     const title = conn.instance != null ? `${conn.name} #${conn.instance}` : conn.name;
@@ -303,6 +350,7 @@ export function topologyCard(conns, open) {
 
   // Hub node (This router)
   const upCount = conns.filter(c => c.state === 'ESTABLISHED').length;
+  const nattCount = conns.filter(c => c.state === 'ESTABLISHED' && (c.ike?.nat || c.ike?.floated)).length;
   nodesG.append(
     svgEl('rect', {
       x: hubX - hubW / 2, y: hubY - hubH / 2, width: hubW, height: hubH, rx: 10,
@@ -316,7 +364,10 @@ export function topologyCard(conns, open) {
       iconName: 'diagram-3',
       title: 'VPN topology',
       subtitle: 'Live view of all configured gateways — click any peer or link to inspect its Phase 1 & Phase 2 details',
-      end: [badge(t('{n} up', { n: upCount }), upCount === conns.length ? 'success' : 'warning')],
+      end: [
+        nattCount ? badge(t('{n} NAT-T', { n: nattCount }), 'warning') : null,
+        badge(t('{n} up', { n: upCount }), upCount === conns.length ? 'success' : 'warning'),
+      ],
     }),
     h('div', { className: 'card-body' }, svg));
 }

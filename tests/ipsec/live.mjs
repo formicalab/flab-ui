@@ -100,6 +100,22 @@ await stage('child rekey overlap', scenario('rekey'));
 check(await page.locator(':text("2 SAs (rekeying)")').count() === 1, 'the rekey overlap is announced on the tunnel');
 check(await page.locator('.ipsec-head :text("Not in configuration")').count() === 0, 'orphan flags are gone again once the configuration is whole');
 
+await stage('NAT-T and PFS states', scenario('natt'));
+const nattText = await text();
+check(nattText.includes('UDP/4500 · NAT-T (local NAT)') && nattText.includes('Behind NAT') && nattText.includes('UDP-encap 4500→4500 (NAT-T)'), 'NAT-T connection shows local NAT, UDP/4500 NAT-T, and UDP-encap in diagram');
+check(nattText.includes('NAT-T · UDP/4500') && nattText.includes('1 NAT-T'), 'topology map highlights NAT-T connection on overview');
+check(nattText.includes('UDP/500 · Direct (no NAT)') && nattText.includes('Native ESP · proto 50'), 'direct connections show Direct (no NAT) and Native ESP · proto 50 in diagram');
+check(nattText.includes('No PFS') && nattText.includes('Perfect forward secrecy is not enabled for the child SA.'), 'rekeyed child SA without dh-group still renders No PFS and warning');
+
+console.log('\n== IPsec control actions (confirmation dialog only, never executed on router) ==');
+check(await page.locator('.ipsec-conn button:has-text("Rekey IKE")').count() >= 1 && await page.locator('.ipsec-conn button:has-text("Terminate")').count() >= 1, 'established connections offer Rekey IKE and Terminate');
+await page.locator('.ipsec-conn button:has-text("Rekey"):not(:has-text("IKE"))').first().click();
+await page.waitForSelector('dialog.fl-dialog[open]');
+check(/swanctl --rekey --child /.test(await page.locator('dialog.fl-dialog').innerText()), 'Rekey dialog previews the exact swanctl command');
+await page.locator('dialog.fl-dialog button:has-text("Cancel")').click();
+await page.waitForSelector('dialog.fl-dialog', { state: 'detached', timeout: 3000 }).catch(() => {});
+check(await page.locator('dialog.fl-dialog').count() === 0, 'Cancel closes the dialog without running swanctl');
+
 await stage('IPv6 on the xfrm interface', scenario('ipv6'));
 const body6 = await text();
 check(/IPv6 address/i.test(body6) && body6.includes('fd00:ab::1/64') && body6.includes('fd00:cd::1 ⇄ fd00:cd::2'), 'global IPv6 addresses are shown');

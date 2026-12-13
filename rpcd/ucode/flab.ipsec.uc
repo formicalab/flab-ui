@@ -16,7 +16,7 @@ import { deferred } from 'flab.worker';
 
 import { connect } from 'ubus';
 import { cursor } from 'uci';
-import { run, fixture, safe_ifname, num, uci_all } from 'flab.util';
+import { run, command_result, fixture, safe_ifname, one_line, num, uci_all } from 'flab.util';
 import { query, events, reply } from 'flab.vici';
 
 //#region Algorithm strength tables (fraction of the maximum score, 0..1)
@@ -175,11 +175,15 @@ function assess(v) {
 	push(parts, part('esp_enc', 'ESP encryption', 20, esp, v.esp.encr));
 
 	let pfs = rate_ke(v.esp.ke);
-	push(parts, part('esp_pfs', 'Perfect forward secrecy', 15, pfs, v.esp.ke,
-		pfs == 0 ? 'No PFS: child SA keys derive from the IKE SA keys'
+	let pfs_note = pfs == 0 ? 'No PFS: child SA keys derive from the IKE SA keys'
+		: v.esp.pfs_pending
+			? (is_pqc_ke(v.esp.ke)
+				? 'Initial IKEv2 child SA (created during IKE_AUTH); configured PFS applies on first rekey'
+				: 'Initial IKEv2 child SA (created during IKE_AUTH); classical PFS applies on first rekey — migrate to ML-KEM hybrid for post-quantum forward secrecy')
 			: (v.esp.ke && !is_pqc_ke(v.esp.ke) && pfs >= 0.55)
 				? 'Classical PFS only — migrate to ML-KEM hybrid for post-quantum forward secrecy'
-				: null));
+				: null;
+	push(parts, part('esp_pfs', 'Perfect forward secrecy', 15, pfs, v.esp.ke, pfs_note));
 	if (pfs == 0)
 		push(warnings, { level: 'warn', text: 'Perfect forward secrecy is not enabled for the child SA.' });
 
@@ -390,11 +394,33 @@ function child_sa_view(sa, kernel, ifaces) {
 	};
 }
 
+// Returns the first configured PFS key-exchange group when every configured ESP proposal requires PFS
+// (non-empty KE group with strength > 0); null when proposals are absent or any proposal allows no PFS.
+function configured_pfs(proposals) {
+	if (!length(proposals))
+		return null;
+	for (let p in proposals) {
+		let ok = false;
+		for (let k in p.ke ?? []) {
+			if (rate_ke(k) > 0) {
+				ok = true;
+				break;
+			}
+		}
+		if (!ok)
+			return null;
+	}
+	return (proposals[0].ke ?? [])[0] ?? null;
+}
+
 // `sa` is one IKE SA (null when the connection is down). `conf` is null for an SA whose connection is
 // not in the loaded configuration (orphan). `multi` is set when the connection has several IKE SAs at once.
 function build_connection(name, conf, sa, kernel, ifaces, multi) {
 	let orphan = conf == null;
 	conf ??= {};
+	let version = conf.version ?? (sa ? 'IKEv' + sa.version : null);
+	let is_ikev2 = version == 'IKEv2';
+	let ike_established = num(sa?.established);
 	let proposals = sorted_values(conf.proposals);
 	let first = proposals[0] ?? {};
 	let first_ike = split_alg((first.encr ?? [])[0]);
@@ -420,10 +446,22 @@ function build_connection(name, conf, sa, kernel, ifaces, multi) {
 		let child_orphan = cc == null;
 		cc ??= {};
 		let esp_props = sorted_values(cc.esp_proposals);
+		let req_pfs = !child_orphan ? configured_pfs(esp_props) : null;
 		let sas = [];
 		for (let k in sort(keys(sa?.['child-sas'] ?? {}))) {
-			if (sa['child-sas'][k].name == cname)
-				push(sas, child_sa_view(sa['child-sas'][k], kernel, ifaces));
+			if (sa['child-sas'][k].name == cname) {
+				let view = child_sa_view(sa['child-sas'][k], kernel, ifaces);
+				// In IKEv2 (RFC 7296), the initial Child SA is piggybacked inside IKE_AUTH without its own DH
+				// exchange, so strongSwan omits dh-group until the first CREATE_CHILD_SA rekey. Record the
+				// configured PFS group on initial SAs whose proposals enforce PFS on rekey.
+				let age_diff = (ike_established != null && view.install_time != null)
+					? ike_established - view.install_time : null;
+				if (age_diff != null && age_diff < 0)
+					age_diff = -age_diff;
+				view.ke_configured = (is_ikev2 && !view.ke && req_pfs != null && age_diff != null && age_diff <= 5)
+					? req_pfs : null;
+				push(sas, view);
+			}
 		}
 		// Newest SA first (install_time is an age in seconds, so ascending order): during a rekey overlap
 		// the older SA is about to be deleted.
@@ -458,14 +496,18 @@ function build_connection(name, conf, sa, kernel, ifaces, multi) {
 	};
 	let esp = {
 		encr: primary?.encr ?? esp_first.alg, keysize: primary?.keysize ?? esp_first.keysize,
-		integ: primary?.integ, ke: primary ? primary.ke : ((first_esp?.props[0] ?? {}).ke ?? [])[0],
+		integ: primary?.integ,
+		ke: primary ? (primary.ke ?? primary.ke_configured) : ((first_esp?.props[0] ?? {}).ke ?? [])[0],
+		pfs_pending: primary != null && primary.ke == null && primary.ke_configured != null,
 		replay_in: primary?.kernel?.inbound?.replay_window,
 		replay_failed: (primary?.kernel?.inbound?.replay_failed ?? 0) + (primary?.kernel?.outbound?.replay_failed ?? 0),
 	};
 
 	let ike_view = null;
 	if (sa) {
-		let nat = sa['nat-local'] == 'yes' || sa['nat-remote'] == 'yes' || sa['nat-any'] == 'yes';
+		let nat_local = sa['nat-local'] == 'yes';
+		let nat_remote = sa['nat-remote'] == 'yes';
+		let nat = nat_local || nat_remote || sa['nat-any'] == 'yes';
 		ike_view = {
 			state: sa.state, uniqueid: num(sa.uniqueid), version: num(sa.version),
 			local_host: sa['local-host'], local_port: num(sa['local-port']), local_id: sa['local-id'],
@@ -473,14 +515,14 @@ function build_connection(name, conf, sa, kernel, ifaces, multi) {
 			initiator: sa.initiator == 'yes',
 			initiator_spi: sa['initiator-spi'], responder_spi: sa['responder-spi'],
 			encr: sa['encr-alg'], keysize: num(sa['encr-keysize']), integ: sa['integ-alg'], prf: sa['prf-alg'], ke: sa['dh-group'],
-			established: num(sa.established), rekey_time: num(sa['rekey-time']), reauth_time: num(sa['reauth-time']),
-			nat,
+			established: ike_established, rekey_time: num(sa['rekey-time']), reauth_time: num(sa['reauth-time']),
+			nat, nat_local, nat_remote,
 			floated: num(sa['remote-port']) == 4500 || num(sa['local-port']) == 4500,
 		};
 	}
 
 	let rating = assess({
-		ike, esp, auth: auth_class, version: conf.version ?? (sa ? 'IKEv' + sa.version : null), orphan,
+		ike, esp, auth: auth_class, version, orphan,
 		dpd_delay: num(conf.dpd_delay), reauth: num(conf.reauth_time), ike_rekey: num(conf.rekey_time),
 		child_rekey: num(child_conf_first?.rekey_time), child_rekey_bytes: num(child_conf_first?.rekey_bytes),
 		ike_proposals: proposals, esp_proposals: first_esp?.props ?? [],
@@ -493,7 +535,7 @@ function build_connection(name, conf, sa, kernel, ifaces, multi) {
 		instance: multi ? num(sa.uniqueid) : null,
 		orphan,
 		state: sa?.state ?? 'DOWN',
-		version: conf.version ?? (sa ? 'IKEv' + sa.version : null),
+		version,
 		config: {
 			local_addrs: conf.local_addrs ?? [], remote_addrs: conf.remote_addrs ?? [],
 			local_port: num(conf.local_port), remote_port: num(conf.remote_port),
@@ -518,8 +560,8 @@ function collect() {
 	let daemon = { running: stats != null, configured: length(keys(uci_all('swanctl'))) > 0 };
 
 	if (stats) {
-		let ver = match(run('swanctl --version 2>/dev/null'), /swanctl ([0-9][0-9.]*)/);
-		daemon.version = ver ? ver[1] : null;
+		let ver = match(run('swanctl --version 2>/dev/null'), /(strongSwan|swanctl) ([0-9][0-9.]*)/);
+		daemon.version = ver ? ver[2] : null;
 		daemon.uptime = stats.uptime?.running;
 		daemon.since = stats.uptime?.since;
 		daemon.workers = {
@@ -563,14 +605,71 @@ function collect() {
 
 	return { generated: time(), daemon, connections };
 }
+
+//#region Tunnel control actions
+
+// Validates that `name` is a plain strongSwan connection or child identifier before it can reach swanctl.
+function valid_target(name) {
+	return one_line(name) && match(name, /^[A-Za-z0-9_.-]{1,128}$/) != null && substr(name, 0, 1) != '-';
+}
+
+// Runs one fixed swanctl control command (`rekey_child`, `rekey_ike`, `initiate`, `terminate`) on a loaded
+// connection or child name. Validated strictly against `swanctl --list-conns` before execution.
+function run_action(args) {
+	let act = args?.action;
+	let target = args?.target;
+	if (!one_line(act) || index(['rekey_child', 'rekey_ike', 'initiate', 'terminate'], act) < 0)
+		return { ok: false, action: act, target, output: '', error: 'Action must be rekey_child, rekey_ike, initiate or terminate.' };
+	if (!valid_target(target))
+		return { ok: false, action: act, target, output: '', error: 'The target name is not valid.' };
+	if (reply('stats') == null)
+		return { ok: false, action: act, target, output: '', error: 'charon is not running.' };
+
+	let conns = query('list-conns');
+	let is_child = act == 'rekey_child' || act == 'initiate';
+	let known = false;
+	if (is_child) {
+		for (let cname, conf in conns) {
+			if (conf?.children?.[target] != null) {
+				known = true;
+				break;
+			}
+		}
+	} else {
+		known = conns[target] != null;
+	}
+	if (!known)
+		return { ok: false, action: act, target, output: '', error: is_child ? 'Unknown child tunnel configuration.' : 'Unknown IKE connection configuration.' };
+
+	let cmd = act == 'rekey_child' ? `swanctl --rekey --child ${target}`
+		: act == 'rekey_ike' ? `swanctl --rekey --ike ${target}`
+		: act == 'initiate' ? `swanctl --initiate --child ${target} --timeout 15`
+		: `swanctl --terminate --ike ${target} --timeout 15`;
+	let r = command_result(cmd, { timeout: 18 });
+	let out = trim(r.output ?? '');
+	return {
+		ok: r.ok,
+		action: act,
+		target,
+		command: cmd,
+		output: out,
+		error: r.ok ? null : (r.timed_out ? 'The command timed out.' : (out || 'swanctl returned an error.')),
+	};
+}
 //#endregion
 
-// rpcd registration: ubus object flab.ipsec with the single method `status` (no arguments).
+// rpcd registration: ubus object flab.ipsec (`status` reads, `action` runs confirmed swanctl controls).
 return deferred({
 	'flab.ipsec': {
 		status: {
 			call: function() {
 				return collect();
+			},
+		},
+		action: {
+			args: { action: '', target: '' },
+			call: function(request) {
+				return run_action(request?.args);
 			},
 		},
 	},

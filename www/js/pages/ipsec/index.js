@@ -17,7 +17,7 @@ import { topologyCard } from './diagram.js';
 import { overviewCard, STATES } from './overview.js';
 
 // View state that must survive the redraw on every poll: the overview's filter (text and state), the section on show and the paused flag.
-const state = { q: '', filter: 'all', section: 'daemon', paused: false };
+const state = { q: '', filter: 'all', section: 'daemon', paused: false, reload: null };
 
 // The layout on screen, for the Back button to put the section it left on show again.
 let shown = null;
@@ -92,7 +92,8 @@ export default {
   },
 
   // Command-bar controls, created once per visit: pause and refresh. The overview's filters are made here too and placed by its card.
-  controls({ rerender }) {
+  controls({ rerender, reload }) {
+    state.reload = reload;
     const filter = selectControl(state, 'filter', rerender, 'Connection state');
     filter.setOptions(STATES);
     filters = { search: searchControl(state, 'q', rerender, 'Filter connections…'), filter };
@@ -122,7 +123,7 @@ export default {
     layout.panelOf('score', scoringCard());
     layout.panelOf('overview', topologyCard(conns, open), overviewCard(conns, filters, state, open));
     for (const c of conns) {
-      layout.panelOf(connId(c), connectionCards(c));
+      layout.panelOf(connId(c), connectionCards(c, state.reload));
       layout.panels[connId(c)].classList.add('ipsec-conn', c.state === 'ESTABLISHED' ? 'is-up' : 'is-down');
     }
 

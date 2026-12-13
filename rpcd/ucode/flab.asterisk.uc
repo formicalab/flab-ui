@@ -1,8 +1,8 @@
 #!/usr/bin/ucode
 //
-// rpcd ucode plugin reporting the Asterisk PBX as JSON: ubus call flab.asterisk status|pjsip|endpoint|dialplan|resolve|config|calls|active|reload
+// rpcd ucode plugin reporting the Asterisk PBX as JSON: ubus call flab.asterisk status|pjsip|endpoint|dialplan|resolve|config|calls|active|reload|pjsip_history|pjsip_history_entry|pjsip_history_control
 //
-// Everything is read only except `reload` (three fixed reload commands). Sources:
+// Everything is read only except `reload` (three fixed reload commands) and `pjsip_history_control` (on/off/clear on the in-memory ring buffer). Sources:
 //   - the Asterisk CLI (`asterisk -rx '<command>'`, over the control socket): core status, PJSIP registrations, endpoints, contacts and
 //     transports, the calls in progress (channels with their codecs, RTP statistics and bridges: `core show channel`, `pjsip show channelstats`, `bridge show all`),
 //     the loaded dialplan, and `dialplan show <exten>@<context>` to resolve a dialed number
@@ -18,7 +18,7 @@
 
 import { deferred } from 'flab.worker';
 import { readfile, writefile, stat, open, lsdir, unlink } from 'fs';
-import { command_result, fixture_time, process_age, sysfs, uci_all, record_file } from 'flab.util';
+import { command_result, fixture_time, one_line, process_age, sysfs, uci_all, record_file } from 'flab.util';
 
 const BINARY = '/usr/sbin/asterisk';
 const CONF_DIR = '/etc/asterisk';
@@ -1068,9 +1068,9 @@ function dialplan() {
 // `dialplan show <exten>@<context>`. The number tester compares its own answer with this one.
 function resolve(request) {
 	let ctx = request?.args?.context, ext = request?.args?.exten;
-	if (type(ctx) != 'string' || !match(ctx, /^[A-Za-z0-9_.-]{1,80}$/) || index(ctx, '\n') >= 0)
+	if (!one_line(ctx) || !match(ctx, /^[A-Za-z0-9_.-]{1,80}$/))
 		return { found: false, error: 'The context name is not valid.' };
-	if (type(ext) != 'string' || !match(ext, /^[A-Za-z0-9_+*#.-]{1,64}$/) || index(ext, '\n') >= 0)
+	if (!one_line(ext) || !match(ext, /^[A-Za-z0-9_+*#.-]{1,64}$/))
 		return { found: false, error: 'The number is not valid: use digits, letters, + * # . or -.' };
 	let out = cli(`dialplan show ${ext}@${ctx}`);
 	if (out == null)
@@ -1090,7 +1090,7 @@ const RELOADS = {
 
 function reload(request) {
 	let what = request?.args?.what;
-	if (type(what) != 'string' || !match(what, /^[a-z]{1,16}$/) || !RELOADS[what])
+	if (!one_line(what) || !match(what, /^[a-z]{1,16}$/) || !RELOADS[what])
 		return { ok: false, what, command: null, output: '', error: 'What to reload must be core, dialplan or pjsip.' };
 	let r = cli_result(RELOADS[what]);
 	// The marker is written when Asterisk answered, whatever it printed; `core` needs none (it moves `Last reload`).
@@ -1128,13 +1128,25 @@ function parse_pjsip_history(text) {
 	return rows;
 }
 
+// Redact SIP Digest `response="..."` values on Authorization / Proxy-Authorization headers
+// while keeping username, realm, nonce and uri visible for troubleshooting auth failures.
+function redact_sip(text) {
+	if (!text) return text;
+	let lines = split(text, '\n');
+	for (let i = 0; i < length(lines); i++) {
+		if (match(lines[i], /^(Proxy-)?Authorization:/i))
+			lines[i] = replace(lines[i], /(response=")([^"]*)(")/gi, '$1<redacted>$3');
+	}
+	return join('\n', lines);
+}
+
 // `pjsip show history entry <num>` -> { found, num, dir, addr, at, raw }.
 function parse_pjsip_history_entry(text) {
 	if (!text) return { found: false };
 	let lines = split(text, '\n');
 	let m = match(lines[0] ?? '', /^<---\s+History Entry (\d+) (Received from|Sent to|Transmitted to) (\S+) at (\d+)\s+--->$/);
 	if (!m) return { found: false };
-	let body = trim(join('\n', slice(lines, 1)), '\r\n');
+	let body = redact_sip(trim(join('\n', slice(lines, 1)), '\r\n'));
 	return {
 		found: true,
 		num: +m[1],
@@ -1180,7 +1192,8 @@ function pjsip_history(request) {
 
 function pjsip_history_entry(request) {
 	let raw_num = request?.args?.num;
-	let num = (type(raw_num) == 'int') ? `${raw_num}` : (type(raw_num) == 'string' && match(raw_num, /^\d+$/)) ? raw_num : null;
+	let num = (type(raw_num) == 'int' && raw_num >= 0) ? `${raw_num}`
+		: (one_line(raw_num) && match(raw_num, /^[0-9]{1,9}$/)) ? raw_num : null;
 	if (num == null) return { found: false, error: 'Entry number must be a non-negative integer.' };
 	let r = cli_result(`pjsip show history entry ${num}`, 65536);
 	if (!r.ok) return { found: false, error: 'Asterisk did not answer.' };
@@ -1201,9 +1214,11 @@ function pjsip_history_control(request) {
 }
 //#endregion
 
-// rpcd registration: ubus object flab.asterisk. Every method but `reload` only reads. `status` is the Overview, `pjsip` the SIP objects, `endpoint` takes
-// { name }, `dialplan` the whole loaded dialplan, `resolve` takes { context, exten }, `config` takes an optional { file }, `calls` the call history,
-// `active` the calls in progress with their codecs, `reload` takes { what }.
+// rpcd registration: ubus object flab.asterisk. Every method except `reload` and `pjsip_history_control` only reads.
+// `status` is the Overview, `pjsip` the SIP objects, `endpoint` takes { name }, `dialplan` the whole loaded dialplan,
+// `resolve` takes { context, exten }, `config` takes an optional { file }, `calls` the call history, `active` the calls
+// in progress with their codecs, `pjsip_history` / `pjsip_history_entry` / `pjsip_history_control` drive the in-memory
+// SIP logger, and `reload` takes { what }.
 return deferred({
 	'flab.asterisk': {
 		reload: {

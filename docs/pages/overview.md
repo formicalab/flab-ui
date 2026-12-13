@@ -1,5 +1,5 @@
 # Overview (default)
-The page the UI opens with, refreshed every 5 s. It has two parts: **stat cards** with the figures worth a glance, and under them Tabler's **settings layout** (`core/sections.js`) with the parts of the router: the sections are listed at the left in two groups, the one picked is shown at the right (above the panel on a narrow screen, where the list becomes one wrapping row). Nothing is shown twice on the page: a figure that is a stat card is not repeated in the card that explains it.
+The page the UI opens with, refreshed every 10 s. It has two parts: **stat cards** with the figures worth a glance, and under them Tabler's **settings layout** (`core/sections.js`) with the parts of the router: the sections are listed at the left in two groups, the one picked is shown at the right (above the panel on a narrow screen, where the list becomes one wrapping row). Nothing is shown twice on the page: a figure that is a stat card is not repeated in the card that explains it.
 
 **Stat cards** (six, in a row on a wide screen, two across on a narrow one; each is a link card, in the same order as the sections below):
 - **Uptime**: how long the router has run and since when.

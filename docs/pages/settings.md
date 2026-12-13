@@ -1,7 +1,7 @@
 # System settings (route `#settings`)
 Changes the router: it shows and edits `/etc/config/system`: every option the OpenWrt wiki
 documents for the `system` section and for its `timeserver` (NTP) section, in four sections: General, Time zone and NTP, System log, and Kernel, cron and memory. A fifth section provides
-configuration backup and restore. The layout is Tabler's settings page: the sections are listed on the left (an avatar and a line of what each holds; on a narrow screen the list sits above) and the one picked is shown on the right, a card with its explanation on top. A red dot in the list marks a section that holds a value to be fixed, and the Show button of an error or a change in the bell opens the section it is about. The page is the last entry of the System menu and refreshes every 10 s (the Pause and Refresh buttons are the page's). It
+configuration backup and restore. The layout is Tabler's settings page: the sections are listed on the left (an avatar and a line of what each holds; on a narrow screen the list sits above) and the one picked is shown on the right, a card with its explanation on top. A red dot in the list marks a section that holds a value to be fixed, and the Show button of an error or a change in the bell opens the section it is about. The page is the last entry of the System menu and refreshes every 30 s (the Pause and Refresh buttons are the page's). It
 reads through rpcd's `uci` object (`uci get system`), `system info` (the clock) and `service list sysntpd` (what the
 NTP client runs with); the ACL fragment `rpcd/acl.d/flab-settings.json` also grants the backup methods of
 `flab.system`.

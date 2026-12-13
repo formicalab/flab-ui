@@ -46,7 +46,7 @@ $libs = Join-Path $root 'rpcd\lib\flab'
 $work = Join-Path ([IO.Path]::GetTempPath()) 'flab-ipsec-test'
 $remote = '/tmp/flab-ipsec-test'
 # Scenario directories built by mkfx.mjs (base = unchanged capture); each is also the name of its output JSON.
-$scenarios = 'base', 'down', 'rekey', 'multi', 'orphan', 'ipv6', 'daemondown', 'unconfigured'
+$scenarios = 'base', 'down', 'rekey', 'natt', 'multi', 'orphan', 'ipv6', 'daemondown', 'unconfigured'
 
 #region Helpers
 function Invoke-Remote {
@@ -98,6 +98,7 @@ done
     #region Build scenarios and run the plugin against them on the router
     Write-Host '3/5 Building scenarios'
     Invoke-Native 'node' @((Join-Path $here 'mkfx.mjs'), $work)
+    $meta = Get-Content (Join-Path $work 'names.json') -Raw | ConvertFrom-Json
 
     Write-Host '4/5 Running flab.ipsec against each scenario on the router'
     Invoke-Native 'scp' (@('-O', '-r') + @($scenarios | ForEach-Object { Join-Path $work $_ }) + "${Router}:$remote/")
@@ -115,6 +116,8 @@ for sc in $($scenarios -join ' '); do
   FLAB_FIXTURES=$remote/`$sc ucode -L "$remote/*.uc" h.uc > out-`$sc.json 2> err-`$sc.txt || { echo "`$sc failed:"; cat err-`$sc.txt; exit 1; }
   if [ -s err-`$sc.txt ]; then echo "`$sc wrote to stderr:"; cat err-`$sc.txt; exit 1; fi
 done
+FLAB_FIXTURES=$remote/base ucode -L "$remote/*.uc" h.uc actions $($meta.names[0]) $($meta.firstChild) > out-actions.json 2> err-actions.txt || { echo "actions failed:"; cat err-actions.txt; exit 1; }
+if [ -s err-actions.txt ]; then echo "actions wrote to stderr:"; cat err-actions.txt; exit 1; fi
 "@
     Copy-FromRouter -Router $Router -RemoteDir $remote -Pattern 'out-*.json' -Destination (Join-Path $work 'out')
     Get-ChildItem (Join-Path $work 'out') -Filter 'out-*.json' | Rename-Item -NewName { $_.Name -replace '^out-', '' }

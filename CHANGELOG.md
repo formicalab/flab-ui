@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.18 - 2026-12-13
+
+### IPsec NAT-T, Initial-SA PFS, Tunnel Actions & Hardening
+
+- **IPsec NAT-T visibility, initial-SA PFS & strongSwan 6.x (`rpcd/ucode/flab.ipsec.uc`, `pages/ipsec/diagram.js`, `connection.js`):**
+  - Exposed `nat_local` and `nat_remote` alongside `nat` and `floated` on IKE SAs and made Phase 1 transport (`UDP/500 · Direct (no NAT)` vs. `UDP/4500 · NAT-T (local/remote/both sides)`), per-endpoint `Behind NAT` badges, Phase 2 encapsulation (`Native ESP · proto 50` vs. `UDP-encap` NAT-T), and overview topology map NAT-T pills explicit.
+  - Credited configured PFS on initial IKEv2 `IKE_AUTH` Child SAs (`ke_configured`, labeled `(on rekey)`) when every configured `esp_proposals` entry requires PFS, avoiding false `No PFS` warnings before the first `CREATE_CHILD_SA` rekey while still warning if a rekeyed Child SA lacks `dh-group`.
+  - Updated `swanctl --version` parsing to support strongSwan 6.x (`strongSwan 6.2.0 swanctl`) as well as 5.x.
+- **Confirmed IPsec tunnel actions (`rpcd/ucode/flab.ipsec.uc`, `rpcd/acl.d/flab-ipsec.json`, `pages/ipsec/actions.js`, `connection.js`, `index.js`):**
+  - Added write-ACL-gated `flab.ipsec action` (`rekey_ike`, `rekey_child`, `initiate`, `terminate`), serialized in `flab.worker`'s `MUTATING` list and strictly validated against `swanctl --list-conns`.
+  - Added confirmed **Rekey IKE**, **Terminate**, **Rekey**, and **Initiate** action dialogs previewing the exact `swanctl` command and displaying its output.
+- **Backend security & hardening (`rpcd/ucode/flab.network.uc`, `rpcd/ucode/flab.asterisk.uc`):**
+  - Moved `flab.network` OUI and reverse-DNS caches into a `0700` directory (`/tmp/flab-cache/`) with atomic temp-file + `rename()` writes, added `one_line()` validation, and bounded `rdns_lookup` to 1 s per IP / 5 s per batch.
+  - Redacted SIP Digest `response="..."` values on `Authorization` / `Proxy-Authorization` headers in Asterisk PJSIP Logger entries, rejected negative integer entry numbers in `pjsip_history_entry`, and enforced `one_line()` across `resolve` and `reload`.
+- **Localization, docs & tests (`www/i18n/it-IT.json`, `core/clientdrawer.js`, `docs/*`, `tests/*`):**
+  - Deduplicated 57 duplicate keys and pruned 37 dead keys from `www/i18n/it-IT.json`, added missing translations (including Client 360° Wi-Fi dialogs and IPsec NAT-T/actions), and enforced unique + used keys in `tests/shell/i18n.test.mjs`.
+  - Aligned polling intervals, repository layout, backend method tables, and page descriptions across `README.md` and `docs/`.
+  - Sped up integration and browser tests (`tests/run-all.ps1` parallel runner, shared Playwright cache, tar-over-SSH, poll hooks), fixed browser-test drift in `tests/asterisk/live.mjs` and `tests/network/live.mjs`, and added IPsec NAT-T, PFS, and action-validation tests.
+
 ## 0.2.17 - 2026-12-10
 
 ### odhcpd Interface-Keyed ubus Compatibility & Cleanup

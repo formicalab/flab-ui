@@ -621,6 +621,8 @@ await stage('back to the live router', 'wireguard', null);
 //#endregion
 
 //#region Firewall page
+// Firewall uses Tabler's settings layout (core/sections.js) with Zones first; unhide its panels so the checks below can inspect all of them together.
+await page.evaluate(() => { const s = new CSSStyleSheet(); s.replaceSync('section.fw-panel[hidden] { display: block !important; }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; });
 await page.evaluate(() => { location.hash = '#firewall'; });
 await page.waitForSelector('.fwm');
 console.log('\n== firewall: live router (pass-through) ==');
@@ -628,7 +630,7 @@ mock.firewall = null;
 await refresh();
 const zoneNames = (await page.locator('.fwm thead th').allTextContents()).slice(1).map(s => s.trim()).filter(s => s !== 'Router');
 check(zoneNames.length >= 2 && await page.locator('.fwm tbody tr').count() === zoneNames.length + 1, 'the matrix has the router plus every zone', zoneNames.join());
-check(await before('#fw-panel-zones .card-body.border-bottom', '#fw-panel-zones .fw-table') && /refuse everything by default except what a specific rule/.test(await plain('#fw-panel-zones .card-body.border-bottom')) && /Input policy/.test(await plain('#fw-panel-zones thead')), 'the zones card explains that reject/drop are defaults, above the table, and the columns say "policy"');
+check(await before('#fw-panel-zones .card-body.border-bottom', '#fw-panel-zones .fw-table') && /ACCEPT.*REJECT.*DROP/.test(await plain('#fw-panel-zones .card-body.border-bottom')) && /Input policy/.test(await plain('#fw-panel-zones thead')), 'the zones card explains ACCEPT/REJECT/DROP defaults above the table, and the columns say "policy"');
 check(await page.locator('.fwm-open').count() >= 3 && await page.locator('.fwm-partial').count() >= 1 && await page.locator('.fwm-closed').count() >= 1, 'open, partial and closed cells');
 check(await page.locator('#fw-panel-matrix .legend-list').count() === 1 && await before('#fw-panel-matrix .legend-list', '.fwm'), 'the matrix legend is above the matrix');
 check(await page.locator('.fw-table').count() >= 3 && /Zones/.test(await text('.card-header')) && /Traffic rules/.test(await text('.card-header')), 'zones, rules and port-forward tables');

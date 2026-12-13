@@ -1,7 +1,7 @@
 # Routing (route `#routing`)
 The Routes view combines kernel routing state and static-route editing. BGP is a separate optional tab
 (the view drop-down sits beside the title; the BGP tab shows only when `birdc` is installed, which
-`flab.routing status` reports as `bird`). Only the open tab is polled (every 5 s), and each tab has its own filters in
+`flab.routing status` reports as `bird`). Only the open tab is polled (every 10 s), and each tab has its own filters in
 the command bar.
 
 ## Routes tab

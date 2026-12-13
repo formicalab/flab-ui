@@ -1,5 +1,5 @@
 # WireGuard (route `#wireguard`)
-Refreshed every 5 s, from `flab.wireguard`. Interfaces come from UCI network (`proto wireguard`) plus whatever
+Refreshed every 10 s, from `flab.wireguard`. Interfaces come from UCI network (`proto wireguard`) plus whatever
 `wg show interfaces` reports, peers from the `wireguard_<interface>` sections plus whatever the kernel has
 (matched by public key), so a new interface or a peer added at run time with `wg set` shows up on the next
 poll (flagged as not in the configuration). The page also edits the configuration behind them.

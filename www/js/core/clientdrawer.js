@@ -92,12 +92,12 @@ function wifiTargets(radios, radio, iface) {
 function confirmWifiDisconnect(iface, client, mac, onDone) {
   const who = client.hostname || mac;
   const ban = h('select', { className: 'form-select' },
-    [['', 'Let it reconnect at once'], ['60', 'Keep it off for 1 minute'], ['300', 'Keep it off for 5 minutes'], ['3600', 'Keep it off for 1 hour']].map(([v, t]) => h('option', { value: v }, t)));
+    [['', 'Let it reconnect at once'], ['60', 'Keep it off for 1 minute'], ['300', 'Keep it off for 5 minutes'], ['3600', 'Keep it off for 1 hour']].map(([v, label]) => h('option', { value: v }, t(label))));
   const dialog = openDialog({
-    title: `Disconnect ${who}?`,
+    title: t('Disconnect {who}?', { who }),
     body: h('div', { className: 'vstack gap-3' },
-      h('p', { className: 'mb-0' }, `${who} (${mac}) will be disconnected from ${iface.ssid || iface.ifname}.`),
-      h('div', {}, h('label', { className: 'form-label' }, 'Reconnect'), ban)),
+      h('p', { className: 'mb-0' }, t('{who} ({mac}) will be disconnected from {net}.', { who, mac, net: iface.ssid || iface.ifname })),
+      h('div', {}, h('label', { className: 'form-label' }, t('Reconnect')), ban)),
     footer: [
       button('Cancel', 'x-lg', () => dialog.close()),
       button('Disconnect', 'user-x', async () => {
@@ -114,12 +114,12 @@ function confirmWifiDisconnect(iface, client, mac, onDone) {
 function confirmWifiMove(iface, client, mac, target, onDone) {
   const who = client.hostname || mac;
   const force = h('select', { className: 'form-select' },
-    [['', 'Only ask: the device decides'], ['10', 'Ask, and send it away after 10 seconds if it has not moved'], ['30', 'Ask, and send it away after 30 seconds if it has not moved']].map(([v, t]) => h('option', { value: v }, t)));
+    [['', 'Only ask: the device decides'], ['10', 'Ask, and send it away after 10 seconds if it has not moved'], ['30', 'Ask, and send it away after 30 seconds if it has not moved']].map(([v, label]) => h('option', { value: v }, t(label))));
   const dialog = openDialog({
-    title: `Move ${who} to ${target.band}?`,
+    title: t('Move {who} to {band}?', { who, band: target.band }),
     body: h('div', { className: 'vstack gap-3' },
-      h('p', { className: 'mb-0' }, `${who} (${mac}) is asked to move from ${iface.ifname} to ${target.ifname} (${target.radio}, ${target.band}) using 802.11v BSS transition.`),
-      h('div', {}, h('label', { className: 'form-label' }, 'If it does not move'), force)),
+      h('p', { className: 'mb-0' }, t('{who} ({mac}) is asked to move from {from} to {to} ({radio}, {band}) using 802.11v BSS transition.', { who, mac, from: iface.ifname, to: target.ifname, radio: target.radio, band: target.band })),
+      h('div', {}, h('label', { className: 'form-label' }, t('If it does not move')), force)),
     footer: [
       button('Cancel', 'x-lg', () => dialog.close()),
       button('Ask to move', 'arrows-exchange', async () => {
@@ -274,7 +274,7 @@ export function openClientDrawer({ mac = null, ip = null, ips = [], name = null,
 
     if (sections.length) {
       sections.push(h('div', { className: 'text-secondary small border-top pt-3' },
-        t('On-demand lookups: non-randomized MAC prefixes (3 bytes) are resolved via api.maclookup.app / api.macvendors.com and cached in /tmp/flab-oui.json; peer hostnames are resolved via the router DNS (nslookup) and cached in /tmp/flab-rdns.json.')));
+        t('On-demand lookups: non-randomized MAC prefixes (3 bytes) are resolved via api.maclookup.app / api.macvendors.com and cached in /tmp/flab-cache/oui.json; peer hostnames are resolved via the router DNS (nslookup) and cached in /tmp/flab-cache/rdns.json.')));
     }
 
     handle.setBody(sections.length ? h('div', { className: 'vstack gap-4' }, ...sections) : muted(t('No additional details available for this client.')));

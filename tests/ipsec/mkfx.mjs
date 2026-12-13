@@ -74,11 +74,57 @@ const secondIkeSa = line => line
   .replace(/(\S+)-\d+ \{name=(\S+) uniqueid=\d+/, '$1-901 {name=$2 uniqueid=901')
   .replace(/spi-in=\w+/, 'spi-in=cccc3333').replace(/spi-out=\w+/, 'spi-out=dddd4444');
 
+// Rewrites one IKE SA + its child SA and matching kernel XFRM state to simulate NAT-T on UDP/4500 (local NAT)
+// with UDP-encapsulated ESP, plus a second connection whose rekeyed child SA dropped PFS (real No PFS).
+function buildNatt(f) {
+  let sas = f['swanctl_list_sas_raw.txt'];
+  let xfrm = f['ip_s_xfrm_state.txt'];
+  // names[0]: local NAT on UDP/4500, UDP-encapsulated ESP, and rekeyed child SA with negotiated dh-group=ECP_384.
+  const line0 = eventLine(sas, names[0], 'list-sa');
+  const spiIn0 = line0.match(/spi-in=([0-9a-f]+)/i)?.[1];
+  sas = replaceEvent(sas, names[0], 'list-sa', l => {
+    const idx = l.indexOf('child-sas {');
+    const head = l.slice(0, idx)
+      .replace(/local-port=\d+/, 'local-port=4500')
+      .replace(/remote-port=\d+/, 'remote-port=4500')
+      .replace(/initiator=yes/, 'initiator=yes nat-local=yes');
+    const tail = l.slice(idx)
+      .replace(/\s+encap=\S+/g, '')
+      .replace(/\s+dh-group=\S+/g, '')
+      .replace(/(spi-out=[0-9a-f]+)/i, '$1 encap=yes dh-group=ECP_384')
+      .replace(/install-time=\d+/, 'install-time=120');
+    return head + tail;
+  });
+  if (spiIn0) {
+    xfrm = xfrm.replace(new RegExp(`(spi 0x${spiIn0}[^\\n]*\\n)`), '$1\tencap type espinudp sport 4500 dport 4500 addr 0.0.0.0\n');
+  }
+  // names[1]: rekeyed child SA (much younger than IKE SA) with NO dh-group -> genuine No PFS warning.
+  sas = replaceEvent(sas, names[1], 'list-sa', l => {
+    const idx = l.indexOf('child-sas {');
+    const head = l.slice(0, idx).replace(/established=\d+/, 'established=2000');
+    const tail = l.slice(idx)
+      .replace(/\s+dh-group=\S+/g, '')
+      .replace(/install-time=\d+/, 'install-time=60');
+    return head + tail;
+  });
+  // names[2]: initial IKE_AUTH child SA (same age as IKE SA, no dh-group yet) -> ke_configured credits PFS on rekey.
+  sas = replaceEvent(sas, names[2], 'list-sa', l => {
+    const idx = l.indexOf('child-sas {');
+    const head = l.slice(0, idx).replace(/established=\d+/, 'established=500');
+    const tail = l.slice(idx)
+      .replace(/\s+dh-group=\S+/g, '')
+      .replace(/install-time=\d+/, 'install-time=500');
+    return head + tail;
+  });
+  return { ...f, 'swanctl_list_sas_raw.txt': sas, 'ip_s_xfrm_state.txt': xfrm };
+}
+
 // Scenario builders: each maps the baseline file set to the files of one scenario (see assert.mjs for what each proves).
 const scenarios = {
   base: f => f,
   down: f => ({ ...f, 'swanctl_list_sas_raw.txt': dropEvent(f['swanctl_list_sas_raw.txt'], names[1], 'list-sa') }),
   rekey: f => ({ ...f, 'swanctl_list_sas_raw.txt': replaceEvent(f['swanctl_list_sas_raw.txt'], names[0], 'list-sa', rekeyed) }),
+  natt: buildNatt,
   multi: f => ({
     ...f,
     'swanctl_list_sas_raw.txt': f['swanctl_list_sas_raw.txt'] + secondIkeSa(eventLine(f['swanctl_list_sas_raw.txt'], names[2], 'list-sa')) + '\n',
@@ -98,11 +144,19 @@ const scenarios = {
   unconfigured: f => ({ ...f, 'swanctl_stats_raw.txt': '', 'uci_swanctl.json': JSON.stringify({ values: {} }) }),
 };
 
+const firstChild = lines(files['swanctl_list_conns_raw.txt'])
+  .find(l => l.startsWith(`list-conn event {${names[0]} `))
+  ?.match(/children \{(\S+) \{/)?.[1];
+if (!firstChild) throw new Error(`could not find first child for ${names[0]}`);
+const stem = cmd => cmd.replace(/ 2>\/dev\/null$/, '').replace(/[^A-Za-z0-9]+/g, '_');
+files[`${stem(`swanctl --rekey --ike ${names[0]}`)}.txt`] = `rekey IKE_SA ${names[0]} completed successfully\n`;
+files[`${stem(`swanctl --rekey --child ${firstChild}`)}.txt`] = `rekey CHILD_SA ${firstChild} completed successfully\n`;
+
 for (const [name, build] of Object.entries(scenarios)) {
   const dir = path.join(work, name);
   fs.mkdirSync(dir, { recursive: true });
   for (const [file, text] of Object.entries(build(files))) fs.writeFileSync(path.join(dir, file), text);
 }
-fs.writeFileSync(path.join(work, 'names.json'), JSON.stringify({ names, iface: addrFiles[0].match(/xfrm\d+/)[0] }));
+fs.writeFileSync(path.join(work, 'names.json'), JSON.stringify({ names, firstChild, iface: addrFiles[0].match(/xfrm\d+/)[0] }));
 console.log(`built ${Object.keys(scenarios).join(', ')} for ${names.join(', ')}`);
 //#endregion

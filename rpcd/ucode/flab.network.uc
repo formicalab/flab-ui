@@ -22,8 +22,8 @@
 import { deferred } from 'flab.worker';
 
 import { connect } from 'ubus';
-import { readfile, writefile } from 'fs';
-import { fixture, record_file, run, command_result, ubus_call, uci_all, sysfs, sysfs_raw, safe_ifname, num, as_list, normalize_mac, dhcpv6_by_mac, odhcpd_leases } from 'flab.util';
+import { mkdir, readfile, rename, unlink, writefile } from 'fs';
+import { fixture, record_file, run, command_result, ubus_call, uci_all, sysfs, sysfs_raw, safe_ifname, one_line, num, as_list, normalize_mac, dhcpv6_by_mac, odhcpd_leases } from 'flab.util';
 
 // Names of the kernel's bridge port STP states, indexed by the number in brport/state.
 const STP_STATES = [ 'disabled', 'listening', 'learning', 'forwarding', 'blocking' ];
@@ -1129,9 +1129,31 @@ function network_config() {
 	return { generated: time(), interfaces: sections_of(all, 'interface'), devices: sections_of(all, 'device'), globals: globals[0] ?? null, other, bridge_vlans, sections };
 }
 
-//#region On-demand MAC vendor lookup
+//#region On-demand MAC vendor and reverse DNS lookups
 
-const OUI_CACHE = '/tmp/flab-oui.json';
+const CACHE_DIR = '/tmp/flab-cache';
+const OUI_CACHE = CACHE_DIR + '/oui.json';
+const RDNS_CACHE = CACHE_DIR + '/rdns.json';
+// Maximum wall-clock seconds spent resolving a reverse-DNS batch before returning partial results.
+const RDNS_BUDGET_S = 5;
+
+function read_cache(path) {
+	let raw = readfile(path);
+	if (!raw)
+		return {};
+	try { return json(raw) ?? {}; } catch (e) { return {}; }
+}
+
+// Writes a cache file atomically inside a root-only (0700) directory so concurrent worker forks never tear reads.
+function write_cache(path, obj) {
+	mkdir(CACHE_DIR, 0700);
+	let pid = match(readfile('/proc/self/stat') ?? '', /^([0-9]+)/)?.[1] ?? `${time()}`;
+	let tmp = `${path}.${pid}.tmp`;
+	if (writefile(tmp, sprintf('%J', obj))) {
+		if (!rename(tmp, path))
+			unlink(tmp);
+	}
+}
 
 function oui_lookup(request) {
 	let mac = normalize_mac(request?.args?.mac ?? '');
@@ -1142,11 +1164,7 @@ function oui_lookup(request) {
 	if ((hex(substr(mac, 0, 2)) & 2) != 0)
 		return { ok: true, mac, oui: prefix, randomized: true, vendor: null };
 
-	let cache = {};
-	let raw_cache = readfile(OUI_CACHE);
-	if (raw_cache) {
-		try { cache = json(raw_cache) ?? {}; } catch (e) { cache = {}; }
-	}
+	let cache = read_cache(OUI_CACHE);
 	if (exists(cache, prefix))
 		return { ok: true, mac, oui: prefix, randomized: false, vendor: cache[prefix] || null, cached: true };
 
@@ -1159,34 +1177,30 @@ function oui_lookup(request) {
 	if (length(keys(cache)) >= 500)
 		cache = {};
 	cache[prefix] = vendor;
-	writefile(OUI_CACHE, sprintf('%J', cache));
+	write_cache(OUI_CACHE, cache);
 	return { ok: true, mac, oui: prefix, randomized: false, vendor: vendor || null, cached: false };
 }
-
-const RDNS_CACHE = '/tmp/flab-rdns.json';
 
 function rdns_lookup(request) {
 	let raw_ips = request?.args?.ips;
 	if (type(raw_ips) != 'array')
 		return { ok: false, error: 'ips must be an array.' };
-	let cache = {};
-	let raw_cache = readfile(RDNS_CACHE);
-	if (raw_cache) {
-		try { cache = json(raw_cache) ?? {}; } catch (e) { cache = {}; }
-	}
+	let cache = read_cache(RDNS_CACHE);
 	let names = {}, dirty = false;
-	let limit = 0;
+	let limit = 0, started = time();
 	for (let ip in raw_ips) {
 		if (limit >= 10)
 			break;
-		if (type(ip) != 'string' || length(ip) < 3 || length(ip) > 45 || !match(ip, /^[0-9a-fA-F:.]+$/))
+		if (!one_line(ip) || length(ip) < 3 || length(ip) > 45 || !match(ip, /^[0-9a-fA-F:.]+$/))
 			continue;
 		limit++;
 		if (exists(cache, ip)) {
 			if (cache[ip]) names[ip] = cache[ip];
 			continue;
 		}
-		let out = run('timeout 2 nslookup ' + ip + ' 2>/dev/null') ?? '';
+		if (time() - started >= RDNS_BUDGET_S)
+			break;
+		let out = run('timeout 1 nslookup ' + ip + ' 2>/dev/null') ?? '';
 		let m = match(out, /name = ([^\r\n]+)/);
 		let host = m ? replace(trim(m[1]), /\.$/, '') : '';
 		if (length(keys(cache)) >= 500)
@@ -1197,14 +1211,14 @@ function rdns_lookup(request) {
 			names[ip] = host;
 	}
 	if (dirty)
-		writefile(RDNS_CACHE, sprintf('%J', cache));
+		write_cache(RDNS_CACHE, cache);
 	return { ok: true, names };
 }
 //#endregion
 
 // rpcd registration: ubus object flab.network. `status` takes no arguments; `clients` reports learned Ethernet devices;
 // `config` returns the editable part of the network config without secrets; `oui` resolves one MAC vendor on demand;
-// `cable_test` runs one cable test on request.
+// `rdns` resolves up to 10 peer IP hostnames on demand; `cable_test` runs one cable test on request.
 return deferred({
 	'flab.network': {
 		status: {

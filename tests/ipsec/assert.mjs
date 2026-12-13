@@ -39,6 +39,23 @@ check(base.connections.every(c => c.rating.parts.length === 7 && c.rating.score 
 check(!JSON.stringify(base).includes('deadbeef'), 'key material from ip xfrm never reaches the output');
 check(base.daemon.running === true && /^\d+\.\d+/.test(base.daemon.version) && typeof base.daemon.workers.total === 'number', 'daemon data parsed', JSON.stringify(base.daemon).slice(0, 160));
 check(base.connections.every(c => Array.isArray(c.children[0].sas[0].iface.addrs6) && c.children[0].sas[0].iface.addrs6.length === 0), 'only link-local IPv6 on the interfaces, so none listed');
+check(base.connections.every(c => c.ike.nat === false && c.ike.nat_local === false && c.ike.nat_remote === false && c.ike.floated === false), 'baseline connections have no NAT and stay on UDP/500');
+check(base.connections.every(c => {
+  const sa = c.children[0].sas[0];
+  const pfs = c.rating.parts.find(p => p.key === 'esp_pfs');
+  return (sa.ke || sa.ke_configured) && pfs.score > 0 && !warnings(c).some(w => /Perfect forward secrecy is not enabled/.test(w));
+}), 'configured PFS on initial IKEv2 child SAs is credited without a false No-PFS warning');
+
+console.log('== natt (NAT-T on UDP/4500, rekeyed PFS and real No PFS) ==');
+const natt = load('natt');
+const n0 = byName(natt, names[0])[0];
+const n1 = byName(natt, names[1])[0];
+const n2 = byName(natt, names[2])[0];
+check(n0.ike.nat === true && n0.ike.nat_local === true && n0.ike.nat_remote === false && n0.ike.floated === true, 'local NAT and UDP/4500 float detected', JSON.stringify(n0.ike));
+check(n0.children[0].sas[0].encap === true && n0.children[0].sas[0].kernel.inbound?.encap?.sport === 4500, 'UDP-encapsulated ESP parsed from VICI and XFRM');
+check(n0.children[0].sas[0].ke === 'ECP_384' && n0.children[0].sas[0].ke_configured === null, 'rekeyed child SA reports negotiated dh-group directly');
+check(n1.children[0].sas[0].ke === null && n1.children[0].sas[0].ke_configured === null && n1.rating.parts.find(p => p.key === 'esp_pfs').score === 0 && warnings(n1).some(w => /Perfect forward secrecy is not enabled/.test(w)), 'rekeyed child SA without dh-group still flags No PFS');
+check(n2.children[0].sas[0].ke === null && n2.children[0].sas[0].ke_configured === 'ECP_384' && n2.rating.parts.find(p => p.key === 'esp_pfs').score > 0 && !warnings(n2).some(w => /Perfect forward secrecy is not enabled/.test(w)), 'initial IKE_AUTH child SA credits configured PFS on rekey');
 
 console.log('== down (one connection loses its IKE SA) ==');
 const down = load('down');
@@ -93,6 +110,16 @@ check(dd.daemon.running === false && dd.connections.length === 0, 'no connection
 check(dd.daemon.configured === true && base.daemon.configured === true, 'connections are configured in the base and the stopped-daemon scenarios');
 const uc = load('unconfigured');
 check(uc.daemon.running === false && uc.daemon.configured === false && uc.connections.length === 0, 'a stopped daemon with an empty swanctl config is reported as not configured');
+
+console.log('== action validation ==');
+const acts = load('actions');
+check(acts.bad_action.ok === false && /rekey_child/.test(acts.bad_action.error), 'unknown action rejected', JSON.stringify(acts.bad_action));
+check(acts.bad_target.ok === false && /not valid/.test(acts.bad_target.error), 'shell metacharacters and leading dash rejected', JSON.stringify(acts.bad_target));
+check(acts.newline_target.ok === false && /not valid/.test(acts.newline_target.error), 'multiline target rejected', JSON.stringify(acts.newline_target));
+check(acts.unknown_ike.ok === false && /Unknown IKE/.test(acts.unknown_ike.error), 'unconfigured IKE target rejected', JSON.stringify(acts.unknown_ike));
+check(acts.unknown_child.ok === false && /Unknown child/.test(acts.unknown_child.error), 'unconfigured child target rejected', JSON.stringify(acts.unknown_child));
+check(acts.rekey_ike_ok.ok === true && /completed successfully/.test(acts.rekey_ike_ok.output), 'valid rekey_ike executes command_result and returns output', JSON.stringify(acts.rekey_ike_ok));
+check(acts.rekey_child_ok.ok === true && /completed successfully/.test(acts.rekey_child_ok.output), 'valid rekey_child executes command_result and returns output', JSON.stringify(acts.rekey_child_ok));
 
 if (failed) { console.log(`\n${failed} check(s) FAILED`); process.exit(1); }
 console.log('\nall IPsec backend checks passed');

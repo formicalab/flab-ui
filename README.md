@@ -14,14 +14,14 @@ peers are discovered at run time, so other boards are shown as they are, but the
 | Overview | WAN connectivity, IPv6 delegated prefixes, uptime, CPU, load, memory and temperatures. |
 | Ethernet ports | The Ethernet ports as hardware: link, negotiation, traffic, errors, optical modules, cable test; change a port's device settings (MTU, MAC address, speed, flow control); the bridge VLAN tables, which can be edited. |
 | Wi-Fi radios | The radios as hardware, with what runs on them: state, live figures, channel utilization; change the channel, the width, the country, the power and the other radio options; the access points, client networks and 802.11s mesh points on each radio (clients, peers, paths), and edit them. |
-| VPN: IPsec | strongSwan connections, tunnels, traffic and a security score (read only). |
+| VPN: IPsec | strongSwan connections, tunnels, traffic, security score, and confirmed rekey/initiate/terminate actions. |
 | VPN: WireGuard | Interfaces and peers; edit them. |
 | Firewall | Zones, rules and port forwards with live nftables counters; edit them. |
 | DHCP | odhcpd and dnsmasq leases joined to static leases in one client list, prefixes, network boot and pools; edit them. |
 | DNS | Resolver status, options and zones in one tab; ddns-scripts services, status and logs in another tab. |
-| Devices and Interfaces | The network as a board, from cable to interface, with bridges; edit it. A second view lists the connected Wi-Fi clients. The ports and the radios open their own pages. |
+| Devices and Interfaces | The network as a board, from cable to interface, with bridges; edit it. Additional views show bridge/switch VLANs and connected Wi-Fi and Ethernet devices (with Client 360°). The ports and the radios open their own pages. |
 | Routing | Kernel routes and rules; edit the static routes; BGP when BIRD is installed. |
-| Asterisk | The Asterisk PBX when it is installed (read only apart from three reload buttons): daemon status, PJSIP registrations, endpoints and contacts, the calls in progress with their codecs, the recent calls, the loaded dialplan as a browser, a routing map and a number tester, and the configuration files with secrets hidden. |
+| Asterisk | The Asterisk PBX when it is installed (read only apart from three reload buttons and an in-memory PJSIP Logger): daemon status, PJSIP registrations, endpoints and contacts, the calls in progress with their codecs, the recent calls, the loaded dialplan as a browser, a routing map and a number tester, and the configuration files with secrets hidden. |
 | Traffic | Bandwidth, connections and nlbwmon usage; edit the nlbwmon settings. |
 | Services | List, start, stop, restart, enable and disable services. |
 | Toolbox | Ping, traceroute, MTR, DNS, TLS checks, a packet capture with pcap download, an iperf3 server and Wake-on-LAN. |

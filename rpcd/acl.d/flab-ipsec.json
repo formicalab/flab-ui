@@ -1,11 +1,15 @@
 {
   "flab": {
-    "description": "flab-ui IPsec page",
+    "description": "flab-ui IPsec page (status and confirmed rekey/initiate/terminate actions)",
     "read": {
       "ubus": {
         "flab.ipsec": ["status"]
       }
     },
-    "write": {}
+    "write": {
+      "ubus": {
+        "flab.ipsec": ["action"]
+      }
+    }
   }
 }

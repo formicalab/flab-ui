@@ -9,8 +9,7 @@ standard `ubus` JSON-RPC endpoint and a few small `rpcd` ucode plugins. It was d
 > own `uci` object (staged edits, apply with rollback) is part of rpcd and is what configuration changes use.
 
 It is installed as the `flab-ui` package (see [OpenWrt package](package.md#openwrt-package)). It signs in with the router's own
-`root` login and creates no login of its own. The pages that only
-read the router are Overview, IPsec VPN, Asterisk (read only apart from its three reload buttons: it never edits the PBX), Toolbox (which runs diagnostics and sends a Wake-on-LAN packet) and Logs. The others
+`root` login and creates no login of its own. The pages that never edit UCI configuration are Overview, IPsec VPN (which offers confirmed rekey/initiate/terminate tunnel actions), Asterisk (read only apart from its three reload buttons and in-memory PJSIP Logger), Toolbox (which runs diagnostics and sends a Wake-on-LAN packet) and Logs. The others
 edit its configuration through UCI: System settings (`/etc/config/system`), DHCP (`/etc/config/dhcp`, and the server DUID in `/etc/config/network`), DNS (`/etc/config/unbound`, or the dnsmasq section of `/etc/config/dhcp`), Dynamic DNS (`/etc/config/ddns`), Wi-Fi radios (the radios, their wireless networks and mesh points in `/etc/config/wireless`), Devices and Interfaces, which holds the bridges and, on its VLANs tab, the VLAN sections (`/etc/config/network`), WireGuard (the WireGuard interfaces and peers in `/etc/config/network`), Firewall (`/etc/config/firewall`), the static-route editor on Routing (the `route` and `route6` sections of `/etc/config/network`) and the Settings tab of Traffic (`/etc/config/nlbwmon`). The Services page starts, stops and restarts services. How configuration changes are made safely is described in
 [Configuration changes](#configuration-changes) and how services are controlled under [Services](pages/services.md#services-route-services).
 
@@ -55,7 +54,7 @@ Design principles:
   `/www/flab/modules/*.json`.
 - **No secrets leave the router.** Plugins whitelist fields; key material is never forwarded, and log lines
   that look like secrets are redacted.
-- **On-demand Client 360° lookups.** Only when opening a client in the **Client 360°** drawer (`core/clientdrawer.js`), `flab.network oui` resolves non-randomized 3-byte OUI prefixes via `api.maclookup.app` / `api.macvendors.com` (cached in `/tmp/flab-oui.json`) and `flab.network rdns` resolves peer hostnames via `nslookup` (cached in `/tmp/flab-rdns.json`); full device lists never trigger external lookups.
+- **On-demand Client 360° lookups.** Only when opening a client in the **Client 360°** drawer (`core/clientdrawer.js`), `flab.network oui` resolves non-randomized 3-byte OUI prefixes via `api.maclookup.app` / `api.macvendors.com` (cached in `/tmp/flab-cache/oui.json`) and `flab.network rdns` resolves peer hostnames via `nslookup` (cached in `/tmp/flab-cache/rdns.json`); full device lists never trigger external lookups.
 
 ## Repository layout
 
@@ -73,10 +72,11 @@ flab-ui/
   tools/artifact-manifest.json  The source-to-install contract the build and the install check against
   .github/workflows/ci.yml   Fast (~25 s) push/PR checks on ubuntu-slim: pure tests, ShellCheck (BusyBox), check-openwrt-feed.mjs and OpenWrt's check_formalities.sh (no SDK build)
   .github/workflows/release.yml  The hosted release workflow: linear build (cached prebuilt OpenWrt 25.12.6 SDK + OpenWrt Dockerfile.feeds isolated rootfs checks) -> publish (SLSA attestation, tag, GitHub release, feed update)
-  tests/                     asterisk/, bgp/, ddns/, dhcp/, dns/, execution/, fwedit/, ifedit/, ipsec/, netboard/, netpanels/, network/ (network, Wi-Fi radios with their mesh points, WireGuard, firewall, logs, helpers), nlbwedit/, routeedit/, routing/, services/, settings/, shell/ (the application shell), toolbox/, tooling/ (package and release scripts), traffic/, vlanedit/, wgedit/, wifi/, wifiedit/, run-pure.mjs (the pure-test aggregate),
+  tests/                     asterisk/, bgp/, ddns/, dhcp/, dns/, execution/, fwedit/, ifedit/, ipsec/, netboard/, netpanels/, network/ (network, Wi-Fi radios with their mesh points, WireGuard, firewall, logs, helpers), nlbwedit/, routeedit/, routing/, services/, settings/, shell/ (the application shell), toolbox/, tooling/ (package and release scripts), traffic/, vlanedit/, wgedit/, wifi/, wifiedit/, run-pure.mjs (the pure-test aggregate), run-all.ps1 (parallel integration/browser runner), local-server.mjs, pw-helpers.mjs,
                              TestSession.ps1 (the temporary rpcd session the browser tests sign in with, and the Invoke-Native helper every run.ps1 uses)
   www/                       Static site, installed to /www/flab
     index.html               Shell page: loads the vendor CSS and JavaScript, css/app.css and js/main.js
+    i18n/it-IT.json          Optional Italian language pack (`flab-ui-i18n-it`); discovered at run time via `flab.system locales`
     modules/*.json           One manifest per feature package: the pages it registers (see Package)
     vendor/tabler.min.css    Tabler 1.7.5 (CSS, tabler.min.js and tabler-theme.min.js beside it), vendored so the UI works offline
     vendor/tabler-icons.svg  The icon sprite, generated by tools/gen-icons.mjs from Tabler Icons (tools/icons.json says which)
@@ -106,8 +106,12 @@ flab-ui/
         clipboard.js         copyButton(): copy text with a button that confirms (Toolbox, certificates)
         modal.js             openDialog(): a Bootstrap-style modal (.modal, .modal-dialog, .modal-content, .modal-header with .btn-close, .modal-body, .modal-footer) on a native <dialog>; used for confirmations and on-demand dialogs (such as the cable test and radio power actions)
         backnav.js           History entries for the views a page opens without changing the route (a side panel, a jump to a context): Back returns to the previous view instead of leaving the page
+        clientdrawer.js      Unified Client 360° drawer (identity, OUI vendor, DHCP leases, Wi-Fi/Ethernet link, nlbwmon, conntrack + reverse DNS, Toolbox & Wi-Fi actions)
         drawer.js            openDrawer(): a side panel on the right edge (Bootstrap's offcanvas markup, not modal: the page stays visible and usable beside it; sticky header and footer, a scrolling body, Escape, a close button, the browser's Back button, closes when the route changes); used across pages for editing and detail panels
+        focus.js             focusedInput(), restoreFocus(): preserves keyboard focus and text selection across drawer redraws
+        i18n.js              Locale discovery, lazy catalog loading, t() and tn() translation helpers
         ip.js                parseAddress(), parseCidr(), maskPrefix(), formatAddress(): IPv4 and IPv6 addresses and subnets as BigInt values
+        prefs.js             Browser-local auto-refresh interval override persisted in localStorage
         rates.js             Rate tracker: turns cumulative counters into rates/ratios between polls
         freshness.js         Browser-cache refresh after an upgrade (ensureCurrent(), see Frontend)
         icons.js             icon(name, px): draws an icon from the Tabler Icons sprite
@@ -120,7 +124,7 @@ flab-ui/
         radios/              The Wi-Fi radios page: index.js (page: stat cards, the sections, the side panel, the editor wiring, the flab.radio, flab.mesh and flab.network loads), section.js (a radio's section: status, its networks, hardware), table.js (the networks table and its Add menu), networks.js (the live part of a network: badges, interface facts), mesh.js (the live part of a mesh point: peers, paths, parameters, findings, rate recorder), parts.js (the rate tracker, findings, state, key figures, utilization, channel strip), power.js (start, stop and restart a radio), wps.js (the WPS push button of an access point)
         wifi/                The editing of the wireless configuration, used by the radios page: editor.js (the editor), editors.js (the radio settings and the network forms), schema.js (the option tables), model.js (pure: draft, validation, UCI operations,
                              check after a save), channels.js (pure model of the channel change), picker.js (the channel picker)
-        ipsec/               index.js (page, stat cards, the sections), overview.js (the connections table), connection.js (a connection's section), daemon.js, parts.js, names.js, rates.js
+        ipsec/               index.js (page, stat cards, the sections), overview.js (the connections table), connection.js (a connection's section), actions.js (confirmed rekey/initiate/terminate dialogs), diagram.js (connection Phase 1/2 flow diagram and topology map), daemon.js, parts.js, names.js, rates.js
         wireguard/           index.js (page, stat cards, the editor), iface.js (interface card, peers table, findings), drawers.js (the side panels of an interface and of a peer), edit.js (the form controls, key controls, confirmation), client.js (the Add client drawer), schema.js (option tables), model.js (pure: draft, validation, UCI plan, check after a save), addr.js (pure: address math), keys.js (pure: key checks, X25519)
         firewall/            index.js, model.js (pure zone matrix), matrix.js, zones.js, rules.js, util.js; the editor: schema.js (option tables), check.js (value checks), edit.js (reading and the draft), validate.js, plan.js (review list, UCI operations, check after a save), view.js (the draft laid over the live state), describe.js (plain words), itemdrawer.js (the side drawer of a zone, a rule or a port forward), controls.js, defaults.js (the global settings panel, no folds), parts.js (row buttons, badge, enable switch, `settingsButton`, `fieldSection`, `rowClass`, `clickableRow`)
         dhcp/                DHCP: index.js, schema.js (the options), model.js (pure: the draft, validation, the client list), clients.js (the clients list), prefixes.js (advertised prefixes), rows.js (the row state, cogwheel and remove buttons the lease and boot rows share), pools.js (the daemon and pool panels), boot6.js (the network boot panel), drawers.js and itemdrawer.js (the side panels of a pool, a static lease and a boot entry), fields.js (the option controls)

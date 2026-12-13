@@ -11,6 +11,7 @@ import { fmtBytes, fmtNum, fmtSpan } from '../../core/format.js';
 import { encName, encDetail, hashName, hashDetail, keName, keDetail, authName, authDetail, isAead, stateKind } from './names.js';
 import { alg as chip, levelBar, lifetime } from './parts.js';
 import { connectionDiagram } from './diagram.js';
+import { ikeActions, childAction } from './actions.js';
 import { openTool, toolboxAvailable } from '../index.js';
 
 // Helpers over the backend's security rating: the scored part with a given key (ike_enc, esp_pfs, ...),
@@ -27,6 +28,14 @@ export const connId = conn => `conn-${conn.key.replace(/[^A-Za-z0-9_-]/g, '_')}`
 export const connTitle = conn => conn.instance != null ? `${conn.name} #${conn.instance}` : conn.name;
 
 //#region header and flow diagram
+// Human-readable NAT badge text when NAT is detected on an IKE SA.
+function natLabel(ike) {
+  if (ike.nat_local && ike.nat_remote) return 'NAT (both sides)';
+  if (ike.nat_local) return 'NAT (local)';
+  if (ike.nat_remote) return 'NAT (remote)';
+  return 'NAT detected';
+}
+
 // The badges of a connection: IKE SA id, IKE version, state (unless `withState` is false: a table that has a column for it), and the warnings (not in the configuration, NAT, NAT-T port).
 export function stateBadges(conn, withState = true) {
   return [
@@ -34,7 +43,7 @@ export function stateBadges(conn, withState = true) {
     conn.version ? badge(conn.version, 'info') : null,
     withState ? badge(conn.state, stateKind(conn.state)) : null,
     conn.orphan ? badge('Not in configuration', 'warning', t('The SA is still up but its connection is no longer loaded')) : null,
-    conn.ike?.nat ? badge('NAT detected', 'warning', t('A NAT device was detected between the peers')) : null,
+    conn.ike?.nat ? badge(natLabel(conn.ike), 'warning', t('A NAT device was detected between the peers')) : null,
     conn.ike?.floated ? badge('IKE on UDP/4500', '', t('IKE moved to the NAT-T port')) : null,
   ];
 }
@@ -46,7 +55,7 @@ function remotePeerHost(conn) {
 }
 
 // The first card of a connection: its name, state and grade, and the two-layer Phase 1 / Phase 2 diagram.
-function headCard(conn) {
+function headCard(conn, onReload) {
   const up = conn.state === 'ESTABLISHED';
   const r = conn.rating;
   const cfg = conn.config;
@@ -59,6 +68,7 @@ function headCard(conn) {
       iconName: 'shield-lock', tone: up ? 'success' : 'danger', title: connTitle(conn), subtitle: where,
       end: [
         ...stateBadges(conn),
+        ...ikeActions(conn, onReload),
         peer ? button('Ping', 'activity', () => openTool('ping', peer), 'btn-outline-secondary', { title: t('Ping remote gateway {peer} in the Toolbox', { peer }) }) : null,
         peer ? button('Traceroute', 'signpost-split', () => openTool('traceroute', peer), 'btn-outline-secondary', { title: t('Trace the route to {peer} in the Toolbox', { peer }) }) : null,
         h('span', { className: `grade badge fs-3 bg-${GRADE_KIND[r.grade] ?? 'secondary'}-lt`, title: t('Security score {score}/100', { score: r.score }) },
@@ -137,12 +147,25 @@ function ikeCard(conn) {
 
   const aead = isAead(ike.encr);
   const who = ike.initiator ? t('Initiated by this router') : t('Initiated by remote gateway');
+  const lp = ike.local_port ?? 500;
+  const rp = ike.remote_port ?? 500;
+  const ports = lp === rp ? `UDP/${lp}` : `UDP/${lp}→${rp}`;
+  const natCell = ike.nat
+    ? h('div', { className: 'd-flex flex-wrap align-items-center gap-2' },
+      badge(natLabel(ike), 'warning'),
+      h('span', { className: 'text-secondary small' }, `${ports} (NAT-T)`))
+    : ike.floated
+      ? h('div', { className: 'd-flex flex-wrap align-items-center gap-2' },
+        badge('IKE on UDP/4500', 'info'),
+        h('span', { className: 'text-secondary small' }, t('No NAT detected')))
+      : t('Direct · {ports} (no NAT)', { ports });
   return card(`${who} · ${t('established {time} ago', { time: fmtSpan(ike.established) })}`, [
     ['Encryption', algoRow(chip(encName(ike.encr, ike.keysize), lvl(conn, 'ike_enc'), ike.encr), encDetail(ike.encr, ike.keysize), partOf(conn, 'ike_enc'))],
     ...(!aead && ike.integ ? [['Integrity', algoRow(chip(hashName(ike.integ), lvl(conn, 'ike_prf'), ike.integ), hashDetail(ike.integ, 'integ'))]] : []),
     ['PRF', algoRow(chip(hashName(ike.prf), lvl(conn, 'ike_prf'), ike.prf), hashDetail(ike.prf, 'prf'), partOf(conn, 'ike_prf'))],
     ['Key exchange', algoRow(chip(keName(ike.ke), lvl(conn, 'ike_ke'), ike.ke), keDetail(ike.ke), partOf(conn, 'ike_ke'))],
     ['Authentication', algoRow(chip(authName(authClass), lvl(conn, 'ike_auth'), authClass), authDetail(authClass), partOf(conn, 'ike_auth'))],
+    ['NAT traversal', natCell],
     ['SPIs', copyValue(`${ike.initiator_spi} / ${ike.responder_spi}`)],
     ['Lifetime', h('div', {}, lifetime({ elapsed: ike.established, rekeyIn: ike.rekey_time }),
       h('div', { className: 'text-secondary small mt-1' }, `${t('rekey in {time}', { time: fmtSpan(ike.rekey_time) })} · ${t('interval {time}', { time: fmtSpan(cfg.rekey_time) })}${cfg.reauth_time ? ` · ${t('reauth {time}', { time: fmtSpan(cfg.reauth_time) })}` : ''}`))],
@@ -164,7 +187,7 @@ const actionCell = val => val
   : muted('–');
 
 // The tunnel (Phase 2 / child SA) card: data-plane ESP/XFRM tunnel + Phase 2 security score & algorithm details.
-function tunnelCard(conn, child) {
+function tunnelCard(conn, child, onReload) {
   const title = t('Phase 2 · Tunnel · {name}', { name: `${child.name}${child.orphan ? ` (${t('not in configuration')})` : ''}` });
   const sa = child.sas[0];
   const selectors = `${child.local_ts.join(', ')} ⇄ ${child.remote_ts.join(', ')}`;
@@ -176,7 +199,7 @@ function tunnelCard(conn, child) {
   ].filter(Boolean).join(' · ');
   const p2Keys = ['esp_enc', 'esp_pfs', 'hygiene'];
   const card = (subtitle, rows) => h('div', { className: 'card' },
-    cardHead({ iconName: 'arrows-exchange', title, subtitle, end: [scoreBadge(conn, p2Keys)] }),
+    cardHead({ iconName: 'arrows-exchange', title, subtitle, end: [childAction(conn, child, onReload), scoreBadge(conn, p2Keys)] }),
     h('div', { className: 'card-body' },
       h('p', { className: 'text-secondary small mb-3' }, t('Data-plane IPsec tunnel installed in the Linux kernel (XFRM): encrypts and authenticates IP packets matching the traffic selectors.')),
       datagrid(rows)));
@@ -196,17 +219,25 @@ function tunnelCard(conn, child) {
   const failed = (kin?.replay_failed ?? 0) + (kout?.replay_failed ?? 0);
   const aead = isAead(sa.encr);
   const k = kin?.aead ?? kin?.enc;
+  const encap = kin?.encap ?? kout?.encap;
   const hygiene = partOf(conn, 'hygiene');
 
   return card(`${sa.protocol} · ${sa.mode} · ${t('installed {time} ago', { time: fmtSpan(sa.install_time) })}`, [
     ...(child.sas.length > 1 ? [['Rekey overlap', badge(t('{n} SAs (rekeying)', { n: child.sas.length }), 'info')]] : []),
     ['ESP encryption', algoRow(chip(encName(sa.encr, sa.keysize), lvl(conn, 'esp_enc'), sa.encr), encDetail(sa.encr, sa.keysize), partOf(conn, 'esp_enc'))],
     ...(!aead && sa.integ ? [['Integrity', algoRow(chip(hashName(sa.integ), '', sa.integ), hashDetail(sa.integ, 'integ'))]] : []),
-    ['Forward secrecy (PFS)', algoRow(sa.ke ? chip(keName(sa.ke), lvl(conn, 'esp_pfs'), sa.ke) : chip('none', 'weak'), keDetail(sa.ke), partOf(conn, 'esp_pfs'))],
+    ['Forward secrecy (PFS)', algoRow(
+      sa.ke
+        ? chip(keName(sa.ke), lvl(conn, 'esp_pfs'), sa.ke)
+        : sa.ke_configured
+          ? chip(t('{ke} (on rekey)', { ke: keName(sa.ke_configured) }), lvl(conn, 'esp_pfs'), sa.ke_configured)
+          : chip('none', 'weak'),
+      keDetail(sa.ke ?? sa.ke_configured),
+      partOf(conn, 'esp_pfs'))],
     ...(k ? [['Kernel XFRM cipher', mono(`${k.name} · ${k.bits}-bit${k.icv ? ` · ICV ${k.icv}` : ''}`)]] : []),
     ['ESN & replay window', h('span', {}, `${esn} · ${t('in {in} · out {out}', { in: kin?.replay_window ?? '–', out: kout?.replay_window ?? '–' })} `,
       failed ? badge(t('{n} failed', { n: failed }), 'danger') : badge('0 failed', 'success'))],
-    ['Encapsulation', kin?.encap ? `UDP ${kin.encap.sport} → ${kin.encap.dport} (NAT-T)` : t('Native ESP (IP protocol 50)')],
+    ['Encapsulation', encap ? `UDP ${encap.sport} → ${encap.dport} (NAT-T)` : sa.encap ? t('UDP encapsulation (NAT-T)') : t('Native ESP (IP protocol 50)')],
     ['Crypto offload', kin?.offload ? badge(t('Hardware · {name}', { name: kin.offload }), 'success') : t('Software')],
     ['SPI in / out', copyValue(`${sa.spi_in} / ${sa.spi_out}`)],
     ['XFRM if_id', mono(hex(sa.if_id))],
@@ -223,6 +254,6 @@ function tunnelCard(conn, child) {
 
 //#region traffic
 // The cards of a connection's section, one under the other: header and unified diagram (with interface, live traffic sparkline, and counters), Phase 1 IKE SA, then Phase 2 tunnel for each child SA.
-export function connectionCards(conn) {
-  return [headCard(conn), ikeCard(conn), ...conn.children.map(c => tunnelCard(conn, c))];
+export function connectionCards(conn, onReload) {
+  return [headCard(conn, onReload), ikeCard(conn), ...conn.children.map(c => tunnelCard(conn, c, onReload))];
 }

@@ -53,8 +53,19 @@ test('loadLocale, setLocale, t() and tn() translate, interpolate, and fall back 
   assert.equal(tn('{n} core', '{n} cores', 4), '4 cores');
 });
 
-test('www/i18n/it-IT.json has _meta, non-empty string translations, and covers every literal t()/tn() call', async () => {
-  const itJson = JSON.parse(await readFile(new URL('../../www/i18n/it-IT.json', import.meta.url), 'utf8'));
+test('www/i18n/it-IT.json has _meta, unique keys, non-empty string translations, and covers every literal t()/tn() call', async () => {
+  const raw = await readFile(new URL('../../www/i18n/it-IT.json', import.meta.url), 'utf8');
+  const seen = new Set();
+  const dups = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const m = line.match(/^\s*("(?:[^"\\]|\\.)*")\s*:/);
+    if (!m) continue;
+    const key = JSON.parse(m[1]);
+    if (seen.has(key)) dups.push(key);
+    else seen.add(key);
+  }
+  assert.deepEqual(dups, [], `duplicate keys in www/i18n/it-IT.json:\n${dups.join('\n')}`);
+  const itJson = JSON.parse(raw);
   assert.equal(typeof itJson._meta?.label, 'string', '_meta.label identifies the language pack');
   const entries = Object.entries(itJson).filter(([k]) => k !== '_meta');
   assert.ok(entries.length >= 80, 'it-IT catalog covers shell, login and Overview');
@@ -89,4 +100,28 @@ test('www/i18n/it-IT.json has _meta, non-empty string translations, and covers e
     }
   }
   assert.deepEqual(missing, [], `missing it-IT translations:\n${missing.join('\n')}`);
+
+  // Also ensure every catalog key is referenced somewhere in www/ or rpcd/ (no dead leftovers after UI edits).
+  const walkExts = async (dir, exts) => {
+    const out = [];
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      const full = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, dir);
+      if (entry.isDirectory()) out.push(...await walkExts(full, exts));
+      else if (exts.some(x => entry.name.endsWith(x))) out.push(full);
+    }
+    return out;
+  };
+  const corpusFiles = [
+    new URL('../../www/index.html', import.meta.url),
+    ...await walkExts(new URL('../../www/js/', import.meta.url), ['.js']),
+    ...await walkExts(new URL('../../www/modules/', import.meta.url), ['.json']),
+    ...await walkExts(new URL('../../rpcd/', import.meta.url), ['.uc', '.json']),
+  ];
+  const parts = await Promise.all(corpusFiles.map(async f => (await readFile(f, 'utf8'))
+    .replace(/(['"])\s*\+\s*\r?\n\s*\1/g, '')
+    .replace(/\\'/g, "'")
+    .replace(/\\"/g, '"')));
+  const corpus = parts.join('\n');
+  const unused = entries.map(([k]) => k).filter(k => !corpus.includes(k) && !corpus.includes(k.replace(/\\/g, '\\\\')));
+  assert.deepEqual(unused, [], `unused keys in www/i18n/it-IT.json:\n${unused.join('\n')}`);
 });

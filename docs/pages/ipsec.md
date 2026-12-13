@@ -1,5 +1,5 @@
 # IPsec VPN (route `#ipsec`)
-The page shows the strongSwan state and changes nothing on the router. Refreshed every 5 s, from `flab.ipsec`. From the top:
+The page shows the strongSwan state and offers confirmed tunnel control actions (`flab.ipsec action`: rekey IKE, rekey Child SA, initiate, terminate; write-ACL-gated and never modifying config). Refreshed every 10 s, from `flab.ipsec`. From the top:
 
 - **Stat cards**: tunnels established (n of all), the weakest security grade (and which connection), live throughput (all tunnels, measured in
   the browser from the `xfrmN` interface counters), total traffic since the interfaces came up, and the soonest IKE or child SA rekey.
@@ -11,11 +11,17 @@ The page shows the strongSwan state and changes nothing on the router. Refreshed
     charon); the plugin reports this as `daemon.configured`.
   - *Security score* (Daemon): how the score is worked out (IKE encryption 20, IKE PRF/integrity 10, IKE key exchange 20, authentication 10,
     ESP encryption 20, PFS 15, rekeying and liveness 5) and the grade thresholds.
-  - *All connections* (Overview): a hub-and-spoke VPN topology SVG map (with moving-dot animation on established links; clicking a peer or link opens its section) above a table with one row per IKE SA (name, state, remote gateway, tunnels, live rate, next rekey and security grade), plus a search box and a state filter. A click on a row (or its arrow) shows the connection's section and takes a browser-history entry, so Back returns to the previous section.
-  - One section per connection (Connections): a header card with the state, the grade and a two-layer router-to-gateway SVG diagram (Phase 1 IKE SA control plane vs. Phase 2 Child SA data tunnel with moving-dot-over-line animation); the *Security score* card (the 0-100 breakdown and its warnings); the *Phase 1 · IKE security association* card (explaining the control channel and each Phase 1 algorithm); and, for each tunnel, a *Phase 2 · Tunnel* card (explaining the data-plane ESP/XFRM tunnel, all Phase 2 algorithms, kernel XFRM state, and lifetimes) and a *Traffic* card (live rate with a sparkline, interface counters, SA totals).
+  - *All connections* (Overview): a hub-and-spoke VPN topology SVG map (with moving-dot animation on established links and NAT-T/UDP-4500 pills when NAT traversal is active; clicking a peer or link opens its section) above a table with one row per IKE SA (name, state, remote gateway, tunnels, live rate, next rekey and security grade), plus a search box and a state filter. A click on a row (or its arrow) shows the connection's section and takes a browser-history entry, so Back returns to the previous section.
+  - One section per connection (Connections): a header card with the state, the grade, warnings, and a two-layer router-to-gateway diagram (Phase 1 IKE SA control plane vs. Phase 2 Child SA data tunnel with moving-dot animation, live throughput sparklines, interface and SA counters); the *Phase 1 · IKE security association* card (control channel, NAT traversal, and Phase 1 algorithms with inline score bars); and, for each tunnel, a *Phase 2 · Tunnel* card (data-plane ESP/XFRM tunnel, Phase 2 algorithms with inline score bars, kernel XFRM state, encapsulation, and lifetimes).
   The section on show survives the refresh of the poll. Nothing is folded.
 
-- IKE may float to UDP/4500 while ESP stays native (no UDP encapsulation); these are reported separately.
+- IKE may float to UDP/4500 while ESP stays native (no UDP encapsulation); these are reported separately. The connection
+  diagram explicitly labels Phase 1 transport (`UDP/500 · Direct (no NAT)` vs. `UDP/4500 · NAT-T` with local/remote NAT
+  markers on endpoints) and Phase 2 encapsulation (`Native ESP · proto 50` vs. `UDP-encap` NAT-T).
+- In IKEv2 (RFC 7296), the initial child SA created during `IKE_AUTH` has no separate Diffie-Hellman exchange, so
+  strongSwan omits `dh-group` until the first `CREATE_CHILD_SA` rekey. When every configured `esp_proposals` entry
+  requires PFS and the installed child SA is still the initial `IKE_AUTH` SA, it is rated using the configured PFS group
+  and labeled `(on rekey)` instead of raising a false `No PFS` warning.
 - `xfrmN` interfaces are matched to child SAs by `if_id` (hex in VICI, decimal in uci `ifid`).
 - Pre-shared-key authentication caps the authentication score at 6/10 and raises a warning, because key
   entropy cannot be observed.
