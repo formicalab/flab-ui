@@ -58,8 +58,8 @@ button.badge:focus-visible, a.badge:focus-visible { outline: 2px solid var(--tbl
 /* Keyboard shortcut hint inside searchControl (.input-icon.search); hidden while typing or on narrow screens. */
 .input-icon.search:focus-within .fl-kbd, .input-icon.search.has-value .fl-kbd { display: none !important; }
 
-/* Inline copy button (core/clipboard.js copyValue): revealed on hover/focus, always visible on touch screens. */
-.fl-copy { opacity: 0; transition: opacity .15s; line-height: 1; }
+/* Inline copy button (core/clipboard.js copyValue): compact inline icon revealed on hover/focus, always visible on touch screens. */
+.fl-copy { opacity: 0; transition: opacity .15s; line-height: 1; min-width: 0; min-height: 0; width: 1.125rem; height: 1.125rem; border: 0; vertical-align: middle; }
 .fl-copy-wrap:hover .fl-copy, .fl-copy:focus-visible, .fl-copy.is-copied { opacity: 1; }
 @media (hover: none) { .fl-copy { opacity: .65; } }
 

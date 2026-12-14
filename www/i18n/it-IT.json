@@ -4275,5 +4275,11 @@
   "Branch office": "Sede remota",
   "44 characters ending in =": "44 caratteri terminanti con =",
   "default: 51820": "predefinito: 51820",
-  "default: off": "predefinito: disattivato"
+  "default: off": "predefinito: disattivato",
+  "Newest first — click for oldest first": "Più recenti prima — fai clic per i più vecchi prima",
+  "Oldest first — click for newest first": "Più vecchi prima — fai clic per i più recenti prima",
+  "newest first": "più recenti prima",
+  "oldest first": "più vecchi prima",
+  "{shown} of {total} entries · {order}": "{shown} di {total} voci · {order}",
+  "No entries match the filter.": "Nessuna voce corrisponde al filtro."
 }

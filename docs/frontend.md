@@ -218,6 +218,7 @@ This is the one place that says how shared UI looks and behaves; the other docs 
 - **Notes and banners.** `note(kind, text)` from `core/forms.js` (kinds `bad`, `warn`, `ok`, `info`) for a line about a form or
   an action, `healthBanner(findings, okText)` for what needs attention on a page, `emptyState(text)` when a page has nothing to
   list, and `badge` kinds `success`, `warning`, `danger` and `info` for status pills.
+- **Sortable tables.** Build every sortable column header with `sortHead(label, dir, onclick, opts)` from `core/ui.js` (Tabler's `.table-sort`): unsorted columns show the double chevron (`↕`) so users see they are clickable, and the active column switches to a single directional chevron (`.asc` / `.desc`) with `aria-sort` on the `<th>`.
 - **Legends** and "how to read" notes sit at the top of the card or section they explain, so the key is read before the data.
 
 ## Page-specific frontend notes

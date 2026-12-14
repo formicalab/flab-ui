@@ -58,7 +58,8 @@ export function copyButton(text, label = t('Copy')) {
 }
 
 // A monospace value paired with a subtle hover-revealed copy icon (copies `value`, which defaults to `text`).
-export function copyValue(text, value = text) {
+// An optional `suffix` (e.g. a small muted tag like IA_NA) sits right after the text, before the hover-only copy icon, so there is no blank gap when unhovered.
+export function copyValue(text, value = text, suffix = null) {
   let reset;
   const copyTip = t('Copy {value}', { value });
   const btn = h('button', {
@@ -84,5 +85,5 @@ export function copyValue(text, value = text) {
   }, copyIcon());
   btn.setAttribute('aria-label', copyTip);
   return h('span', { className: 'd-inline-flex align-items-center gap-1 fl-copy-wrap' },
-    h('span', { className: 'font-monospace' }, text), btn);
+    h('span', { className: 'font-monospace' }, text), suffix, btn);
 }

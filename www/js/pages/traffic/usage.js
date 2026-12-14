@@ -3,7 +3,7 @@
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { openClientDrawer } from '../../core/clientdrawer.js';
-import { alert, button, cardHead, emptyState, healthBanner, muted, statCard, statCards } from '../../core/ui.js';
+import { alert, button, cardHead, emptyState, healthBanner, muted, sortHead as uiSortHead, statCard, statCards } from '../../core/ui.js';
 import { createSections } from '../../core/sections.js';
 import { legend } from '../../core/forms.js';
 import { fmtBytes, fmtNum } from '../../core/format.js';
@@ -47,9 +47,9 @@ function summary(usage, hosts) {
 // A sortable column header (Tabler's table-sort button): a click sorts by the column and a second click reverses it.
 function sortHead(label, key, state, rerender, numeric) {
   const active = state.hsort.key === key;
-  const dir = active ? (state.hsort.dir > 0 ? 'asc' : 'desc') : '';
-  return h('th', { className: numeric ? 'text-end' : '' },
-    h('button', { type: 'button', className: `table-sort ${dir}`.trim(), title: 'Sort', onclick: () => { state.hsort = { key, dir: active ? -state.hsort.dir : (key === 'name' ? 1 : -1) }; rerender(); } }, label));
+  return uiSortHead(label, active ? state.hsort.dir : 0,
+    () => { state.hsort = { key, dir: active ? -state.hsort.dir : (key === 'name' ? 1 : -1) }; rerender(); },
+    { cls: numeric ? 'text-end' : '' });
 }
 
 // The host cell: its name above its MAC and addresses, with a warning when its counters cannot be right.

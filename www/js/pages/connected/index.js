@@ -4,7 +4,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { ubus, optional } from '../../core/ubus.js';
-import { alert, badge, button, card, emptyState, muted, statCard, statCards, SECURITY_KIND } from '../../core/ui.js';
+import { alert, badge, button, card, emptyState, muted, sortHead, statCard, statCards, SECURITY_KIND } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
 import { searchControl, selectControl } from '../../core/controls.js';
 import { fmtBytes, fmtDur, ipNum } from '../../core/format.js';
@@ -127,8 +127,7 @@ function sorted(list) {
 function deviceTable(list) {
   const head = COLS.map(col => {
     const active = state.sort.key === col.key;
-    return h('th', {}, h('button', { type: 'button', className: `table-sort${active ? (state.sort.dir > 0 ? ' asc' : ' desc') : ''}`, title: t('Sort'),
-      onclick: () => { state.sort = { key: col.key, dir: active ? -state.sort.dir : 1 }; redraw(); } }, t(col.label)));
+    return sortHead(col.label, active ? state.sort.dir : 0, () => { state.sort = { key: col.key, dir: active ? -state.sort.dir : 1 }; redraw(); });
   });
   const rows = sorted(list).map(d => {
     const tip = t('Details of {name}', { name: d.name });

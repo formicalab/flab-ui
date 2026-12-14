@@ -2,7 +2,7 @@
 // connection's section (the page decides how, and gives the move its history entry). The search box and the state filter are in the card.
 import { h, onActivate } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
-import { badge, button, cardHead, muted, GRADE_KIND } from '../../core/ui.js';
+import { badge, button, cardHead, muted, sortHead, GRADE_KIND } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
 import { fmtBps, fmtSpan } from '../../core/format.js';
 import { stateKind } from './names.js';
@@ -104,12 +104,7 @@ export function overviewCard(all, { search, filter }, state, open, rerender = nu
     const cls = i === 4 || i === 5 ? 'text-end' : '';
     if (!key || !rerender) return h('th', { className: cls }, col ? t(col) : '');
     const active = ipsecSort.key === key;
-    return h('th', { className: cls }, h('button', {
-      type: 'button',
-      className: `table-sort${active ? (ipsecSort.dir > 0 ? ' asc' : ' desc') : ''}`,
-      title: t('Sort'),
-      onclick: () => { ipsecSort.dir = active ? -ipsecSort.dir : (key === 'rate' || key === 'grade' ? -1 : 1); ipsecSort.key = key; rerender(); },
-    }, t(col)));
+    return sortHead(col, active ? ipsecSort.dir : 0, () => { ipsecSort.dir = active ? -ipsecSort.dir : (key === 'rate' || key === 'grade' ? -1 : 1); ipsecSort.key = key; rerender(); }, { cls });
   });
   return h('div', { className: 'card' },
     cardHead({

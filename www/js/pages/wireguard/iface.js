@@ -5,7 +5,7 @@
 // Also exports the findings (what looks wrong) and the rate recorder.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { badge, button, cardHead, datagrid, muted, mono, rollbackBadge } from '../../core/ui.js';
+import { badge, button, cardHead, datagrid, muted, mono, rollbackBadge, sortHead } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
 import { copyValue } from '../../core/clipboard.js';
 import { legend, note } from '../../core/forms.js';
@@ -252,12 +252,7 @@ function peersCard(ctx, item) {
     const cls = n >= 4 && n <= 5 ? 'text-end' : '';
     if (!key) return h('th', { className: cls }, label ? t(label) : '');
     const active = peerSort.key === key;
-    return h('th', { className: cls }, h('button', {
-      type: 'button',
-      className: `table-sort${active ? (peerSort.dir > 0 ? ' asc' : ' desc') : ''}`,
-      title: t('Sort'),
-      onclick: () => { peerSort.dir = active ? -peerSort.dir : (key === 'rate' || key === 'total' ? -1 : 1); peerSort.key = key; ctx.redraw(); },
-    }, t(label)));
+    return sortHead(label, active ? peerSort.dir : 0, () => { peerSort.dir = active ? -peerSort.dir : (key === 'rate' || key === 'total' ? -1 : 1); peerSort.key = key; ctx.redraw(); }, { cls });
   });
   return h('div', { className: 'card wg-peers' },
     cardHead({ iconName: 'people', title: 'Peers', subtitle: `${live} peer${live === 1 ? '' : 's'} on ${item.name.trim() || 'this interface'}`, end: item.editable ? [client, site] : null }),

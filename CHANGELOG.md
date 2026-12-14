@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.22 - 2026-12-14
+
+### Compact Copyable Values, Sortable Logs & Unified Sortable Table Headers
+
+- **Compact `copyValue()` & DHCP IPv6 formatting (`css/app.css`, `core/clipboard.js`, `pages/dhcp/clients.js`):**
+  - Removed Tabler's `32×32px` `.btn` minimum box from `.fl-copy` so copyable addresses keep tight line height across all pages.
+  - Added an optional `suffix` argument to `copyValue()` so `IA_NA` and `IA_PD` tags sit cleanly beside DHCPv6 addresses/prefixes with the hover copy button trailing at the end (no phantom gap when unhovered).
+- **Sortable `Time` column on System & Cloudflare Tunnel logs (`pages/logs/index.js`, `pages/cloudflared/index.js`, `www/i18n/it-IT.json`):**
+  - Added clickable `Time` column sorting (`asc` oldest-first / `desc` newest-first) on **System → Logs** (adapting auto-follow scrolling, **Newest** jump direction/arrow, subtitle, and download order) and **Apps → Cloudflare Tunnel → Recent logs**.
+- **Unified sortable table headers (`core/ui.js`, `docs/frontend.md`, all 9 sortable lists):**
+  - Added shared `sortHead()` in `core/ui.js` using Tabler's `.table-sort` (double chevron `↕` when unsorted, single directional chevron `.asc`/`.desc` + `aria-sort` when active) and migrated every sortable table — including `pages/routing/parts.js` (Routing tables and BGP learned routes), Connected devices, Traffic usage, DHCP clients, Services, WireGuard peers, IPsec overview, System logs, and Cloudflare Tunnel logs.
+
 ## 0.2.21 - 2026-12-14
 
 ### Tabler 1.8.2, Badge & Status System Overhaul, Reliable Back Navigation, Unified Pending Changes & Full Italian (`it-IT`) Coverage

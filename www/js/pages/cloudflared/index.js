@@ -4,7 +4,7 @@
 import { h } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
 import { ubus } from '../../core/ubus.js';
-import { badge, cardHead, datagrid, emptyState, mono, muted, rollbackBadge, statCard, statCards } from '../../core/ui.js';
+import { badge, cardHead, datagrid, emptyState, mono, muted, rollbackBadge, sortHead, statCard, statCards } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
 import { pauseControl } from '../../core/controls.js';
 import { createSections } from '../../core/sections.js';
@@ -12,7 +12,7 @@ import { createEditor } from '../../core/editpage.js';
 import { CONFIG, changesOf, checkApplied, draftFrom, isDirty, plan, problems } from './model.js';
 import { tunnelDiagram } from './diagram.js';
 
-const live = { paused: false, section: 'status' };
+const live = { paused: false, section: 'status', logOrder: 'desc' };
 let shown = null;
 
 const editor = createEditor({
@@ -128,13 +128,18 @@ function configPanel(ctx) {
       h('div', { className: 'col-md-6' }, h('label', { className: 'form-label' }, t('Origin certificate path')), txt('origincert', '/etc/cloudflared/cert.pem'))));
 }
 
-function logsPanel(data) {
+function logsPanel(data, rerender) {
   const logs = data.logs ?? [];
   if (!logs.length) return h('div', { className: 'text-secondary small' }, t('No recent structured log entries found.'));
-  return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter mb-0' },
-    h('thead', {}, h('tr', {}, h('th', {}, t('Time')), h('th', {}, t('Level')), h('th', {}, t('Message')))),
-    h('tbody', {}, [...logs].reverse().map(l => h('tr', {},
-      h('td', { className: 'text-secondary small text-nowrap' }, l.time ? new Date(l.time).toLocaleTimeString() : '–'),
+  const desc = live.logOrder === 'desc';
+  const ordered = desc ? [...logs].reverse() : logs;
+  const timeHead = sortHead('Time', desc ? 'desc' : 'asc', () => { live.logOrder = desc ? 'asc' : 'desc'; rerender(); }, {
+    title: desc ? 'Newest first — click for oldest first' : 'Oldest first — click for newest first',
+  });
+  return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter table-hover mb-0' },
+    h('thead', {}, h('tr', {}, timeHead, h('th', {}, t('Level')), h('th', {}, t('Message')))),
+    h('tbody', {}, ordered.map(l => h('tr', {},
+      h('td', { className: 'text-secondary small text-nowrap num' }, l.time ? new Date(l.time).toLocaleTimeString() : '–'),
       h('td', {}, badge(l.level, l.level === 'error' || l.level === 'fatal' ? 'danger' : l.level === 'warn' ? 'warning' : 'info')),
       h('td', { className: 'font-monospace small text-break' }, l.message))))));
 }
@@ -180,7 +185,7 @@ export default {
 
     layout.panel('status', cardHead({ iconName: 'cloud', title: 'Tunnel status & edge connectivity', subtitle: data.config?.logfile || '/var/log/cloudflared.log' }), statusPanel(data));
     layout.panel('config', cardHead({ iconName: 'gear', title: 'Cloudflare Tunnel configuration', subtitle: mono('/etc/config/cloudflared'), end: rollbackBadge(30) }), configPanel(ctx));
-    layout.panel('logs', cardHead({ iconName: 'journal-text', title: 'Recent tunnel logs', subtitle: t('Sanitized structured log entries') }), logsPanel(data));
+    layout.panel('logs', cardHead({ iconName: 'journal-text', title: 'Recent tunnel logs', subtitle: `${t('Sanitized structured log entries')} · ${live.logOrder === 'desc' ? t('newest first') : t('oldest first')}` }), logsPanel(data, rerender));
 
     ctx.sync();
     shown = ctx;

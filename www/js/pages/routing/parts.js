@@ -1,7 +1,7 @@
 // Small pieces the Routing page's cards share, in Tabler's components: the subtitle of a card header, the outline badge that tags a value,
 // the narrow label/value list, the sortable column heading and the footer that offers the rest of a long list.
 import { h } from '../../core/dom.js';
-import { button } from '../../core/ui.js';
+import { button, sortHead as uiSortHead } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
 
 const tr = v => (typeof v === 'string' ? t(v) : v);
@@ -33,11 +33,10 @@ export const bar = (value, max, tone = 'success', label = 'Share') => {
     h('div', { className: `progress-bar bg-${tone}`, style: `width:${pct}%` }));
 };
 
-// A column heading that sorts the table when clicked; the active column shows an arrow for its direction. `sort` is { key, dir }.
+// A column heading that sorts the table when clicked (Tabler's `.table-sort`: double chevron when unsorted, single chevron when active). `sort` is { key, dir }.
 export const sortHead = (label, key, sort, onSort) => {
   const active = sort.key === key;
-  return h('th', { className: 'cursor-pointer user-select-none', title: t('Sort'), onclick: () => onSort({ key, dir: active ? -sort.dir : 1 }) },
-    tr(label), active ? (sort.dir > 0 ? ' ▲' : ' ▼') : '');
+  return uiSortHead(label, active ? sort.dir : 0, () => onSort({ key, dir: active ? -sort.dir : 1 }));
 };
 
 // The card footer under a list that was cut short: how much is shown and a button that draws the rest.

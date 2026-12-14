@@ -6,7 +6,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { AuthError, can, optional, ubus } from '../../core/ubus.js';
-import { alert, badge, button, cardHead, mono, muted, spinner, statCard, statCards } from '../../core/ui.js';
+import { alert, badge, button, cardHead, mono, muted, sortHead, spinner, statCard, statCards } from '../../core/ui.js';
 import { pauseControl, searchControl, tabsControl } from '../../core/controls.js';
 import { fmtNum } from '../../core/format.js';
 import { t } from '../../core/i18n.js';
@@ -208,12 +208,7 @@ function servicesCard(all, shown, writable) {
   const head = cols.map(([key, label]) => {
     if (!key) return h('th', {}, t(label));
     const active = svcSort.key === key;
-    return h('th', {}, h('button', {
-      type: 'button',
-      className: `table-sort${active ? (svcSort.dir > 0 ? ' asc' : ' desc') : ''}`,
-      title: t('Sort'),
-      onclick: () => { svcSort.dir = active ? -svcSort.dir : (key === 'ports' ? -1 : 1); svcSort.key = key; shell.rerender?.(); },
-    }, t(label)));
+    return sortHead(label, active ? svcSort.dir : 0, () => { svcSort.dir = active ? -svcSort.dir : (key === 'ports' ? -1 : 1); svcSort.key = key; shell.rerender?.(); });
   });
   return h('div', { className: 'card overflow-hidden' },
     cardHead({ iconName: 'hdd-stack', title: 'Services', subtitle: t('{used} of {total}', { used: fmtNum(shown.length), total: fmtNum(all.length) }) }),

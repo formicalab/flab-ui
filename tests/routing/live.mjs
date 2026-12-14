@@ -167,10 +167,10 @@ check(await rows().count() === 5, 'the filter also finds the logical interface n
 await page.fill('input[placeholder="Filter routes…"] >> visible=true', '');
 await page.locator('.rt-routes th', { hasText: 'Metric' }).click();
 texts = await rowTexts();
-check(/2147483647/.test(texts.at(-1)) && await page.locator('.rt-routes th', { hasText: 'Metric' }).innerText().then(t => t.includes('▲')), 'sorting by metric: the largest comes last', texts.at(-1));
+check(/2147483647/.test(texts.at(-1)) && await page.locator('.rt-routes th', { hasText: 'Metric' }).locator('.table-sort.asc').count() === 1, 'sorting by metric: the largest comes last', texts.at(-1));
 await page.locator('.rt-routes th', { hasText: 'Metric' }).click();
 texts = await rowTexts();
-check(/2147483647/.test(texts[0]) && (await page.locator('.rt-routes th', { hasText: 'Metric' }).innerText()).includes('▼'), 'the second click reverses the order', texts[0]);
+check(/2147483647/.test(texts[0]) && await page.locator('.rt-routes th', { hasText: 'Metric' }).locator('.table-sort.desc').count() === 1, 'the second click reverses the order', texts[0]);
 await select('All tables').selectOption('main');
 
 console.log('\n== tables and policy rules ==');

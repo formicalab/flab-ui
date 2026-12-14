@@ -115,6 +115,16 @@ export const table = (cols, rows) => h('div', { className: 'table-responsive' },
     ? rows.map(r => h('tr', {}, r.map(c => h('td', {}, c))))
     : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, t('Nothing to show'))))));
 
+// Sortable table column heading using Tabler's `.table-sort`: double chevron when unsorted, single directional
+// chevron (`.asc` / `.desc`) when active, with `aria-sort` on the <th>. `dir` is 'asc' | 'desc' | 1 | -1 | '' | 0 | null.
+export function sortHead(label, dir, onclick, { cls = '', style = '', title = 'Sort' } = {}) {
+  const state = dir === 'asc' || dir === 1 ? 'asc' : dir === 'desc' || dir === -1 ? 'desc' : '';
+  const th = h('th', { ...(cls ? { className: cls } : {}), ...(style ? { style } : {}) },
+    h('button', { type: 'button', className: `table-sort${state ? ` ${state}` : ''}`, title: tr(title), onclick }, tr(label)));
+  if (state) th.setAttribute('aria-sort', state === 'asc' ? 'ascending' : 'descending');
+  return th;
+}
+
 // One entry of Tabler's datagrid (https://docs.tabler.io/ui/components/datagrid): a small title over the content, which breaks long words so that a key
 // or an address wraps instead of overflowing. `tooltip` is the title attribute, `note` a dimmed line under the content and `wide` makes the entry take
 // a whole row. It is null when the content is null, undefined or empty, so a fact that is not known leaves its place out.

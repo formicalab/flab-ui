@@ -4,25 +4,27 @@
 // user scrolls up. Filtering (text, severity, source) is done in the browser on the loaded tail; the number
 // of lines and the log to read are requested from the router.
 import { h } from '../../core/dom.js';
+import { icon } from '../../core/icons.js';
 import { ubus } from '../../core/ubus.js';
 import { t } from '../../core/i18n.js';
 import { saveFile } from '../../core/download.js';
-import { badge, button, cardHead, emptyState, muted, statCard, statCards } from '../../core/ui.js';
+import { badge, button, cardHead, emptyState, muted, sortHead, statCard, statCards } from '../../core/ui.js';
 import { searchControl, selectControl, pauseControl } from '../../core/controls.js';
 import { fmtNum, fmtSpan } from '../../core/format.js';
 import { accessView } from './access.js';
 import { LEVELS, filterEntries, fmtClock, levelClass, levelKind, originOf, priorityOf, programsOf, summarize, toText } from './entries.js';
 
-// Filters and the paused flag live here so they survive the redraw on every poll. Select values are strings,
-// so `lines` is one too.
-const state = { source: 'system', q: '', level: 'all', program: 'all', lines: '500', paused: false };
+// Filters, sort order ('asc' = oldest first, 'desc' = newest first) and the paused flag live here so they survive
+// the redraw on every poll. Select values are strings, so `lines` is one too.
+const state = { source: 'system', q: '', level: 'all', program: 'all', lines: '500', order: 'asc', paused: false };
 
 // Where the log pane is scrolled, kept at module level because the pane is rebuilt on every poll. `stick`
-// means "show the newest entry": it is on while the user is at the bottom and off after scrolling up.
+// means "show the newest entry": bottom when oldest-first, top when newest-first.
 const scroll = { top: 0, stick: true };
 
-// The pane element of the current render and the entries it was built from (for Newest / Download).
+// The pane element of the current render, the Newest button (whose arrow matches the sort direction), and the loaded entries.
 let pane = null;
+let newestBtn = null;
 let loaded = [];
 
 // What each log is, shown above the entries.
@@ -40,15 +42,21 @@ async function load() {
   return { entries: Array.isArray(data[source]) ? data[source] : [], source, limit: data.limit, generated: data.generated };
 }
 
-// Scrolls the pane to the newest entry and resumes following.
+// Scrolls the pane to the newest entry (bottom when oldest-first, top when newest-first) and resumes following.
 function jumpToNewest() {
   scroll.stick = true;
-  if (pane) pane.scrollTop = pane.scrollHeight;
+  if (pane) pane.scrollTop = state.order === 'desc' ? 0 : pane.scrollHeight;
 }
 
-// Saves the entries matching the current filter as a text file (nothing is uploaded anywhere).
+// Updates the Newest button arrow to point toward where the newest entry sits.
+function syncNewestIcon() {
+  if (newestBtn) newestBtn.replaceChildren(icon(state.order === 'desc' ? 'arrow-up' : 'arrow-down'), t('Newest'));
+}
+
+// Saves the entries matching the current filter as a text file, in the active sort order (nothing is uploaded anywhere).
 function download() {
-  saveFile(`${state.source}-log.txt`, toText(filterEntries(loaded, state)));
+  const list = filterEntries(loaded, state);
+  saveFile(`${state.source}-log.txt`, toText(state.order === 'desc' ? [...list].reverse() : list));
 }
 
 // The four summary stat cards: entries shown, errors, warnings, and how recent the newest entry is.
@@ -76,18 +84,36 @@ function row(e) {
 }
 
 // The scrollable table of entries; remembers the scroll position and keeps following the newest entry. The headings stay in sight while the
-// entries scroll (Tabler's sticky header); the first three columns have fixed widths.
-function logPane(shown) {
+// entries scroll (Tabler's sticky header); clicking Time toggles oldest-first / newest-first.
+function logPane(shown, rerender) {
+  const desc = state.order === 'desc';
+  const ordered = desc ? [...shown].reverse() : shown;
   const widths = ['8.5rem', '6.2rem', '12rem', ''];
+  const toggleOrder = () => {
+    state.order = desc ? 'asc' : 'desc';
+    scroll.stick = true;
+    syncNewestIcon();
+    rerender();
+  };
+  const heads = ['Time', 'Level', 'Source', 'Message'].map((c, i) => {
+    const style = widths[i] ? `width: ${widths[i]}` : '';
+    if (i === 0) {
+      return sortHead(c, desc ? 'desc' : 'asc', toggleOrder, {
+        cls: 'bg-surface', style,
+        title: desc ? 'Newest first — click for oldest first' : 'Oldest first — click for newest first',
+      });
+    }
+    return h('th', { className: 'bg-surface', style }, t(c));
+  });
   const table = h('table', { className: 'log-table table table-sm table-vcenter card-table font-monospace', style: 'table-layout: fixed' },
-    h('thead', { className: 'sticky-top' }, h('tr', {}, ['Time', 'Level', 'Source', 'Message'].map((c, i) => h('th', { className: 'bg-surface', style: widths[i] ? `width: ${widths[i]}` : '' }, t(c))))),
-    h('tbody', {}, shown.map(row)));
+    h('thead', { className: 'sticky-top' }, h('tr', {}, heads)),
+    h('tbody', {}, ordered.map(row)));
   pane = h('div', { className: 'log-pane overflow-auto', style: 'max-height: calc(100vh - 28rem); min-height: 14rem', onscroll: () => {
     scroll.top = pane.scrollTop;
-    scroll.stick = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24;
+    scroll.stick = desc ? pane.scrollTop < 24 : (pane.scrollHeight - pane.scrollTop - pane.clientHeight < 24);
   } }, table);
   // The pane is attached after view() returns, so its height is only known on the next frame.
-  requestAnimationFrame(() => { pane.scrollTop = scroll.stick ? pane.scrollHeight : scroll.top; });
+  requestAnimationFrame(() => { pane.scrollTop = scroll.stick ? (desc ? 0 : pane.scrollHeight) : scroll.top; });
   return pane;
 }
 
@@ -121,7 +147,8 @@ export default {
     lines.setOptions(['200', '500', '1000', '2000'].map(n => [n, t('{n} lines', { n })]));
     // The filters, the line count and the log buttons are for the two logs; the sign-ins view has none of them.
     const search = searchControl(state, 'q', rerender, 'Filter log…');
-    const newest = button('Newest', 'arrow-down', jumpToNewest), save = button('Download', 'download', download);
+    const newest = button('Newest', state.order === 'desc' ? 'arrow-up' : 'arrow-down', jumpToNewest), save = button('Download', 'download', download);
+    newestBtn = newest;
     const logOnly = [search, level.node, program.node, lines.node, newest, save];
     return {
       nodes: [source.node, ...logOnly, pauseControl(state)],
@@ -133,18 +160,19 @@ export default {
     };
   },
 
-  view(data) {
+  view(data, rerender) {
     if (data.source === 'access') return accessView(data.access);
     loaded = data.entries;
     const shown = filterEntries(data.entries, state);
     const [title] = SOURCE_TEXT[data.source];
     if (!data.entries.length) return [summary(data, shown), emptyState('The log is empty.')];
+    const orderLabel = state.order === 'desc' ? t('newest first') : t('oldest first');
     return [
       summary(data, shown),
       h('div', { className: 'card overflow-hidden' },
-        cardHead({ iconName: SOURCE_TEXT[data.source][2], title, subtitle: `${fmtNum(shown.length)} of ${fmtNum(data.entries.length)} entries · oldest first` }),
+        cardHead({ iconName: SOURCE_TEXT[data.source][2], title, subtitle: t('{shown} of {total} entries · {order}', { shown: fmtNum(shown.length), total: fmtNum(data.entries.length), order: orderLabel }) }),
         lead(data.source),
-        shown.length ? logPane(shown) : h('div', { className: 'card-body text-secondary' }, 'No entries match the filter.'),
+        shown.length ? logPane(shown, rerender) : h('div', { className: 'card-body text-secondary' }, t('No entries match the filter.')),
         footer()),
     ];
   },

@@ -6,7 +6,7 @@
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { fmtSpan, ipNum } from '../../core/format.js';
-import { badge, button, cardHead, mono, muted, rollbackBadge } from '../../core/ui.js';
+import { badge, button, cardHead, mono, muted, rollbackBadge, sortHead } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
 import { t } from '../../core/i18n.js';
 import { openTool, toolboxAvailable } from '../index.js';
@@ -72,10 +72,11 @@ function addressV4(c) {
 // The DHCPv6 cell: addresses (IA_NA) and delegated prefixes (IA_PD) with their size, or the host ID a static lease gives.
 function addressV6(c) {
   const rows = c.v6.flatMap(l => [
-    ...l.addresses.map(a => h('div', { className: 'd-flex align-items-baseline flex-wrap gap-2', title: lifetimes(a) },
-      copyValue(a.address), h('span', { className: 'text-secondary small text-nowrap', title: t('IPv6 address association (IA_NA)') }, 'IA_NA'))),
-    ...l.prefixes.map(p => h('div', { className: 'd-flex align-items-baseline flex-wrap gap-2', title: lifetimes(p) },
-      copyValue(`${p.address}/${p.length}`), h('span', { className: 'text-secondary small text-nowrap', title: t('Delegated IPv6 prefix (IA_PD)') }, [prefixSize(p.length), 'IA_PD'].filter(Boolean).join(' · ')))),
+    ...l.addresses.map(a => h('div', { className: 'lh-sm', title: lifetimes(a) },
+      copyValue(a.address, a.address, h('span', { className: 'text-secondary small ms-1 text-nowrap', title: t('IPv6 address association (IA_NA)') }, 'IA_NA')))),
+    ...l.prefixes.map(p => h('div', { className: 'lh-sm', title: lifetimes(p) },
+      copyValue(`${p.address}/${p.length}`, `${p.address}/${p.length}`,
+        h('span', { className: 'text-secondary small ms-1 text-nowrap', title: t('Delegated IPv6 prefix (IA_PD)') }, [prefixSize(p.length), 'IA_PD'].filter(Boolean).join(' · '))))),
   ]);
   if (rows.length) return h('div', { className: 'd-flex flex-column gap-1 text-nowrap' }, rows);
   const hostid = c.row ? hostNorm(c.row.values).hostid : '';
@@ -181,12 +182,7 @@ export function clientsCard(ctx, filter, { controls }) {
     ...SORT_COLS.map(([key, label]) => {
       if (!key) return h('th', {}, t(label));
       const active = sortState.key === key;
-      return h('th', {}, h('button', {
-        type: 'button',
-        className: `table-sort${active ? (sortState.dir > 0 ? ' asc' : ' desc') : ''}`,
-        title: t('Sort'),
-        onclick: () => { sortState.dir = active ? -sortState.dir : 1; sortState.key = key; ctx.redraw(); },
-      }, t(label)));
+      return sortHead(label, active ? sortState.dir : 0, () => { sortState.dir = active ? -sortState.dir : 1; sortState.key = key; ctx.redraw(); });
     }),
     h('th', {}),
   ];
