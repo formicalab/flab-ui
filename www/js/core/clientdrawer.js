@@ -323,7 +323,7 @@ export function openClientDrawer({ mac = null, ip = null, ips = [], name = null,
       for (const target of wifiTargets(wifi?.radios, w.radio, w.iface)) {
         footer.push(button(t('Move to {band}', { band: target.band }), 'arrows-exchange', () => { handle.close(); confirmWifiMove(w.iface, w.client, nMac, target, onChanged); }, 'btn-outline-secondary'));
       }
-      footer.push(button(t('Disconnect'), 'user-x', () => { handle.close(); confirmWifiDisconnect(w.iface, w.client, nMac, onChanged); }, 'btn-outline-secondary'));
+      footer.push(button(t('Disconnect'), 'user-x', () => { handle.close(); confirmWifiDisconnect(w.iface, w.client, nMac, onChanged); }, 'btn-outline-danger'));
     }
     handle.setFooter(footer);
   });

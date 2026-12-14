@@ -7,8 +7,11 @@
 // the draft of the page and are saved with the review banner (see edit.js and zones.js).
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
+import { searchControl } from '../../core/controls.js';
 import { badge, button, muted } from '../../core/ui.js';
+import { copyValue } from '../../core/clipboard.js';
 import { fmtNum } from '../../core/format.js';
+import { t } from '../../core/i18n.js';
 import { clearTextHint, defaultForwarders, engineName, FLAG_HINTS, flagWords, isPublicIp, serverAddress, subject, wanNote, wanResolvers } from './model.js';
 import { canEditForwarders, forwarderCounts, forwarderItems, matchItem, removeForwarder, restoreForwarder, saveForwarder, typeLabel } from './zones.js';
 import { ZONE_TYPES } from './schema.js';
@@ -20,7 +23,7 @@ const DOMAIN_LIMIT = 6;
 // A server address in mono type, with a TLS or clear-text badge when that is known.
 function serverChip(addr, tls, engine) {
   const clear = isPublicIp(serverAddress(addr)) && (engine === 'dnsmasq' || tls === false);
-  return h('span', { className: 'dns-server d-inline-flex align-items-center gap-2' }, h('span', { className: 'font-monospace' }, addr),
+  return h('span', { className: 'dns-server d-inline-flex align-items-center gap-2' }, copyValue(addr),
     tls === true ? badge('TLS', 'success', 'Queries to this server are encrypted (DNS over TLS).') : null,
     clear ? badge('clear text', 'warning', clearTextHint(engine)) : null);
 }
@@ -32,16 +35,16 @@ const flagBadges = flags => h('div', { className: 'badge-list' }, flags.map(f =>
 // read without hovering.
 function labelsLegend(engine) {
   // One legend entry: a term (the badge) and its explanation.
-  const row = (badgeNode, text) => [h('dt', { className: 'col-sm-4 col-xl-2' }, badgeNode), h('dd', { className: 'col-sm-8 col-xl-10' }, text)];
+  const row = (badgeNode, text) => [h('dt', { className: 'col-sm-4 col-xl-2' }, badgeNode), h('dd', { className: 'col-sm-8 col-xl-10' }, t(text))];
   const unbound = engine === 'unbound';
   return h('div', { className: 'dns-labels mt-3' },
-    h('div', { className: 'subheader dns-labels-title mb-2' }, 'What the labels mean'),
+    h('div', { className: 'subheader dns-labels-title mb-2' }, t('What the labels mean')),
     h('dl', { className: 'row g-2 mb-0' },
       row(badge('clear text', 'warning'), clearTextHint(engine)),
       row(badge('TLS', 'success'), unbound ? 'The zone sends its queries to the server over DNS over TLS, so nobody on the path can read them (option tls_upstream).' : 'Queries to this server are encrypted (DNS over TLS).'),
       ...(unbound ? row(badge(flagWords(['i'])[0], 'info'), FLAG_HINTS.i) : [...row(badge(flagWords(['local-only'])[0], 'info'), FLAG_HINTS['local-only']), ...row(badge(flagWords(['default-servers'])[0], 'info'), FLAG_HINTS['default-servers'])]),
       row(badge('disabled', ''), 'Switched off: the zone stays in the configuration but is not used.'),
-      row(badge('new', 'success'), 'Added in this page and not saved yet; likewise edited and removed.')));
+      row(h('span', { className: 'badge-list' }, badge('new', 'info'), badge('edited', 'warning'), badge('removed', 'danger')), 'Pending edits in this page, not saved yet (applied through the pending-changes bell).')));
 }
 
 // What happens to a query when no default forwarder is set; null when the root zone has servers.
@@ -56,11 +59,11 @@ function noDefaultNote(data, engine) {
 // resolver really asks them.
 function wanBlock(data) {
   const w = wanResolvers(data);
-  const chips = w.servers.map(s => h('span', { className: 'dns-server d-inline-flex align-items-center gap-2' }, h('span', { className: 'font-monospace' }, s.addr),
+  const chips = w.servers.map(s => h('span', { className: 'dns-server d-inline-flex align-items-center gap-2' }, copyValue(s.addr),
     s.used ? badge('in use', 'success', 'The resolver asks this server.') : badge('not used', '', 'The resolver does not ask this server.')));
   return h('div', { className: 'vstack gap-2' },
-    h('div', { className: 'subheader' }, 'Resolvers from the WAN'),
-    h('p', { className: 'text-secondary small mb-0 dns-area-legend' }, wanNote(data)),
+    h('div', { className: 'subheader' }, t('Resolvers from the WAN')),
+    h('p', { className: 'text-secondary mb-0 dns-area-legend' }, wanNote(data)),
     chips.length ? h('div', { className: 'dns-servers d-flex flex-wrap column-gap-3 row-gap-1' }, chips) : null);
 }
 
@@ -73,12 +76,12 @@ function editBar(data, engine, items, edit) {
   const text = engine === 'dnsmasq'
     ? `Each entry of the server list of dnsmasq in /etc/config/dhcp is a zone: ${fmtNum(forwarders)} here, for ${fmtNum(domains)} domain${domains === 1 ? '' : 's'}. They are listed in the order of the list; the entry with the longest matching domain answers a query. Edit, remove or add one; the review bar at the top saves the changes.`
     : `A zone is a block of /etc/config/unbound with the servers and settings for a list of domains: ${fmtNum(forwarders)} here, for ${fmtNum(domains)} domain${domains === 1 ? '' : 's'}. They are listed in the order of the configuration; the zone with the longest matching domain answers a query, whatever its position. Edit, remove or add one; the review bar at the top saves the changes.${file ? ` ${fmtNum(file)} more only exist in /etc/unbound/unbound_ext.conf, which is read last, and stay read only here.` : ''}`;
-  return h('div', { className: 'text-secondary small dns-fwd-bar' }, h('p', { className: 'mb-0' }, text), items.length ? labelsLegend(engine) : null);
+  return h('div', { className: 'text-secondary dns-fwd-bar' }, h('p', { className: 'mb-0' }, text), labelsLegend(engine));
 }
 
 // A small icon-only button for one row action (Tabler's `btn-icon`), named by its tooltip and accessible label.
-const iconButton = (name, label, onclick, disabled) =>
-  h('button', { type: 'button', className: 'btn btn-icon btn-sm btn-ghost-secondary', title: label, ariaLabel: label, disabled, onclick }, icon(name, 20));
+const iconButton = (name, label, onclick, disabled, variant = 'btn-ghost-secondary') =>
+  h('button', { type: 'button', className: `btn btn-icon btn-sm ${variant}`, title: label, ariaLabel: label, disabled, onclick }, icon(name, 20));
 
 // The buttons and badges of the "Defined in" cell of one row.
 function sourceNodes(item, engine, edit, act) {
@@ -89,14 +92,14 @@ function sourceNodes(item, engine, edit, act) {
   const can = edit.canEdit && canEditForwarders(edit.getBase());
   if (item.pending === 'removed') return [badge('UCI', 'info', where), iconButton('arrow-counterclockwise', 'Keep this zone (undo the removal)', () => act.restore(item.key), !can)];
   const why = item.locked ? ' This zone cannot be changed here: its lists are too long to read completely, or its type is unknown.' : '';
-  return [badge('UCI', 'info', where + why), iconButton('gear', 'Zone settings', () => act.edit(item.key), !can || item.locked), iconButton('x-lg', 'Remove', () => act.remove(item.key), !can || item.locked)];
+  return [badge('UCI', 'info', where + why), iconButton('gear', 'Zone settings', () => act.edit(item.key), !can || item.locked), iconButton('x-lg', 'Remove', () => act.remove(item.key), !can || item.locked, 'btn-ghost-danger')];
 }
 
 // The first column: the name of the block (Unbound) or the text of the entry (dnsmasq), what kind of zone it is, and its state.
 function nameCell(item, engine) {
   const states = [
     !item.enabled && item.kind === 'uci' ? badge('disabled', '', 'Switched off: Unbound does not use it.') : null,
-    item.pending === 'new' ? badge('new', 'success', 'Not saved yet.') : null,
+    item.pending === 'new' ? badge('new', 'info', 'Not saved yet.') : null,
     item.pending === 'edited' ? badge('edited', 'warning', 'Changed, not saved yet.') : null,
     item.pending === 'removed' ? badge('removed', 'danger', 'Will be deleted when the changes are saved.') : null,
   ];
@@ -121,9 +124,13 @@ function domainsCell(item, state, draw) {
 }
 
 // The table body for the current filter.
-function zoneRows(items, state, engine, edit, act, draw) {
+function zoneRows(items, state, engine, edit, act, draw, clearFilter) {
   const filtered = items.filter(i => matchItem(i, state.fq));
-  if (!filtered.length) return h('div', { className: 'text-secondary' }, state.fq ? 'No zone matches the filter.' : 'No zones.');
+  if (!filtered.length) {
+    return h('div', { className: 'text-secondary d-flex flex-wrap align-items-center gap-2' },
+      state.fq ? t('No zone matches the filter.') : t('No zones.'),
+      state.fq && clearFilter ? button('Clear filters', 'x-lg', clearFilter) : null);
+  }
   const body = filtered.map(item => {
     const cells = [
       h('td', { className: 'dns-order text-secondary text-end', title: item.kind === 'file' ? 'unbound_ext.conf is read after every block of /etc/config/unbound' : 'Position in the configuration, the order the clauses are written' }, String(item.order)),
@@ -136,7 +143,7 @@ function zoneRows(items, state, engine, edit, act, draw) {
     return h('tr', { id: `dns-zone-${item.key}`, className: state.editing === item.key ? 'table-active' : '' }, ...cells, h('td', { className: 'text-nowrap' }, h('div', { className: 'btn-list flex-nowrap align-items-center' }, sourceNodes(item, engine, edit, act))));
   });
   return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-hover dns-table' },
-    h('thead', {}, h('tr', {}, h('th', { className: 'text-end', title: 'The order of the configuration. Which zone answers a query does not depend on it: the zone with the longest matching domain wins.' }, '#'), h('th', {}, engine === 'dnsmasq' ? 'Server entry' : 'Zone'), h('th', {}, 'Domains'), h('th', {}, 'Servers'), h('th', {}, 'Flags'), h('th', {}, 'Defined in'))),
+    h('thead', {}, h('tr', {}, h('th', { className: 'text-end', title: t('The order of the configuration. Which zone answers a query does not depend on it: the zone with the longest matching domain wins.') }, '#'), h('th', {}, engine === 'dnsmasq' ? t('Server entry') : t('Zone')), h('th', {}, t('Domains')), h('th', {}, t('Servers')), h('th', {}, t('Flags')), h('th', {}, t('Defined in')))),
     h('tbody', {}, body)));
 }
 
@@ -145,18 +152,22 @@ function zoneRows(items, state, engine, edit, act, draw) {
 function zoneList(data, state, engine, items, edit, act, add) {
   const note = noDefaultNote(data, engine);
   const holder = h('div', {});
+  let searchWrap = null;
+  const clearFilter = () => {
+    state.fq = '';
+    const box = searchWrap?.querySelector('input');
+    if (box) { box.value = ''; searchWrap.classList.remove('has-value'); }
+    draw();
+  };
   // Redraws the table rows for the current filter.
-  const draw = () => holder.replaceChildren(zoneRows(items, state, engine, edit, act, draw));
-  const input = h('input', {
-    className: 'form-control form-control-sm', type: 'search', placeholder: 'Filter zones, domains or servers…', value: state.fq, ariaLabel: 'Filter zones',
-    oninput: e => { state.fq = e.target.value; draw(); },
-  });
+  const draw = () => holder.replaceChildren(zoneRows(items, state, engine, edit, act, draw, clearFilter));
+  searchWrap = searchControl(state, 'fq', draw, 'Filter zones, domains or servers…', { small: true, ariaLabel: 'Filter zones' });
   draw();
   const can = edit.canEdit && canEditForwarders(edit.getBase());
   const addButton = button('Add zone', 'plus-lg', add, 'btn-outline-primary', { disabled: !can, title: can ? 'Add a zone' : 'Zones cannot be changed with this login' });
   return h('div', { className: 'vstack gap-3' },
     h('div', { className: 'dns-toolbar dns-field row g-2 align-items-center' },
-      items.length ? h('div', { className: 'col-12 col-sm-8 col-md-6 col-xl-4' }, h('div', { className: 'search input-icon' }, h('span', { className: 'input-icon-addon' }, icon('search')), input)) : null,
+      items.length ? h('div', { className: 'col-12 col-sm-8 col-md-6 col-xl-4' }, searchWrap) : null,
       h('div', { className: 'col-auto' }, addButton)),
     note ? h('p', { className: 'text-secondary small mb-0' }, note) : null, items.length ? holder : muted('No zones.'));
 }

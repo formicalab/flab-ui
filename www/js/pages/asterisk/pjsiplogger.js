@@ -1,5 +1,6 @@
 // PJSIP Logger section of the Overview tab: live SIP packet capture via Asterisk's in-memory ring buffer (`res_pjsip_history.so`).
 import { h, onActivate } from '../../core/dom.js';
+import { searchControl } from '../../core/controls.js';
 import { icon } from '../../core/icons.js';
 import { can, ubus } from '../../core/ubus.js';
 import { badge, button, emptyState, mono, muted, spinner } from '../../core/ui.js';
@@ -140,14 +141,8 @@ export function pjsipLoggerCard(hist, running) {
       h('option', { value: 'rx', selected: dir === 'rx' }, t('Received (RX)')),
       h('option', { value: 'tx', selected: dir === 'tx' }, t('Sent (TX)')),
     ),
-    h('input', {
-      type: 'search',
-      className: 'form-control form-control-sm ast-pjsip-filter',
-      style: 'max-width: 22rem',
-      placeholder: t('Filter by address, header or SIP message…'),
-      value: state.hfilter ?? '',
-      oninput: e => { state.hfilter = e.target.value; rerender(); },
-    }),
+    searchControl(state, 'hfilter', rerender, 'Filter by address, header or SIP message…',
+      { small: true, inputCls: 'ast-pjsip-filter', style: 'flex: 1 1 14rem; max-width: 22rem' }),
     button('Expand all', 'chevron-down', () => { for (const e of filtered) historyExpanded.add(e.num); rerender(); }, 'btn-outline-secondary btn-sm', { disabled: !filtered.length || allExpanded }),
     button('Collapse all', 'chevron-up', () => { for (const e of filtered) historyExpanded.delete(e.num); rerender(); }, 'btn-outline-secondary btn-sm', { disabled: !anyExpanded }),
     h('span', { className: 'ms-auto small text-secondary' },

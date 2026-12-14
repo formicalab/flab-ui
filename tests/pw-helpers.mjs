@@ -34,6 +34,18 @@ export async function firePolls(page, settleMs = 120) {
   if (settleMs > 0) await page.waitForTimeout(settleMs);
 }
 
+// Switch a page's primary view whether rendered as desktop segmented tabs (.cmd-view-tabs) or mobile/overflow <select.cmd-view>.
+export async function selectView(page, label) {
+  const tab = page.locator('.cmd-view-tabs button[role="tab"]', { hasText: label }).first();
+  const sel = page.locator('select.cmd-view').filter({ has: page.locator('option', { hasText: label }) }).first();
+  await tab.or(sel).first().waitFor({ state: 'visible', timeout: 20000 }).catch(() => {});
+  if (await tab.isVisible().catch(() => false)) {
+    await tab.click();
+    return;
+  }
+  await sel.selectOption({ label });
+}
+
 // Click Refresh (or run a custom trigger) and wait until the shell's refresh spinner clears.
 export async function waitRefresh(page, trigger = null) {
   const act = trigger ?? (() => page.click('button:has-text("Refresh")'));

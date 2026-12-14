@@ -4,6 +4,7 @@
 // Tabler's card table, badges, status and form switch.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
+import { searchControl } from '../../core/controls.js';
 import { badge, button, cardHead, muted, rollbackBadge } from '../../core/ui.js';
 import { fmtBytes, fmtNum } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
@@ -31,13 +32,15 @@ const zoneChip = (z, fallback) => z
 // "src › dest" flow of a rule; the fallbacks label a missing zone on either side.
 const fromTo = (a, b, fromFallback = 'router', toFallback = 'router') => h('div', { className: 'd-flex align-items-center gap-1 text-secondary' }, zoneChip(a, fromFallback), icon('chevron-right', 16), zoneChip(b, toFallback));
 
-// Packets and bytes seen, and a live rate while something is flowing (a pulsing status dot).
+// Packets and bytes seen, and a live rate while something is flowing (a pulsing status dot colored by rule verdict).
+const HIT_DOT = { ACCEPT: 'green', REJECT: 'red', DROP: 'secondary' };
 function hitsCell(r) {
   if (r.pending || r.removed) return muted(r.removed ? '–' : t('not saved yet'));
   if (!r.hits) return muted(r.enabled ? t('not loaded') : '–');
   const pps = fmtPps(packetsPerSec(ruleKey(r)));
   if (!r.hits.packets) return muted(t('no hits'));
-  return h('div', { className: 'text-nowrap' }, h('div', {}, pps ? h('span', { className: 'status status-green me-1' }, h('span', { className: 'status-dot status-dot-animated' })) : null, h('b', {}, fmtNum(r.hits.packets)), ' ', tn('packet', 'packets', r.hits.packets)),
+  const dotColor = HIT_DOT[String(r.target).toUpperCase()] ?? 'blue';
+  return h('div', { className: 'text-nowrap num' }, h('div', {}, pps ? h('span', { className: `status status-${dotColor} me-1`, title: t('Active traffic ({pps})', { pps }) }, h('span', { className: 'status-dot status-dot-animated' })) : null, h('b', {}, fmtNum(r.hits.packets)), ' ', tn('packet', 'packets', r.hits.packets)),
     h('div', { className: 'text-secondary small' }, fmtBytes(r.hits.bytes), pps ? ` · ${pps}` : ''));
 }
 
@@ -59,7 +62,7 @@ function actionsCell(kind, r, rows, ctx) {
     iconButton('arrow-up', t('Move up (evaluated earlier)'), () => ctx.move(kind, r.id, -1), at <= 0 || !ctx.canEdit),
     iconButton('arrow-down', t('Move down (evaluated later)'), () => ctx.move(kind, r.id, 1), at < 0 || at >= alive.length - 1 || !ctx.canEdit),
     settingsButton(kind === 'rules' ? t('Settings of rule {name}', { name }) : t('Settings of port forward {name}', { name }), () => ctx.edit(kind, r.id), !ctx.canEdit),
-    iconButton('x-lg', kind === 'rules' ? t('Remove rule {name}', { name }) : t('Remove port forward {name}', { name }), () => ctx.remove(kind, r.id), !ctx.canEdit)));
+    iconButton('x-lg', kind === 'rules' ? t('Remove rule {name}', { name }) : t('Remove port forward {name}', { name }), () => ctx.remove(kind, r.id), !ctx.canEdit, 'btn-ghost-danger')));
 }
 
 // The row's `<tr>`: dimmed when disabled, struck through when it is to be removed, marked while its side panel is open; with editing on it opens that
@@ -99,7 +102,7 @@ function redirectRow(r, rows, ctx) {
 
 // Shared table markup: header row from `cols`, the rows (finished <tr> elements, unlike core table(), which builds the cells), or a
 // single "empty" message row.
-const table = (cols, rows, empty) => h('div', { className: 'table-responsive' }, h('table', { className: 'table card-table table-vcenter fw-table' },
+const table = (cols, rows, empty) => h('div', { className: 'table-responsive' }, h('table', { className: 'table card-table table-vcenter table-hover fw-table' },
   h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, c)))),
   h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, empty)))));
 
@@ -111,6 +114,15 @@ export function rulesCard(fw, ctx = null) {
   const zoneNames = (fw.zones ?? []).filter(z => z.enabled).map(z => z.name);
   if (ruleFilter.zone && ruleFilter.zone !== '__router__' && !zoneNames.includes(ruleFilter.zone)) ruleFilter.zone = '';
 
+  let searchInput = null;
+  const clearFilters = () => {
+    ruleFilter.q = '';
+    ruleFilter.zone = '';
+    zoneSel.value = '';
+    const box = searchInput?.querySelector('input');
+    if (box) { box.value = ''; searchInput.classList.remove('has-value'); }
+    renderTable();
+  };
   const tbodyHost = h('div', {});
   const renderTable = () => {
     const q = ruleFilter.q.trim().toLowerCase();
@@ -125,11 +137,10 @@ export function rulesCard(fw, ctx = null) {
       return true;
     });
     const empty = allRows.length
-      ? t('No traffic rule matches the current filter.')
+      ? h('span', { className: 'd-inline-flex flex-wrap align-items-center gap-2' }, t('No traffic rule matches the current filter.'), button('Clear filters', 'x-lg', clearFilters))
       : t('No traffic rules are configured. Add a rule to allow or refuse traffic that a zone policy does not decide.');
     tbodyHost.replaceChildren(table(cols, shown.map(r => ruleRow(r, allRows, ctx)), empty));
   };
-  renderTable();
 
   const zoneSel = h('select', {
     className: 'form-select form-select-sm w-auto',
@@ -142,15 +153,8 @@ export function rulesCard(fw, ctx = null) {
   ...zoneNames.map(name => h('option', { value: name }, name)));
   zoneSel.value = ruleFilter.zone;
 
-  const searchInput = h('input', {
-    type: 'search',
-    className: 'form-control form-control-sm',
-    style: 'width: 12rem',
-    placeholder: t('Filter rules…'),
-    ariaLabel: t('Filter rules…'),
-    value: ruleFilter.q,
-    oninput: e => { ruleFilter.q = e.target.value; renderTable(); },
-  });
+  searchInput = searchControl(ruleFilter, 'q', renderTable, 'Filter rules…', { small: true, style: 'width: 14rem' });
+  renderTable();
 
   return h('div', { className: 'card' },
     cardHead({

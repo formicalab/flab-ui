@@ -16,8 +16,8 @@ const FIELDS = ['user', 'nice', 'system', 'idle', 'iowait', 'irq', 'softirq', 's
 // Scales with the active refresh override so slower intervals do not reset the chart on every poll.
 const MAX_SAMPLES = 60;
 const sampleSeconds = () => {
-  const ms = effectiveInterval(5000);
-  return ms > 0 ? Math.max(1, Math.round(ms / 1000)) : 5;
+  const ms = effectiveInterval(10000);
+  return ms > 0 ? Math.max(1, Math.round(ms / 1000)) : 10;
 };
 const gapSeconds = () => Math.max(20, sampleSeconds() * 4);
 

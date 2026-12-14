@@ -73,7 +73,7 @@ export function temperatureCard(data) {
   const footer = h('div', { className: 'card-footer d-flex flex-wrap align-items-center gap-2 text-secondary' },
     throttled.length
       ? badge(t('Throttling: {list}', { list: throttled.map(c => `${c.type} ${c.cur}/${c.max}`).join(', ') }), 'warning')
-      : badge(data.cooling.length ? t('No thermal throttling') : t('No cooling devices'), 'success'),
+      : badge(data.cooling.length ? t('No thermal throttling') : t('No cooling devices'), data.cooling.length ? 'success' : ''),
     zoneTrips ? h('span', {}, t('CPU trip points: {trips} · policy {policy}', { trips: [...zoneTrips.trips].sort((a, b) => a.temp - b.temp).map(tr => `${tr.type} ${tr.temp} °C`).join(' · '), policy: zoneTrips.policy ?? '–' })) : null,
     data.cooling.length ? h('span', {}, t('Cooling devices: {list} · passive only, no fan reported', { list: data.cooling.map(c => `${c.type} (${c.cur}/${c.max})`).join(', ') })) : null);
 

@@ -4,6 +4,7 @@
 import { h } from '../../../core/dom.js';
 import { icon } from '../../../core/icons.js';
 import { badge, card, muted } from '../../../core/ui.js';
+import { copyValue } from '../../../core/clipboard.js';
 import { fmtNum } from '../../../core/format.js';
 import { moreFooter, sortHead, subtitle, tag } from '../parts.js';
 import { peerLabel, peerClass, peerColor, asPath, communityText, prefixKey, firstAddress } from './util.js';
@@ -48,7 +49,7 @@ function cell(col, r, data, first) {
     }, r.prefix);
     case 'status': return status(r);
     case 'peer': return peerLabel(data, r.peer);
-    case 'next_hop': return h('span', { className: 'font-monospace' }, r.next_hop ?? '–');
+    case 'next_hop': return r.next_hop ? copyValue(r.next_hop) : muted('–');
     case 'dev': return h('span', { className: 'font-monospace' }, r.dev ?? '–');
     case 'as_path': return asPath(r.as_path);
     case 'origin': return r.origin ?? '–';

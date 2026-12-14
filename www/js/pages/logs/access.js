@@ -4,6 +4,8 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, cardHead, muted, statCard, statCards } from '../../core/ui.js';
+import { copyValue } from '../../core/clipboard.js';
+import { t } from '../../core/i18n.js';
 
 const EVENTS_SHOWN = 30;
 
@@ -68,14 +70,15 @@ const eventRow = (e, now) => h('tr', {},
 // The history: the failing SSH addresses over the table.
 function historyCard(events, ssh, now) {
   const failing = ssh?.sources?.length
-    ? h('div', { className: 'card-body border-bottom d-flex flex-wrap align-items-center gap-2 small' }, h('span', { className: 'text-secondary' }, 'SSH addresses that failed most:'),
-      ssh.sources.map(s => h('span', { className: 'badge bg-danger-lt font-monospace', title: `last ${new Date(s.last * 1000).toLocaleString()}` }, `${s.from} ×${s.count}`)))
+    ? h('div', { className: 'card-body border-bottom d-flex flex-wrap align-items-center gap-3 small' }, h('span', { className: 'text-secondary' }, t('SSH addresses that failed most:')),
+      ssh.sources.map(s => h('span', { className: 'd-inline-flex align-items-center gap-1', title: `last ${new Date(s.last * 1000).toLocaleString()}` },
+        copyValue(s.from), badge(`×${s.count}`, 'danger'))))
     : null;
   return h('div', { className: 'card overflow-hidden h-100' }, cardHead({ iconName: 'journal-text', title: 'Recent sign-ins and failures', subtitle: `the newest ${Math.min(events.length, EVENTS_SHOWN)} of ${events.length}` }),
     h('div', {}, failing,
       events.length
         ? h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter card-table' },
-          h('thead', {}, h('tr', {}, [['When', '11rem'], ['Result', '7rem'], ['User', ''], ['Through', '11rem'], ['From', '']].map(([t, w]) => h('th', { style: w ? `width: ${w}` : '' }, t)))),
+          h('thead', {}, h('tr', {}, [['When', '11rem'], ['Result', '7rem'], ['User', ''], ['Through', '11rem'], ['From', '']].map(([lbl, w]) => h('th', { style: w ? `width: ${w}` : '' }, t(lbl))))),
           h('tbody', {}, events.slice(0, EVENTS_SHOWN).map(e => eventRow(e, now)))))
         : h('div', { className: 'card-body text-secondary' }, 'The system log holds no sign-in.')));
 }

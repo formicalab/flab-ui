@@ -250,7 +250,7 @@ check(!/clear text to a public resolver/.test(b) && !/SERVFAIL/.test(b), 'the de
 const heads = await headers();
 check(j(heads) === '["General","Security and privacy","Local names and DHCP","Performance and cache","Zones","Activity"]' && await page.locator('.dns-try').count() === 0, 'the sections are listed in order: the four areas of the configuration, Zones and Activity; no Forwarding, Upstream from the WAN or Try it card', heads.join(' | '));
 {
-  const state = page.locator('#dns-panel-general .card-header .badge');
+  const state = page.locator('#dns-panel-general .card-header .badge:not(.fl-rollback)');
   check(await state.count() === 1 && (await text(state)) === 'Unbound running' && /\bsuccess\b/.test(await state.getAttribute('class')) && /answers on port 53/.test(await state.getAttribute('title')) && /\/etc\/config\/unbound/.test(await text(page.locator('#dns-panel-general'))), 'the header of each option section says in green that Unbound is running (like the daemon card of the DHCP page), and the section names the file', await text(page.locator('#dns-panel-general .card-header')));
 }
 await page.waitForTimeout(400);
@@ -292,7 +292,7 @@ check(/domain_insecure/.test(await insecureBadge.getAttribute('title')) && /Doma
 const legendBox = zc.locator('.dns-labels');
 check(await legendBox.isVisible() && await legendBox.locator('summary').count() === 0 && await zc.locator('details.dns-labels').count() === 0 && /what the labels mean/i.test(await text(legendBox.locator('.dns-labels-title'))) && (await legendBox.boundingBox()).y < (await zc.locator('.dns-toolbar').boundingBox()).y && (await zc.locator('.dns-fwd-bar').boundingBox()).y < (await legendBox.boundingBox()).y, '"What the labels mean" is in the header of the card, always visible (no expander), above the toolbar');
 const legendText = await text(legendBox);
-check(same(await texts(legendBox.locator('dt')), ['clear text', 'TLS', 'not DNSSEC-validated', 'disabled', 'new']) && /public address/.test(legendText) && /Domains without DNSSEC/.test(legendText) && /not saved yet/.test(legendText), 'it explains clear text, TLS, not DNSSEC-validated, disabled and the pending states', legendText.slice(0, 200));
+check(same(await texts(legendBox.locator('dt')), ['clear text', 'TLS', 'not DNSSEC-validated', 'disabled', 'new edited removed']) && /public address/.test(legendText) && /Domains without DNSSEC/.test(legendText) && /not saved yet/.test(legendText), 'it explains clear text, TLS, not DNSSEC-validated, disabled and the pending states', legendText.slice(0, 200));
 const searchBox = await zc.locator('.dns-toolbar .search').boundingBox();
 const addBox = await zc.locator('.dns-toolbar button:has-text("Add zone")').boundingBox();
 check(addBox.y < searchBox.y + searchBox.height && addBox.y + addBox.height > searchBox.y && addBox.x > searchBox.x + searchBox.width && addBox.x - (searchBox.x + searchBox.width) < 24 && await zc.locator('.dns-fwd-bar button').count() === 0, 'Add zone is on the toolbar, on the same line as the filter box and right next to it, and no longer in the header');
@@ -500,11 +500,11 @@ await show(load('dnsmasq'));
 x = await tile('Resolver');
 check(x.value === 'dnsmasq' && x.sub === `2.93 · up ${span(facts.dmAge)}`, 'resolver: dnsmasq, version and uptime', `${x.value} | ${x.sub}`);
 check(j(await headers()).includes('"General"') && j(await headers()).includes('"DHCP"') && j(await headers()).endsWith('"Zones","Activity"]'), 'the areas are the ones of dnsmasq, then Zones and Activity', j(await headers()));
-check(await text(page.locator('#dns-panel-general .card-header .badge')) === 'dnsmasq running' && /\bsuccess\b/.test(await page.locator('#dns-panel-general .card-header .badge').getAttribute('class')) && /\/etc\/config\/dhcp/.test(await text(page.locator('#dns-panel-general'))), 'each section says in green that dnsmasq runs, and names its file');
+check(await text(page.locator('#dns-panel-general .card-header .badge:not(.fl-rollback)')) === 'dnsmasq running' && /\bsuccess\b/.test(await page.locator('#dns-panel-general .card-header .badge:not(.fl-rollback)').getAttribute('class')) && /\/etc\/config\/dhcp/.test(await text(page.locator('#dns-panel-general'))), 'each section says in green that dnsmasq runs, and names its file');
 check(await page.locator('.dns-priv-sec').count() === 0, 'dnsmasq has no private-domain list to show: its exceptions are the editable rebind exceptions option');
 await shot('dnsmasq');
 await show(load('stopped'));
-check(await text(page.locator('#dns-panel-general .card-header .badge')) === 'Unbound not running' && /\bdanger\b/.test(await page.locator('#dns-panel-general .card-header .badge').getAttribute('class')), 'a resolver that does not run says so in red');
+check(await text(page.locator('#dns-panel-general .card-header .badge:not(.fl-rollback)')) === 'Unbound not running' && /\bdanger\b/.test(await page.locator('#dns-panel-general .card-header .badge:not(.fl-rollback)').getAttribute('class')), 'a resolver that does not run says so in red');
 await show(load('none'));
 x = await tile('Resolver');
 check(x.value === 'None' && /text-danger/.test(x.cls) && (await tile('Upstream servers')).value === '–' && (await tile('DNSSEC')).value === '–', 'no resolver: None and dashes', `${x.value}`);

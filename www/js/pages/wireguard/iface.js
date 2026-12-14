@@ -6,6 +6,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, button, cardHead, datagrid, muted, mono, rollbackBadge } from '../../core/ui.js';
+import { t } from '../../core/i18n.js';
 import { copyValue } from '../../core/clipboard.js';
 import { legend, note } from '../../core/forms.js';
 import { createTracker, latest } from '../../core/rates.js';
@@ -102,7 +103,7 @@ function ifaceHead(ctx, item) {
     ctx.touched();
     ctx.redraw();
   }, 'btn-outline-secondary', { disabled: !ctx.canEdit, title: item.isNew ? 'Throw this interface away' : `Remove ${name} and its peers` }) : null;
-  if (!i) return cardHead({ iconName: 'key', tone: 'info', title: name, subtitle: 'Not saved yet', end: [rollbackBadge(30), badge('new', 'info', 'Not saved yet'), settings, remove] });
+  if (!i) return cardHead({ iconName: 'key', tone: 'info', title: name, subtitle: 'Not saved yet', end: [item.editable ? rollbackBadge(30) : null, badge('new', 'info', 'Not saved yet'), settings, remove] });
   const state = !i.enabled ? ['disabled', ''] : i.up ? ['up', 'success'] : ['down', 'danger'];
   const tone = !i.enabled ? 'secondary' : i.up ? 'success' : 'danger';
   const checkTunnel = i.up && toolboxAvailable() && i.peers.some(p => p.allowed_ips.some(a => /\/0$/.test(a)))
@@ -186,7 +187,7 @@ function peerActions(ctx, item, pe, p) {
     removePeer(ctx.draft, item.id, pe.id);
     ctx.touched();
     ctx.redraw();
-  }, 'btn-icon btn-ghost-secondary', { disabled: !ctx.canEdit, title: `Remove peer ${label}`, ariaLabel: `Remove peer ${label}` });
+  }, 'btn-icon btn-ghost-danger', { disabled: !ctx.canEdit, title: `Remove peer ${label}`, ariaLabel: `Remove peer ${label}` });
   return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, ping, settings, remove));
 }
 
@@ -209,30 +210,60 @@ function peerRow(ctx, item, pe) {
       pe.isNew || p.configured ? null : h('div', { className: 'text-secondary small' }, 'not in the configuration (added at run time)')),
     h('td', { className: 'text-nowrap' }, p.endpoint ? copyValue(p.endpoint) : muted('none yet (roaming peer)'),
       p.keepalive ? h('div', { className: 'text-secondary small' }, `keepalive ${p.keepalive}s`) : null),
-    h('td', {}, h('div', { className: 'badge-list' }, p.allowed_ips.map(a => h('span', { className: `badge font-monospace ${isNetwork(a) ? 'bg-primary-lt' : 'badge-outline'}` }, a))),
+    h('td', {}, h('div', { className: 'd-flex flex-wrap gap-2 align-items-center' }, p.allowed_ips.map(a => h('span', { className: isNetwork(a) ? 'fw-medium text-primary' : '' }, copyValue(a)))),
       p.allowed_ips.some(isNetwork) ? h('div', { className: 'text-secondary small mt-1' }, p.route_allowed_ips ? 'routes installed' : 'routes not installed') : null),
-    h('td', {}, pe.isNew ? muted('not saved yet') : [h('div', { className: 'd-flex align-items-center gap-2 text-nowrap' }, h('span', { className: `status-dot ${dot}` }), stateBadge(p)),
-      p.handshake_age != null ? h('div', { className: 'text-secondary small' }, `${fmtSpan(p.handshake_age)} ago`) : null]),
-    h('td', { className: 'text-end text-nowrap' }, pe.isNew ? null : [h('div', {}, icon('arrow-down', 12), fmtLine(rx)), h('div', {}, icon('arrow-up', 12), fmtLine(tx))]),
-    h('td', { className: 'text-end text-nowrap' }, pe.isNew ? null : [h('div', {}, icon('arrow-down', 12), fmtBytes(p.rx_bytes ?? 0)), h('div', {}, icon('arrow-up', 12), fmtBytes(p.tx_bytes ?? 0))]),
+    h('td', {}, pe.isNew ? muted('not saved yet') : [stateBadge(p),
+      p.handshake_age != null ? h('div', { className: 'text-secondary small num' }, `${fmtSpan(p.handshake_age)} ago`) : null]),
+    h('td', { className: 'text-end num text-nowrap' }, pe.isNew ? null : [h('div', {}, icon('arrow-down', 12), fmtLine(rx)), h('div', {}, icon('arrow-up', 12), fmtLine(tx))]),
+    h('td', { className: 'text-end num text-nowrap' }, pe.isNew ? null : [h('div', {}, icon('arrow-down', 12), fmtBytes(p.rx_bytes ?? 0)), h('div', {}, icon('arrow-up', 12), fmtBytes(p.tx_bytes ?? 0))]),
     peerActions(ctx, item, pe, p));
 }
 
+// Persistent column sort for the WireGuard peers table.
+const peerSort = { key: null, dir: 1 };
+
 // The peers card: the buttons that add a client or a site-to-site peer, the legend and the table of the interface's peers.
 function peersCard(ctx, item) {
-  const cols = ['Peer', 'Endpoint', 'Allowed IPs', 'Handshake', 'Traffic now', 'Total', ''];
-  const peers = peerList(item, ctx.draft);
+  const i = item.data;
+  const cols = [
+    ['name', 'Peer', pe => (viewOf(ctx, item, pe).name ?? '').toLowerCase()],
+    [null, 'Endpoint', null],
+    [null, 'Allowed IPs', null],
+    ['handshake', 'Handshake', pe => viewOf(ctx, item, pe).handshake_age ?? 1e12],
+    ['rate', 'Traffic now', pe => (i && pe.p ? (rateNow(i, pe.p, 'rx') ?? 0) + (rateNow(i, pe.p, 'tx') ?? 0) : -1)],
+    ['total', 'Total', pe => (pe.p ? (pe.p.rx_bytes ?? 0) + (pe.p.tx_bytes ?? 0) : -1)],
+    [null, '', null],
+  ];
+  const rawPeers = peerList(item, ctx.draft);
+  const activeCol = cols.find(([k]) => k && k === peerSort.key);
+  const peers = activeCol
+    ? [...rawPeers].sort((a, b) => {
+      const x = activeCol[2](a), y = activeCol[2](b);
+      return (x < y ? -1 : x > y ? 1 : 0) * peerSort.dir;
+    })
+    : rawPeers;
   const live = peers.filter(pe => !pe.removed).length;
   const canEdit = ctx.canEdit;
   const client = button('Add client', 'plus-lg', () => ctx.openClient(item), 'btn-outline-primary',
     item.isNew ? { disabled: true, title: 'Save the interface first: the client needs the interface\'s public key.' } : { disabled: !canEdit, title: 'Set up a phone, a laptop or another client: its keys are made here and its configuration is shown once, as a QR code and as text' });
   const site = button('Add site-to-site peer', 'plus-lg', () => ctx.openPeer(item.id, null, { route_allowed_ips: true }), 'btn-outline-secondary',
     { disabled: !canEdit, title: 'Connect another router, so that its network and yours can reach each other (a site-to-site link): you need its public key, its endpoint and the networks behind it. Routes for those networks are created.' });
+  const head = cols.map(([key, label], n) => {
+    const cls = n >= 4 && n <= 5 ? 'text-end' : '';
+    if (!key) return h('th', { className: cls }, label ? t(label) : '');
+    const active = peerSort.key === key;
+    return h('th', { className: cls }, h('button', {
+      type: 'button',
+      className: `table-sort${active ? (peerSort.dir > 0 ? ' asc' : ' desc') : ''}`,
+      title: t('Sort'),
+      onclick: () => { peerSort.dir = active ? -peerSort.dir : (key === 'rate' || key === 'total' ? -1 : 1); peerSort.key = key; ctx.redraw(); },
+    }, t(label)));
+  });
   return h('div', { className: 'card wg-peers' },
     cardHead({ iconName: 'people', title: 'Peers', subtitle: `${live} peer${live === 1 ? '' : 's'} on ${item.name.trim() || 'this interface'}`, end: item.editable ? [client, site] : null }),
     peers.length ? legend(['The badge after a peer\'s name says what it is. client: a single host, such as a phone or a laptop. site-to-site: a whole network behind another router (make one with Add site-to-site peer). all traffic: a gateway that carries every address. A click on a row, or its cogwheel, opens the peer\'s settings.']) : null,
-    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table wg-table', style: 'min-width: 52rem' },
-      h('thead', {}, h('tr', {}, cols.map((c, n) => h('th', { className: n >= 4 && n <= 5 ? 'text-end' : '' }, c)))),
+    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover wg-table', style: 'min-width: 52rem' },
+      h('thead', {}, h('tr', {}, head)),
       h('tbody', {}, peers.length ? peers.map(pe => peerRow(ctx, item, pe)) : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' },
         item.isNew ? 'No peers yet. Save the interface, then add a client; a site-to-site peer can be added now.' : 'No peers are configured on this interface. Add a client for a phone or a laptop, or a site-to-site peer for another router.'))))));
 }

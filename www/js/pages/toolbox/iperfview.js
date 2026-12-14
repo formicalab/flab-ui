@@ -76,8 +76,9 @@ function testStats(t, live) {
 // The card of the latest test: who, what kind, the figures and the chart.
 function latestTest(t, running) {
   const live = !t.done && !t.aborted && running;
-  const state = t.aborted ? badge('interrupted', 'warning', t.error ?? 'The client went away before the test ended') : t.done ? badge('finished', 'success') : badge('running', 'info');
-  const tone = t.aborted ? 'warning' : t.done ? 'success' : 'primary';
+  const succeeded = t.done && !t.error && (t.summary != null || t.intervals.length > 0);
+  const state = t.aborted ? badge('interrupted', 'warning', t.error ?? 'The client went away before the test ended') : t.done ? badge('finished', succeeded ? 'success' : '') : badge('running', 'info');
+  const tone = t.aborted ? 'warning' : succeeded ? 'success' : t.done ? 'secondary' : 'primary';
   return h('div', { className: 'rt-iperf-test card' }, h('div', { className: `card-status-top bg-${tone}` }),
     cardHead({ iconName: t.direction === 'download' ? 'arrow-down' : 'arrow-up', tone, title: h('span', {}, describeTest(t)),
       subtitle: ['from ', mono(t.client.host), t.startedAt ? ` · ${new Date(t.startedAt).toLocaleTimeString()}` : null], end: state }),

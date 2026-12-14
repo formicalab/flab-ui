@@ -35,6 +35,7 @@ export const onActivate = fn => e => {
 export function disposeWidgets(root) {
   const t = globalThis.tabler;
   if (!t || typeof root?.querySelectorAll !== 'function') return;
+  if (typeof t.dispose === 'function') { t.dispose(root); return; }
   for (const el of root.querySelectorAll('[data-bs-toggle], .collapse'))
     for (const Kind of [t.Sparkline, t.Collapse, t.Dropdown]) Kind?.getInstance?.(el)?.dispose?.();
 }

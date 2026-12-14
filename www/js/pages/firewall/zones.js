@@ -25,8 +25,10 @@ function policyBadge(z, field, title = '') {
   return badge(verdict, kind, title);
 }
 
-// A small outline badge naming an interface, a device or a zone; `mono` for kernel device names.
-const chip = (text, mono = false) => h('span', { className: `badge badge-outline text-body${mono ? ' font-monospace' : ''}` }, text);
+// Plain selectable identifier label for an interface, kernel device, or zone (avoids badge soup on already-dense zone rows).
+const chip = (text, isMono = false) => h('span', { className: isMono ? 'font-monospace' : '' }, text);
+const itemList = (items, isMono = false) => h('div', { className: 'd-flex flex-wrap column-gap-2 row-gap-1' },
+  items.map((item, i) => h('span', { className: 'text-nowrap' }, chip(item, typeof isMono === 'function' ? isMono(item) : isMono), i < items.length - 1 ? h('span', { className: 'text-secondary' }, ',') : null)));
 
 // One line counting what the zone's reject/drop chains turned away in a direction ('from' the zone to the
 // router, or 'to' the zone), with the byte total and a live packet rate; null when nft has no such counter.
@@ -45,7 +47,7 @@ function blockedLine(z, dir) {
 function actionsCell(z, ctx) {
   const buttons = z.removed
     ? [button('Undo', 'arrow-counterclockwise', () => ctx.restore('zones', z.id), 'btn-outline-secondary', { title: t('Keep this zone (undo the removal)') })]
-    : [settingsButton(t('Settings of zone {zone}', { zone: z.name }), () => ctx.edit('zones', z.id), !ctx.canEdit), iconButton('x-lg', t('Remove zone {zone}', { zone: z.name }), () => ctx.remove('zones', z.id), !ctx.canEdit)];
+    : [settingsButton(t('Settings of zone {zone}', { zone: z.name }), () => ctx.edit('zones', z.id), !ctx.canEdit), iconButton('x-lg', t('Remove zone {zone}', { zone: z.name }), () => ctx.remove('zones', z.id), !ctx.canEdit, 'btn-ghost-danger')];
   return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, buttons));
 }
 
@@ -57,12 +59,12 @@ function zoneRow(z, ctx) {
     h('td', {}, h('strong', {}, z.name), z.masq ? [' ', badge('NAT', 'info', t('Outgoing traffic is masqueraded: this zone faces the Internet'))] : null,
       z.removed || z.pending ? [' ', pendingBadge(z)] : null, z.enabled ? null : [' ', badge(t('disabled'))],
       z.mtu_fix ? h('div', { className: 'text-secondary small' }, t('MSS clamping')) : null),
-    h('td', {}, members.length ? h('div', { className: 'badge-list' }, members.map(n => chip(n, !z.networks.includes(n)))) : muted(t('none'))),
-    h('td', {}, z.devices.length ? h('div', { className: 'badge-list' }, z.devices.map(d => chip(d, true))) : muted(z.pending ? t('not loaded yet') : t('none loaded'))),
+    h('td', {}, members.length ? itemList(members, n => !z.networks.includes(n)) : muted(t('none'))),
+    h('td', {}, z.devices.length ? itemList(z.devices, true) : muted(z.pending ? t('not loaded yet') : t('none loaded'))),
     h('td', {}, policyBadge(z, 'input', 'Traffic from this zone to the router itself')),
     h('td', {}, policyBadge(z, 'output', 'Traffic from the router itself into this zone')),
     h('td', {}, policyBadge(z, 'forward', 'Traffic between interfaces of this zone')),
-    h('td', {}, z.forwards.length ? h('div', { className: 'badge-list' }, z.forwards.map(f => chip(f))) : muted(t('no other zone'))),
+    h('td', {}, z.forwards.length ? itemList(z.forwards) : muted(t('no other zone'))),
     h('td', {}, blockedLine(z, 'from'), blockedLine(z, 'to'),
       !z.blocked_from && !z.blocked_to ? muted(t('nothing counted')) : null),
     ctx ? actionsCell(z, ctx) : null);
@@ -86,7 +88,7 @@ export function zonesCard(fw, ctx = null) {
     cardHead({ iconName: 'shield-check', title: 'Zones', subtitle: tn('{n} zone · policies are defaults, specific rules are exceptions', '{n} zones · policies are defaults, specific rules are exceptions', fw.zones.length), end: ctx ? [rollbackBadge(30), addButton(t('Add zone'), () => ctx.edit('zones', null), ctx.canEdit)] : null }),
     h('div', { className: 'card-body border-bottom text-secondary small' },
       h('p', { className: 'mb-0' }, h('strong', { className: 'text-body' }, 'ACCEPT'), ' ', t('allows packets by default.'), ' ', h('strong', { className: 'text-body' }, 'REJECT'), ' ', t('refuses with a reply (TCP RST / ICMP unreachable).'), ' ', h('strong', { className: 'text-body' }, 'DROP'), ' ', t('silently discards with no reply. Replies to allowed connections are always permitted.'))),
-    h('div', { className: 'table-responsive' }, h('table', { className: 'table card-table table-vcenter fw-table' },
+    h('div', { className: 'table-responsive' }, h('table', { className: 'table card-table table-vcenter table-hover fw-table' },
       h('thead', {}, h('tr', {}, cols.map(([label, sub, title]) => h('th', { title: title ? t(title) : '' },
         label ? t(label) : '',
         sub ? h('div', { className: 'fw-normal text-secondary', style: 'text-transform: none; font-size: .7rem; letter-spacing: 0' }, t(sub)) : null)))),

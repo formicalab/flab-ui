@@ -107,9 +107,9 @@ export function offloadView(data, state) {
         iconName: 'cpu',
         title: 'PPE hardware-bound flows',
         subtitle: tn('{n} flow bound in hardware', '{n} flows bound in hardware', flows.length),
-        end: o.ppes.map(p => badge(`${p.name}: ${fmtNum(p.bound)} / ${fmtNum(p.total)}`, 'success')),
+        end: o.ppes.map(p => h('span', { className: 'badge badge-outline font-monospace' }, `${p.name}: ${fmtNum(p.bound)} / ${fmtNum(p.total)}`)),
       }),
-      h('div', { className: 'card-body border-bottom text-secondary small' },
+      h('div', { className: 'card-body border-bottom text-secondary' },
         t('Flows listed here bypass the CPU via MediaTek PPE/WED hardware offload. IPsec/WireGuard tunnels, local router connections, and short-lived flows stay on the CPU by design.')),
       flows.length
         ? h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover' },

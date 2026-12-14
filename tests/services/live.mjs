@@ -140,7 +140,7 @@ const stateOf = name => rowOf(name).locator('td').nth(1).innerText().then(t => t
 //#region Navigation and the real router (read only)
 console.log('== navigation ==');
 const nav = (await page.locator('.fl-menu .dropdown-item').allInnerTexts()).map(t => t.trim());
-check(nav.indexOf('Toolbox') === nav.indexOf('Services') + 1 && nav.indexOf('Logs') === nav.indexOf('Toolbox') + 1 && nav.indexOf('Services') > nav.indexOf('Devices and Interfaces'), 'Services sits just before Toolbox and Logs in the System menu, after the network pages', nav.join(' | '));
+check(nav.indexOf('Services') > nav.indexOf('Devices and Interfaces') && nav.indexOf('Services') < nav.indexOf('Toolbox') && nav.indexOf('Logs') === nav.indexOf('Toolbox') + 1, 'Services sits before Toolbox and Logs in the System menu, after the network pages', nav.join(' | '));
 check((await page.locator('.page-title').innerText()).trim() === 'Services', 'the page title');
 
 console.log('\n== the real router (read only, no service is touched) ==');

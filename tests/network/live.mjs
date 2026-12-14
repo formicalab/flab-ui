@@ -586,7 +586,7 @@ mock.wireguard = null;
 await refresh();
 check(await page.locator('.wg-table tbody tr').count() >= 2, 'peers listed from the live router');
 check(/^\d+ \/ \d+$/.test(await tile(0)) && /^\d+ \/ \d+$/.test(await tile(1)) && (await plain('.tile .label')) === 'Interfaces up\nPeers connected\nLatest handshake\nTraffic now', 'stat cards: interfaces up, peers connected, latest handshake and traffic', `${await tile(0)} | ${await tile(1)} | ${await plain('.tile .label')}`);
-check(await page.locator('.wg-table .badge.bg-primary-lt').count() >= 1 && /site-to-site/.test(await plain('.wg-table')) && /client/.test(await plain('.wg-table')), 'a network behind a peer is marked as a site, single hosts as clients');
+check(await page.locator('.wg-table .text-primary').count() >= 1 && /site-to-site/.test(await plain('.wg-table')) && /client/.test(await plain('.wg-table')), 'a network behind a peer is marked as a site, single hosts as clients');
 check(!/CANARY|private/i.test(await text('main')), 'no key material on the page');
 
 await stage('one site peer connected', 'wireguard', 'base');

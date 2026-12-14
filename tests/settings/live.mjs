@@ -285,7 +285,7 @@ check(await page.locator('#set-tab-general').getAttribute('aria-selected') === '
 await input('Hostname').fill('router2');
 check(/Hostname: openwrt → router2/.test(await review()) && await saveBtn().isEnabled() && !(await notes()), 'a valid one is listed for review and enables Save', await review());
 check(/^1 unsaved change$/.test((await page.locator('.set-bar-summary').innerText()).trim()) && (await bell().getAttribute('aria-label')).startsWith('Show pending changes: 1 unsaved'), 'the bell counts the pending changes and its menu says how many', await bell().getAttribute('aria-label'));
-check(await page.locator('.badge-blink').isVisible() && (await page.locator('.badge-blink').innerText()).trim() === '1', 'while changes are pending the bell shows their number');
+check(await bell().locator('.badge').isVisible() && (await bell().locator('.badge').innerText()).trim() === '1', 'while changes are pending the bell shows their number');
 check(!await page.locator('.set-changes').isVisible(), 'the list of changes stays in the bell until it is opened');
 await openBell();
 check(await page.locator('.set-changes').isVisible() && /Hostname: openwrt → router2/.test(await page.locator('.set-changes').innerText()), 'the bell shows what changes from what to what');

@@ -118,8 +118,7 @@ once per route; only `<main>` is redrawn on refresh, so typing in a filter box i
   (inline text), `GRADE_KIND` and `SECURITY_KIND` (badge kinds of the A+ to D security grades and wireless security labels). See
   [UI conventions](#ui-conventions) for `button` and the other shared looks.
 - **`controls.js`**: `searchControl`, `selectControl`, `tabsControl`, `pauseControl`, `toggleControl`
-  bind to a page's `state` object. A page with several views offers them as a **drop-down** (`tabsControl`, the same control as the filters; every page does it this way, never a
-  strip of buttons). The shell puts the first such drop-down, and a control that switches what the page shows (class `cmd-view`, the Logs source), beside the title, so
+  bind to a page's `state` object. A page with 2–4 plain views offers them as a visible **segmented control** (`.nav-segmented`) on desktop (`md+`) with a `<select>` drop-down fallback on narrow screens and for 5+ / grouped views (`tabsControl`). The shell puts the first such view control, and a control that switches what the page shows (class `cmd-view`, the Logs source), beside the title, so
   they do not move from view to view; the controls that change with the view (filters, selectors, a second drop-down of views) are at the right.
 - **`format.js`**: `fmtBytes`, `fmtBps`, `fmtLine` (bytes per second as Mbit/s), `fmtDur`, `fmtSpan`,
   `fmtNum`, `fmtRate`, `ipNum`. `ip.js` (`parseAddress()`, `parseCidr()`, `maskPrefix()`, `formatAddress()`: IPv4 and IPv6 as BigInt) is for parsing, validating and comparing addresses and subnets.
@@ -161,7 +160,7 @@ once per route; only `<main>` is redrawn on refresh, so typing in a filter box i
 
 ## Styling
 
-- **Tabler 1.7.5** (MIT, vendored in `www/vendor`, Bootstrap 5.3 based) is the whole look: its CSS, its JavaScript (dropdowns, collapse, tooltips,
+- **Tabler 1.8.2** (MIT, vendored in `www/vendor`, Bootstrap 5.3 based) is the whole look: its CSS, its JavaScript (dropdowns, collapse, tooltips,
   nav-overflow, sparkline) and its theme script. Pages are built from Tabler's own components and utility classes, marked up as
   [docs.tabler.io/ui](https://docs.tabler.io/ui) documents them (cards, tables, badges, status dots, datagrid, progress, alerts, accordions,
   steps, timeline, empty state, segmented control, sparkline...); never invent a class, check it exists in `tabler.min.css`.

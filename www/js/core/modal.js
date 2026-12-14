@@ -14,6 +14,9 @@
 //   onClose          called once, however the dialog was closed (a button, Escape, the backdrop, close())
 import { h, disposeWidgets } from './dom.js';
 import { closeButton } from './ui.js';
+import { t } from './i18n.js';
+
+const tr = v => (typeof v === 'string' ? t(v) : v);
 
 // How many dialogs were opened, to give each title a unique id for aria-labelledby.
 let opened = 0;
@@ -27,7 +30,7 @@ export function openDialog({ title, subtitle, body, footer, size, staticBackdrop
     h('div', { className: `modal-dialog modal-dialog-centered${size ? ` modal-${size}` : ''}` },
       h('div', { className: 'modal-content' },
         h('div', { className: 'modal-header' },
-          h('div', {}, h('h1', { className: 'modal-title fs-5 fl-dialog-title', id: titleId }, title), subtitle ? h('div', { className: 'text-secondary small' }, subtitle) : null),
+          h('div', {}, h('h1', { className: 'modal-title fs-5 fl-dialog-title', id: titleId }, tr(title)), subtitle ? h('div', { className: 'text-secondary small' }, tr(subtitle)) : null),
           closeButton(() => dialog.close())),
         bodyBox, footBox)));
   // The dialog is named by its title (h() sets properties, and aria-labelledby has no string property).

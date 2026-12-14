@@ -179,7 +179,7 @@ function certCard(c) {
       ['Key', [c.key, c.sigalg ? ` · signed with ${c.sigalg}` : ''].join('')],
       ['Valid', `${day(c.notBefore)} to ${day(c.notAfter)}`],
       ['Certificate authority', c.ca == null ? null : c.ca ? 'yes' : 'no'],
-      ['Names', c.sans.length ? h('span', { className: 'badge-list' }, c.sans.map(s => h('span', { className: 'badge badge-outline' }, s.replace(/^DNS:/, '')))) : null, true],
+      ['Names', c.sans.length ? h('span', { className: 'badge-list' }, c.sans.map(s => h('span', { className: 'badge badge-outline font-monospace' }, s.replace(/^DNS:/, '')))) : null, true],
       ['Serial', c.serial ? mono(c.serial) : null, true],
       ['SHA-256', c.sha256 ? h('span', { className: 'font-monospace' }, c.sha256) : null, true]], 'rt-cert-body')),
     c.pem ? h('div', { className: 'card-footer' }, fold(`tb-pem-${c.n}`, 'PEM', [h('div', { className: 'mb-2' }, copyButton(c.pem, 'Copy PEM')), h('pre', { className: 'mb-0' }, c.pem)], { cls: 'rt-raw' })) : null);

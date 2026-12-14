@@ -6,8 +6,8 @@ import { icon } from './icons.js';
 import { alert, button, closeButton, mono, muted } from './ui.js';
 import { t, tn } from './i18n.js';
 
-// The explanation at the top of a card: Tabler's secondary text under the header, divided from what follows.
-export const legend = paragraphs => h('div', { className: 'card-body border-bottom text-secondary small' }, paragraphs.map((p, i) => h('p', { className: i === paragraphs.length - 1 ? 'mb-0' : 'mb-2' }, typeof p === 'string' ? t(p) : p)));
+// The explanation at the top of a card: Tabler's secondary text under the header, divided from what follows (body size, matching docs/frontend.md).
+export const legend = paragraphs => h('div', { className: 'card-body border-bottom text-secondary' }, paragraphs.map((p, i) => h('p', { className: i === paragraphs.length - 1 ? 'mb-0' : 'mb-2' }, typeof p === 'string' ? t(p) : p)));
 
 // The icon of each note kind (the shared icon vocabulary of docs/frontend.md).
 const NOTE_ICONS = { bad: 'x-circle', warn: 'exclamation-triangle', ok: 'check-circle', info: 'info-circle' };
@@ -37,7 +37,7 @@ function listRow(f, io, list, index) {
 export function fieldRow(f, io) {
   // Stores an edited value in the draft and reports the edit.
   const change = value => { io.set(value); io.touched(); };
-  const hint = f.hint ? h('div', { className: 'text-secondary small mt-1 set-hint' }, t(f.hint)) : null;
+  const hint = f.hint ? h('div', { className: 'text-secondary mt-1 set-hint' }, t(f.hint)) : null;
   const placeholder = f.default != null ? t('default: {val}', { val: f.default }) : f.placeholder ? t(f.placeholder) : '';
 
   if (f.type === 'bool') {
@@ -103,9 +103,16 @@ export function fieldRow(f, io) {
 //     busy, canEdit, dirty, dismiss(), jump(key) (optional: a change or an error with a key then has a button that takes the user to what it is about) }
 // `seconds` is the length of the rollback countdown the review text promises (default 30, core/uci.js APPLY_TIMEOUT_S).
 export function reviewBanner({ onSave, onDiscard, seconds = 30 }) {
+  const resolveSeconds = override => {
+    const raw = override ?? (typeof seconds === 'function' ? seconds() : seconds);
+    return Number.isFinite(raw) ? raw : 30;
+  };
   const summaryNode = h('div', { className: 'set-bar-summary fw-semibold' });
-  const discard = button('Discard edits', 'arrow-counterclockwise', onDiscard, 'btn-outline-secondary');
-  const saveButton = button('Save and apply', 'check2', onSave, 'btn-primary');
+  const detailsNode = h('p', { className: 'set-bar-details text-secondary small my-2' },
+    t('Save applies the change and checks that the router kept it. If the check fails, or the page is closed before it finishes, the router puts the previous settings back by itself within {seconds} seconds.', { seconds: resolveSeconds() }));
+  const closeBell = node => node?.dispatchEvent?.(new CustomEvent('flab:bell-close', { bubbles: true }));
+  const discard = button('Discard edits', 'arrow-counterclockwise', () => { closeBell(pending); return onDiscard(); }, 'btn-outline-secondary');
+  const saveButton = button('Save and apply', 'check2', () => { closeBell(pending); return onSave(); }, 'btn-primary');
   const dismiss = closeButton(() => last.dismiss(), 'Dismiss');
   const outcome = h('div', {});
   const notes = h('div', { className: 'vstack gap-2' });
@@ -113,9 +120,7 @@ export function reviewBanner({ onSave, onDiscard, seconds = 30 }) {
   const blocked = h('div', { className: 'text-danger small mt-2' }, t('Fix the errors in the form first: Save is off until they are gone.'));
   // Built once, so its buttons keep their identity across renders; render() only fills it.
   const pending = h('div', { className: 'set-pending', hidden: true },
-    summaryNode,
-    h('p', { className: 'set-bar-details text-secondary small my-2' }, t('Save applies the change and checks that the router kept it. If the check fails, or the page is closed before it finishes, the router puts the previous settings back by itself within {seconds} seconds.', { seconds })),
-    list, blocked,
+    summaryNode, detailsNode, list, blocked,
     h('div', { className: 'btn-list mt-3' }, discard, saveButton));
   // Tabler alerts in a stack; the page header puts the stack in a sticky slot, so errors and the outcome stay in sight however far the page is scrolled.
   const root = h('div', { className: 'set-bar vstack gap-2', hidden: true }, outcome, notes);
@@ -134,8 +139,9 @@ export function reviewBanner({ onSave, onDiscard, seconds = 30 }) {
       root.classList.toggle('invalid', errors.length > 0);
 
       summaryNode.replaceChildren(changes.length ? h('b', {}, tn('{n} unsaved change', '{n} unsaved changes', changes.length)) : muted('No unsaved changes'));
-      const jump = (key, text) => (view.jump && key ? button(text, 'arrow-right', () => view.jump(key), 'btn-ghost-secondary btn-sm', { title: t('Show where this is') }) : null);
-      list.replaceChildren(...changes.map(c => h('li', {}, h('b', {}, c.label), ': ', mono(c.from), ' → ', mono(c.to), ' ', jump(c.key, 'Show'))));
+      detailsNode.textContent = t('Save applies the change and checks that the router kept it. If the check fails, or the page is closed before it finishes, the router puts the previous settings back by itself within {seconds} seconds.', { seconds: resolveSeconds(view.seconds) });
+      const jump = (key, text, fromBell = false) => (view.jump && key ? button(text, 'arrow-right', () => { if (fromBell) closeBell(pending); view.jump(key); }, 'btn-ghost-secondary btn-sm', { title: t('Show where this is') }) : null);
+      list.replaceChildren(...changes.map(c => h('li', {}, h('b', {}, c.label), ': ', mono(c.from), ' → ', mono(c.to), ' ', jump(c.key, 'Show', true))));
       notes.replaceChildren(...errors.map(e => note('bad', e.text, jump(e.key, 'Show'))), ...warningNotes(warnings));
       pending.hidden = !changes.length;
       blocked.hidden = !errors.length;

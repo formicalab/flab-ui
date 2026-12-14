@@ -5,6 +5,7 @@
 // history is kept per interface (drawn with Tabler's sparkline). Interfaces are whatever the router reports; nothing is named here.
 import { h } from '../../core/dom.js';
 import { badge, button, cardHead, healthBanner, muted, statCard, statCards, trend } from '../../core/ui.js';
+import { t } from '../../core/i18n.js';
 import { legend } from '../../core/forms.js';
 import { fmtBytes, fmtLine, fmtNum } from '../../core/format.js';
 import { fmtSpeed, traffic } from '../network/util.js';
@@ -91,19 +92,19 @@ function interfaceTable(rows, wanSet, state, rerender) {
     return h('tr', { className: isLeaf(r) ? '' : 'tr-dim opacity-50' },
       h('td', {}, nameCell(r, wanSet)),
       h('td', {}, linkCell(r)),
-      h('td', { className: 'text-end' }, h('span', { className: 'text-primary fw-semibold' }, t.rxNow == null ? '…' : fmtLine(t.rxNow))),
-      h('td', { className: 'text-end' }, h('span', { className: 'text-success fw-semibold' }, t.txNow == null ? '…' : fmtLine(t.txNow))),
+      h('td', { className: 'text-end num' }, h('span', { className: 'text-primary fw-semibold' }, t.rxNow == null ? '…' : fmtLine(t.rxNow))),
+      h('td', { className: 'text-end num' }, h('span', { className: 'text-success fw-semibold' }, t.txNow == null ? '…' : fmtLine(t.txNow))),
       h('td', {}, historyCell(t)),
       h('td', {}, loadCell(r, t)),
-      h('td', { className: 'text-end text-nowrap' }, r.rxBytes == null ? muted('–') : h('span', {}, `↓ ${fmtBytes(r.rxBytes)}`, h('br'), h('span', { className: 'text-secondary' }, `↑ ${fmtBytes(r.txBytes)}`))));
+      h('td', { className: 'text-end num text-nowrap' }, r.rxBytes == null ? muted('–') : h('span', {}, `↓ ${fmtBytes(r.rxBytes)}`, h('br'), h('span', { className: 'text-secondary' }, `↑ ${fmtBytes(r.txBytes)}`))));
   });
   return h('div', { className: 'card' }, cardHead({ iconName: 'speedometer2', title: 'Interfaces', subtitle: `${rows.length} devices · refreshed every few seconds` }),
     legend([['Rates are measured in this browser from the interface counters between polls: ',
       h('span', { className: 'text-primary fw-semibold' }, '↓ download'), ' and ', h('span', { className: 'text-success fw-semibold' }, '↑ upload'), ' as the router sees them on that port. ',
       'Dimmed rows (bridges, VLANs, the CPU port) repeat the traffic of the ports under them and are not added to the totals. The chart covers the last minutes the page was open.']]),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover tr-live', style: 'min-width: 52rem' },
-      h('thead', {}, h('tr', {}, ['Interface', 'Link', 'Download', 'Upload', 'History', 'Link load', 'Since boot'].map((c, i) => h('th', { className: i === 2 || i === 3 || i === 6 ? 'text-end' : '' }, c)))),
-      h('tbody', {}, body.length ? body : h('tr', {}, h('td', { colSpan: 7, className: 'text-secondary' }, 'The router reports no network devices'))))),
+      h('thead', {}, h('tr', {}, ['Interface', 'Link', 'Download', 'Upload', 'History', 'Link load', 'Since boot'].map((c, i) => h('th', { className: i === 2 || i === 3 || i === 6 ? 'text-end' : '' }, t(c))))),
+      h('tbody', {}, body.length ? body : h('tr', {}, h('td', { colSpan: 7, className: 'text-secondary' }, t('The router reports no network devices')))))),
     rows.length > shown.length ? moreFooter(`Showing the first ${shown.length} of ${rows.length} devices.`,
       button(`Show all ${rows.length}`, null, () => { state.liveAll = true; rerender(); })) : null);
 }

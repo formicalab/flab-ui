@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.21 - 2026-12-14
+
+### Tabler 1.8.2, Badge & Status System Overhaul, Reliable Back Navigation, Unified Pending Changes & Full Italian (`it-IT`) Coverage
+
+- **Tabler upgrade (`www/vendor/`, `core/dom.js`, `docs/frontend.md`):**
+  - Upgraded vendored Tabler from `1.7.5` to `1.8.2` (WCAG color-contrast improvements, native `<dialog>` animations, `.table-responsive` mobile overflow fix, larger dropdown chevrons, and `tabler-theme.js` fix) and adopted `tabler.dispose(root)` in `disposeWidgets()`.
+- **Badge & status indicator overhaul (`css/app.css`, `core/ui.js`, all pages):**
+  - Raised `.small` to `13px` (matching `docs/frontend.md`), prevented `.small .badge` from shrinking below `12px`, raised form legends/hints to `14px`, improved `.badge-outline` contrast, made monospace/data badges selectable (`user-select: text`), and added hover/focus cues on interactive badges.
+  - Made `rollbackBadge()` visually subtle (`fl-rollback` outline), automatically hidden for read-only logins (`!can('uci', 'set')`), dynamically resolved on System settings (`30 s` / `45 s`), and removed per-card repetition on DHCP pools and DDNS services.
+  - Fixed badge bugs and semantic mismatches across pages: dynamic `timeoutS` function interpolation in `core/editpage.js` / `core/forms.js`; calm `bg-primary` bell badge for valid edits (blinking red only on validation errors); DNS zone legend colors/empty-state visibility and unified `new`=`info` draft badges; verdict-colored firewall hit-rate dots; `SECURITY_KIND` on Wi-Fi radios; Overview CPU 10 s sample window and neutral `"No cooling devices"` badge; IPsec overview summary badge; iperf `"finished"` verification; neutral PPE hardware-bound flow counts; decluttered DHCP client state badges and BGP/Radio/Bridge headers; and adopted `copyValue()` for IPs/CIDRs/prefixes across Connected devices, DHCP, DNS, IPsec, WireGuard, BGP, Cloudflared, Squid, and Logs.
+- **Reliable Back navigation & zero inline Save buttons (`core/backnav.js`, `core/app.js`, `pages/squid/*`):**
+  - Tracked `flDepth` in `history.state` so returning to a visited page skips orphaned in-page entries in a single Back press, added `stepBack()` for safe in-page Back buttons, replaced initial empty-hash `location.hash` assignment with `history.replaceState`, and unified `layout.jump()` on Overview and IPsec.
+  - Wired `/etc/squid/squid.conf` into `pages/squid/model.js` and `createEditor`'s `saveExtra` (also fixing `problems()` `text` keys), removing the last inline Save button so every configuration change goes through the pending-changes bell.
+- **Shell ergonomics, usability & accessibility (`core/app.js`, `core/controls.js`, `core/drawer.js`, `core/sections.js`, `www/index.html`):**
+  - Added cross-route unsaved-draft tracking in the pending-changes bell (with **Open** jump links), auto-closing of the bell dropdown on Save/Discard/Show, instant form reset on Discard, and a `beforeunload` guard while edits are pending.
+  - Unpinned `.fl-summary` stat cards out of `.fl-pin` for more vertical room, made the left `createSections()` sidebar sticky on `lg+`, added visible desktop `.nav-segmented` view tabs for 2–4 plain views (with `<select>` fallback), preserved last-good data on transient background poll errors with a **Retry** banner, added **Paused**/**Stale** cues on the timestamp, surfaced theme and auto-refresh controls in the mobile user menu, unified all search inputs onto `searchControl()` with `/` shortcut hints, added a `?` keyboard-shortcuts modal, dynamic `document.title`, inline SVG router favicon, drawer focus restoration, `.num` tabular figures, consistent `table-hover` and `btn-ghost-danger` row-remove buttons, `table-sort` on DHCP/Services/WireGuard/IPsec, and **Clear filters** buttons on filtered empty states.
+- **Full Italian (`it-IT`) localization (`www/i18n/it-IT.json`, `core/drawer.js`, `core/modal.js`, page helpers):**
+  - Added automatic translation to `openDrawer()`, `openDialog()`, and page helper modules (`interfaces/panelparts.js`, `routing/parts.js`, `toolbox/parts.js`, `traffic/parts.js`), wrapped remaining raw table headers/toolbars/legends, and added ~500 Italian translations across all modules and schemas.
+
 ## 0.2.20 - 2026-12-13
 
 ### Scheduled Tasks (cron), Maintenance (Reboot & Root Password), Editable IPsec & Cloudflare Tunnel / Squid Modules

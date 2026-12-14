@@ -6,6 +6,7 @@
 // Usage: node live.mjs   (env: FLAB_SID and FLAB_ACLS from tests/TestSession.ps1, FLAB_URL, FLAB_SHOTS)
 import { chromium } from 'playwright-core';
 import path from 'node:path';
+import { selectView } from '../pw-helpers.mjs';
 
 const baseUrl = process.env.FLAB_URL ?? 'https://openwrt.lab.formicalab.casa/flab/';
 const sid = process.env.FLAB_SID;
@@ -168,7 +169,7 @@ check(await page.locator('select.nb-density option').allInnerTexts().then(t => t
 await page.locator('select.nb-density').selectOption('compact');
 check(await page.locator('.nb-details:visible').count() === 0, 'Compact leaves out the detail lines of the cards');
 await page.locator('select.nb-density').selectOption('detailed');
-await page.locator('select.cmd-view').selectOption({ label: 'Connected devices' });
+await selectView(page, 'Connected devices');
 await page.waitForSelector('.cc-table, .empty');
 const cols = await page.locator('.cc-table thead').innerText().catch(() => '');
 check((await page.locator('select.cmd-view').evaluate(s => s.selectedOptions[0]?.textContent.trim())) === 'Connected devices' && /device/i.test(cols) && /address/i.test(cols) && /signal|link/i.test(cols) && /security/i.test(cols), 'the Connected devices tab lists the devices with their address, link and security', cols);
@@ -176,14 +177,14 @@ check(await page.locator('.fl-summary .tile').count() === 5 && /Ethernet/.test(a
 check(await page.locator('.cc-toolbar .search').isVisible() && await page.locator('.cc-toolbar select[title="Show"]').isVisible() && await page.locator('.cc-toolbar select[title="Show"] option').count() >= 2 && await page.locator('.cmdbar .search').count() === 0, 'the filter and the selector are in the content, over the table');
 check(await page.locator('.nb-settings').isHidden() && await page.locator('select.nb-density').isHidden(), 'the board\'s command bar controls go away with the view');
 await page.locator('.cc-table tbody tr').first().click();
-await page.waitForSelector('.fl-drawer.show');
+await page.waitForSelector('.fl-drawer.show .fl-drawer-body .subheader', { timeout: 10000 });
 check(await page.locator('.fl-drawer .fl-drawer-body .subheader').count() >= 2 && await page.locator('.fl-drawer details, .fl-drawer .accordion').count() === 0, 'a device opens in the shared drawer with its parts under headings and no fold');
 await page.keyboard.press('Escape');
 await page.locator('.cc-toolbar .search input').fill('zz-no-such-client-zz');
 await page.waitForTimeout(300);
 check(await page.locator('.cc-table').count() === 0 && /No matching devices/.test(await page.locator('main').innerText()) && await page.locator('.cc-toolbar .search input').evaluate(e => document.activeElement === e), 'a filter that matches nothing says so, and typing keeps the focus');
 await page.locator('.cc-toolbar .search input').fill('');
-await page.locator('select.cmd-view').selectOption({ label: 'Board' });
+await selectView(page, 'Board');
 await page.waitForSelector('.nb-card');
 check(await page.locator('.nb-settings').isVisible() && await page.locator('.cc-toolbar').count() === 0, 'and the board comes back with its controls');
 

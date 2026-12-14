@@ -2,7 +2,8 @@
 // connection's section (the page decides how, and gives the move its history entry). The search box and the state filter are in the card.
 import { h, onActivate } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
-import { badge, button, cardHead, mono, muted, GRADE_KIND } from '../../core/ui.js';
+import { badge, button, cardHead, muted, GRADE_KIND } from '../../core/ui.js';
+import { copyValue } from '../../core/clipboard.js';
 import { fmtBps, fmtSpan } from '../../core/format.js';
 import { stateKind } from './names.js';
 import { series, latest } from './rates.js';
@@ -52,22 +53,64 @@ function row(conn, open) {
   return h('tr', { className: 'ipsec-row cursor-pointer', tabIndex: 0, title: tip, onclick: go, onkeydown: onActivate(go) },
     h('td', {}, h('div', { className: 'fw-bold' }, connTitle(conn)), h('div', { className: 'badge-list mt-1' }, stateBadges(conn, false))),
     h('td', {}, badge(conn.state, stateKind(conn.state))),
-    h('td', {}, mono(remote)),
+    h('td', {}, copyValue(remote)),
     h('td', {}, tunnels(conn)),
-    h('td', { className: 'text-end text-nowrap' }, rate ? [h('div', {}, `↓ ${fmtBps(rate.rx)}`), h('div', { className: 'text-secondary' }, `↑ ${fmtBps(rate.tx)}`)] : muted('–')),
-    h('td', { className: 'text-end text-nowrap' }, rekey != null ? fmtSpan(rekey) : muted('–')),
+    h('td', { className: 'text-end num text-nowrap' }, rate ? [h('div', {}, `↓ ${fmtBps(rate.rx)}`), h('div', { className: 'text-secondary' }, `↑ ${fmtBps(rate.tx)}`)] : muted('–')),
+    h('td', { className: 'text-end num text-nowrap' }, rekey != null ? fmtSpan(rekey) : muted('–')),
     h('td', {}, h('span', { className: `badge bg-${GRADE_KIND[conn.rating.grade] ?? 'secondary'}-lt`, title: t('Security score {score}/100', { score: conn.rating.score }) }, `${conn.rating.grade} · ${conn.rating.score}`)),
     h('td', { className: 'text-end' }, button('', 'chevron-right', e => { e.stopPropagation(); go(); }, 'btn-icon btn-ghost-secondary', { title: tip, ariaLabel: tip })));
 }
 
+// Persistent column sort for the IPsec overview table.
+const ipsecSort = { key: null, dir: 1 };
+const IPSEC_COLS = [
+  ['name', 'Connection', c => connTitle(c).toLowerCase()],
+  ['state', 'State', c => (c.state === 'ESTABLISHED' ? 0 : 1)],
+  [null, 'Remote gateway', null],
+  [null, 'Tunnels', null],
+  ['rate', 'Live rate', c => { const r = rateOf(c); return r ? r.rx + r.tx : -1; }],
+  ['rekey', 'Next rekey', c => nextRekey(c) ?? 1e12],
+  ['grade', 'Grade', c => c.rating?.score ?? -1],
+  [null, '', null],
+];
+
 // The card. `all` is every connection, `controls` the search box and the state selector (their state survives the redraws of the poll), `open(conn)` shows a connection's section.
-export function overviewCard(all, { search, filter }, state, open) {
-  const shown = all.filter(c => passes(c, state));
+export function overviewCard(all, { search, filter }, state, open, rerender = null) {
+  const filtered = all.filter(c => passes(c, state));
+  const activeCol = IPSEC_COLS.find(([k]) => k && k === ipsecSort.key);
+  const shown = activeCol
+    ? [...filtered].sort((a, b) => {
+      const x = activeCol[2](a), y = activeCol[2](b);
+      return (x < y ? -1 : x > y ? 1 : 0) * ipsecSort.dir;
+    })
+    : filtered;
   const up = all.filter(c => c.state === 'ESTABLISHED').length;
   const topo = topologyDiagram(all, open);
+  const clearFilters = () => {
+    state.q = '';
+    state.filter = 'all';
+    const box = search?.querySelector?.('input');
+    if (box) { box.value = ''; search.classList.remove('has-value'); }
+    if (filter?.node) filter.node.value = 'all';
+    rerender?.();
+  };
   const body = shown.length
     ? shown.map(c => row(c, open))
-    : [h('tr', {}, h('td', { colSpan: 8, className: 'text-secondary' }, t(all.length ? 'No connection matches the filter.' : 'No IPsec connections are configured. Add them in /etc/config/swanctl.')))];
+    : [h('tr', {}, h('td', { colSpan: 8, className: 'text-secondary py-3' },
+      all.length
+        ? h('span', { className: 'd-inline-flex flex-wrap align-items-center gap-2' }, t('No connection matches the filter.'), rerender ? button('Clear filters', 'x-lg', clearFilters) : null)
+        : t('No IPsec connections are configured. Add them in /etc/config/swanctl.')))];
+  const head = IPSEC_COLS.map(([key, col], i) => {
+    const cls = i === 4 || i === 5 ? 'text-end' : '';
+    if (!key || !rerender) return h('th', { className: cls }, col ? t(col) : '');
+    const active = ipsecSort.key === key;
+    return h('th', { className: cls }, h('button', {
+      type: 'button',
+      className: `table-sort${active ? (ipsecSort.dir > 0 ? ' asc' : ' desc') : ''}`,
+      title: t('Sort'),
+      onclick: () => { ipsecSort.dir = active ? -ipsecSort.dir : (key === 'rate' || key === 'grade' ? -1 : 1); ipsecSort.key = key; rerender(); },
+    }, t(col)));
+  });
   return h('div', { className: 'card' },
     cardHead({
       iconName: 'shield-lock',
@@ -75,14 +118,14 @@ export function overviewCard(all, { search, filter }, state, open) {
       subtitle: t('{shown} of {total} shown · {up} established', { shown: shown.length, total: all.length, up }),
       end: topo ? [
         topo.nattCount ? badge(t('{n} NAT-T', { n: topo.nattCount }), 'warning') : null,
-        badge(t('{n} up', { n: topo.upCount }), topo.upCount === all.length ? 'success' : 'warning'),
+        badge(t('{up} / {total} up', { up: topo.upCount, total: all.length }), topo.upCount === all.length ? 'success' : topo.upCount === 0 && all.length ? 'danger' : 'info'),
       ] : null,
     }),
     topo ? h('div', { className: 'card-body border-bottom' }, topo.svg) : null,
     h('div', { className: 'card-body border-bottom d-flex flex-wrap align-items-center gap-2' },
       h('div', { className: 'flex-grow-1', style: 'min-width: 14rem; max-width: 28rem' }, search), filter.node),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover', style: 'min-width: 52rem' },
-      h('thead', {}, h('tr', {}, ['Connection', 'State', 'Remote gateway', 'Tunnels', 'Live rate', 'Next rekey', 'Grade', ''].map((col, i) => h('th', { className: i === 4 || i === 5 ? 'text-end' : '' }, col ? t(col) : '')))),
+      h('thead', {}, h('tr', {}, head)),
       h('tbody', {}, body))),
     h('p', { className: 'card-footer text-secondary mb-0' }, t('Each row is one IKE SA with its tunnels (child SAs). Click a peer, link, or row for the IKE and tunnel details, the traffic and the score. Live rates are measured in this browser between polls.')));
 }

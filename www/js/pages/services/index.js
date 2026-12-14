@@ -107,11 +107,11 @@ const status = (color, text, title = '', animated = false) =>
 // The State cell: a status, with the meaning of "no instance" in its tooltip.
 function stateBadge(row) {
   if (state.busy?.name === row.name) {
-    return h('span', { className: 'd-inline-flex align-items-center gap-2 text-secondary' }, spinner('Service action in progress'), `${PROGRESS[state.busy.action]}…`);
+    return h('span', { className: 'd-inline-flex align-items-center gap-2 text-secondary' }, spinner('Service action in progress'), `${t(PROGRESS[state.busy.action])}…`);
   }
-  if (row.state === 'running') return status('green', 'running', '', true);
-  if (row.state === 'idle') return status('yellow', 'idle', 'Known to procd, no instance running');
-  return status('secondary', 'no instance', 'procd does not list it: stopped, a one-shot service or not managed by procd');
+  if (row.state === 'running') return status('green', t('running'), '', true);
+  if (row.state === 'idle') return status('yellow', t('idle'), t('Known to procd, no instance running'));
+  return status('secondary', t('no instance'), t('procd does not list it: stopped, a one-shot service or not managed by procd'));
 }
 
 // The Start at boot cell: a switch that enables or disables the init script (the page asks first when that is risky), or the plain state
@@ -167,24 +167,62 @@ function row(r, writable) {
 
 // What the states and the Listening column mean, under the table: the same words the tooltips use.
 function legend() {
-  const item = (mark, text) => h('div', { className: 'd-flex align-items-baseline gap-2' }, h('span', { className: 'text-nowrap' }, mark), h('span', {}, text));
+  const item = (mark, text) => h('div', { className: 'd-flex align-items-baseline gap-2' }, h('span', { className: 'text-nowrap' }, mark), h('span', {}, t(text)));
   return h('div', { className: 'svc-legend card-footer text-secondary small' }, h('div', { className: 'row g-2' },
-    h('div', { className: 'col-lg-4' }, item(status('green', 'running'), 'procd reports every instance running.')),
-    h('div', { className: 'col-lg-4' }, item(status('yellow', 'idle'), 'procd knows the service but nothing runs.')),
-    h('div', { className: 'col-lg-4' }, item(status('secondary', 'no instance'), 'procd does not list it: stopped, a one-shot service (such as firewall or network) or not managed by procd.')),
-    h('div', { className: 'col-12' }, h('b', {}, 'Listening: '), 'the TCP and UDP ports the service\'s processes have open (UDP ports the kernel picked for outgoing queries are left out); a dimmed port is open on loopback only.')));
+    h('div', { className: 'col-lg-4' }, item(status('green', t('running')), 'procd reports every instance running.')),
+    h('div', { className: 'col-lg-4' }, item(status('yellow', t('idle')), 'procd knows the service but nothing runs.')),
+    h('div', { className: 'col-lg-4' }, item(status('secondary', t('no instance')), 'procd does not list it: stopped, a one-shot service (such as firewall or network) or not managed by procd.')),
+    h('div', { className: 'col-12' }, h('b', {}, t('Listening: ')), t('the TCP and UDP ports the service\'s processes have open (UDP ports the kernel picked for outgoing queries are left out); a dimmed port is open on loopback only.'))));
 }
+
+// Persistent column sort for the Services table (null keeps the default name order).
+const svcSort = { key: null, dir: 1 };
+const SVC_STATE_RANK = { running: 0, idle: 1 };
+const SVC_COLS = [
+  ['name', 'Service', r => r.name.toLowerCase()],
+  ['state', 'State', r => SVC_STATE_RANK[r.state] ?? 2],
+  ['boot', 'Start at boot', r => (r.installed ? (r.enabled ? r.start ?? 0 : 999) : 1000)],
+  [null, 'PID', null],
+  ['ports', 'Listening', r => r.ports.length],
+];
 
 // The services table in a card of its own: the header, the table, and the legend.
 function servicesCard(all, shown, writable) {
-  const cols = ['Service', 'State', 'Start at boot', 'PID', 'Listening', writable ? 'Actions' : null].filter(Boolean);
+  const activeCol = SVC_COLS.find(([k]) => k && k === svcSort.key);
+  const ordered = activeCol
+    ? [...shown].sort((a, b) => {
+      const x = activeCol[2](a), y = activeCol[2](b);
+      return (x < y ? -1 : x > y ? 1 : 0) * svcSort.dir;
+    })
+    : shown;
+  const cols = [...SVC_COLS, ...(writable ? [[null, 'Actions', null]] : [])];
+  const filtered = Boolean(state.q || state.view !== 'all');
+  const clearBtn = filtered ? button('Clear filters', 'x-lg', () => {
+    state.q = '';
+    state.view = 'all';
+    const box = document.querySelector('.input-icon.search input');
+    if (box) { box.value = ''; box.closest('.input-icon.search')?.classList.remove('has-value'); }
+    shell.views?.go('all');
+    shell.rerender?.();
+  }, 'btn-outline-secondary ms-2') : null;
+  const head = cols.map(([key, label]) => {
+    if (!key) return h('th', {}, t(label));
+    const active = svcSort.key === key;
+    return h('th', {}, h('button', {
+      type: 'button',
+      className: `table-sort${active ? (svcSort.dir > 0 ? ' asc' : ' desc') : ''}`,
+      title: t('Sort'),
+      onclick: () => { svcSort.dir = active ? -svcSort.dir : (key === 'ports' ? -1 : 1); svcSort.key = key; shell.rerender?.(); },
+    }, t(label)));
+  });
   return h('div', { className: 'card overflow-hidden' },
     cardHead({ iconName: 'hdd-stack', title: 'Services', subtitle: t('{used} of {total}', { used: fmtNum(shown.length), total: fmtNum(all.length) }) }),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover svc-table' },
-      h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, t(c))))),
-      h('tbody', {}, shown.length
-        ? shown.map(r => row(r, writable))
-        : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, 'Nothing to show'))))),
+      h('thead', {}, h('tr', {}, head)),
+      h('tbody', {}, ordered.length
+        ? ordered.map(r => row(r, writable))
+        : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary py-3' },
+          filtered ? t('No service matches the current filter.') : t('No services were reported.'), clearBtn))))),
     legend());
 }
 export default {
@@ -199,6 +237,7 @@ export default {
     shell.rerender = rerender;
     shell.reload = reload;
     const views = tabsControl(state, 'view', rerender);
+    shell.views = views;
     const setViews = rows => views.setOptions(VIEWS.map(([key, label, keep]) => [key, rows ? `${t(label)} (${rows.filter(keep).length})` : t(label)]));
     setViews(null);
     return {

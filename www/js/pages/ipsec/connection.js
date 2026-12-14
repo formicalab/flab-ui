@@ -87,7 +87,7 @@ function headCard(conn, onReload, bgp) {
         ...ikeActions(conn, onReload),
         peer ? button('Ping', 'activity', () => openTool('ping', peer), 'btn-outline-secondary', { title: t('Ping remote gateway {peer} in the Toolbox', { peer }) }) : null,
         peer ? button('Traceroute', 'signpost-split', () => openTool('traceroute', peer), 'btn-outline-secondary', { title: t('Trace the route to {peer} in the Toolbox', { peer }) }) : null,
-        h('span', { className: `grade badge fs-3 bg-${GRADE_KIND[r.grade] ?? 'secondary'}-lt`, title: t('Security score {score}/100', { score: r.score }) },
+        h('span', { className: `grade badge fs-4 bg-${GRADE_KIND[r.grade] ?? 'secondary'}-lt`, title: t('Security score {score}/100', { score: r.score }) },
           r.grade, h('span', { className: 'fw-normal ms-1' }, `${r.score}/100`)),
       ],
     }),

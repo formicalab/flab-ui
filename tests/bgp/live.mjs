@@ -3,7 +3,7 @@
 // through "peer down", IPv6, changed announcements and peer add/remove WITHOUT touching the router's BGP.
 // Usage: node live.mjs <dir with scenario JSON>   (env: FLAB_SID, FLAB_URL, FLAB_SHOTS)
 import { chromium } from 'playwright-core';
-import { firePolls, installPollHook, waitRefresh } from '../pw-helpers.mjs';
+import { firePolls, installPollHook, selectView, waitRefresh } from '../pw-helpers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -96,7 +96,7 @@ page.on('domcontentloaded', () => page.evaluate(() => { const s = new CSSStyleSh
 const onShow = () => page.locator('.bgp-panel:not([hidden])').evaluateAll(n => n.map(x => x.id || x.className));
 await page.goto(`${baseUrl}#routing`);
 await page.waitForSelector('.page-title', { timeout: 20000 });
-await page.locator('select.cmd-view').selectOption({ label: 'BGP' });
+await selectView(page, 'BGP');
 await page.waitForSelector('.bgp-card');
 
 console.log('== live router (pass-through) ==');

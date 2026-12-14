@@ -9,14 +9,20 @@ import { t } from './i18n.js';
 import { pushEntry } from './backnav.js';
 
 // Text filter bound to state[key]; calls onchange after every edit. Tabler's input with an icon (https://docs.tabler.io/ui/forms/elements).
-export function searchControl(state, key, onchange, placeholder = 'Filter…') {
+export function searchControl(state, key, onchange, placeholder = 'Filter…', { cls = '', inputCls = '', small = false, ariaLabel = null, style = '' } = {}) {
   const ph = t(placeholder);
+  const wrap = h('div', { className: `input-icon search${state[key] ? ' has-value' : ''}${cls ? ` ${cls}` : ''}`, ...(style ? { style } : {}) });
   const input = h('input', {
-    className: 'form-control', type: 'search', placeholder: ph, value: state[key],
-    oninput: e => { state[key] = e.target.value; onchange(); },
+    className: `form-control${small ? ' form-control-sm' : ''}${inputCls ? ` ${inputCls}` : ''}`,
+    type: 'search', placeholder: ph, value: state[key] ?? '', autocomplete: 'off', spellcheck: false,
+    title: t('{ph} (press / to focus)', { ph }),
+    oninput: e => { state[key] = e.target.value; wrap.classList.toggle('has-value', Boolean(state[key])); onchange(); },
   });
-  input.setAttribute('aria-label', ph);
-  return h('div', { className: 'input-icon search' }, input, h('span', { className: 'input-icon-addon' }, icon('search', 20)));
+  input.setAttribute('aria-label', ariaLabel ? t(ariaLabel) : ph);
+  const kbd = h('span', { className: 'input-icon-addon fl-kbd d-none d-md-flex' }, h('kbd', {}, '/'));
+  kbd.setAttribute('aria-hidden', 'true');
+  wrap.append(h('span', { className: 'input-icon-addon' }, icon('search', small ? 16 : 18)), input, kbd);
+  return wrap;
 }
 
 // Drop-down bound to state[key]. Returns { node, setOptions(options) } where options are [value, label] pairs.
@@ -47,23 +53,25 @@ export function pauseControl(state) {
   return btn;
 }
 
-// The views of a page, as a drop-down bound to state[key] (the same control as the filters beside it, so every page that has several views
-// offers them the same way); options are [value, label] pairs, and a null entry leaves a separator line between two groups of views.
-// A choice calls onchange(value). Returns { node, setOptions(options), go(value) } so a page can offer only the views that make sense
-// (the selection falls back to the first one when its own disappears; the control is hidden below two views). The shell puts the first one
-// beside the page title (class `cmd-view`), where it stays from view to view.
+// The views of a page, bound to state[key]: offers a visible segmented control (node.viewTabs) on md+ for 2-4 plain views
+// and a native <select> drop-down (node) on narrow screens or when there are 5+ / grouped views. Options are [value, label]
+// pairs, and a null entry leaves a separator line between groups. Returns { node, setOptions(options), go(value) }.
 export function tabsControl(state, key, onchange) {
   let options = [];
   const node = h('select', {
     className: 'form-select w-auto cmd-view', ariaLabel: 'View', title: 'View',
     onchange: e => choose(e.target.value),
   });
+  const viewTabs = h('div', { className: 'nav nav-segmented cmd-view-tabs d-none', role: 'tablist' });
+  viewTabs.setAttribute('aria-label', t('View'));
+  node.viewTabs = viewTabs;
   const choose = (value, { record = true } = {}) => {
     if (state[key] === value) return;
     const prev = state[key];
     const prevHash = typeof location !== 'undefined' ? location.hash : null;
     const prevY = typeof window !== 'undefined' ? window.scrollY : 0;
     state[key] = value;
+    draw();
     onchange(value);
     // If switching views did not change the URL hash (unlike DNS), record a backnav entry so Back restores the previous view.
     if (record && typeof history !== 'undefined' && typeof location !== 'undefined' && location.hash === prevHash) {
@@ -77,9 +85,25 @@ export function tabsControl(state, key, onchange) {
   };
   // Rebuilds the choices from the current options and selects the current view.
   const draw = () => {
-    node.hidden = options.filter(Boolean).length < 2;
+    const plain = options.filter(Boolean);
+    const show = plain.length >= 2;
+    const segmented = show && plain.length <= 4 && !options.includes(null);
+    node.hidden = !show;
+    node.className = `form-select w-auto cmd-view${segmented ? ' d-md-none' : ''}`;
     node.replaceChildren(...options.map(option => (option ? h('option', { value: option[0] }, t(option[1])) : h('hr'))));
     node.value = state[key];
+    viewTabs.hidden = !segmented;
+    viewTabs.className = `nav nav-segmented cmd-view-tabs${segmented ? ' d-none d-md-inline-flex' : ' d-none'}`;
+    viewTabs.replaceChildren(...(segmented ? plain.map(([value, label]) => {
+      const active = value === state[key];
+      const btn = h('button', {
+        type: 'button', role: 'tab',
+        className: `nav-link${active ? ' active' : ''}`,
+        onclick: () => choose(value),
+      }, t(label));
+      btn.setAttribute('aria-selected', String(active));
+      return btn;
+    }) : []));
   };
   return {
     node,
@@ -92,7 +116,7 @@ export function tabsControl(state, key, onchange) {
     // Chooses the view `value` as a choice in the list would; false when there is no such view.
     go(value) {
       if (!options.some(option => option && option[0] === value)) return false;
-      if (state[key] !== value) { choose(value); draw(); }
+      if (state[key] !== value) choose(value);
       return true;
     },
   };

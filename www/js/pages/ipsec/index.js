@@ -9,7 +9,6 @@ import { optional, ubus } from '../../core/ubus.js';
 import { healthBanner, statCard, statCards, GRADE_KIND } from '../../core/ui.js';
 import { createSections } from '../../core/sections.js';
 import { searchControl, selectControl, pauseControl } from '../../core/controls.js';
-import { pushEntry } from '../../core/backnav.js';
 import { fmtBps, fmtBytes, fmtSpan } from '../../core/format.js';
 import { record, series, latest } from './rates.js';
 import { connectionCards, connId, connTitle } from './connection.js';
@@ -27,8 +26,6 @@ export function openConnection(key) {
   state.section = key.startsWith('conn-') ? key : `conn-${String(key).replace(/[^A-Za-z0-9_-]/g, '_')}`;
 }
 
-// The layout on screen, for the Back button to put the section it left on show again.
-let shown = null;
 // The search box and the state selector of the overview card; they are created once per visit, the card places them.
 let filters = null;
 
@@ -123,19 +120,14 @@ export default {
       ...conns.map(c => ({ id: connId(c), title: connTitle(c), iconName: 'shield-lock', blurb: t('{state} · grade {grade}', { state: t(c.state.toLowerCase()), grade: c.rating.grade }), group: 'Current status: Connections' })),
     ];
     const layout = createSections({ prefix: 'ipsec', label: 'IPsec sections', items, current: state.section, onPick: id => { state.section = id; } });
-    shown = layout;
 
-    // A move from the overview to a connection is not a route change, so it takes a history entry: Back returns to the section the user left.
-    const open = conn => {
-      const before = layout.current;
-      pushEntry(() => shown?.show(before));
-      layout.show(connId(conn));
-    };
+    // A move from the overview to a connection uses layout.jump() so Back returns cleanly to the section the user left.
+    const open = conn => layout.jump(connId(conn));
 
     layout.panelOf('daemon', daemonCard(data.daemon));
     layout.panelOf('score', scoringCard());
     if (data.uciConfig?.available) layout.panelOf('config', ipsecConfigPanel(data, rerender));
-    layout.panelOf('overview', overviewCard(conns, filters, state, open));
+    layout.panelOf('overview', overviewCard(conns, filters, state, open, rerender));
     for (const c of conns) {
       layout.panelOf(connId(c), connectionCards(c, state.reload, data.bgp));
       layout.panels[connId(c)].classList.add('ipsec-conn', c.state === 'ESTABLISHED' ? 'is-up' : 'is-down');

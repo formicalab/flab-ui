@@ -14,7 +14,8 @@ import { h } from '../../core/dom.js';
 import { statCard, statCards, healthBanner, button, muted, rollbackBadge, spinner } from '../../core/ui.js';
 import { icon } from '../../core/icons.js';
 import { ubus, optional } from '../../core/ubus.js';
-import { pauseControl, tabsControl } from '../../core/controls.js';
+import { pauseControl, searchControl, tabsControl } from '../../core/controls.js';
+import { t } from '../../core/i18n.js';
 import { openDrawer } from '../../core/drawer.js';
 import { focusedInput, restoreFocus } from '../../core/focus.js';
 import { bridgeFindings } from '../network/util.js';
@@ -168,24 +169,23 @@ onJump(key => {
 // the box redraws nothing else.
 function boardTools() {
   const set = patch => { Object.assign(state.view, patch); cur.node?.setView(state.view); };
-  const filter = h('input', { className: 'nb-filter form-control', type: 'search', placeholder: 'Filter: a name, an address, a zone…', value: state.view.text, autocomplete: 'off', spellcheck: false,
-    oninput: e => set({ text: e.target.value }) });
-  filter.setAttribute('aria-label', 'Filter the board');
+  const filter = searchControl(state.view, 'text', () => cur.node?.setView(state.view), 'Filter: a name, an address, a zone…',
+    { inputCls: 'nb-filter', ariaLabel: 'Filter the board', style: 'width: 20rem; max-width: 100%' });
   const problems = h('input', { className: 'form-check-input', type: 'checkbox', checked: state.view.problems, onchange: e => set({ problems: e.target.checked }) });
   return h('div', { className: 'nb-toolbar d-flex flex-wrap align-items-center justify-content-between gap-2' },
-    h('div', { className: 'nb-legend text-secondary' }, 'Click an interface, a device or a zone to open it; a port or a radio opens its own page. Hover a card to follow what it is connected to.'),
+    h('div', { className: 'nb-legend text-secondary' }, t('Click an interface, a device or a zone to open it; a port or a radio opens its own page. Hover a card to follow what it is connected to.')),
     h('div', { className: 'd-flex flex-wrap align-items-center gap-3' },
-      h('div', { className: 'input-icon', style: 'width: 20rem; max-width: 100%' }, filter, h('span', { className: 'input-icon-addon' }, icon('search', 20))),
-      h('label', { className: 'form-check form-switch mb-0 text-nowrap' }, problems, h('span', { className: 'form-check-label' }, 'Problems only'))));
+      filter,
+      h('label', { className: 'form-check form-switch mb-0 text-nowrap' }, problems, h('span', { className: 'form-check-label' }, t('Problems only')))));
 }
 
 // The board's controls in the command bar, at the right: the density of the cards (a drop-down) and the network-wide settings (the cogwheel). They show on the board only;
 // `boardBar.settings` is hidden for a login or router without the editable config.
 const boardBar = { node: null, settings: null };
 function boardControls() {
-  const density = h('select', { className: 'form-select w-auto nb-density', title: 'Card density' },
-    [['detailed', 'Detailed'], ['compact', 'Compact']].map(([value, label]) => h('option', { value }, label)));
-  density.setAttribute('aria-label', 'Card density');
+  const density = h('select', { className: 'form-select w-auto nb-density', title: t('Card density') },
+    [['detailed', 'Detailed'], ['compact', 'Compact']].map(([value, label]) => h('option', { value }, t(label))));
+  density.setAttribute('aria-label', t('Card density'));
   density.value = state.view.compact ? 'compact' : 'detailed';
   density.onchange = () => { state.view.compact = density.value === 'compact'; cur.node?.setView(state.view); };
   boardBar.settings = button('', 'gear', () => openItem('globals'), 'btn-outline-secondary btn-icon nb-settings',

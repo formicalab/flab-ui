@@ -8,7 +8,6 @@ import { ubus, optional } from '../../core/ubus.js';
 import { healthBanner, statCard, statCards } from '../../core/ui.js';
 import { pauseControl } from '../../core/controls.js';
 import { createSections } from '../../core/sections.js';
-import { pushEntry } from '../../core/backnav.js';
 import { fmtBytes, fmtDur } from '../../core/format.js';
 import { getLocale, t, tn } from '../../core/i18n.js';
 import { temperatureCard, temperatureSummary } from './temperatures.js';
@@ -111,14 +110,8 @@ export default {
     ].filter(Boolean);
     let syncActive = () => {};
     const layout = createSections({ prefix: 'ov', label: 'Overview sections', items, current: state.section, onPick: id => { state.section = id; syncActive(id); } });
-    // A stat card opens the part that explains it; Back returns to the part that was open.
-    const go = id => {
-      if (layout.current === id) return;
-      const before = layout.current;
-      pushEntry(() => { state.section = before; rerender(); });
-      layout.show(id);
-      layout.panels[id]?.scrollIntoView({ block: 'nearest' });
-    };
+    // A stat card opens the part that explains it via layout.jump() so Back returns cleanly to the part that was open.
+    const go = id => layout.jump(id);
     const statRow = stats(data, go);
     syncActive = statRow.syncActive;
     layout.panelOf('system', systemCard(board, info));

@@ -105,7 +105,7 @@ export function createSections({ prefix, label, items, current, onPick = () => {
       }
       rightPane = h('div', { className: 'col-lg-8 col-xl-9' }, items.map(i => panels[i.id]).filter(Boolean));
       return h('div', { className: 'row g-3' },
-        h('div', { className: 'col-lg-4 col-xl-3' }, h('div', { className: 'card' }, h('div', { className: 'list-group list-group-flush flex-row flex-wrap flex-lg-column', role: 'tablist', ariaLabel: label }, list), footer ? h('div', { className: 'card-footer' }, footer) : null)),
+        h('div', { className: 'col-lg-4 col-xl-3' }, h('div', { className: 'card fl-sections-nav' }, h('div', { className: 'list-group list-group-flush flex-row flex-wrap flex-lg-column', role: 'tablist', ariaLabel: label }, list), footer ? h('div', { className: 'card-footer' }, footer) : null)),
         rightPane);
     },
     show,

@@ -12,6 +12,9 @@ let next = 0;
 // Steps back this module made itself and has not seen the browser report yet; history changes wait for them, so they happen in order.
 let pending = 0;
 const queue = [];
+// Last observed route and the orphaned flDepth on it (when returning via Back from another route whose previous page had in-page entries).
+let lastRoute = typeof location !== 'undefined' ? location.hash : '';
+let deadDepth = 0;
 
 // Queued history changes: a step back is asynchronous, so an entry pushed or dropped before the browser reported it would land in the wrong place.
 const flush = () => { while (!pending && queue.length) queue.shift()(); };
@@ -20,8 +23,11 @@ const later = fn => { if (pending) queue.push(fn); else fn(); };
 export function pushEntry(restore) {
   const id = ++next;
   later(() => {
-    history.pushState({ ...history.state, flEntry: id }, '', location.href);
-    entries.push({ id, route: location.hash, restore });
+    const route = location.hash;
+    if (lastRoute !== route) { entries.length = 0; lastRoute = route; deadDepth = history.state?.flDepth ?? 0; }
+    const depth = (history.state?.flDepth ?? 0) + 1;
+    history.pushState({ ...history.state, flEntry: id, flDepth: depth }, '', location.href);
+    entries.push({ id, route, restore });
   });
   return id;
 }
@@ -40,13 +46,48 @@ export function dropEntry(id) {
   });
 }
 
-// Back (or Forward) in the browser. Going back past an entry runs its `restore`. (The unit tests import this module without a window.)
-if (typeof addEventListener === 'function') addEventListener('popstate', e => {
-  if (pending) { pending--; flush(); return; }   // our own history.back(): not the user's Back
-  // The route changed (the menu, a link, Back to another page): the entries of the old route no longer apply.
-  if (entries.length && entries.at(-1).route !== location.hash) { entries.length = 0; return; }
-  const now = e.state?.flEntry ?? null;
-  // An entry that is not in the list was already left (Forward to it): nothing to restore.
-  if (now !== null && !entries.some(en => en.id === now)) return;
-  while (entries.length && entries.at(-1).id !== now) entries.pop().restore();
-});
+// Steps back through the top live backnav entry when it belongs to this route; otherwise runs `fallback` directly so
+// an in-page Back button never accidentally leaves the current page or hits a dead history step.
+export function stepBack(fallback) {
+  if (entries.length && entries.at(-1).route === location.hash && history.state?.flEntry === entries.at(-1).id) {
+    history.back();
+  } else {
+    fallback?.();
+  }
+}
+
+// Back (or Forward) in the browser. Going back past an entry runs its `restore`; stepping backward across orphaned
+// entries left over from a previous visit to the same route skips straight to the real previous page.
+if (typeof addEventListener === 'function') {
+  addEventListener('hashchange', () => {
+    if (location.hash !== lastRoute) {
+      entries.length = 0;
+      lastRoute = location.hash;
+      deadDepth = history.state?.flDepth ?? 0;
+    }
+  });
+  addEventListener('popstate', e => {
+    if (pending) { pending--; flush(); return; }   // our own history.back()/go(): not the user's Back
+    const route = location.hash;
+    // The route changed (the menu, a link, Back to another page): the entries of the old route no longer apply.
+    if (route !== lastRoute || (entries.length && entries.at(-1).route !== route)) {
+      entries.length = 0;
+      lastRoute = route;
+      deadDepth = e.state?.flDepth ?? 0;
+      return;
+    }
+    const now = e.state?.flEntry ?? null;
+    const nowDepth = e.state?.flDepth ?? 0;
+    // Stepping back past orphaned in-page entries from an earlier visit to this route: skip straight to the real previous page.
+    if (!entries.length && deadDepth > 0 && nowDepth < deadDepth) {
+      deadDepth = 0;
+      pending++;
+      if (typeof history.go === 'function') history.go(-(nowDepth + 1));
+      else history.back();
+      return;
+    }
+    // An entry that is not in the list was already left (Forward to it): nothing to restore.
+    if (now !== null && !entries.some(en => en.id === now)) return;
+    while (entries.length && entries.at(-1).id !== now) entries.pop().restore();
+  });
+}

@@ -175,7 +175,8 @@ let page = await open();
 const drawer = () => page.locator('aside.fl-drawer');
 // Opens the settings panel of radio `name` (the Settings button of its card) unless it is open, and returns the panel.
 const inDrawer = async name => {
-  const shown = await drawer().locator('.fl-drawer-title').first().textContent({ timeout: 500 }).catch(() => '');
+  const open = await drawer().isVisible().catch(() => false);
+  const shown = open ? await drawer().locator('.fl-drawer-title').first().textContent({ timeout: 2000 }).catch(() => '') : '';
   if (!shown.startsWith(`${name} `)) { await page.locator(`#radio-card-${name} .rd-set-btn`).click(); await drawer().waitFor(); await page.waitForTimeout(150); }
   return drawer();
 };
@@ -343,7 +344,7 @@ mock.staged = [['set', 'radio0', 'channel', '1']];
 await refresh();
 check(/1 change\(s\) are already staged/.test(await page.locator('main').innerText()), 'staged changes in the session are shown');
 await page.getByRole('button', { name: "Discard this page's staged changes", exact: true }).click();
-await page.waitForTimeout(700);
+await page.waitForFunction(() => !/already staged/.test(document.querySelector('main')?.innerText ?? ''), null, { timeout: 10000 }).catch(() => {});
 check(mock.staged.length === 0 && !/already staged/.test(await page.locator('main').innerText()), "Discard clears this page's staged changes");
 //#endregion
 

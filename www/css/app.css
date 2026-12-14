@@ -32,9 +32,31 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
 }
 .pinned > div:not(:has(*:not([hidden]))) { display: none; }
 
+/* Sticky left sidebar for core/sections.js on lg+ viewports, staying below the sticky navbar or full .fl-pin block. */
+@media (min-width: 992px) {
+  .fl-sections-nav { position: sticky; top: 4.75rem; max-height: calc(100vh - 5.75rem); overflow-y: auto; }
+}
+@media (min-width: 992px) and (min-height: 900px) {
+  .fl-sections-nav { top: 12.25rem; max-height: calc(100vh - 13.25rem); }
+}
+
 /* Refresh icon spin while a manual reload is in flight. */
 @keyframes fl-spin { to { transform: rotate(360deg); } }
 .fl-spin { animation: fl-spin .8s linear infinite; }
+
+/* Typography & badge legibility: keep .small at 13px (matching docs/frontend.md), prevent .small .badge from compounding
+   below 12px, ensure outline badges stay legible, allow copying monospace badges, and give interactive badges hover/focus cues. */
+.small, small { font-size: 0.8125rem; }
+.small .badge, small .badge { font-size: 0.75rem; }
+.badge-outline:not([class*="text-"]) { color: var(--tblr-body-color); border-color: color-mix(in oklab, var(--tblr-body-color) 28%, transparent); }
+.badge.font-monospace, .badge.user-select-text { -webkit-user-select: text; user-select: text; }
+button.badge, a.badge { transition: filter .15s, box-shadow .15s; }
+button.badge:hover, a.badge:hover { filter: brightness(.92); }
+button.badge:focus-visible, a.badge:focus-visible { outline: 2px solid var(--tblr-primary); outline-offset: 2px; }
+.fl-rollback { color: var(--tblr-secondary); border-color: color-mix(in oklab, var(--tblr-secondary) 35%, transparent); background: transparent; }
+
+/* Keyboard shortcut hint inside searchControl (.input-icon.search); hidden while typing or on narrow screens. */
+.input-icon.search:focus-within .fl-kbd, .input-icon.search.has-value .fl-kbd { display: none !important; }
 
 /* Inline copy button (core/clipboard.js copyValue): revealed on hover/focus, always visible on touch screens. */
 .fl-copy { opacity: 0; transition: opacity .15s; line-height: 1; }

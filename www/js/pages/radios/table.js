@@ -4,7 +4,8 @@
 // otherwise. An Add menu in the header adds a network on a radio.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { badge, button, cardHead, muted, rollbackBadge } from '../../core/ui.js';
+import { badge, button, cardHead, muted, rollbackBadge, SECURITY_KIND } from '../../core/ui.js';
+import { t } from '../../core/i18n.js';
 import { latest } from '../../core/rates.js';
 import { fmtLine } from '../../core/format.js';
 import { MODE_BADGE } from '../wifi/editors.js';
@@ -60,7 +61,7 @@ function row(r, radioOf, ctx, actions, selected) {
       h('div', {}, h('strong', {}, r.title)),
       h('div', { className: 'text-secondary small' }, MODE_BADGE[r.mode] ?? r.mode, ' · ', h('span', { className: 'font-monospace text-nowrap' }, r.i.live?.ifname ?? (r.i.isNew ? 'not saved yet' : r.i.section ?? '')))),
     h('td', {}, h('span', { className: `badge bg-${color ?? 'secondary'}-lt text-nowrap` }, radio ? `${r.radio} · ${bandOf(radio)}` : r.radio)),
-    h('td', {}, badge(r.security, r.open ? 'danger' : '')),
+    h('td', {}, badge(r.security, r.open ? 'danger' : SECURITY_KIND(r.security))),
     h('td', {}, badge(r.state[0], r.state[1])),
     h('td', {}, live?.badges?.length ? h('div', { className: 'badge-list' }, live.badges) : null, h('div', { className: 'text-secondary small' }, trafficCell(r))),
     h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, wps, settings)));
@@ -83,12 +84,12 @@ function addMenu(radios, actions, canEdit) {
 export function networksTable(rows, radios, edit, ctx, actions, selectedId) {
   const radioOf = new Map(radios.map(r => [r.name, r]));
   const body = rows.length
-    ? h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table' },
-      h('thead', {}, h('tr', {}, ['Network', 'Radio', 'Security', 'State', 'Activity', ''].map(t => h('th', {}, t)))),
+    ? h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover' },
+      h('thead', {}, h('tr', {}, ['Network', 'Radio', 'Security', 'State', 'Activity', ''].map(col => h('th', {}, col ? t(col) : '')))),
       h('tbody', {}, rows.map(r => row(r, radioOf, ctx, actions, r.id === selectedId)))))
     : h('div', { className: 'card-body' }, muted('No access point, client network or mesh point is configured. Use Add network to create one.'));
   return h('div', { className: 'card rd-card' },
-    cardHead({ iconName: 'wifi', title: 'Wireless networks', subtitle: 'Access points, client networks and mesh points of every radio; click a row or its cogwheel to change one',
-      end: [edit?.wifi?.editable ? rollbackBadge(30) : null, badge(String(rows.length), rows.length ? 'info' : ''), edit?.wifi?.editable ? addMenu(radios, actions, edit.canEdit) : null] }),
+    cardHead({ iconName: 'wifi', title: 'Wireless networks', subtitle: `${rows.length} network${rows.length === 1 ? '' : 's'} · click a row or its cogwheel to change one`,
+      end: [edit?.wifi?.editable ? rollbackBadge(30) : null, edit?.wifi?.editable ? addMenu(radios, actions, edit.canEdit) : null] }),
     body);
 }

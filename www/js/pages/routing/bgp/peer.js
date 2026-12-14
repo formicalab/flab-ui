@@ -130,8 +130,7 @@ function statsTable(stats) {
 function channelBlock(ch) {
   if (!ch) return block('Routing', muted('No channel.'));
   const r = ch.routes ?? {};
-  // Badge for a channel's state text: green for UP/READY, amber for anything else.
-  const upState = s => badge(s ?? '–', /UP|READY/.test(s ?? '') ? 'success' : 'warning');
+  const upState = s => s ? badge(s, /UP|READY/.test(s) ? 'success' : 'warning') : muted('–');
   return block(`Routing · ${ch.afi}`,
     facts([
       ['Channel', upState(ch.state)],
@@ -160,9 +159,9 @@ export function peerCard(p, data, ctx) {
       h('h3', { className: 'card-title d-flex flex-wrap align-items-center gap-2' },
         stateDot(up),
         h('span', { className: 'name' }, peerTitle(p)),
-        badge(p.name, ''),
-        badge(p.state, stateKind(p.state)),
-        badge(p.neighbor ?? '–', 'info')),
+        h('span', { className: 'font-monospace small text-secondary fw-normal' }, p.name),
+        p.neighbor ? h('span', { className: 'font-monospace small text-secondary fw-normal' }, `· ${p.neighbor}`) : null,
+        badge(p.state, stateKind(p.state))),
       actions ? h('div', { className: 'card-actions' }, actions) : null),
     h('div', { className: 'card-body' }, h('div', { className: 'row g-4' },
       h('div', { className: 'col-12 col-lg-6 col-xxl-4' }, sessionBlock(p, data.ipsec)),

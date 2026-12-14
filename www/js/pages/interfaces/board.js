@@ -12,6 +12,7 @@
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, button, trend } from '../../core/ui.js';
+import { t } from '../../core/i18n.js';
 import { fmtLine } from '../../core/format.js';
 import { fmtSpeed, newErrors, newFlaps, traffic } from '../network/util.js';
 import { related } from './boardmodel.js';
@@ -194,10 +195,10 @@ function menuButton(label, iconName, entries, disabled) {
 
 // The header of a lane: its title, one line saying what it holds, and an optional action.
 const laneHead = (title, sub, action) => h('div', { className: 'nb-lane-head d-flex align-items-start justify-content-between gap-2' },
-  h('div', { className: 'flex-fill text-break' }, h('h2', { className: 'h3 mb-0' }, title), h('div', { className: 'text-secondary small' }, sub)), action ? h('div', { className: 'flex-shrink-0' }, action) : null);
+  h('div', { className: 'flex-fill text-break' }, h('h2', { className: 'h3 mb-0' }, t(title)), h('div', { className: 'text-secondary small' }, t(sub))), action ? h('div', { className: 'flex-shrink-0' }, action) : null);
 
 // An empty lane says so.
-const none = text => h('div', { className: 'text-secondary small py-2' }, text);
+const none = text => h('div', { className: 'text-secondary small py-2' }, t(text));
 
 // The classes of the connectors: the colour (`text-*`, drawn as currentColor) and how bright they are. A connector of the highlighted chain is
 // primary and full; with a chain highlighted the others step back; a zone connector is fainter than the rest.

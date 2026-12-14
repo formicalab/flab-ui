@@ -2,7 +2,8 @@
 // calls come from and where they can go) and its extensions, each as a card with its steps; All extensions is a table of every extension with its context (a click opens it there).
 // The filter (the pattern, an application or an argument) applies to every list, and typing in it opens All extensions.
 import { h, onActivate } from '../../core/dom.js';
-import { icon } from '../../core/icons.js';
+import { stepBack } from '../../core/backnav.js';
+import { searchControl } from '../../core/controls.js';
 import { alert, badge, button, cardHead, emptyState, mono, muted } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
 import { openEndpointDrawer } from './pjsip.js';
@@ -27,15 +28,12 @@ let filterBox = null;
 // box is only there on the sections that list extensions.
 export function dialplanStats(dp) {
   const tot = dp.totals;
-  const input = h('input', {
-    className: 'form-control', type: 'search', placeholder: t('Filter extensions…'), value: state.dq,
-    oninput: e => { state.dq = e.target.value; state.refocus = true; onFilter(); rerender(); },
-  });
-  input.setAttribute('aria-label', t('Filter extensions'));
-  filterBox = h('div', { className: 'ast-filter input-icon', style: 'width: 22rem; max-width: 100%' }, input, h('span', { className: 'input-icon-addon' }, icon('search', 20)));
+  filterBox = searchControl(state, 'dq', () => { state.refocus = true; onFilter(); rerender(); }, 'Filter extensions…',
+    { cls: 'ast-filter', ariaLabel: 'Filter extensions', style: 'width: 22rem; max-width: 100%' });
   filterBox.hidden = !filterApplies();
+  const input = filterBox.querySelector('input');
   // The redraw that a keystroke causes replaces the box: the new one takes the focus back.
-  if (state.refocus) {
+  if (state.refocus && input) {
     state.refocus = false;
     requestAnimationFrame(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
   }
@@ -176,7 +174,8 @@ export function browseView(dp, map, panels) {
     sectioned('browse', t('Dialplan sections'), items, layout => {
       for (const c of dp.contexts) {
         const exts = c.extensions.filter(e => matches(e, state.dq));
-        layout.panelOf(`ctx-${c.name}`, state.back && c.name === state.ctx ? h('div', {}, button('Back to all extensions', null, () => history.back(), 'btn-outline-secondary')) : null, contextHeader(c, map),
+        const goBack = () => stepBack(() => { state.back = null; state.ctx = ALL; state.ext = null; state.hl = null; rerender(); });
+        layout.panelOf(`ctx-${c.name}`, state.back && c.name === state.ctx ? h('div', {}, button('Back to all extensions', null, goBack, 'btn-outline-secondary')) : null, contextHeader(c, map),
           exts.length ? exts.map(e => extensionCard(dp, map, c, e)) : emptyState(c.extensions.length ? 'No extension of this context matches the filter.' : 'This context has no extension of its own.'));
       }
       layout.panelOf('all', ...allExtensions(dp, found));

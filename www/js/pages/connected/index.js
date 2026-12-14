@@ -5,8 +5,10 @@ import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { ubus, optional } from '../../core/ubus.js';
 import { alert, badge, button, card, emptyState, muted, statCard, statCards, SECURITY_KIND } from '../../core/ui.js';
+import { copyValue } from '../../core/clipboard.js';
 import { searchControl, selectControl } from '../../core/controls.js';
 import { fmtBytes, fmtDur, ipNum } from '../../core/format.js';
+import { t } from '../../core/i18n.js';
 import { openClientDrawer } from '../../core/clientdrawer.js';
 
 //#region Signal
@@ -98,18 +100,18 @@ const deviceCell = d => h('div', { className: 'd-flex py-1 align-items-center' }
 // The columns: header, the value the sort uses and the cell.
 const COLS = [
   { key: 'name', label: 'Device', sort: d => d.name.toLowerCase(), cell: deviceCell },
-  { key: 'address', label: 'Address', sort: d => ipNum(d.ipv4), cell: d => h('div', {}, d.ipv4 || muted('no address'),
+  { key: 'address', label: 'Address', sort: d => ipNum(d.ipv4), cell: d => h('div', {}, d.ipv4 ? copyValue(d.ipv4) : muted('no address'),
     d.ipv6.length || d.ipv6_prefixes.length ? h('div', { className: 'text-secondary small', title: [...d.ipv6, ...d.ipv6_prefixes].join('\n') },
       [d.ipv6.length ? `${d.ipv6.length} IPv6` : null, d.ipv6_prefixes.length ? `${d.ipv6_prefixes.length} prefix${d.ipv6_prefixes.length === 1 ? '' : 'es'}` : null].filter(Boolean).join(' · ')) : null) },
   { key: 'via', label: 'Connected through', sort: d => (d.kind === 'wifi' ? `1 ${d.radio.name}` : `0 ${d.port}`), cell: d => (d.kind === 'wifi'
     ? h('div', {}, bandBadge(d.radio), h('div', { className: 'text-secondary small text-truncate', style: 'max-width: 14rem' }, d.iface.ssid || 'hidden network'))
     : h('div', {}, h('span', { className: 'badge bg-secondary-lt text-uppercase' }, d.port), h('div', { className: 'text-secondary small' }, d.bridge ?? ''))) },
   { key: 'link', label: 'Link', sort: d => (d.kind === 'wifi' ? d.signal ?? -999 : -1000), cell: d => (d.kind === 'wifi'
-    ? h('div', {}, signalMeter(d.signal), h('div', { className: 'text-secondary small' }, [d.standard, d.width ? `${d.width} MHz` : null].filter(Boolean).join(' · ') || 'unknown'))
-    : h('div', {}, speedText(d.speed) ?? muted('link unavailable'), d.duplex ? h('div', { className: 'text-secondary small' }, `${d.duplex} duplex`) : null)) },
+    ? h('div', { className: 'num' }, signalMeter(d.signal), h('div', { className: 'text-secondary small' }, [d.standard, d.width ? `${d.width} MHz` : null].filter(Boolean).join(' · ') || 'unknown'))
+    : h('div', { className: 'num' }, speedText(d.speed) ?? muted('link unavailable'), d.duplex ? h('div', { className: 'text-secondary small' }, `${d.duplex} duplex`) : null)) },
   { key: 'security', label: 'Security', sort: d => d.security ?? '', cell: d => (d.kind === 'wifi' && d.security ? badge(d.security, SECURITY_KIND(d.security)) : muted('–')) },
   { key: 'session', label: 'Connected', sort: d => d.connected ?? -1, cell: d => (d.kind === 'wifi' && d.connected != null
-    ? h('div', {}, fmtDur(d.connected), h('div', { className: 'text-secondary small text-nowrap' }, `↓ ${fmtBytes(d.rx_bytes)} ↑ ${fmtBytes(d.tx_bytes)}`)) : muted('–')) },
+    ? h('div', { className: 'num' }, fmtDur(d.connected), h('div', { className: 'text-secondary small text-nowrap' }, `↓ ${fmtBytes(d.rx_bytes)} ↑ ${fmtBytes(d.tx_bytes)}`)) : muted('–')) },
 ];
 
 // Copy of `list` ordered by the active column of `state.sort` (dir 1 ascending, -1 descending).
@@ -125,17 +127,18 @@ function sorted(list) {
 function deviceTable(list) {
   const head = COLS.map(col => {
     const active = state.sort.key === col.key;
-    return h('th', {}, h('button', { type: 'button', className: `table-sort${active ? (state.sort.dir > 0 ? ' asc' : ' desc') : ''}`, title: 'Sort',
-      onclick: () => { state.sort = { key: col.key, dir: active ? -state.sort.dir : 1 }; redraw(); } }, col.label));
+    return h('th', {}, h('button', { type: 'button', className: `table-sort${active ? (state.sort.dir > 0 ? ' asc' : ' desc') : ''}`, title: t('Sort'),
+      onclick: () => { state.sort = { key: col.key, dir: active ? -state.sort.dir : 1 }; redraw(); } }, t(col.label)));
   });
   const rows = sorted(list).map(d => {
-    const details = h('button', { type: 'button', className: 'btn btn-sm btn-outline-secondary cc-details-btn', title: `Details of ${d.name}`, onclick: () => openDevice(d) },
-      icon('info-circle', 16, 'me-1'), 'Details', icon('chevron-right', 16, 'ms-1'));
+    const tip = t('Details of {name}', { name: d.name });
+    const details = h('button', { type: 'button', className: 'btn btn-sm btn-icon btn-ghost-secondary cc-details-btn', title: tip, ariaLabel: tip, onclick: () => openDevice(d) },
+      icon('chevron-right', 16));
     return h('tr', { id: `dev-${d.key.replace(/[^a-z0-9]+/gi, '-')}`, style: 'cursor: pointer',
       onclick: e => { if (!e.target.closest('button, a')) openDevice(d); } },
     COLS.map(col => h('td', {}, col.cell(d))), h('td', { className: 'text-end' }, details));
   });
-  return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table cc-table' },
+  return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover cc-table' },
     h('thead', {}, h('tr', {}, head, h('th', {}))), h('tbody', {}, rows)));
 }
 
@@ -219,10 +222,10 @@ export const connected = {
     const list = devices.filter(shown);
     const only = state.iface ? alert('info', 'info-circle', null, `Showing only the devices of ${state.iface}.`,
       button('Show all', 'x-lg', () => { state.iface = null; rerender(); }, 'btn-outline-secondary btn-sm')) : null;
-    const head = h('span', { className: 'd-flex flex-wrap align-items-center gap-2' }, icon('laptop', 20), h('span', {}, 'Devices'),
+    const head = h('span', { className: 'd-flex flex-wrap align-items-center gap-2' }, icon('laptop', 20), h('span', {}, t('Devices')),
       badge(list.length === devices.length ? String(devices.length) : `${list.length} of ${devices.length}`, 'info'));
     const tools = h('div', { className: 'cc-toolbar d-flex flex-wrap align-items-center justify-content-between gap-2' },
-      h('div', { className: 'text-secondary' }, 'Click a device to see its addresses, link and security. A device on a port can be behind a switch attached to it.'), filters);
+      h('div', { className: 'text-secondary' }, t('Click a device to see its addresses, link and security. A device on a port can be behind a switch attached to it.')), filters);
     const body = list.length ? deviceTable(list)
       : emptyState(devices.length ? 'No matching devices' : 'No device is connected', devices.length ? button('Clear filters', 'x-lg', () => {
         state.q = '';

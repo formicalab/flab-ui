@@ -3,23 +3,27 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-// The session history of the fake window: the entries, where the user is, and the listeners of `popstate`.
-const entries = [{ state: null }];
+const entries = [{ hash: '#page', state: null }];
 let at = 0;
-const listeners = [];
-globalThis.location = { hash: '#page' };
-globalThis.addEventListener = (type, fn) => { if (type === 'popstate') listeners.push(fn); };
-const dispatch = () => { for (const fn of listeners) fn({ state: entries[at].state }); };
+const listeners = { popstate: [], hashchange: [] };
+globalThis.location = { get hash() { return entries[at].hash; }, set hash(v) { entries[at].hash = v; } };
+globalThis.addEventListener = (type, fn) => { if (listeners[type]) listeners[type].push(fn); };
+const dispatch = (type = 'popstate') => { for (const fn of listeners[type]) fn({ state: entries[at].state }); };
 globalThis.history = {
   get state() { return entries[at].state; },
-  pushState(state) { entries.splice(at + 1); entries.push({ state }); at++; },
+  pushState(state) { entries.splice(at + 1); entries.push({ hash: entries[at].hash, state }); at++; },
   // The browser reports a step back later, not at once.
-  back() { at--; queueMicrotask(dispatch); },
+  back() { at--; queueMicrotask(() => dispatch('popstate')); },
+  go(delta) { at += delta; queueMicrotask(() => dispatch('popstate')); },
 };
-const user = { back() { at--; dispatch(); }, forward() { at++; dispatch(); } };
+const user = {
+  visit(hash) { entries.splice(at + 1); entries.push({ hash, state: null }); at++; dispatch('hashchange'); },
+  back() { const prev = entries[at].hash; at--; if (entries[at].hash !== prev) dispatch('hashchange'); dispatch('popstate'); },
+  forward() { const prev = entries[at].hash; at++; if (entries[at].hash !== prev) dispatch('hashchange'); dispatch('popstate'); },
+};
 const settle = () => new Promise(resolve => setTimeout(resolve, 5));
 
-const { dropEntry, pushEntry } = await import('../../www/js/core/backnav.js');
+const { dropEntry, pushEntry, stepBack } = await import('../../www/js/core/backnav.js');
 
 test('Back past an entry runs its restore once, and Forward to it does nothing', async () => {
   const log = [];
@@ -62,8 +66,33 @@ test('an entry made right after one was dropped lands in the right place', async
 test('a new route forgets the entries of the old one', async () => {
   const log = [];
   pushEntry(() => log.push('restore'));
-  location.hash = '#other';
+  user.visit('#other');
   user.back();
-  location.hash = '#page';
+  assert.equal(location.hash, '#page');
   assert.deepEqual(log, []);
+});
+
+test('returning to a previous page with orphaned in-page entries skips them in one Back press', async () => {
+  entries.splice(0, entries.length, { hash: '#overview', state: null });
+  at = 0;
+  dispatch('hashchange');
+  user.visit('#firewall');
+  pushEntry(() => {});
+  pushEntry(() => {});
+  pushEntry(() => {});
+  user.visit('#dns');
+  // First Back returns to #firewall (landing on orphaned flDepth=3).
+  user.back();
+  assert.equal(location.hash, '#firewall');
+  // Second Back must skip all orphaned #firewall entries and reach #overview in one press.
+  user.back();
+  await settle();
+  assert.equal(location.hash, '#overview');
+  assert.equal(at, 0);
+});
+
+test('stepBack uses fallback when no live entry is on top', () => {
+  let fellBack = false;
+  stepBack(() => { fellBack = true; });
+  assert.equal(fellBack, true);
 });

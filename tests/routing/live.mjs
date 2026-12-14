@@ -5,7 +5,7 @@
 // the real router; the page only ever reads.
 // Usage: node live.mjs <dir with the backend output>   (env: FLAB_SID, FLAB_ACLS, FLAB_URL, FLAB_SHOTS)
 import { chromium } from 'playwright-core';
-import { firePolls, installPollHook, waitRefresh } from '../pw-helpers.mjs';
+import { firePolls, installPollHook, selectView, waitRefresh } from '../pw-helpers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -264,14 +264,14 @@ check(await result().count() === 0 && await dst().inputValue() === '' && mock.lo
 
 //#region The BGP tab, a router without BIRD, no ip, many routes
 console.log('\n== the BGP tab ==');
-await page.locator('select.cmd-view').selectOption({ label: 'BGP' });
+await selectView(page, 'BGP');
 await page.waitForSelector('.empty-title', { timeout: 10000 });
 check(/BIRD is not running or its control socket is unreachable: no control socket/.test(await page.locator('main').innerText()), 'the BGP tab shows the BIRD state (here: not running)');
 check(await page.locator('input[placeholder="Filter paths…"]').isVisible() && await page.locator('input[placeholder="Filter routes…"]').isHidden() && await select('All peers').isVisible() && await select('All tables').isHidden() && await page.locator('button:has-text("Best paths only")').isVisible(), 'the command bar swaps to the BGP filters');
 const callsBefore = mock.statusCalls;
 await refresh();
 check(mock.statusCalls === callsBefore, 'only the open tab is polled');
-await page.locator('select.cmd-view').selectOption({ label: 'Routes' });
+await selectView(page, 'Routes');
 await page.waitForSelector('.rt-lookup');
 check(await page.locator('input[placeholder="Filter routes…"]').isVisible() && await rows().count() === 16, 'back on the Routes tab with its filters and list');
 

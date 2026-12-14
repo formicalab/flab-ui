@@ -17,6 +17,9 @@
 import { h, disposeWidgets } from './dom.js';
 import { dropEntry, pushEntry, retargetEntry } from './backnav.js';
 import { closeButton } from './ui.js';
+import { t } from './i18n.js';
+
+const tr = v => (typeof v === 'string' ? t(v) : v);
 
 // How many drawers were opened, to give each title a unique id for aria-labelledby.
 let opened = 0;
@@ -55,12 +58,13 @@ function followPinned(el) {
 
 // Opens the drawer (see the header for the shape) and returns its handle.
 export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}) {
-  // A drawer that replaces another takes over its history entry.
+  // A drawer that replaces another takes over its history entry and the opener element to return focus to on close.
   const inherited = current?.entry ?? null;
+  const opener = current?.opener ?? (typeof document !== 'undefined' ? document.activeElement : null);
   current?.teardown({ keepEntry: true });
   const titleId = `fl-drawer-title-${++opened}`;
-  const titleNode = h('h2', { className: 'offcanvas-title fs-5 fw-semibold fl-drawer-title', id: titleId }, title ?? '');
-  const subNode = h('div', { className: 'text-secondary small fl-drawer-sub' }, subtitle ?? '');
+  const titleNode = h('h2', { className: 'offcanvas-title fs-5 fw-semibold fl-drawer-title', id: titleId }, tr(title ?? ''));
+  const subNode = h('div', { className: 'text-secondary small fl-drawer-sub' }, tr(subtitle ?? ''));
   const bodyBox = h('div', { className: 'offcanvas-body overflow-x-hidden text-break fl-drawer-body' }, body);
   const footBox = h('div', { className: 'd-flex flex-wrap align-items-center gap-2 px-4 py-2 border-top bg-surface fl-drawer-foot' }, footerNodes(footer));
   const closeBtn = closeButton(() => handle.close(), 'Close', { title: 'Close (Esc)' });
@@ -79,11 +83,11 @@ export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}
   // Escape closes the drawer, unless something above it (a dialog, a menu) is dealing with the key.
   const onKey = e => { if (closesOnKey(e, Boolean(document.querySelector('dialog[open]')))) handle.close(); };
   // The route changed: the drawer belongs to the page that opened it.
-  const onRoute = () => handle.close();
+  const onRoute = () => teardown({ fromRoute: true });
   document.addEventListener('keydown', onKey);
   window.addEventListener('hashchange', onRoute);
-  // Removes the drawer from the page and calls onClose once.
-  // keepEntry: another drawer takes over the history entry; fromHistory: the Back button already removed it.
+  // Removes the drawer from the page, restores focus to the element that opened it, and calls onClose once.
+  // keepEntry: another drawer takes over the history entry; fromHistory: the Back button already removed it; fromRoute: route changed.
   const teardown = opts => {
     if (!alive) return;
     alive = false;
@@ -95,6 +99,9 @@ export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}
     disposeWidgets(el);
     el.remove();
     if (current?.handle === handle) current = null;
+    if (!opts?.keepEntry && !opts?.fromRoute && opener?.isConnected && typeof opener.focus === 'function') {
+      opener.focus({ preventScroll: true });
+    }
     onClose?.();
   };
 
@@ -102,8 +109,8 @@ export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}
     el,
     isOpen: () => alive,
     setTitle(next, sub) {
-      titleNode.textContent = next ?? '';
-      subNode.textContent = sub ?? '';
+      titleNode.textContent = tr(next ?? '');
+      subNode.textContent = tr(sub ?? '');
       subNode.hidden = !sub;
     },
     // Replaces the body; the scroll position stays where it was.
@@ -122,7 +129,7 @@ export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}
   };
   const entry = inherited ?? pushEntry(() => teardown({ fromHistory: true }));
   if (inherited) retargetEntry(entry, () => teardown({ fromHistory: true }));
-  current = { handle, teardown, entry };
+  current = { handle, teardown, entry, opener };
   // Inside the pinned block of the shell, so that it stacks with the top row: above the title and stat cards, below the menus (the bell's) that drop over it.
   (document.querySelector('.fl-pin') ?? document.body).append(el);
   const unfollow = followPinned(el);

@@ -59,6 +59,7 @@ async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], m
   class AuthError extends Error {}
   const context = vm.createContext({
     location: { hash: '#overview', replace(hash) { this.hash = hash; }, hostname: 'test' },
+    history: { state: null, replaceState(_s, _t, u) { if (typeof u === 'string' && u.startsWith('#')) context.location.hash = u; } },
     document: { hidden: false, head: { append: node => styles.push(node) }, addEventListener: (name, fn) => { events[name] = fn; } },
     addEventListener: (name, fn) => { events[name] = fn; },
     setInterval: fn => { timers.set(++timer, fn); return timer; },
@@ -125,7 +126,9 @@ async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], m
     }),
     './uci.js': await synthetic({ uci: { pending: async () => 0 } }),
     './theme.js': await synthetic({ setTheme: () => {} }),
+    './modal.js': await synthetic({ openDialog: () => ({ close() {} }) }),
     './ui.js': await synthetic({
+      alert: (kind, _icon, heading, desc, actions) => element('div', { className: `alert alert-${kind}` }, heading, desc, actions),
       card: (_, child) => child,
       button: (label, _icon, onclick) => element('button', { onclick }, label),
       spinner: text => element('span', { className: 'spinner-border', role: 'status' }, text),

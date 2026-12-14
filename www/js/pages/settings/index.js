@@ -263,9 +263,9 @@ function groupPanel(ctx, g) {
       ...(c.id === 'zone' ? zoneRows(ctx) : fieldsOf(c.id)),
       c.id === 'client' ? ntpStatus(ctx) : null)))
     : h('div', { className: 'row g-3' }, fieldsOf().map(node => h('div', { className: node.classList.contains('wide') ? 'col-12' : 'col-md-6 col-xl-4' }, node)));
-  return ctx.layout.panel(g.id, cardHead({ iconName: g.icon, title: g.title, subtitle: BLURB[g.id], end: rollbackBadge(30) }),
+  return ctx.layout.panel(g.id, cardHead({ iconName: g.icon, title: g.title, subtitle: BLURB[g.id], end: rollbackBadge(() => (activeConfigs().includes('uhttpd') ? 45 : 30)) }),
     h('div', { className: 'vstack gap-3' },
-      h('div', { className: 'text-secondary small' }, g.legend.map((p, i) => h('p', { className: i === g.legend.length - 1 ? 'mb-0' : 'mb-2' }, p))),
+      h('div', { className: 'text-secondary' }, g.legend.map((p, i) => h('p', { className: i === g.legend.length - 1 ? 'mb-0' : 'mb-2' }, p))),
       body));
 }
 
@@ -298,9 +298,10 @@ export default {
     const ctx = { data, get draft() { return state.draft; }, canEdit, inputs: {}, ruleAfter: null, sync: () => {}, touched: () => {}, rerender, reload: reloadPage, layout };
     ctx.touched = editor.touched(ctx);
     for (const g of GROUPS) groupPanel(ctx, g);
-    if (data.certs) layout.panel('certs', cardHead({ iconName: 'shield-check', title: 'TLS certificates & ACME', subtitle: BLURB.certs, end: rollbackBadge(30) }), certsPanel(ctx));
+    const settingsRollback = () => (activeConfigs().includes('uhttpd') ? 45 : 30);
+    if (data.certs) layout.panel('certs', cardHead({ iconName: 'shield-check', title: 'TLS certificates & ACME', subtitle: BLURB.certs, end: rollbackBadge(settingsRollback) }), certsPanel(ctx));
     if (data.uhttpd) layout.panel('uhttpd', cardHead({ iconName: 'globe2', title: 'Web server', subtitle: BLURB.uhttpd, end: rollbackBadge(45) }), uhttpdPanel(ctx));
-    if (data.access) layout.panel('access', cardHead({ iconName: 'key', title: 'Remote access & SSH', subtitle: BLURB.access, end: rollbackBadge(30) }), accessPanel(ctx));
+    if (data.access) layout.panel('access', cardHead({ iconName: 'key', title: 'Remote access & SSH', subtitle: BLURB.access, end: rollbackBadge(settingsRollback) }), accessPanel(ctx));
     if (data.tasks) {
       const cronLogField = FIELDS.find(f => f.key === 'cronloglevel');
       layout.panel('tasks', cardHead({ iconName: 'clock', title: 'Scheduled tasks (cron)', subtitle: BLURB.tasks }), tasksPanel(ctx, cronLogField ? control(ctx, cronLogField) : null));
@@ -311,6 +312,7 @@ export default {
     // Called after every edit: marks the controls that hold an error (and the sections that hold one), shows the zone rule that will be written,
     // and refreshes the banner.
     ctx.sync = () => {
+      if (!state.draft) return;
       if (ctx.ruleAfter) ctx.ruleAfter.textContent = (state.draft.zone.name ? ruleOf(state.draft.zone.name) : state.draft.zone.rule.trim()) || data.system.values.timezone || '';
       editor.markErrors(ctx.inputs, canEdit);
       layout.markErrors();

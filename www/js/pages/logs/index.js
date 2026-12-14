@@ -80,7 +80,7 @@ function row(e) {
 function logPane(shown) {
   const widths = ['8.5rem', '6.2rem', '12rem', ''];
   const table = h('table', { className: 'log-table table table-sm table-vcenter card-table font-monospace', style: 'table-layout: fixed' },
-    h('thead', { className: 'sticky-top' }, h('tr', {}, ['Time', 'Level', 'Source', 'Message'].map((c, i) => h('th', { className: 'bg-surface', style: widths[i] ? `width: ${widths[i]}` : '' }, c)))),
+    h('thead', { className: 'sticky-top' }, h('tr', {}, ['Time', 'Level', 'Source', 'Message'].map((c, i) => h('th', { className: 'bg-surface', style: widths[i] ? `width: ${widths[i]}` : '' }, t(c))))),
     h('tbody', {}, shown.map(row)));
   pane = h('div', { className: 'log-pane overflow-auto', style: 'max-height: calc(100vh - 28rem); min-height: 14rem', onscroll: () => {
     scroll.top = pane.scrollTop;
@@ -92,15 +92,15 @@ function logPane(shown) {
 }
 
 // What this log is, above the entries: always shown, one line.
-const lead = source => h('div', { className: 'log-legend card-body border-bottom text-secondary small py-2' }, SOURCE_TEXT[source][1]);
+const lead = source => h('div', { className: 'log-legend card-body border-bottom text-secondary small py-2' }, t(SOURCE_TEXT[source][1]));
 
 // How to read the view, under the entries: the levels as the badges the rows use, then how the view follows the newest entry.
 function footer() {
-  const level = (kind, name, text) => h('span', { className: 'd-inline-flex align-items-center gap-2' }, badge(name, kind), text);
+  const level = (kind, name, text) => h('span', { className: 'd-inline-flex align-items-center gap-2' }, badge(name, kind), t(text));
   return h('div', { className: 'card-footer text-secondary small vstack gap-2' },
-    h('div', { className: 'd-flex flex-wrap align-items-center gap-3' }, h('b', {}, 'Levels'),
+    h('div', { className: 'd-flex flex-wrap align-items-center gap-3' }, h('b', {}, t('Levels')),
       level('danger', 'err', 'emerg, alert, crit and err: errors'), level('warning', 'warning', 'needs a look'), level('info', 'notice', 'normal but notable'), level('', 'info', 'info and debug: the rest, in decreasing urgency')),
-    h('div', {}, 'Use the level filter to hide the noise. The newest entry is at the bottom and the view follows it while you stay there; scroll up to read older entries (Newest jumps back). Values that look like passwords or keys are replaced with <redacted> before they leave the router.'));
+    h('div', {}, t('Use the level filter to hide the noise. The newest entry is at the bottom and the view follows it while you stay there; scroll up to read older entries (Newest jumps back). Values that look like passwords or keys are replaced with <redacted> before they leave the router.')));
 }
 export default {
   interval: 5000,

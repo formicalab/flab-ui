@@ -5,6 +5,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, button, cardHead, muted, trend } from '../../core/ui.js';
+import { t } from '../../core/i18n.js';
 import { fmtBytes, fmtLine, fmtNum } from '../../core/format.js';
 import { fmtSpeed, traffic, newFlaps, newErrors, errorsOf, dropsOf, hwLines, hwSummary, jackOrder, switchLine, STP_ROLE, stpKind } from './util.js';
 import { diagnosticsPanel } from './diagnostics.js';
@@ -126,7 +127,7 @@ function throughputBody(p) {
 }
 
 // The Throughput column as a table cell.
-const throughputCell = p => h('td', { className: 'port-rate text-nowrap' }, ...throughputBody(p));
+const throughputCell = p => h('td', { className: 'port-rate num text-nowrap' }, ...throughputBody(p));
 
 // The Bridge and VLANs column: the bridge a port belongs to with its spanning-tree state and role and the MAC addresses learned on it (or "not bridged"), then
 // the VLAN devices on the port with their state. The VLAN tables are on the VLANs tab of Devices and Interfaces.
@@ -268,11 +269,11 @@ function details(net) {
     h('div', {},
       lines.length || commonHw.length ? h('div', { className: 'px-3 py-2 border-bottom' }, lines.map(l => h('div', { className: `cpu-link small ${l.busy ? 'text-danger' : 'text-secondary'}` }, l.text)),
         commonHw.length ? h('div', { className: 'small text-secondary' }, `Shared by several ports: ${commonHw.join(' · ')}`) : null) : null,
-      h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table port-table' },
-        h('thead', {}, h('tr', {}, HEAD.map((c, i) => h('th', i === HEAD.length - 1 ? { className: 'position-sticky end-0 bg-surface' } : {}, c)))),
+      h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover port-table' },
+        h('thead', {}, h('tr', {}, HEAD.map((c, i) => h('th', i === HEAD.length - 1 ? { className: 'position-sticky end-0 bg-surface' } : {}, c ? t(c) : '')))),
         h('tbody', {}, ordered.length || rest.length
           ? [...ordered, ...rest].flatMap(row)
-          : h('tr', {}, h('td', { colSpan: COLS, className: 'text-secondary' }, 'No Ethernet ports were reported.')))))));
+          : h('tr', {}, h('td', { colSpan: COLS, className: 'text-secondary' }, t('No Ethernet ports were reported.'))))))));
 }
 
 // `redraw` repaints the page from cached data (used by the Details and cable-test buttons); `settings` is { available, ctx, has } for the port settings panel.

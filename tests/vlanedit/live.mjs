@@ -10,6 +10,7 @@
 // Usage: node live.mjs   (env: FLAB_SID and FLAB_ACLS from tests/TestSession.ps1, FLAB_URL, FLAB_SHOTS)
 import { chromium } from 'playwright-core';
 import path from 'node:path';
+import { selectView } from '../pw-helpers.mjs';
 
 const baseUrl = process.env.FLAB_URL ?? 'https://openwrt.lab.formicalab.casa/flab/';
 const sid = process.env.FLAB_SID;
@@ -227,9 +228,9 @@ const open = async acls => {
   // A section of the settings layout is shown at a time; the test shows them all (the hidden attribute is what the page controls).
   p.on('domcontentloaded', () => p.evaluate(() => { const css = new CSSStyleSheet(); css.replaceSync('.vl-panel[hidden]{display:block!important}'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, css]; }).catch(() => {}));
   await p.goto(`${baseUrl}#interfaces`);
-  await p.waitForSelector('select.cmd-view, .login-form', { timeout: 20000 });
+  await p.waitForSelector('.cmd-view-tabs, select.cmd-view, .login-form', { timeout: 20000 });
   await p.waitForTimeout(500);
-  if (await p.locator('select.cmd-view').count()) { await p.locator('select.cmd-view').first().selectOption({ label: 'VLANs' }); await p.waitForSelector('.vl-panel, .empty', { state: 'attached', timeout: 20000 }); }
+  if (await p.locator('select.cmd-view').count()) { await selectView(p, 'VLANs'); await p.waitForSelector('.vl-panel, .empty', { state: 'attached', timeout: 20000 }); }
   return p;
 };
 // The ACLs of a login that may read the config but not change it, and of one that may change it but not read it.
@@ -311,9 +312,9 @@ check(Object.keys(staged).length === 0 && mock.unsafe.length === 0, 'nothing is 
 //#region Mock: reading
 mock.on = true;
 await page.reload();
-await page.waitForSelector('select.cmd-view');
+await page.waitForSelector('select.cmd-view', { state: 'attached' });
 await page.waitForTimeout(500);
-await page.locator('select.cmd-view').first().selectOption({ label: 'VLANs' });
+await selectView(page, 'VLANs');
 await page.waitForSelector('.vl-panel', { state: 'attached', timeout: 20000 });
 console.log('\n== a bridge with VLANs (mock router) ==');
 eth = (await page.evaluate(async () => {
@@ -452,9 +453,9 @@ console.log('\n== a switch driven through swconfig (an older board, mock only) =
 mock.mode = 'switch';
 mock.cfg = null;
 await page.reload();
-await page.waitForSelector('select.cmd-view');
+await page.waitForSelector('select.cmd-view', { state: 'attached' });
 await page.waitForTimeout(500);
-await page.locator('select.cmd-view').first().selectOption({ label: 'VLANs' });
+await selectView(page, 'VLANs');
 await page.waitForSelector('.vl-panel', { state: 'attached', timeout: 20000 });
 const scard = page.locator('.card:has(.card-header:has-text("VLAN groups"))');
 check(await scard.count() === 1 && /Switch AR8327 · VLAN groups/.test(await scard.locator('.card-header').innerText()) && await scard.locator('tbody tr').count() === 2, 'the read-only card shows the two groups');

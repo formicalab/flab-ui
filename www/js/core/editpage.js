@@ -21,7 +21,8 @@ import { AuthError, can } from './ubus.js';
 import { button } from './ui.js';
 import { note, reviewBanner } from './forms.js';
 import { stageOps } from './ops.js';
-import { applyChange, uci } from './uci.js';
+import { APPLY_TIMEOUT_S, applyChange, uci } from './uci.js';
+import { t } from './i18n.js';
 
 // True while any editor is saving or discarding. Shared by all editors of the page, because the session has one staging area: two saves at once
 // would apply each other's edits.
@@ -56,6 +57,8 @@ export function createEditor(spec) {
     finally { editorBusy = state.busy = false; redraw(); if (bar) renderBar(can('uci', 'set')); }
   }
 
+  const resolveTimeout = () => (typeof spec.timeoutS === 'function' ? spec.timeoutS() : spec.timeoutS) ?? APPLY_TIMEOUT_S;
+
   // Updates the review banner from the draft.
   const renderBar = canEdit => {
     const ready = state.base && state.draft;
@@ -64,6 +67,7 @@ export function createEditor(spec) {
       changes: ready ? model.changesOf(state.base, state.draft) : [],
       errors: found.errors, warnings: found.warnings, message: state.message,
       busy: state.busy, canEdit: canEdit && !editorBusy, dirty: dirty(),
+      seconds: resolveTimeout(),
       dismiss: () => { state.message = null; renderBar(canEdit); },
       jump: spec.jump,
     });
@@ -89,6 +93,7 @@ export function createEditor(spec) {
     return exclusive(async () => {
       state.draft = null;
       state.message = null;
+      redraw();
       await reloadPage();
     });
   }
@@ -133,7 +138,7 @@ export function createEditor(spec) {
     // and put the returned node among the command-bar controls.
     attach(reload) {
       reloadPage = reload;
-      bar = reviewBanner({ onSave: save, onDiscard: discardEdits, seconds: spec.timeoutS });
+      bar = reviewBanner({ onSave: save, onDiscard: discardEdits, seconds: resolveTimeout });
       return bar.node;
     },
 
@@ -166,9 +171,9 @@ export function createEditor(spec) {
 
     // The notes above the form: a read-only login, and changes already staged in this session.
     notes: data => [
-      can('uci', 'set') ? null : note('warn', 'This login is not allowed to change the configuration, so the settings are shown read-only.'),
-      data.staged ? note('warn', `${data.staged} change(s) are already staged in this session; saving would apply them too and is blocked. Only this page's staged changes can be discarded here; resolve other configurations in their own editor.`,
-        data.stagedHere ? button("Discard this page's staged changes", 'x-lg', discardStaged) : null) : null,
+      can('uci', 'set') ? null : note('warn', t('This login is not allowed to change the configuration, so the settings are shown read-only.')),
+      data.staged ? note('warn', t('{n} change(s) are already staged in this session; saving would apply them too and is blocked. Only this page\'s staged changes can be discarded here; resolve other configurations in their own editor.', { n: data.staged }),
+        data.stagedHere ? button(t("Discard this page's staged changes"), 'x-lg', discardStaged) : null) : null,
     ],
 
     // Called after every edit to a control: forgets the outcome of the last save (it no longer describes the form),

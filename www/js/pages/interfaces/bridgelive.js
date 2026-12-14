@@ -116,7 +116,7 @@ export function bridgeLive(net, mesh, name) {
   const peers = meshByIface(mesh);
   return h('div', { className: 'bl vstack gap-3' },
     h('div', { className: 'bl-head d-flex flex-wrap align-items-center gap-2' },
-      h('span', { className: `status-dot ${b.up && b.carrier ? 'status-green' : 'status-red'}` }), badge(b.up ? 'up' : 'down', b.up ? 'success' : 'danger'),
+      badge(b.up ? (b.carrier ? 'up' : 'up · no carrier') : 'down', b.up && b.carrier ? 'success' : b.up ? 'warning' : 'danger'),
       b.stp ? badge(b.is_root ? 'STP root' : 'STP: not root', b.is_root ? 'success' : 'info') : badge('STP off', 'warning'),
       b.vlan_filtering ? badge('VLAN filtering', 'info') : null,
       b.topology_change ? badge('topology change', 'warning') : null),

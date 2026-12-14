@@ -6,9 +6,9 @@ import { badge, button } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
 
 // A small icon-only button (Tabler's `btn-icon`) with its name as the tooltip and accessible label.
-export const iconButton = (name, label, onclick, disabled = false) => {
+export const iconButton = (name, label, onclick, disabled = false, variant = 'btn-ghost-secondary') => {
   const lbl = t(label);
-  return h('button', { type: 'button', className: 'btn btn-icon btn-sm btn-ghost-secondary', title: lbl, ariaLabel: lbl, disabled, onclick }, icon(name, 20));
+  return h('button', { type: 'button', className: `btn btn-icon btn-sm ${variant}`, title: lbl, ariaLabel: lbl, disabled, onclick }, icon(name, 20));
 };
 
 // The cogwheel of a row: it opens the side panel with every option of the item.
@@ -42,7 +42,7 @@ export const addButton = (label, onclick, canEdit) => button(label, 'plus-lg', o
 // The badge of an item that was changed in the form and not saved yet ('new', 'edited' or 'removed'); nothing for an item as the router has it.
 export function pendingBadge(item) {
   if (item.removed) return badge(t('removed'), 'danger', t('Will be deleted when the changes are saved.'));
-  if (item.pending === 'new') return badge(t('new'), 'success', t('Not saved yet.'));
+  if (item.pending === 'new') return badge(t('new'), 'info', t('Not saved yet.'));
   if (item.pending === 'edited') return badge(t('edited'), 'warning', t('Changed, not saved yet.'));
   return null;
 }

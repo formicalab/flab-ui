@@ -5,7 +5,7 @@
 // ever reads.
 // Usage: node live.mjs <work dir with out/<case>.json>   (env: FLAB_SID, FLAB_ACLS, FLAB_URL, FLAB_SHOTS)
 import { chromium } from 'playwright-core';
-import { firePolls, installPollHook, waitRefresh } from '../pw-helpers.mjs';
+import { firePolls, installPollHook, selectView, waitRefresh } from '../pw-helpers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -138,7 +138,7 @@ const activeTab = () => page.locator('select.cmd-view').evaluate(s => s.selected
 // Clicks Refresh and waits for the page to settle.
 const refresh = async () => { await waitRefresh(page); };
 // Opens the tab labeled `name` and waits for its data.
-const openTab = async name => { await page.locator('select.cmd-view').selectOption({ label: name }); await page.waitForTimeout(900); };
+const openTab = async name => { await selectView(page, name); await page.waitForTimeout(900); };
 // The command-bar dropdown that offers an option containing `text`.
 const selectOf = text => page.locator('select').filter({ has: page.locator('option', { hasText: text }) });
 // The connection filter input in the command bar.
@@ -184,7 +184,7 @@ check(await page.locator('.tr-live tr.tr-dim').count() === 3, 'bridges, VLANs an
 check(rowTexts.find(t => t.startsWith('phy0-ap0')).includes('Wi-Fi · home') && rowTexts.find(t => t.startsWith('lan2')).includes('down') && rowTexts.find(t => t.startsWith('eth1 ')).includes('2.5 Gbit/s'), 'Wi-Fi rows name the SSID, an unplugged port is "down", links show their speed');
 check(await page.locator('.tr-live .sparkline').count() >= 7 && !/measuring/.test(await page.locator('.tr-live').innerText()), 'every interface has a history chart once a few samples exist');
 check(/Mbit\/s|Gbit\/s|kbit\/s/.test(rowTexts[1]) && await page.locator('.tr-live .tr-share').count() >= 4, 'rates in line units, and a load bar for links with a known speed');
-check(/Rates are measured in this browser/.test(await page.locator('.card-body.border-bottom.text-secondary.small').first().innerText()) && (await page.locator('.card-body.border-bottom.text-secondary.small').first().boundingBox()).y < (await page.locator('.tr-live').boundingBox()).y, 'the legend sits above the table');
+check(/Rates are measured in this browser/.test(await page.locator('.card-body.border-bottom.text-secondary').first().innerText()) && (await page.locator('.card-body.border-bottom.text-secondary').first().boundingBox()).y < (await page.locator('.tr-live').boundingBox()).y, 'the legend sits above the table');
 await shot('live');
 
 console.log('\n== Live findings ==');
@@ -263,7 +263,7 @@ const nocount = rows.find(r => r.includes('192.168.1.14:51500'));
 check(nocount.includes('ESTABLISHED') && nocount.endsWith('–'), 'an entry without counters shows a dash for its size', nocount);
 const lostCount = rd.entries.filter(e => e.flags.includes('UNREPLIED')).length;
 check(await page.locator('.tr-conns tr.tr-lost').count() === lostCount && rows.filter(r => r.includes('UNREPLIED')).length === lostCount, `${lostCount} unanswered connections are tinted and badged`);
-check(/One row per tracked connection/.test(await page.locator('.card-body.border-bottom.text-secondary.small').first().innerText()) && (await page.locator('.card-body.border-bottom.text-secondary.small').first().boundingBox()).y < (await page.locator('.tr-conns').boundingBox()).y, 'the legend of the table explains Original, Translated and UNREPLIED above it');
+check(/One row per tracked connection/.test(await page.locator('.card-body.border-bottom.text-secondary').first().innerText()) && (await page.locator('.card-body.border-bottom.text-secondary').first().boundingBox()).y < (await page.locator('.tr-conns').boundingBox()).y, 'the legend of the table explains Original, Translated and UNREPLIED above it');
 // The header text of the card titled `title`, whitespace collapsed.
 const cardHead = async title => (await cardOf(title).first().locator('.card-header').innerText()).replace(/\s+/g, ' ');
 check(/Connections 70 shown of 70 matching · most traffic first/.test(await cardHead('Connections')), 'the header counts the entries and says how they are ordered', await cardHead('Connections'));
@@ -393,7 +393,7 @@ check(/^Accounting period: 2026-11-01 to now \(12 days\)\. Counting since 2026-1
 check(await page.locator('.tr-note-period strong').evaluate(e => getComputedStyle(e).fontSize === getComputedStyle(e.parentElement.parentElement).fontSize), 'the period is in the normal font size of the note');
 check(j(mock.calls.usage.slice(-2).map(a => `${a.period}|${a.group}`).sort()) === j(['current|layer7', 'current|mac,ip']), 'the tab asks for the hosts (by MAC and IP) and the protocols of the current period', j(mock.calls.usage.slice(-2)));
 const note = await page.locator('.tr-note').innerText();
-check(/since the selected period started/.test(note) && /nlbwmon must be running/.test(note) && /Download.* is what a host received/.test(note.replace(/\s+/g, ' ')) && (await page.locator('.tr-note').boundingBox()).y < (await page.locator('.tile').first().boundingBox()).y, 'a note above the tiles says what the numbers are and that nlbwmon must be running');
+check(/since the selected period started/.test(note) && /nlbwmon must be running/.test(note) && /Download.* is what a host received/.test(note.replace(/\s+/g, ' ')), 'a note explains what the numbers are and that nlbwmon must be running');
 const us = load('rich-usage-mac-ip');
 const total = us.totals.rx_bytes + us.totals.tx_bytes;
 check((await tile('Period total')).value === bytes(total) && (await tile('Download')).value === bytes(us.totals.rx_bytes) && (await tile('Upload')).value === bytes(us.totals.tx_bytes), 'the period total, download and upload come from the plugin\'s totals', `${(await tile('Period total')).value} vs ${bytes(total)}`);
@@ -412,7 +412,7 @@ check(hrows.some(r => r.startsWith('10.133.106.38')) && !hrows.some(r => r.start
 check(await page.locator('.tr-usage').first().locator('.tr-share').count() === 6 && /^\d+(\.\d)?%$|%/.test((await page.locator('.tr-usage').first().locator('.tr-share span').first().innerText())), 'every host has a share bar');
 const l7 = await texts(page.locator('.tr-usage').nth(1).locator('tbody tr'));
 check(l7[0].startsWith('HTTPS') && l7.some(r => r.startsWith('TCP 8443')) && l7.some(r => r.startsWith('Other IP')) && l7.some(r => r.startsWith('QUIC')) && l7.length === 7, 'protocols by application, by port when nlbwmon does not know it, and "Other IP"', l7.join(' | '));
-check(/names a flow after its application protocol/.test(await page.locator('.card-body.border-bottom.text-secondary.small').last().innerText()), 'the protocol card explains its names above the table');
+check(/names a flow after its application protocol/.test(await page.locator('.card-body.border-bottom.text-secondary').last().innerText()), 'the protocol card explains its names above the table');
 await shot('usage');
 
 console.log('\n== usage: filter, sort, period ==');

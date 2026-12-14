@@ -5,6 +5,7 @@ import { h } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
 import { ubus } from '../../core/ubus.js';
 import { badge, cardHead, datagrid, emptyState, mono, muted, rollbackBadge, statCard, statCards } from '../../core/ui.js';
+import { copyValue } from '../../core/clipboard.js';
 import { pauseControl } from '../../core/controls.js';
 import { createSections } from '../../core/sections.js';
 import { createEditor } from '../../core/editpage.js';
@@ -51,8 +52,8 @@ function statusPanel(data) {
     rules.length ? h('div', { className: 'vstack gap-2 pt-3 border-top' },
       h('div', { className: 'd-flex flex-wrap align-items-center gap-2' },
         h('div', { className: 'subheader mb-0' }, t('Published ingress routes')),
-        data.ingress?.version != null ? badge(t('Config v{n}', { n: data.ingress.version }), 'info') : null,
-        data.ingress?.warp_routing ? badge('WARP routing', 'info') : null),
+        data.ingress?.version != null ? h('span', { className: 'text-secondary small' }, t('Config v{n}', { n: data.ingress.version })) : null,
+        data.ingress?.warp_routing ? h('span', { className: 'badge badge-outline' }, t('WARP routing')) : null),
       h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter mb-0' },
         h('thead', {}, h('tr', {}, h('th', {}, t('Public hostname')), h('th', {}, t('Local origin service')))),
         h('tbody', {}, rules.map(r => h('tr', {},
@@ -65,21 +66,21 @@ function statusPanel(data) {
           h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, t('Edge PoP')), h('th', {}, t('Protocol')), h('th', {}, t('Edge IP')), h('th', {}, t('Connected')))),
           h('tbody', {}, conns.map(c => h('tr', {},
             h('td', {}, mono(String(c.index))),
-            h('td', {}, badge(c.location || '–', 'info')),
+            h('td', {}, c.location ? mono(c.location) : muted('–')),
             h('td', {}, mono(c.protocol || '–')),
-            h('td', {}, c.ip ? mono(c.ip) : muted('–')),
+            h('td', {}, c.ip ? copyValue(c.ip) : muted('–')),
             h('td', { className: 'text-secondary small' }, c.time ? new Date(c.time).toLocaleString() : '–'))))))
         : h('div', { className: 'text-secondary small' }, t('No registered edge connection lines were found in the recent log tail.'))),
     checks.length ? h('div', { className: 'vstack gap-2 pt-3 border-top' },
       h('div', { className: 'd-flex flex-wrap align-items-center gap-2' },
         h('div', { className: 'subheader mb-0' }, t('Connectivity precheck')),
-        pre.suggested_protocol ? badge(t('Suggested: {proto}', { proto: pre.suggested_protocol }), 'success') : null),
+        pre.suggested_protocol ? h('span', { className: 'text-secondary small' }, t('Suggested: {proto}', { proto: pre.suggested_protocol })) : null),
       h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter mb-0' },
         h('thead', {}, h('tr', {}, h('th', {}, t('Check')), h('th', {}, t('Target')), h('th', {}, t('Result')), h('th', {}, t('Details')))),
         h('tbody', {}, checks.map(c => h('tr', {},
           h('td', { className: 'fw-medium' }, c.component),
           h('td', {}, mono(c.target)),
-          h('td', {}, badge(c.status, c.status === 'pass' ? 'success' : 'danger')),
+          h('td', {}, badge(c.status, c.status === 'pass' ? 'success' : /^warn/i.test(c.status) ? 'warning' : 'danger')),
           h('td', { className: 'text-secondary small' }, c.details))))))) : null);
 }
 

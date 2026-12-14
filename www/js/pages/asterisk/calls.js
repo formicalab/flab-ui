@@ -1,12 +1,12 @@
 // The recent calls, from the CDR file cdr_csv writes (reply of `flab.asterisk calls`), newest first (the calls in progress are in activecalls.js; both are sections of the Overview):
 // start, end, direction, who called whom, how it ended and for how long. The direction needs to know which endpoints are trunks, so the PJSIP reply is read too.
 import { h } from '../../core/dom.js';
-import { badge, emptyState, mono, muted } from '../../core/ui.js';
+import { badge, button, emptyState, mono, muted } from '../../core/ui.js';
 import { fmtSpan } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
 import { directionOf, filterCalls, groupCalls, partiesOf, resultOf, stamp, summarize, trunkNames } from './callsmodel.js';
 import { acard, dataTable, directionTag } from './parts.js';
-import { state } from './state.js';
+import { rerender, state } from './state.js';
 
 // A number with, under it, the name and the endpoint that carried the call.
 const party = (number, name, via) => h('div', {}, h('div', { className: 'font-monospace' }, number), name || via ? h('div', { className: 'text-secondary small' }, [name, via].filter(Boolean).join(' · ')) : null);
@@ -38,10 +38,17 @@ export function historyView(c, pjsip) {
       h('td', {}, party(p.from, p.fromName, p.fromVia)),
       h('td', {}, party(p.to, '', p.toVia)),
       h('td', {}, badge(word, kind, call.disposition)),
-      h('td', { className: 'text-nowrap' }, call.duration != null ? fmtSpan(call.duration) : '–'),
-      h('td', { className: 'text-nowrap' }, call.duration != null ? fmtSpan(Math.max(0, call.duration - (call.billsec ?? 0))) : '–'),
-      h('td', { className: 'text-nowrap' }, call.billsec ? fmtSpan(call.billsec) : muted('–')));
+      h('td', { className: 'text-nowrap num' }, call.duration != null ? fmtSpan(call.duration) : '–'),
+      h('td', { className: 'text-nowrap num' }, call.duration != null ? fmtSpan(Math.max(0, call.duration - (call.billsec ?? 0))) : '–'),
+      h('td', { className: 'text-nowrap num' }, call.billsec ? fmtSpan(call.billsec) : muted('–')));
   });
+  const clearFilters = () => {
+    state.cq = '';
+    state.ckind = 'all';
+    const box = document.querySelector('.input-icon.search input');
+    if (box) { box.value = ''; box.closest('.input-icon.search')?.classList.remove('has-value'); }
+    rerender();
+  };
   const note = h('div', { className: 'card-body border-bottom text-secondary vstack gap-1' },
     h('div', {}, [
       tn('{n} call', '{n} calls', s.calls),
@@ -55,6 +62,7 @@ export function historyView(c, pjsip) {
   return [
     acard('clock-history', 'Recent calls', [note,
       dataTable(['Start', 'End', 'Direction', 'From', 'To', 'Result', 'Duration', 'Ringing', 'Talking'],
-        h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 9, className: 'text-secondary' }, t('No call matches the filter.')))), 'table-hover')], { subtitle: t('{shown} of {total} calls', { shown: shown.length, total: all.length }) }),
+        h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 9, className: 'text-secondary py-3' },
+          h('span', { className: 'd-inline-flex flex-wrap align-items-center gap-2' }, t('No call matches the filter.'), button('Clear filters', 'x-lg', clearFilters))))), 'table-hover')], { subtitle: t('{shown} of {total} calls', { shown: shown.length, total: all.length }) }),
   ];
 }

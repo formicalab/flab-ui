@@ -67,7 +67,7 @@ check(await page.locator('.fl-menu .dropdown-item[href="#ipsec"]').count() === 1
 check(await cards() === 4, '4 connection sections from the live router', String(await cards()));
 check(await tile(0) === '4 / 4', 'tunnels stat card 4 / 4', await tile(0));
 check(await page.locator('.tile').count() === 5, 'five stat cards', String(await page.locator('.tile').count()));
-check((await page.locator('.ipsec-tab').allInnerTexts()).map(x => x.trim().split('\n')[0]).slice(0, 3).join() === 'strongSwan daemon,Security score,All connections', 'the sections: daemon and score first, then overview and a section per connection');
+check((await page.locator('.ipsec-tab').allInnerTexts()).map(x => x.trim().split('\n')[0]).slice(0, 4).join() === 'strongSwan daemon,Security score,Configuration,All connections', 'the sections: daemon, score and configuration first, then overview and a section per connection');
 check(await page.locator('main .accordion, main details, main [data-bs-toggle="collapse"]').count() === 0 && await page.locator('#ipsec-panel-score .score-model tbody tr').count() === 7, 'the score explanation is a section of its own, not a fold');
 check(await page.locator('#ipsec-panel-overview .ipsec-row').count() === 4 && (await page.locator('#ipsec-panel-overview .ipsec-row').first().innerText()).includes('ESTABLISHED'), 'the overview lists every connection with its state');
 check(await page.locator('.net-health.ok').count() === 1, 'the banner is all-clear while every tunnel is up');

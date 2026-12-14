@@ -45,7 +45,7 @@ export function poolHead(ctx, pool) {
     ? button('Undo', 'arrow-counterclockwise', () => { restorePool(ctx.draft, pool.section); ctx.touched(); ctx.redraw(); })
     : button(pool.isNew ? 'Discard' : 'Remove', 'trash', () => { removePool(ctx.draft, pool.section); ctx.touched(); ctx.redraw(); }, 'btn-outline-secondary',
       { disabled: !ctx.canEdit, title: pool.isNew ? 'Throw this pool away' : `Stop serving ${pool.iface} and delete this pool` });
-  return cardHead({ iconName: off ? 'trash' : 'ethernet', tone: off ? 'danger' : 'primary', title: `Pool ${pool.iface}`, subtitle: off ? null : describe(ctx, pool), end: [rollbackBadge(30), state, settings, remove] });
+  return cardHead({ iconName: off ? 'trash' : 'ethernet', tone: off ? 'danger' : 'primary', title: `Pool ${pool.iface}`, subtitle: off ? null : describe(ctx, pool), end: [state, settings, remove] });
 }
 
 // The body of a pool's panel: what it serves and who holds a lease on it now. The options are in the side panel.

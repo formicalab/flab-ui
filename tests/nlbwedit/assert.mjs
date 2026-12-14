@@ -23,7 +23,7 @@ const region = source.slice(source.indexOf('//#region nlbwmon paths'), source.in
 check(region.length > 1000 && !/\brun\(|popen|system\(|exec/.test(region.replace(/\/\/.*$/gm, '')), 'the path code never starts a program: only stat, lsdir, realpath, open and /proc/mounts');
 check(/safe_path\(path, MAX_DIR\)/.test(region) && /safe_path\(path, MAX_FILE\)/.test(region), 'both paths are checked before any filesystem function sees them');
 const acl = JSON.parse(fs.readFileSync(path.join(here, '../../rpcd/acl.d/flab-traffic.json'), 'utf8')).flab;
-check(j(acl.read.ubus['flab.traffic']) === j(['status', 'connections', 'usage_periods', 'usage', 'nlbwmon_paths']) && j(acl.read.ubus.uci) === j(['get', 'changes']) && j(acl.read.uci) === j(['nlbwmon']), 'the ACL reads flab.traffic and the nlbwmon config only', j(acl.read));
+check(j(acl.read.ubus['flab.traffic']) === j(['status', 'connections', 'offload', 'usage_periods', 'usage', 'nlbwmon_paths']) && j(acl.read.ubus.uci) === j(['get', 'changes']) && j(acl.read.uci) === j(['nlbwmon']), 'the ACL reads flab.traffic and the nlbwmon config only', j(acl.read));
 check(j(acl.write) === j({ ubus: { uci: ['set', 'add', 'delete', 'revert', 'apply', 'confirm', 'rollback'] }, uci: ['nlbwmon'] }), 'it writes the nlbwmon config only, through uci, with no file or exec grant', j(acl.write));
 check(!JSON.stringify(acl).includes('"file"') && !JSON.stringify(acl).includes('exec'), 'the fragment grants no file or exec access');
 //#endregion

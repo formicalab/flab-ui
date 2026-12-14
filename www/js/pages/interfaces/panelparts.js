@@ -5,13 +5,16 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge } from '../../core/ui.js';
+import { t } from '../../core/i18n.js';
 import { PROTO_CARDS } from './panelmodel.js';
+
+const tr = v => (typeof v === 'string' ? t(v) : v);
 
 // A section of a panel: an optional number, a title, a plain-words lead and the body.
 export function section(num, title, lead, ...body) {
   return h('section', { className: 'np-sec vstack gap-2' },
-    h('h3', { className: 'np-h h4 mb-0 d-flex align-items-center gap-2' }, num ? h('span', { className: 'avatar avatar-xs rounded-circle bg-primary-lt flex-shrink-0' }, String(num)) : null, h('span', {}, title)),
-    lead ? h('p', { className: 'text-secondary small mb-0' }, lead) : null, ...body);
+    h('h3', { className: 'np-h h4 mb-0 d-flex align-items-center gap-2' }, num ? h('span', { className: 'avatar avatar-xs rounded-circle bg-primary-lt flex-shrink-0' }, String(num)) : null, h('span', {}, tr(title))),
+    lead ? h('p', { className: 'text-secondary small mb-0' }, tr(lead)) : null, ...body);
 }
 
 // What a kind of device item is called, for its badge.
@@ -31,9 +34,9 @@ export function optionList({ name, items, value, disabled, onPick, none }) {
           h('div', { className: 'd-flex flex-wrap align-items-center gap-1 column-gap-2' }, h('strong', { className: 'font-monospace' }, item.title),
             item.kind && item.kind !== 'none' ? badge(KIND_LABEL[item.kind] ?? item.kind, item.kind === 'unknown' ? 'warning' : '') : null,
             item.up != null ? h('span', { className: `status-dot ${item.up ? 'status-green' : 'status-secondary'}`, title: item.up ? 'up' : 'down' }) : null),
-          item.what ? h('div', { className: 'text-secondary small' }, item.what) : null,
-          item.kind === 'none' || !item.usedBy.length ? null : h('div', { className: 'text-secondary small' }, `Used by: ${item.usedBy.join(', ')}`),
-          item.warn ? h('div', { className: 'text-warning small' }, item.warn) : null)));
+          item.what ? h('div', { className: 'text-secondary small' }, tr(item.what)) : null,
+          item.kind === 'none' || !item.usedBy.length ? null : h('div', { className: 'text-secondary small' }, t('Used by: {list}', { list: item.usedBy.join(', ') })),
+          item.warn ? h('div', { className: 'text-warning small' }, tr(item.warn)) : null)));
   }));
   // The list scrolls when it is long: bring the chosen device into view once it is laid out.
   requestAnimationFrame(() => { const on = list.querySelector('.np-opt.on'); if (on) list.scrollTop = Math.max(0, on.offsetTop - list.offsetTop - 8); });
@@ -47,10 +50,10 @@ export function protoCards({ current, disabled, onPick, dropped, cols }) {
     const on = c.id === current;
     const drops = !on && dropped ? dropped(c.id) : [];
     const button = choiceButton(on, disabled, () => { if (!on) onPick(c.id); },
-      h('div', { className: 'd-flex flex-wrap align-items-center gap-1 column-gap-2' }, h('strong', {}, c.title), on ? badge('selected', 'info') : null),
-      h('div', { className: 'text-secondary small' }, c.blurb),
-      h('div', { className: 'small' }, h('span', { className: 'text-secondary' }, 'Asks for: '), c.asks),
-      drops.length ? h('div', { className: 'text-warning small' }, `Switching drops: ${drops.join(', ')}.`) : null);
+      h('div', { className: 'd-flex flex-wrap align-items-center gap-1 column-gap-2' }, h('strong', {}, tr(c.title)), on ? badge('selected', 'info') : null),
+      h('div', { className: 'text-secondary small' }, tr(c.blurb)),
+      h('div', { className: 'small' }, h('span', { className: 'text-secondary' }, t('Asks for: ')), tr(c.asks)),
+      drops.length ? h('div', { className: 'text-warning small' }, t('Switching drops: {list}.', { list: drops.join(', ') })) : null);
     button.dataset.proto = c.id;
     return button;
   }), 'Protocol', cols);
@@ -77,14 +80,14 @@ export function fieldRows(controls, cols = 'col-12') {
 // A list of "label, value" facts (a description list in Bootstrap's grid: the label beside the value, wrapping in a narrow panel): `rows` are
 // [label, node-or-text] pairs (null rows are skipped).
 export const infoList = rows => h('dl', { className: 'np-info row gx-0 gy-2 mb-0' },
-  rows.filter(Boolean).flatMap(([k, v]) => [h('dt', { className: 'col-5 pe-2 fw-normal text-secondary text-break' }, k), h('dd', { className: 'col-7 mb-0 text-break' }, v)]));
+  rows.filter(Boolean).flatMap(([k, v]) => [h('dt', { className: 'col-5 pe-2 fw-normal text-secondary text-break' }, tr(k)), h('dd', { className: 'col-7 mb-0 text-break' }, v)]));
 
 // A link to another page of the UI.
-export const pageLink = (href, text) => h('a', { href, className: 'text-break' }, text);
+export const pageLink = (href, text) => h('a', { href, className: 'text-break' }, tr(text));
 
 // The facts of a topic as a small tinted card ("Running now"); nothing when there are none.
 export const nowBox = rows => (rows.filter(Boolean).length
-  ? h('div', { className: 'bl-now card card-sm bg-surface-secondary' }, h('div', { className: 'card-body p-2 vstack gap-1' }, h('div', { className: 'subheader' }, 'Running now'), infoList(rows)))
+  ? h('div', { className: 'bl-now card card-sm bg-surface-secondary' }, h('div', { className: 'card-body p-2 vstack gap-1' }, h('div', { className: 'subheader' }, t('Running now')), infoList(rows)))
   : null);
 
 // One topic of a panel, under a heading of its own (as the Firewall page's drawer does it): an icon, the name and a few badges saying how it is now, the legend in
@@ -92,8 +95,8 @@ export const nowBox = rows => (rows.filter(Boolean).length
 export function topicItem({ iconName, title, badges = [], lead, body }) {
   return h('section', { className: 'np-topic vstack gap-3' },
     h('div', {},
-      h('div', { className: 'd-flex flex-wrap align-items-center gap-2' }, iconName ? icon(iconName, 18) : null, h('strong', { className: 'np-topic-title subheader' }, title), badges.filter(Boolean)),
-      lead ? h('p', { className: 'text-secondary small mb-0 mt-1' }, lead) : null),
+      h('div', { className: 'd-flex flex-wrap align-items-center gap-2' }, iconName ? icon(iconName, 18) : null, h('strong', { className: 'np-topic-title subheader' }, tr(title)), badges.filter(Boolean)),
+      lead ? h('p', { className: 'text-secondary small mb-0 mt-1' }, tr(lead)) : null),
     ...[body].flat().filter(Boolean));
 }
 
@@ -111,9 +114,9 @@ export function advancedSection({ groups, controlOf, isSetField, extra = null, c
   if (!groups.length && !extra) return null;
   const set = groups.flatMap(g => g.fields).filter(isSetField).length;
   return h('section', { className: 'np-adv vstack gap-3' },
-    h('div', { className: 'd-flex flex-wrap align-items-center gap-2' }, h('strong', { className: 'subheader' }, 'Advanced options'), set ? badge(`${set} set`, 'info', 'Advanced options that hold a value') : null),
+    h('div', { className: 'd-flex flex-wrap align-items-center gap-2' }, h('strong', { className: 'subheader' }, t('Advanced options')), set ? badge(t('{n} set', { n: set }), 'info', 'Advanced options that hold a value') : null),
     ...groups.map(({ group, fields }) => h('div', { className: 'vstack gap-2' },
-      group ? h('h4', { className: 'mb-0' }, group.title) : null, group?.legend ? h('p', { className: 'text-secondary small mb-0' }, group.legend) : null,
+      group ? h('h4', { className: 'mb-0' }, tr(group.title)) : null, group?.legend ? h('p', { className: 'text-secondary small mb-0' }, tr(group.legend)) : null,
       fieldRows(fields.map(controlOf), cols))),
     extra ?? null);
 }

@@ -3,24 +3,31 @@
 // /etc/config/squid editing, and syntax-validated (`squid -k parse`) /etc/squid/squid.conf editing.
 import { h } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
-import { AuthError, can, ubus } from '../../core/ubus.js';
-import { badge, button, cardHead, closeButton, datagrid, emptyState, mono, muted, rollbackBadge, spinner, statCard, statCards } from '../../core/ui.js';
+import { can, ubus } from '../../core/ubus.js';
+import { badge, cardHead, datagrid, emptyState, mono, muted, rollbackBadge, statCard, statCards } from '../../core/ui.js';
+import { copyValue } from '../../core/clipboard.js';
 import { pauseControl } from '../../core/controls.js';
 import { createSections } from '../../core/sections.js';
 import { createEditor } from '../../core/editpage.js';
 import { CONFIG, changesOf, checkApplied, draftFrom, isDirty, plan, problems } from './model.js';
 
-const live = { paused: false, section: 'overview', confDraft: null, confBusy: false, confMsg: null };
+const live = { paused: false, section: 'overview' };
 let shown = null;
-let reloadPage = null;
 
 const editor = createEditor({
   config: CONFIG,
   readAfter: () => ubus('flab.squid', 'status'),
   model: { draftFrom, changesOf, isDirty, problems, plan },
   verify: (base, draft, after) => checkApplied(base, after, draft),
+  saveExtra: async (base, draft) => {
+    const orig = (base?.squid_conf ?? '').replace(/\r\n/g, '\n');
+    const next = (draft?.squid_conf ?? '').replace(/\r\n/g, '\n');
+    if (orig === next) return;
+    const r = await ubus('flab.squid', 'config_save', { content: next });
+    if (!r?.ok) throw new Error(r?.error || t('Could not save squid.conf.'));
+  },
   jump: key => {
-    shown?.layout.jump('uci');
+    shown?.layout.jump(key === 'squid_conf' ? 'conf' : 'uci');
     const el = shown?.inputs[key];
     el?.scrollIntoView({ block: 'center' });
     el?.focus({ preventScroll: true });
@@ -30,25 +37,6 @@ const editor = createEditor({
 function fmtRss(kb) {
   if (kb == null) return '–';
   return kb >= 1024 ? `${(kb / 1024).toFixed(1)} MiB` : `${kb} KiB`;
-}
-
-async function saveSquidConf(content, rerender) {
-  live.confBusy = true;
-  live.confMsg = null;
-  rerender();
-  try {
-    const r = await ubus('flab.squid', 'config_save', { content });
-    if (!r?.ok) throw new Error(r?.error || t('Could not save squid.conf.'));
-    live.confDraft = null;
-    live.confMsg = { kind: r.warning ? 'warning' : 'success', text: r.warning || t('squid.conf validated (squid -k parse), saved, and reloaded.') };
-    await reloadPage?.();
-  } catch (e) {
-    if (e instanceof AuthError) { reloadPage?.(); return; }
-    live.confMsg = { kind: 'danger', text: e.message };
-  } finally {
-    live.confBusy = false;
-    rerender();
-  }
 }
 
 function overviewPanel(data) {
@@ -70,7 +58,7 @@ function overviewPanel(data) {
       clients.length
         ? h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter mb-0' },
           h('thead', {}, h('tr', {}, h('th', {}, t('Client IP')), h('th', { className: 'text-end' }, t('Established connections')))),
-          h('tbody', {}, clients.map(c => h('tr', {}, h('td', {}, mono(c.ip)), h('td', { className: 'text-end' }, mono(String(c.connections))))))))
+          h('tbody', {}, clients.map(c => h('tr', {}, h('td', {}, copyValue(c.ip)), h('td', { className: 'text-end num' }, String(c.connections)))))))
         : h('div', { className: 'text-secondary small' }, t('No active TCP connections to port {port}.', { port: data.config?.http_port ?? '3128' }))),
     h('div', { className: 'vstack gap-2 pt-3 border-top' },
       h('div', { className: 'subheader mb-0' }, t('HTTP access rules (in evaluation order)')),
@@ -94,7 +82,7 @@ function overviewPanel(data) {
 
 function uciPanel(ctx) {
   const dv = ctx.draft;
-  if (!dv) return h('div', { className: 'text-secondary' }, t('No /etc/config/squid section found.'));
+  if (!dv?.section) return h('div', { className: 'text-secondary' }, t('No /etc/config/squid section found.'));
   const dis = !ctx.canEdit;
   const txt = (k, placeholder = '', extra = {}) => {
     const el = h('input', {
@@ -117,36 +105,30 @@ function uciPanel(ctx) {
       h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('SSL DB options')), txt('ssldb_options', '-M 4MB'))));
 }
 
-function confPanel(data, rerender) {
-  const canSave = can('flab.squid', 'config_save');
+function confPanel(ctx) {
+  const canSave = can('flab.squid', 'config_save') && ctx.canEdit;
   const ta = h('textarea', {
     className: 'form-control font-monospace small',
     rows: 18,
-    value: live.confDraft ?? data.squid_conf ?? '',
-    disabled: !canSave || live.confBusy,
+    value: ctx.draft?.squid_conf ?? ctx.data.squid_conf ?? '',
+    disabled: !canSave,
     spellcheck: false,
-    oninput: e => { live.confDraft = e.target.value; },
+    oninput: e => { if (ctx.draft) { ctx.draft.squid_conf = e.target.value; ctx.touched(); } },
   });
-  return h('div', { className: 'vstack gap-3' },
-    h('div', { className: 'text-secondary small' }, t('Saved changes are syntax-checked with squid -k parse before replacing {path} and reloading Squid.', { path: data.conf_path || '/etc/squid/squid.conf' })),
-    ta,
-    canSave ? h('div', { className: 'btn-list align-items-center' },
-      button(live.confBusy ? t('Validating & saving…') : t('Validate & save squid.conf'), 'check2', () => saveSquidConf(ta.value, rerender), 'btn-primary btn-sm', { disabled: live.confBusy }),
-      button('Reset', 'arrow-counterclockwise', () => { live.confDraft = null; rerender(); }, 'btn-outline-secondary btn-sm', { disabled: live.confBusy }),
-      live.confBusy ? spinner(t('Validating squid.conf')) : null) : null,
-    live.confMsg ? h('div', { className: `alert alert-${live.confMsg.kind} alert-dismissible mb-0`, role: 'status' },
-      h('pre', { className: 'mb-0 small text-wrap' }, live.confMsg.text),
-      closeButton(() => { live.confMsg = null; rerender(); }, 'Dismiss')) : null);
+  ctx.inputs.squid_conf = ta;
+  return h('div', { className: 'vstack gap-3 squid-form' },
+    ...editor.notes(ctx.data),
+    h('div', { className: 'text-secondary' }, t('Edits are queued in the pending-changes bell. When saved, {path} is syntax-checked with squid -k parse before replacing the file and reloading Squid.', { path: ctx.data.conf_path || '/etc/squid/squid.conf' })),
+    ta);
 }
 
 export default {
   interval: 10000,
-  isPaused: () => live.paused || live.confBusy || live.confDraft !== null || editor.paused('.squid-form'),
+  isPaused: () => live.paused || editor.paused('.squid-form'),
 
   load: async () => editor.withStaged(await ubus('flab.squid', 'status')),
 
   controls({ reload }) {
-    reloadPage = reload;
     return { nodes: [pauseControl(live), editor.attach(reload)] };
   },
 
@@ -180,7 +162,7 @@ export default {
 
     layout.panel('overview', cardHead({ iconName: 'globe2', title: 'Squid proxy overview', subtitle: t('Live process, active clients and parsed access rules') }), overviewPanel(data));
     layout.panel('uci', cardHead({ iconName: 'gear', title: 'Squid UCI settings', subtitle: mono('/etc/config/squid'), end: rollbackBadge(30) }), uciPanel(ctx));
-    layout.panel('conf', cardHead({ iconName: 'journal-text', title: 'squid.conf', subtitle: mono(data.conf_path || '/etc/squid/squid.conf') }), confPanel(data, rerender));
+    layout.panel('conf', cardHead({ iconName: 'journal-text', title: 'squid.conf', subtitle: mono(data.conf_path || '/etc/squid/squid.conf') }), confPanel(ctx));
 
     ctx.sync();
     shown = ctx;

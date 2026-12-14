@@ -7,7 +7,7 @@
 //    that may not write, no nlbwmon, no plugin, an expired session - WITHOUT touching the router's configuration or its daemon.
 // Usage: node live.mjs   (env: FLAB_SID and FLAB_ACLS from tests/TestSession.ps1, FLAB_URL, FLAB_SHOTS)
 import { chromium } from 'playwright-core';
-import { firePolls, installPollHook, waitRefresh } from '../pw-helpers.mjs';
+import { firePolls, installPollHook, selectView, waitRefresh } from '../pw-helpers.mjs';
 import path from 'node:path';
 
 const baseUrl = process.env.FLAB_URL ?? 'https://openwrt.lab.formicalab.casa/flab/';
@@ -198,7 +198,7 @@ const open = async (acls, tab = 'Settings') => {
   await page.goto(`${baseUrl}#traffic`);
   await page.waitForFunction(() => document.querySelector('.tr-live, select.cmd-view, .login-form:not([hidden])'), null, { timeout: 30000 });
   if (tab) {
-    await page.locator('select.cmd-view').selectOption({ label: tab });
+    await selectView(page, tab);
     await page.waitForSelector('.nlbw-form, main .set-note, main .empty, .login-form', { timeout: 20000 });
   }
   return page;
@@ -251,7 +251,7 @@ await open(undefined, null);
 await page.locator('select.cmd-view option', { hasText: 'Settings' }).waitFor({ state: 'attached', timeout: 20000 }).catch(() => {});
 const tabs = (await page.locator('select.cmd-view option').allInnerTexts()).map(t => t.trim());
 check(tabs.at(-1) === 'Settings' && tabs.includes('Live'), 'the Settings tab is offered', tabs.join());
-await page.locator('select.cmd-view').selectOption({ label: 'Settings' });
+await selectView(page, 'Settings');
 await page.waitForSelector('.nlbw-form, main .set-note', { timeout: 20000 });
 const real = await page.evaluate(async () => {
   const id = sessionStorage.getItem('sid');
@@ -284,7 +284,7 @@ check(await tile(0) === 'Running' && await tileSub(0) === 'process 8345 · runs 
 check(await tile(1) === 'Day 14 of 30' && await tileSub(1) === '2026-11-01 to 2026-11-30 · the next one starts 2026-12-01', 'tile: the accounting period now', `${await tile(1)} | ${await tileSub(1)}`);
 check(await tile(2) === '5 of 10' && await tileSub(2) === '4 finished and the running one', 'tile: periods held against periods to keep', `${await tile(2)} | ${await tileSub(2)}`);
 check(await tile(3) === 'RAM' && await tileSub(3) === '/var/lib/nlbwmon on tmpfs · last written 2 hours ago', 'tile: the database is in RAM, and when it was last written', `${await tile(3)} | ${await tileSub(3)}`);
-check(await page.locator('.nlbw-panel .card-header').allInnerTexts().then(t => t.map(x => x.trim()).join('|')) === 'What is counted|Accounting periods and history|Database storage|Polling, memory and protocols', 'the four cards');
+check(await page.locator('.nlbw-panel .card-header .card-title').allInnerTexts().then(t => t.map(x => x.trim()).join('|')) === 'What is counted|Accounting periods and history|Database storage|Polling, memory and protocols', 'the four cards');
 check((await page.locator('.nlbw-tab').allInnerTexts()).length === 4 && await page.locator('.nlbw-panel:not([hidden])').count() === 1 && await page.locator('.nlbw-panel:not([hidden])').getAttribute('id') === 'nlbw-panel-networks', 'the four groups are listed at the left as sections, and one is on show');
 const values = { 'Accounting period': '1', 'Periods to keep': '10', 'Database directory': '/var/lib/nlbwmon', 'Commit interval': '24h', 'Refresh interval': '30s', 'Entry limit': '10000', 'Netlink buffer': '524288', 'Protocol file': '/usr/share/nlbwmon/protocols' };
 let wrong = [];
@@ -600,10 +600,10 @@ mock.noPlugin = false;
 console.log('\n== unsaved edits survive a tab change and stop the polling ==');
 await fresh();
 await input('Commit interval').fill('6h');
-await page.locator('select.cmd-view').selectOption({ label: 'Live' });
+await selectView(page, 'Live');
 await page.waitForSelector('.tr-live');
 check(!(await clean()) && /Commit interval/.test(await changes()), 'the bell keeps the unsaved change on another tab');
-await page.locator('select.cmd-view').selectOption({ label: 'Settings' });
+await selectView(page, 'Settings');
 await page.waitForSelector('.nlbw-form');
 check(await input('Commit interval').inputValue() === '6h', 'and the edit is still in the form when coming back');
 mock.calls = [];

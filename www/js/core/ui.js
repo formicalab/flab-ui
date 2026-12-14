@@ -5,6 +5,7 @@
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
+import { can } from './ubus.js';
 
 const tr = v => (typeof v === 'string' ? t(v) : v);
 
@@ -12,11 +13,16 @@ const tr = v => (typeof v === 'string' ? t(v) : v);
 const BADGE = { success: 'bg-success-lt', warning: 'bg-warning-lt', danger: 'bg-danger-lt', info: 'bg-info-lt' };
 export const badge = (text, kind = '', title = '') => h('span', { className: `badge ${BADGE[kind] ?? 'bg-secondary-lt'}`, title: title ? t(title) : '' }, tr(text));
 
-// Compact pill shown in the header of every section/card that saves through the pending-changes bell with UCI rollback.
-export const rollbackBadge = (timeoutS = 30) => h('span', {
-  className: 'badge bg-info-lt d-inline-flex align-items-center gap-1 fw-normal text-nowrap',
-  title: t('Changes are staged in the pending-changes bell and applied with a {s} s automatic rollback timer if the router cannot be reached afterwards.', { s: timeoutS }),
-}, icon('shield-check', 14), t('Rollback · {s} s', { s: timeoutS }));
+// Subtle pill shown in the header of editable sections that save through the pending-changes bell with UCI rollback.
+// Hidden automatically for read-only logins (cannot write UCI) so it never implies an unavailable action.
+export const rollbackBadge = (timeoutS = 30, { editable = true } = {}) => {
+  if (!editable || !can('uci', 'set')) return null;
+  const s = typeof timeoutS === 'function' ? timeoutS() : timeoutS;
+  return h('span', {
+    className: 'badge badge-outline fl-rollback d-inline-flex align-items-center gap-1 fw-normal text-nowrap',
+    title: t('Changes are staged in the pending-changes bell and applied with a {s} s automatic rollback timer if the router cannot be reached afterwards.', { s }),
+  }, icon('shield-check', 14), t('Rollback · {s} s', { s }));
+};
 
 // A Tabler alert, marked up as in the docs (https://docs.tabler.io/ui/components/alert): the icon, then a heading (optional) and the
 // description. `kind` is success, info, warning or danger; `actions` (optional) are buttons under the text; `props` sets other properties
@@ -93,7 +99,7 @@ export const statCard = (label, value, sub, { iconName = null, tone = 'primary',
       iconName ? h('div', { className: 'col-auto' }, h('span', { className: `avatar bg-${tone}-lt text-${tone}` }, icon(iconName, 20))) : null,
       h('div', { className: 'col min-width-0' },
         h('div', { className: 'subheader label' }, tr(label)),
-        h('div', { className: `h2 mb-0 value ${valueClass}`.trim() }, tr(value)),
+        h('div', { className: `h2 mb-0 value num ${valueClass}`.trim() }, tr(value)),
         sub ? h('div', { className: 'text-secondary small sub text-truncate', title: typeof subText === 'string' ? subText : '' }, subText) : null)))));
 };
 
@@ -130,7 +136,7 @@ export const datagrid = (rows, { width, padding, cls = '' } = {}) => {
 // pairs; there is nothing (null) when there are none. `cls` is the page's hook class.
 export const extraOptions = (rows, file, cls = '') => (rows.length
   ? h('div', { className: `${cls} border-top pt-3`.trim() },
-    h('p', { className: 'text-secondary small mb-2' }, `Other options in this section of ${file}. This page has no control for them; change them in the file.`),
+    h('p', { className: 'text-secondary small mb-2' }, t('Other options in this section of {file}. This page has no control for them; change them in the file.', { file })),
     h('dl', { className: 'row mb-0' }, rows.flatMap(([k, v]) => [h('dt', { className: 'col-sm-4 col-xl-3 font-monospace fw-normal' }, k), h('dd', { className: 'col-sm-8 col-xl-9 font-monospace' }, v)])))
   : null);
 
