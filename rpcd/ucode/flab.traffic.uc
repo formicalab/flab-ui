@@ -61,6 +61,8 @@ const FILTER_BAD = /[^A-Za-z0-9.:_\/ -]/;
 const BUDGET_MS = getenv('FLAB_TRAFFIC_BUDGET_MS') != null ? +getenv('FLAB_TRAFFIC_BUDGET_MS') : 3000;
 // The date the tests pin "today" to (YYYY-MM-DD) so the length of a period is the same on every run; unset on a router.
 const TODAY = getenv('FLAB_TRAFFIC_TODAY');
+// The replay folder of the tests (see flab.util); a router never sets it.
+const FIXTURES = getenv('FLAB_FIXTURES');
 
 //#region Addresses
 
@@ -289,7 +291,7 @@ function conntrack_info() {
 
 // Discovers debugfs directories matching `prefix` (e.g. ppe0/ppe1 or wed0/wed1); empty in fixtures or on other boards.
 function debugfs_dirs(pattern) {
-	if (getenv('FLAB_FIXTURES')) return [];
+	if (FIXTURES) return [];
 	let dirs = [];
 	for (let name in lsdir('/sys/kernel/debug') ?? [])
 		if (match(name, pattern))
@@ -300,7 +302,7 @@ function debugfs_dirs(pattern) {
 // Checks Wireless Ethernet Dispatch (WED) across ALL loaded kernel modules (mt7615e on MT7622, mt7915e on
 // MT7981/MT7986, mt7996e on MT7988, and any future WED-capable driver).
 function wed_status() {
-	if (getenv('FLAB_FIXTURES')) return { supported: false, enabled: false, drivers: [], driver: null };
+	if (FIXTURES) return { supported: false, enabled: false, drivers: [], driver: null };
 	let drivers = [];
 	let enabled = false;
 	for (let mod in sort(lsdir('/sys/module') ?? [])) {
@@ -315,7 +317,7 @@ function wed_status() {
 
 // Firewall4 flow offloading settings from /etc/config/firewall (@defaults).
 function fw4_offload() {
-	if (getenv('FLAB_FIXTURES')) return { sw: false, hw: false };
+	if (FIXTURES) return { sw: false, hw: false };
 	for (let name, s in uci_all('firewall')) {
 		if (s['.type'] == 'defaults')
 			return { sw: s.flow_offloading == '1', hw: s.flow_offloading == '1' && s.flow_offloading_hw == '1' };
@@ -477,6 +479,14 @@ function largest(values, limit) {
 	return sort(keep, (a, b) => (values[b] - values[a]) || (a - b));
 }
 
+// A refusal whose sentence holds values: the English `error`, plus the template and the values the page translates it from.
+function invalid(key, vars) {
+	let error = key;
+	for (let name, value in vars)
+		error = replace(error, `{${name}}`, `${value}`);
+	return { error, key, vars };
+}
+
 // The request of `connections` checked against the allow-lists as { q, limit, sort, proto, scope }, or { error }.
 function connection_request(args) {
 	let q = args?.q ?? '';
@@ -484,16 +494,16 @@ function connection_request(args) {
 		return { error: 'The filter may hold letters, digits and . : - _ / space, at most 64 characters.' };
 	let limit = args?.limit ?? DEFAULT_LIMIT;
 	if (type(limit) != 'int' || limit < 1 || limit > MAX_LIMIT)
-		return { error: `The limit must be a whole number from 1 to ${MAX_LIMIT}.` };
+		return invalid('The limit must be a whole number from 1 to {max}.', { max: MAX_LIMIT });
 	let sort_by = args?.sort ?? 'bytes';
 	if (type(sort_by) != 'string' || !(sort_by in SORTS))
-		return { error: `The sort must be one of ${join(', ', SORTS)}.` };
+		return invalid('The sort must be one of {list}.', { list: join(', ', SORTS) });
 	let proto = args?.proto ?? 'all';
 	if (type(proto) != 'string' || (proto != 'all' && (length(proto) > 12 || !length(proto) || has_other(proto, /[^a-z0-9]/))))
 		return { error: 'The protocol must be a lowercase name such as tcp.' };
 	let scope = args?.scope ?? 'all';
 	if (type(scope) != 'string' || !(scope in SCOPES))
-		return { error: `The scope must be one of ${join(', ', SCOPES)}.` };
+		return invalid('The scope must be one of {list}.', { list: join(', ', SCOPES) });
 	return { q: trim(q), limit, sort: sort_by, proto, scope };
 }
 
@@ -546,7 +556,7 @@ function conntrack_lines() {
 function connections(args) {
 	let req = connection_request(args);
 	if (req.error)
-		return { ok: false, error: req.error };
+		return { ok: false, ...req };
 
 	let ct = conntrack_info();
 	let out = {
@@ -888,7 +898,7 @@ function usage(args) {
 	// The group in the command is the allow-list's own string, never the one from the request.
 	let gi = type(group) == 'string' ? index(GROUPS, group) : -1;
 	if (gi < 0)
-		return { ok: false, error: `The group must be one of ${join(', ', GROUPS)}.` };
+		return { ok: false, ...invalid('The group must be one of {list}.', { list: join(', ', GROUPS) }) };
 	if (!has_nlbw())
 		return { ok: false, error: 'nlbw is not installed.' };
 	if (!nlbwmon_running())
@@ -957,8 +967,6 @@ const FLASH_FS = ['overlay', 'jffs2', 'ubifs'];
 
 // What the tests replay instead of the real filesystem (the directory named by FLAB_FIXTURES holds nlbwmon_fs.json):
 //   { real: { path: resolved }, stat: { path: { type, size, mtime } }, dirs: { path: [names] }, readable: { path: true } }
-// A router never sets the variable.
-const FIXTURES = getenv('FLAB_FIXTURES');
 let fs_saved = null;
 // The replayed filesystem (parsed once).
 function fs_seam() {
@@ -1135,7 +1143,7 @@ function parse_ppe_flow(ppe, line) {
 // Counts conntrack flows by offload tier (HW_OFFLOAD, SW OFFLOAD, or CPU-processed) in a single pass.
 function conntrack_offload_counts() {
 	let total = 0, hw = 0, sw = 0;
-	let f = open('/proc/net/nf_conntrack', 'r');
+	let f = open(CT_FILE, 'r');
 	if (!f) return { total: 0, hw_offload: 0, sw_offload: 0, cpu: 0 };
 	let line;
 	while ((line = f.read('line')) != null && length(line) > 0) {
@@ -1167,8 +1175,8 @@ function offload() {
 	let wed = wed_status();
 	let fw4 = fw4_offload();
 	let bridger = {
-		installed: !getenv('FLAB_FIXTURES') && stat('/etc/init.d/bridger') != null,
-		running: !getenv('FLAB_FIXTURES') && trim(run('pidof bridger 2>/dev/null') ?? '') != '',
+		installed: !FIXTURES && stat('/etc/init.d/bridger') != null,
+		running: !FIXTURES && trim(run('pidof bridger 2>/dev/null') ?? '') != '',
 	};
 	let ct = conntrack_offload_counts();
 	let weds = [];
@@ -1206,7 +1214,7 @@ function offload() {
 	flows = sort(flows, (a, b) => b.bytes - a.bytes);
 	if (length(flows) > 200) flows = slice(flows, 0, 200);
 	let names = {};
-	let all_names = name_maps().ip ?? {};
+	let all_names = name_maps().ip;
 	for (let fl in flows) {
 		for (let ip in [fl.orig_src, fl.orig_dst, fl.new_src, fl.new_dst])
 			if (ip && all_names[ip]) names[ip] = all_names[ip];
@@ -1230,33 +1238,27 @@ function offload() {
 // rpcd registration: ubus object flab.traffic. The args objects name the accepted fields and their types.
 return deferred({
 	'flab.traffic': {
-		status: {
-			call: function(request) {
-				return status();
-			},
-		},
+		// Which features exist and the conntrack count and limit.
+		status: { call: status },
+		// Filtered, sorted conntrack entries with aggregates.
 		connections: {
 			args: { q: '', limit: 0, sort: '', proto: '', scope: '' },
 			call: function(request) {
 				return connections(request.args);
 			},
 		},
-		offload: {
-			call: function(request) {
-				return offload();
-			},
-		},
-		usage_periods: {
-			call: function(request) {
-				return usage_periods();
-			},
-		},
+		// Hardware and software flow offload.
+		offload: { call: offload },
+		// nlbwmon's accounting periods.
+		usage_periods: { call: usage_periods },
+		// One period's traffic, grouped.
 		usage: {
 			args: { period: '', group: '' },
 			call: function(request) {
 				return usage(request.args);
 			},
 		},
+		// The database directory and protocol file of nlbwmon's settings.
 		nlbwmon_paths: {
 			args: { dir: '', protocols: '' },
 			call: function(request) {

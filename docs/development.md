@@ -75,28 +75,23 @@ filters) in a DOM-free module with a unit test.
 - **Splatting a single path** in PowerShell iterates its characters; wrap it in `@(...)`.
 - **hostapd rate units**: `ubus hostapd.<if> get_clients` reports rates in units of 10 bit/s, so divide by
   100000 to get Mbit/s.
-- **VICI parsing**: scalar values can contain spaces; see `flab.vici`.
 - **`ip monitor`**: `timeout ip ...` runs BusyBox's reduced `ip` applet, which has no `monitor`. Call
   `/sbin/ip` (iproute2) by full path.
 - **BIRD has no JSON output**: `flab.bgp` parses `birdc` text (indentation-based sections for protocols,
   header plus tab-indented attribute lines for routes). The parser skips unknown lines, so a newer BIRD only
   loses fields. Protocol names from `birdc` are validated before being used in a shell command.
-- **Asterisk has no JSON on its CLI either, and no structured interface is on by default**: `flab.asterisk` parses
-  `asterisk -rx` text. The `pjsip show endpoint|registration|transport <name>` commands print a `ParameterName : ParameterValue`
-  table, which is the stable part; the lists use fixed columns read from the right. AMI and ARI need a configured user and
-  an HTTP or TCP listener (both are off on a stock install) and ARI has no PJSIP detail or dialplan, so the CLI is the only
-  source that works everywhere without changing the PBX. `asterisk -rx` accepts one command per process and answers in about
-  10 ms. It returns status 0 for an unknown object (`Unable to find object`), so an object name is checked against the list first.
-  `dialplan show <exten>@<context>` follows includes and picks the pattern Asterisk would, which makes it the oracle for the
-  page's own matcher. `core show application` is empty on OpenWrt builds (no XML documentation).
+- **Asterisk has no JSON either**: `flab.asterisk` parses `asterisk -rx` text, the only source that works without changing the
+  PBX (AMI and ARI are off on a stock install, and ARI has no PJSIP detail or dialplan). The `pjsip show ... <name>` parameter
+  tables are the stable part. `asterisk -rx` takes one command per process and returns status 0 for an unknown object, so names are
+  checked against the list first. `dialplan show <exten>@<context>` is the oracle for the page's own pattern matcher.
+  `core show application` is empty on OpenWrt builds.
 - **ucode numbers and time**: `+"08"` is 8 (decimal), `timelocal({...})` works for BIRD and logread
   timestamps (month 1-12), `match(s, /re/g)` returns an array of `[full, group]` pairs, `split(s, sep, limit)`
   is supported, `replace(s, /re/gi, '$1<redacted>')` supports backreferences.
 - **nft counters**: firewall4 puts a `counter` and a `!fw4: <name>` comment on each rule; chains named
   `reject_from_<zone>` / `drop_from_<zone>` (and `_to_`) hold the packets turned away per zone.
-- **Log volume**: logd's buffer holds thousands of lines (every SSH login is several); the plugin asks
-  `logread -l N` for the tail instead of reading everything.
-- **No favicon request**: `index.html` uses an empty data-URI icon.
+- **Favicon**: `index.html` inlines an SVG router icon as a data URI, so there is no extra request and it fits the Content
+  Security Policy.
 - **Module file names end in `.js`.** uhttpd serves `.mjs` as `application/octet-stream`, which browsers refuse for a module, so a
   vendored ES module (`www/vendor/qrcode.js`) keeps the `.js` extension.
 
@@ -107,11 +102,10 @@ filters) in a DOM-free module with a unit test.
   these docs and the README use American English (color, center, gray, synchronize).
 - PowerShell follows `Set-StrictMode -Version Latest`, `$ErrorActionPreference = 'Stop'`, comment-based help
   on functions and scripts, and `#region` blocks.
-- ucode uses tabs, JavaScript and CSS use two spaces. Validate every request argument (type, range, charset; reject line
-  breaks with `one_line()` before a `^...$` pattern) before it reaches a command, a path or a UCI name.
+- ucode uses tabs, JavaScript and CSS use two spaces. Validate every request argument before it reaches a command, a path or a
+  UCI name (see [Backend rules](backend.md#backend-rules)).
 - Shell and ucode files check out with LF line endings, including on Windows.
 - Everything shown is discovered from the router at run time; nothing is hard-coded to one board.
-- Shared UI looks (buttons, icons, folds, notes, legends) follow [Frontend: UI conventions](frontend.md#ui-conventions).
 - Code in `rpcd/` and `www/` is deployed as is; there is no build step to keep in sync.
 - Tests must not change the router's configuration. Use fixture or mock transports for write paths and document
   separately any deliberate real-router validation; never present a mock save as a real network change.

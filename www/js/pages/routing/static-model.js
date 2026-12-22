@@ -15,6 +15,7 @@
 import { parseAddress, parseCidr as parseCidrCore, maskPrefix } from '../../core/ip.js';
 import { sectionsOf, uciBool } from '../../core/fields.js';
 import { tableId } from './model.js';
+import { t } from '../../core/i18n.js';
 
 export const CONFIG = 'network';
 
@@ -164,19 +165,19 @@ const liveRows = draft => draft.rows.filter(r => !r.removed && !isBlank(r));
 export const familyLabel = family => (family === 6 ? 'IPv6' : 'IPv4');
 
 // What to call a route in messages: its target, or "new route" while it has none.
-export const title = row => `${familyLabel(row.family)} route ${row.values.target.trim() || '(no target yet)'}`;
+export const title = row => t('{family} route {target}', { family: familyLabel(row.family), target: row.values.target.trim() || t('(no target yet)') });
 
 // A route in one line for the review list.
 function routeLine(v) {
   return [
-    v.type.trim() || null, v.gateway.trim() ? `via ${v.gateway.trim()}` : null, v.interface.trim() || null,
-    v.metric.trim() ? `metric ${v.metric.trim()}` : null, v.table.trim() ? `table ${v.table.trim()}` : null, v.mtu.trim() ? `mtu ${v.mtu.trim()}` : null,
-    v.source.trim() ? `from ${v.source.trim()}` : null, v.onlink ? 'on-link' : null, v.enabled ? null : 'disabled',
-  ].filter(Boolean).join(' · ') || 'empty';
+    v.type.trim() || null, v.gateway.trim() ? t('via {gateway}', { gateway: v.gateway.trim() }) : null, v.interface.trim() || null,
+    v.metric.trim() ? t('metric {n}', { n: v.metric.trim() }) : null, v.table.trim() ? t('table {name}', { name: v.table.trim() }) : null, v.mtu.trim() ? `mtu ${v.mtu.trim()}` : null,
+    v.source.trim() ? t('from {source}', { source: v.source.trim() }) : null, v.onlink ? t('on-link') : null, v.enabled ? null : t('disabled'),
+  ].filter(Boolean).join(' · ') || t('empty');
 }
 
 // A value as the review list shows it.
-const shown = (key, v) => (key === 'onlink' || key === 'enabled' ? (v ? 'on' : 'off') : v === '' ? 'not set' : v);
+const shown = (key, v) => (key === 'onlink' || key === 'enabled' ? (v ? t('on') : t('off')) : v === '' ? t('not set') : v);
 
 //#endregion
 
@@ -189,18 +190,18 @@ export function changesOf(data, draft) {
   for (const row of draft.rows) {
     if (isBlank(row)) continue;
     if (row.section == null) {
-      if (!row.removed) out.push({ key: `route:${row.key}`, label: `New ${title(row)}`, from: 'none', to: routeLine(row.values) });
+      if (!row.removed) out.push({ key: `route:${row.key}`, label: t('New {route}', { route: title(row) }), from: t('none'), to: routeLine(row.values) });
       continue;
     }
     const was = base.get(row.section);
     const a = rowValues(was?.values ?? {}, row.family);
     if (row.removed) {
-      out.push({ key: `route:${row.key}`, label: `Remove ${title({ ...row, values: a })}`, from: routeLine(a), to: 'removed' });
+      out.push({ key: `route:${row.key}`, label: t('Remove {item}', { item: title({ ...row, values: a }) }), from: routeLine(a), to: t('removed') });
       continue;
     }
     const x = norm(a, row.family), y = norm(row.values, row.family);
     for (const f of FIELDS) {
-      if (x[f.key] !== y[f.key]) out.push({ key: `route:${row.key}:${f.key}`, label: `${title({ ...row, values: a })}: ${f.label}`, from: shown(f.key, x[f.key]), to: shown(f.key, y[f.key]) });
+      if (x[f.key] !== y[f.key]) out.push({ key: `route:${row.key}:${f.key}`, label: t('{name}: {field}', { name: title({ ...row, values: a }), field: t(f.label) }), from: shown(f.key, x[f.key]), to: shown(f.key, y[f.key]) });
     }
   }
   return out;
@@ -216,9 +217,9 @@ export const isDirty = (data, draft) => changesOf(data, draft).length > 0 || dra
 
 // The routing table a route lands in, as a comparable key: its number when the name is known, else the name ("main" when empty).
 const tableKey = (name, ids) => {
-  const t = String(name ?? '').trim() || 'main';
-  const id = tableId(t, ids ?? { main: 254, local: 255, default: 253 });
-  return id == null ? t : String(id);
+  const text = String(name ?? '').trim() || 'main';
+  const id = tableId(text, ids ?? { main: 254, local: 255, default: 253 });
+  return id == null ? text : String(id);
 };
 
 // Whether a table name or number can be used: a number, a name from rt_tables, or anything when the names are not known.
@@ -229,7 +230,7 @@ function tableKnown(text, ids) {
 }
 
 // The error for a whole-number field that must lie between `lo` and `hi`, or null.
-const rangeError = (text, lo, hi) => (!/^\d+$/.test(text) || +text < lo || +text > hi ? `must be a whole number from ${lo} to ${hi}` : null);
+const rangeError = (text, lo, hi) => (!/^\d+$/.test(text) || +text < lo || +text > hi ? t('must be a whole number from {lo} to {hi}', { lo, hi }) : null);
 
 // The errors and warnings of the draft: { errors: [{ key, text }], warnings: [text] }. `key` names the control (route:<row>:<field>),
 // so the page can mark it. Errors block Save; warnings do not.
@@ -243,39 +244,39 @@ export function problems(data, draft) {
     const bad = (field, text) => errors.push({ key: `route:${row.key}:${field}`, text: `${name}: ${text}.` });
 
     const target = parseCidr(v.target, row.family);
-    if (!v.target) bad('target', 'the target is required');
-    else if (!target) bad('target', `"${v.target}" is not an ${familyLabel(row.family)} address with an optional prefix length such as ${row.family === 6 ? '2001:db8::/32' : '10.0.0.0/8'}`);
-    else if (target.hostBits) warnings.push(`${name}: the address has host bits set; the route is for the network with those bits cleared.`);
+    if (!v.target) bad('target', t('the target is required'));
+    else if (!target) bad('target', t('"{value}" is not an {family} address with an optional prefix length such as {example}', { value: v.target, family: familyLabel(row.family), example: row.family === 6 ? '2001:db8::/32' : '10.0.0.0/8' }));
+    else if (target.hostBits) warnings.push(t('{name}: the address has host bits set; the route is for the network with those bits cleared.', { name }));
 
-    if (!v.interface) bad('interface', 'choose the interface the route belongs to');
-    else if (data.interfaces.length && !ifaces.has(v.interface)) bad('interface', `there is no interface called "${v.interface}"`);
+    if (!v.interface) bad('interface', t('choose the interface the route belongs to'));
+    else if (data.interfaces.length && !ifaces.has(v.interface)) bad('interface', t('there is no interface called "{name}"', { name: v.interface }));
 
     const gw = v.gateway ? parseAddress(v.gateway) : null;
-    if (v.gateway && (!gw || gw.family !== row.family)) bad('gateway', `"${v.gateway}" is not an ${familyLabel(row.family)} address`);
-    if (v.metric && rangeError(v.metric, 0, 4294967295)) bad('metric', `the metric ${rangeError(v.metric, 0, 4294967295)}`);
-    if (v.mtu && rangeError(v.mtu, row.family === 6 ? 1280 : 68, 65535)) bad('mtu', `the MTU ${rangeError(v.mtu, row.family === 6 ? 1280 : 68, 65535)}`);
-    if (v.table && !tableKnown(v.table, data.tableIds)) bad('table', `"${v.table}" is not a routing table: use a number, or a name from /etc/iproute2/rt_tables`);
-    if (v.type && !ROUTE_TYPES.some(([t]) => t === v.type)) bad('type', `"${v.type}" is not one of the route types`);
-    if (v.source && !parseCidr(v.source, row.family)) bad('source', `"${v.source}" is not an ${familyLabel(row.family)} address or prefix`);
+    if (v.gateway && (!gw || gw.family !== row.family)) bad('gateway', t('"{value}" is not an {family} address', { value: v.gateway, family: familyLabel(row.family) }));
+    if (v.metric && rangeError(v.metric, 0, 4294967295)) bad('metric', t('the metric {problem}', { problem: rangeError(v.metric, 0, 4294967295) }));
+    if (v.mtu && rangeError(v.mtu, row.family === 6 ? 1280 : 68, 65535)) bad('mtu', t('the MTU {problem}', { problem: rangeError(v.mtu, row.family === 6 ? 1280 : 68, 65535) }));
+    if (v.table && !tableKnown(v.table, data.tableIds)) bad('table', t('"{value}" is not a routing table: use a number, or a name from /etc/iproute2/rt_tables', { value: v.table }));
+    if (v.type && !ROUTE_TYPES.some(([kind]) => kind === v.type)) bad('type', t('"{value}" is not one of the route types', { value: v.type }));
+    if (v.source && !parseCidr(v.source, row.family)) bad('source', t('"{value}" is not an {family} address or prefix', { value: v.source, family: familyLabel(row.family) }));
 
     if (!v.enabled) continue;
-    if (v.gateway && NO_GATEWAY.includes(v.type)) warnings.push(`${name}: a ${v.type} route has no next hop, so its gateway is ignored.`);
-    if (v.onlink && !v.gateway) warnings.push(`${name}: "on-link" only matters together with a gateway.`);
+    if (v.gateway && NO_GATEWAY.includes(v.type)) warnings.push(t('{name}: a {type} route has no next hop, so its gateway is ignored.', { name, type: v.type }));
+    if (v.onlink && !v.gateway) warnings.push(t('{name}: "on-link" only matters together with a gateway.', { name }));
     const iface = ifaces.get(v.interface);
-    if (iface && !iface.up) warnings.push(`${name}: the interface ${v.interface} is down, so the route is not installed until it comes up.`);
+    if (iface && !iface.up) warnings.push(t('{name}: the interface {iface} is down, so the route is not installed until it comes up.', { name, iface: v.interface }));
     // A gateway must be reachable on the interface's own subnets or be the far end of its point-to-point link (an IPv6 link-local
     // gateway always is), unless the route says on-link.
     if (gw && gw.family === row.family && iface && !v.onlink && !NO_GATEWAY.includes(v.type)) {
       const subnets = row.family === 4 ? iface.v4 : iface.v6;
       const peers = row.family === 4 ? iface.peers4 : iface.peers6;
       const linkLocal = row.family === 6 && (gw.value >> 118n) === 0x3fan;
-      if (subnets.some(s => s.value === gw.value)) warnings.push(`${name}: the gateway ${v.gateway} is the router's own address on ${v.interface}.`);
-      else if ((subnets.length || peers.length) && !linkLocal && !peers.some(p => p.value === gw.value) && !subnets.some(s => inside(s, gw))) warnings.push(`${name}: the gateway ${v.gateway} is not inside a subnet of ${v.interface}, so the kernel refuses the route unless "on-link" is set.`);
+      if (subnets.some(s => s.value === gw.value)) warnings.push(t('{name}: the gateway {gateway} is the router\'s own address on {iface}.', { name, gateway: v.gateway, iface: v.interface }));
+      else if ((subnets.length || peers.length) && !linkLocal && !peers.some(p => p.value === gw.value) && !subnets.some(s => inside(s, gw))) warnings.push(t('{name}: the gateway {gateway} is not inside a subnet of {iface}, so the kernel refuses the route unless "on-link" is set.', { name, gateway: v.gateway, iface: v.interface }));
     }
     // Two routes that are the same to the kernel (family, table, prefix, source and metric): only one of them can be installed.
     if (target) {
       const key = [row.family, tableKey(v.table, data.tableIds), cidrKey(target), v.source, v.metric || '0'].join('|');
-      if (seen.has(key)) warnings.push(`${name} has the same destination, table and metric as ${seen.get(key)}: the kernel keeps only one of them. Give a backup route a higher metric.`);
+      if (seen.has(key)) warnings.push(t('{name} has the same destination, table and metric as {other}: the kernel keeps only one of them. Give a backup route a higher metric.', { name, other: seen.get(key) }));
       else seen.set(key, name);
     }
   }
@@ -284,8 +285,8 @@ export function problems(data, draft) {
 
 // Whether a row is a default route of the main table (a /0 prefix), and so decides where the router's own traffic goes.
 const isDefault = (v, family, ids) => {
-  const t = parseCidr(v.target, family);
-  return Boolean(t) && t.len === 0 && v.enabled && tableKey(v.table, ids) === tableKey('main', ids);
+  const prefix = parseCidr(v.target, family);
+  return Boolean(prefix) && prefix.len === 0 && v.enabled && tableKey(v.table, ids) === tableKey('main', ids);
 };
 
 // The warnings to confirm before saving: what a change does to the default routes, in plain words. Changing them can leave the
@@ -293,17 +294,21 @@ const isDefault = (v, family, ids) => {
 export function risksOf(data, draft) {
   const out = [];
   const base = new Map(data.routes.map(r => [r.section, r]));
-  const kind = v => (NO_GATEWAY.includes(v.type.trim()) ? `${v.type.trim()} default route that drops everything not covered by a more specific route` : 'default route');
+  const kind = v => (NO_GATEWAY.includes(v.type.trim()) ? t('{type} default route that drops everything not covered by a more specific route', { type: v.type.trim() }) : t('default route'));
+  const via = v => (v.gateway ? ` ${t('via {gateway}', { gateway: v.gateway })}` : '');
   for (const row of draft.rows) {
     if (isBlank(row)) continue;
-    const label = familyLabel(row.family);
+    const family = familyLabel(row.family);
     const now = norm(row.values, row.family);
     const was = row.section == null ? null : norm(rowValues(base.get(row.section)?.values ?? {}, row.family), row.family);
     const wasDefault = was && isDefault(was, row.family, data.tableIds);
     const isNow = !row.removed && isDefault(now, row.family, data.tableIds);
-    if (isNow && !wasDefault) out.push(`Adds an ${label} ${kind(now)}${now.gateway ? ` via ${now.gateway}` : ''}.`);
-    else if (wasDefault && !isNow) out.push(`${row.removed ? 'Removes' : 'Disables or moves'} the ${label} default route${was.gateway ? ` via ${was.gateway}` : ''}: without another one the router has no route to the internet.`);
-    else if (wasDefault && isNow && ['gateway', 'interface', 'metric', 'type', 'table'].some(k => was[k] !== now[k])) out.push(`Changes the ${label} default route${was.gateway ? ` via ${was.gateway}` : ''}, which carries the router's traffic to the internet.`);
+    if (isNow && !wasDefault) out.push(t('Adds an {family} {kind}{via}.', { family, kind: kind(now), via: via(now) }));
+    else if (wasDefault && !isNow) {
+      out.push(row.removed
+        ? t('Removes the {family} default route{via}: without another one the router has no route to the internet.', { family, via: via(was) })
+        : t('Disables or moves the {family} default route{via}: without another one the router has no route to the internet.', { family, via: via(was) }));
+    } else if (wasDefault && isNow && ['gateway', 'interface', 'metric', 'type', 'table'].some(k => was[k] !== now[k])) out.push(t('Changes the {family} default route{via}, which carries the router\'s traffic to the internet.', { family, via: via(was) }));
   }
   return out;
 }
@@ -363,7 +368,7 @@ export function checkApplied(after, draft) {
   const have = after.routes.map(r => signature(rowValues(r.values, r.family), r.family)).sort();
   if (want.join('\n') === have.join('\n')) return;
   const missing = want.filter(s => !have.includes(s)).length, extra = have.filter(s => !want.includes(s)).length;
-  throw new Error(`the router does not hold the routes that were saved (${missing} missing, ${extra} unexpected)`);
+  throw new Error(t('the router does not hold the routes that were saved ({missing} missing, {extra} unexpected)', { missing, extra }));
 }
 
 //#endregion
@@ -395,6 +400,7 @@ export function reachedBy(row, data) {
 // The comparable keys (cidrKey) of a kernel route's prefix and source prefix, computed once per route object: the page compares
 // every configured route with every kernel route on each redraw and on each keystroke, and a poll brings new objects.
 const kernelKeys = new WeakMap();
+// The cached keys of one kernel route (null for a prefix that does not parse).
 function keysOf(r) {
   let keys = kernelKeys.get(r);
   if (!keys) {
@@ -406,27 +412,35 @@ function keysOf(r) {
   return keys;
 }
 
-// A configured route's full identity, not just another route to the same destination.
-export function matchesKernel(row, r, data) {
-  if (r.family !== row.family) return false;
+// The kernel's names for route protocols, as numbers: a route read back may carry either.
+const PROTOCOL_NUMBERS = { unspec: '0', kernel: '2', boot: '3', static: '4', ra: '9', dhcp: '16', bird: '192' };
+const protocolNumber = p => PROTOCOL_NUMBERS[p] ?? String(p ?? '');
+
+// A test of kernel routes against a configured route's full identity (not just its destination). What the configured route alone decides
+// is worked out once, because the page tries it against every kernel route on each redraw and keystroke.
+function kernelMatcher(row, data) {
   const { v, iface, table, metric } = effectiveRoute(row, data);
   const raw = data.routes.find(s => s.section === row.section)?.values;
-  const protocols = { unspec: '0', kernel: '2', boot: '3', static: '4', ra: '9', dhcp: '16', bird: '192' };
-  const protocol = p => protocols[p] ?? String(p ?? '');
-  if (protocol(r.proto) !== protocol(raw?.proto || 'static')) return false;
+  const protocol = protocolNumber(raw?.proto || 'static');
   const target = parseCidr(v.target, row.family);
-  if (!target) return false;
-  if (r.type !== (v.type || 'unicast') || tableKey(r.table, data.tableIds) !== table || Number(r.metric ?? (row.family === 6 ? 1024 : 0)) !== metric) return false;
-  const actual = keysOf(r);
-  if (actual.prefix == null || actual.prefix !== cidrKey(target)) return false;
   const source = parseCidr(v.source || (row.family === 6 ? '::/0' : '0.0.0.0/0'), row.family);
-  if (!source || actual.source == null || cidrKey(source) !== actual.source) return false;
-  if (NO_GATEWAY.includes(v.type)) return true;
-  if (v.interface && !iface?.device) return false;
+  if (!target || !source) return () => false;
+  const targetKey = cidrKey(target), sourceKey = cidrKey(source);
   const gateway = v.gateway ? parseAddress(v.gateway) : null;
-  return r.nexthops.some(n => (!v.interface || n.dev === iface.device)
-    && (gateway ? parseAddress(n.via)?.value === gateway.value : !n.via));
+  return r => {
+    if (r.family !== row.family || protocolNumber(r.proto) !== protocol) return false;
+    if (r.type !== (v.type || 'unicast') || tableKey(r.table, data.tableIds) !== table || Number(r.metric ?? (row.family === 6 ? 1024 : 0)) !== metric) return false;
+    const actual = keysOf(r);
+    if (actual.prefix !== targetKey || actual.source !== sourceKey) return false;
+    if (NO_GATEWAY.includes(v.type)) return true;
+    if (v.interface && !iface?.device) return false;
+    return r.nexthops.some(n => (!v.interface || n.dev === iface.device)
+      && (gateway ? parseAddress(n.via)?.value === gateway.value : !n.via));
+  };
 }
+
+// Whether one kernel route is the configured route `row`.
+export const matchesKernel = (row, r, data) => kernelMatcher(row, data)(r);
 
 // What the kernel says about a saved route: 'disabled' (switched off in the config), 'missing' (enabled but not installed),
 // 'active' (installed), or null when that cannot be told (a new or removed row, no kernel data, an invalid target).
@@ -438,7 +452,7 @@ export function kernelState(row, data) {
   if (!data.kernel || !parseCidr(v.target, row.family)) return null;
   const wantType = v.type || 'unicast';
   if (v.interface && !iface?.device && !NO_GATEWAY.includes(wantType)) return null;
-  return data.kernel.some(r => matchesKernel(row, r, data)) ? 'active' : 'missing';
+  return data.kernel.some(kernelMatcher(row, data)) ? 'active' : 'missing';
 }
 
 // Changed, enabled routes on running interfaces must actually reach the FIB before automatic confirmation.
@@ -450,7 +464,7 @@ export function checkInstalled(base, draft, after) {
     const iface = after.interfaces.find(i => i.name === row.values.interface);
     if (iface && !iface.up) continue;
     const saved = rows.find(r => signature(r.values, r.family) === signature(row.values, row.family));
-    if (!saved || kernelState(saved, after) !== 'active') throw new Error(`${title(row)} was saved but its installation in the kernel could not be verified`);
+    if (!saved || kernelState(saved, after) !== 'active') throw new Error(t('{route} was saved but its installation in the kernel could not be verified', { route: title(row) }));
   }
 }
 
@@ -460,7 +474,7 @@ export function routeInventory(status, data) {
   const routes = status.routes.map(r => ({ ...r }));
   for (const row of draftFrom(data).rows) {
     const state = kernelState(row, data);
-    const installed = state === 'active' ? routes.find(r => matchesKernel(row, r, data)) : null;
+    const installed = state === 'active' ? routes.find(kernelMatcher(row, data)) : null;
     if (installed) {
       installed.configured = [...(installed.configured ?? []), row.section];
       continue;

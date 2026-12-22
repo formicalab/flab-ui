@@ -5,7 +5,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, button, cardHead, muted, rollbackBadge, SECURITY_KIND } from '../../core/ui.js';
-import { t } from '../../core/i18n.js';
+import { t, tn } from '../../core/i18n.js';
 import { latest } from '../../core/rates.js';
 import { fmtLine } from '../../core/format.js';
 import { MODE_BADGE } from '../wifi/editors.js';
@@ -50,8 +50,9 @@ function row(r, radioOf, ctx, actions, selected) {
   const live = liveOf(r.i, ctx, actions.redraw);
   const radio = radioOf.get(r.radio);
   const color = radio ? bandColor(radio) : null;
+  const settingsLabel = t('Settings of {name}', { name: r.title });
   const settings = button('', 'gear', () => actions.open(r.id), `btn-icon ${selected ? 'btn-primary' : 'btn-ghost-secondary'} net-set-btn`,
-    { title: `Settings of ${r.title}`, ariaLabel: `Settings of ${r.title}`, ariaExpanded: String(selected) });
+    { title: settingsLabel, ariaLabel: settingsLabel, ariaExpanded: String(selected) });
   // The WPS push button of an access point that has one (a running access point with the option set, to a login that may use it).
   const wps = r.i.removed ? null : wpsControls(r.i.live ?? r.i, actions.redraw).button;
   const dim = r.i.removed ? ' opacity-50 text-decoration-line-through' : '';
@@ -59,7 +60,7 @@ function row(r, radioOf, ctx, actions, selected) {
   return h('tr', { id: `net-row-${r.id}`, className: selected ? 'table-active' : '', style: 'cursor: pointer', onclick: e => { if (!e.target.closest('button, a')) actions.open(r.id); } },
     h('td', { className: dim },
       h('div', {}, h('strong', {}, r.title)),
-      h('div', { className: 'text-secondary small' }, MODE_BADGE[r.mode] ?? r.mode, ' · ', h('span', { className: 'font-monospace text-nowrap' }, r.i.live?.ifname ?? (r.i.isNew ? 'not saved yet' : r.i.section ?? '')))),
+      h('div', { className: 'text-secondary small' }, t(MODE_BADGE[r.mode] ?? r.mode), ' · ', h('span', { className: 'font-monospace text-nowrap' }, r.i.live?.ifname ?? (r.i.isNew ? t('not saved yet') : r.i.section ?? '')))),
     h('td', {}, h('span', { className: `badge bg-${color ?? 'secondary'}-lt text-nowrap` }, radio ? `${r.radio} · ${bandOf(radio)}` : r.radio)),
     h('td', {}, badge(r.security, r.open ? 'danger' : SECURITY_KIND(r.security))),
     h('td', {}, badge(r.state[0], r.state[1])),
@@ -69,12 +70,12 @@ function row(r, radioOf, ctx, actions, selected) {
 
 // The Add menu of the card header: for every radio, the three kinds of network it can carry.
 function addMenu(radios, actions, canEdit) {
-  const toggle = h('button', { type: 'button', className: 'btn btn-primary btn-sm dropdown-toggle', disabled: !canEdit, title: 'Add a network to a radio' }, icon('plus-lg', 16, 'me-1'), 'Add network');
+  const toggle = h('button', { type: 'button', className: 'btn btn-primary btn-sm dropdown-toggle', disabled: !canEdit, title: t('Add a network to a radio') }, icon('plus-lg', 16, 'me-1'), t('Add network'));
   toggle.setAttribute('data-bs-toggle', 'dropdown');
   const items = radios.flatMap(r => [
     h('h6', { className: 'dropdown-header' }, `${r.name} · ${bandOf(r)}`),
     ...[['ap', 'Access point', 'A network that clients join'], ['sta', 'Client network', 'This router joins another network, as a repeater or an uplink does'], ['mesh', 'Mesh point', 'This router joins the 802.11s mesh of the other nodes']]
-      .map(([mode, label, title]) => h('button', { type: 'button', className: 'dropdown-item', title, onclick: () => actions.add(r.name, mode) }, label)),
+      .map(([mode, label, title]) => h('button', { type: 'button', className: 'dropdown-item', title: t(title), onclick: () => actions.add(r.name, mode) }, t(label))),
   ]);
   return h('div', { className: 'dropdown' }, toggle, h('div', { className: 'dropdown-menu dropdown-menu-end' }, items));
 }
@@ -89,7 +90,7 @@ export function networksTable(rows, radios, edit, ctx, actions, selectedId) {
       h('tbody', {}, rows.map(r => row(r, radioOf, ctx, actions, r.id === selectedId)))))
     : h('div', { className: 'card-body' }, muted('No access point, client network or mesh point is configured. Use Add network to create one.'));
   return h('div', { className: 'card rd-card' },
-    cardHead({ iconName: 'wifi', title: 'Wireless networks', subtitle: `${rows.length} network${rows.length === 1 ? '' : 's'} · click a row or its cogwheel to change one`,
+    cardHead({ iconName: 'wifi', title: 'Wireless networks', subtitle: tn('{n} network · click a row or its cogwheel to change one', '{n} networks · click a row or its cogwheel to change one', rows.length),
       end: [edit?.wifi?.editable ? rollbackBadge(30) : null, edit?.wifi?.editable ? addMenu(radios, actions, edit.canEdit) : null] }),
     body);
 }

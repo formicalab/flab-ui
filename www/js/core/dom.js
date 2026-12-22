@@ -9,6 +9,14 @@ export const h = (tag, attrs = {}, ...kids) => {
   return el;
 };
 
+// The SVG counterpart of h(): the entries of `attrs` are set as attributes (null and undefined are skipped).
+export const svgEl = (tag, attrs = {}, ...kids) => {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, String(v));
+  el.append(...kids.flat(Infinity).filter(k => k != null && k !== false));
+  return el;
+};
+
 // Resolves after `ms` milliseconds: the pause between polls of a page that waits for the router to settle.
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 

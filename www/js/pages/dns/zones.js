@@ -13,6 +13,7 @@
 //   dnsmasq  [{ key: id, isNew, removed, original, value }]       `value` is the text of the entry
 // Removing a block only flags it, so it can be restored until the change is saved.
 import { CHECKS, differs, errorsOf, flag, normalize, show, validServer } from '../../core/fields.js';
+import { t } from '../../core/i18n.js';
 import { ZONE_FIELDS, ZONE_TYPES } from './schema.js';
 import { flagWords, isPublicIp, serverAddress, zoneDraft } from './model.js';
 
@@ -25,7 +26,15 @@ const SV = field('server');
 export const fieldsOf = type => (ZONE_TYPES[type]?.keys ?? []).map(field);
 
 // The words for a zone type: "Forward", "Stub", "Authoritative", or the type as it is written.
-export const typeLabel = type => ZONE_TYPES[type]?.label ?? (type || 'Unknown');
+export const typeLabel = type => (ZONE_TYPES[type] ? t(ZONE_TYPES[type].label) : type || t('Unknown'));
+
+// The words for a kind of zone: "Forward zone", "Stub zone", "Authoritative zone".
+export function zoneKind(type) {
+  if (type === 'forward_zone') return t('Forward zone');
+  if (type === 'stub_zone') return t('Stub zone');
+  if (type === 'auth_zone') return t('Authoritative zone');
+  return t('{type} zone', { type: typeLabel(type) });
+}
 
 //#region Names and addresses
 
@@ -41,26 +50,26 @@ const DOMAIN = /^(?=.{1,253}$)[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?(\.[a-z0-9_](
 // An error for a non-empty domain ("." is the root), or null.
 export function zoneError(raw) {
   const z = normZone(raw);
-  return z === '.' || DOMAIN.test(z) ? null : 'is not a valid domain name';
+  return z === '.' || DOMAIN.test(z) ? null : t('is not a valid domain name');
 }
 
 // An error for an Unbound server, or null: an address or host name, then optionally @port and #certificate-name
 // ("192.0.2.153@443#dns.example.net", the form of the Unbound documentation). A stub zone needs an address, not a name.
 export function serverError(raw, type) {
   const m = /^([^@#\s]+)(?:@(\d{1,5}))?(?:#(\S+))?$/.exec(String(raw).trim());
-  if (!m) return 'is not a server: write an address, address@port or address@port#name';
-  if (!validServer(m[1])) return 'does not start with a valid address or host name';
-  if (type === 'stub_zone' && CHECKS.ip(m[1])) return 'must be an IP address: a stub zone cannot use a host name';
-  if (m[2] && (+m[2] < 1 || +m[2] > 65535)) return 'has a port outside 1 to 65535';
-  if (m[3] && !DOMAIN.test(m[3].toLowerCase())) return 'has an invalid certificate name after #';
+  if (!m) return t('is not a server: write an address, address@port or address@port#name');
+  if (!validServer(m[1])) return t('does not start with a valid address or host name');
+  if (type === 'stub_zone' && CHECKS.ip(m[1])) return t('must be an IP address: a stub zone cannot use a host name');
+  if (m[2] && (+m[2] < 1 || +m[2] > 65535)) return t('has a port outside 1 to 65535');
+  if (m[3] && !DOMAIN.test(m[3].toLowerCase())) return t('has an invalid certificate name after #');
   return null;
 }
 
 // An error for a dnsmasq server (address, optionally @source and #port), or null.
 export function dnsmasqServerError(raw) {
   const m = /^([^@#\s/]+)(@[^#\s/]+)?(#\d{1,5})?$/.exec(String(raw).trim());
-  if (!m) return 'is not a server: write an address, or address#port';
-  return validServer(m[1]) ? null : 'does not start with a valid address or host name';
+  if (!m) return t('is not a server: write an address, or address#port');
+  return validServer(m[1]) ? null : t('does not start with a valid address or host name');
 }
 
 //#endregion
@@ -69,31 +78,37 @@ export function dnsmasqServerError(raw) {
 
 // A few names of a list: "a, b and 87 more".
 function brief(list, n = 2) {
-  const shown = list.slice(0, n).map(z => (z === '.' ? 'every other name' : z));
-  return list.length > n ? `${shown.join(', ')} and ${list.length - n} more` : shown.join(', ') || 'none';
+  const shown = list.slice(0, n).map(z => (z === '.' ? t('every other name') : z));
+  return list.length > n ? t('{list} and {n} more', { list: shown.join(', '), n: list.length - n }) : shown.join(', ') || t('none');
 }
 
 // A zone in one line, for the review list: its kind, its domains, its servers, TLS, and whether it is switched off.
 function describe(v) {
   const zones = normalize(ZN, v.zone_name).map(normZone);
   const servers = normalize(SV, v.server);
-  return `${typeLabel(v.zone_type).toLowerCase()} zone for ${zones.length > 1 ? `${zones.length} domains (${brief(zones)})` : brief(zones)} → ${servers.join(', ') || (v.url_dir ? v.url_dir : 'no server')}${v.tls_upstream && v.zone_type === 'forward_zone' ? ' over TLS' : ''}${v.enabled ? '' : ' (disabled)'}`;
+  let line = t('{kind} for {domains} → {servers}', {
+    kind: zoneKind(v.zone_type).toLowerCase(),
+    domains: zones.length > 1 ? t('{n} domains ({list})', { n: zones.length, list: brief(zones) }) : brief(zones),
+    servers: servers.join(', ') || (v.url_dir ? v.url_dir : t('no server')),
+  });
+  if (v.tls_upstream && v.zone_type === 'forward_zone') line = t('{line} over TLS', { line });
+  return v.enabled ? line : t('{line} (disabled)', { line });
 }
 
 // A value of one field in words.
 function words(f, v) {
-  if (f.type === 'bool') return v ? 'on' : 'off';
-  if (f.type === 'enum') return v === '' ? 'default' : f.labels?.[v] ?? v;
+  if (f.type === 'bool') return v ? t('on') : t('off');
+  if (f.type === 'enum') return v === '' ? t('default') : f.labels?.[v] ? t(f.labels[v]) : v;
   return show(f, v);
 }
 
 // How a list changed: the counts, then what was added (+) and removed (−), a few of each.
 function listChange(f, a, b) {
-  const unit = f.key === 'zone_name' ? 'domains' : 'servers';
+  const count = n => (f.key === 'zone_name' ? t('{n} domains', { n }) : t('{n} servers', { n }));
   const gone = a.filter(x => !b.includes(x));
   const added = b.filter(x => !a.includes(x));
-  const bits = [...added.slice(0, 3).map(x => `+${x}`), ...(added.length > 3 ? [`+${added.length - 3} more`] : []), ...gone.slice(0, 3).map(x => `−${x}`), ...(gone.length > 3 ? [`−${gone.length - 3} more`] : [])];
-  return { from: `${a.length} ${unit}`, to: `${b.length} ${unit}${bits.length ? `: ${bits.join(', ')}` : ''}` };
+  const bits = [...added.slice(0, 3).map(x => `+${x}`), ...(added.length > 3 ? [t('+{n} more', { n: added.length - 3 })] : []), ...gone.slice(0, 3).map(x => `−${x}`), ...(gone.length > 3 ? [t('−{n} more', { n: gone.length - 3 })] : [])];
+  return { from: count(a.length), to: `${count(b.length)}${bits.length ? `: ${bits.join(', ')}` : ''}` };
 }
 
 //#endregion
@@ -118,7 +133,7 @@ function fieldDiffs(base, now) {
 }
 
 // The values a new zone starts from: a forward zone, switched on, falling back to recursion as UCI does by default.
-const newZoneValues = (type = 'forward_zone') => ({ zone_type: type, enabled: true, zone_name: [], server: [], tls_upstream: false, tls_index: '', tls_port: '', port: '', fallback: true, dns_assist: '', resolv_conf: false, url_dir: '' });
+const newZoneValues = () => ({ zone_type: 'forward_zone', enabled: true, zone_name: [], server: [], tls_upstream: false, tls_index: '', tls_port: '', port: '', fallback: true, dns_assist: '', resolv_conf: false, url_dir: '' });
 
 // The UCI sections of the reply as drafts: [{ key, isNew, removed, locked, values }]. A section is locked (read only) when its
 // lists were cut or its zone_type is one this page does not know.
@@ -163,37 +178,37 @@ function newSectionName(data, draft, type, zones) {
   return name;
 }
 
+// The errors of the rows of a list in a form (blank rows are ignored): a value `check` rejects, or one listed twice as `norm` compares
+// them. `noun` names a value in the messages and `key` the control.
+function rowErrors(key, noun, rows, check, norm) {
+  const out = [];
+  const seen = new Set();
+  rows.forEach((raw, index) => {
+    const value = raw.trim();
+    if (!value) return;
+    const problem = check(value);
+    if (problem) out.push({ key, index, text: t('{noun} "{value}" {problem}.', { noun, value, problem }) });
+    else if (seen.has(norm(value))) out.push({ key, index, text: t('{noun} "{value}" is listed twice.', { noun, value }) });
+    seen.add(norm(value));
+  });
+  return out;
+}
+
 // The errors of the form of one zone, as [{ key, index?, text }] for the zone panel: domains are required, so are servers (an
 // authoritative zone may use a URL instead), every domain and server must be valid, and a name may be taken by one enabled zone
 // only (Unbound refuses two clauses for the same name). `skip` is the section being edited.
 function unboundFormProblems(data, draft, skip, v) {
   const out = [];
   const type = v.zone_type;
-  if (!ZONE_TYPES[type]) return [{ key: 'zone_type', text: 'Choose the type of zone.' }];
+  if (!ZONE_TYPES[type]) return [{ key: 'zone_type', text: t('Choose the type of zone.') }];
   const zones = normalize(ZN, v.zone_name);
   const servers = normalize(SV, v.server);
-  if (!zones.length) out.push({ key: 'zone_name', text: 'Add at least one domain ("." is every name that no other zone takes).' });
-  if (!servers.length && !(type === 'auth_zone' && v.url_dir.trim())) out.push({ key: 'server', text: type === 'auth_zone' ? 'Add at least one server, or the URL of the zone files.' : 'Add at least one server.' });
-  const seen = new Set();
-  v.zone_name.forEach((raw, index) => {
-    const t = raw.trim();
-    if (!t) return;
-    const bad = zoneError(t);
-    if (bad) out.push({ key: 'zone_name', index, text: `Domain "${t}" ${bad}.` });
-    else if (seen.has(normZone(t))) out.push({ key: 'zone_name', index, text: `Domain "${t}" is listed twice.` });
-    seen.add(normZone(t));
-  });
-  const seenServers = new Set();
-  v.server.forEach((raw, index) => {
-    const t = raw.trim();
-    if (!t) return;
-    const bad = serverError(t, type);
-    if (bad) out.push({ key: 'server', index, text: `Server "${t}" ${bad}.` });
-    else if (seenServers.has(t.toLowerCase())) out.push({ key: 'server', index, text: `Server "${t}" is listed twice.` });
-    seenServers.add(t.toLowerCase());
-  });
+  if (!zones.length) out.push({ key: 'zone_name', text: t('Add at least one domain ("." is every name that no other zone takes).') });
+  if (!servers.length && !(type === 'auth_zone' && v.url_dir.trim())) out.push({ key: 'server', text: type === 'auth_zone' ? t('Add at least one server, or the URL of the zone files.') : t('Add at least one server.') });
+  out.push(...rowErrors('zone_name', t('Domain'), v.zone_name, zoneError, normZone),
+    ...rowErrors('server', t('Server'), v.server, s => serverError(s, type), s => s.toLowerCase()));
   for (const f of fieldsOf(type).filter(x => x.type !== 'list' && x.type !== 'bool')) {
-    for (const e of errorsOf(f, v[f.key])) out.push({ key: f.key, ...e });
+    for (const e of errorsOf(f, v[f.key], t(f.label))) out.push({ key: f.key, ...e });
   }
   if (v.enabled) {
     const taken = owners(data, draft, skip, type);
@@ -205,7 +220,12 @@ function unboundFormProblems(data, draft, skip, v) {
       if (!clash.has(by)) clash.set(by, { index, zone: z, n: 0 });
       clash.get(by).n++;
     });
-    for (const [by, c] of clash) out.push({ key: 'zone_name', index: c.index, text: `${c.n === 1 ? `Domain "${c.zone}" is` : `${c.n} domains, for example "${c.zone}", are`} already taken by ${by}. Remove ${c.n === 1 ? 'it' : 'them'} there first, or switch that zone off.` });
+    for (const [by, c] of clash) {
+      const text = c.n === 1
+        ? t('Domain "{zone}" is already taken by {by}. Remove it there first, or switch that zone off.', { zone: c.zone, by })
+        : t('{n} domains, for example "{zone}", are already taken by {by}. Remove them there first, or switch that zone off.', { n: c.n, zone: c.zone, by });
+      out.push({ key: 'zone_name', index: c.index, text });
+    }
   }
   return out;
 }
@@ -217,9 +237,9 @@ function unboundWarnings(v, name) {
   if (!v.enabled || v.zone_type !== 'forward_zone') return out;
   const servers = normalize(SV, v.server);
   const publics = servers.filter(s => isPublicIp(serverAddress(s)));
-  if (publics.length && !v.tls_upstream) out.push(`${name} sends queries to a public server (${brief(publics, 2)}) in clear text: everyone on the path can read every name looked up. "Use TLS" encrypts them.`);
-  if (v.tls_upstream && !v.tls_index.trim() && servers.some(s => !s.includes('#'))) out.push(`${name} uses TLS without a certificate name, so Unbound encrypts the queries but does not check who answers.`);
-  if (servers.some(s => /^(127\.|::1$)/.test(serverAddress(s))) && (v.dns_assist === '' || v.dns_assist === 'none')) out.push(`${name} forwards to this router itself (127.0.0.0/8 or ::1): Unbound only allows that while "Local resolver check" names an installed and enabled program.`);
+  if (publics.length && !v.tls_upstream) out.push(t('{name} sends queries to a public server ({servers}) in clear text: everyone on the path can read every name looked up. "Use TLS" encrypts them.', { name, servers: brief(publics, 2) }));
+  if (v.tls_upstream && !v.tls_index.trim() && servers.some(s => !s.includes('#'))) out.push(t('{name} uses TLS without a certificate name, so Unbound encrypts the queries but does not check who answers.', { name }));
+  if (servers.some(s => /^(127\.|::1$)/.test(serverAddress(s))) && (v.dns_assist === '' || v.dns_assist === 'none')) out.push(t('{name} forwards to this router itself (127.0.0.0/8 or ::1): Unbound only allows that while "Local resolver check" names an installed and enabled program.', { name }));
   return out;
 }
 
@@ -263,24 +283,16 @@ function dnsmasqFormProblems(f) {
   const out = [];
   const zones = f.zones.map(z => z.trim()).filter(Boolean);
   const root = zones.length === 1 && normZone(zones[0]) === '.';
-  if (!zones.length) out.push({ key: 'zones', text: 'Add at least one domain ("." makes this a default forwarder).' });
-  const seen = new Set();
-  f.zones.forEach((raw, index) => {
-    const t = raw.trim();
-    if (!t) return;
-    const bad = zoneError(t);
-    if (bad) out.push({ key: 'zones', index, text: `Domain "${t}" ${bad}.` });
-    else if (seen.has(normZone(t))) out.push({ key: 'zones', index, text: `Domain "${t}" is listed twice.` });
-    seen.add(normZone(t));
-  });
-  if (zones.some(z => normZone(z) === '.') && !root) out.push({ key: 'zones', text: '"." stands for every name and cannot be mixed with other domains.' });
+  if (!zones.length) out.push({ key: 'zones', text: t('Add at least one domain ("." makes this a default forwarder).') });
+  out.push(...rowErrors('zones', t('Domain'), f.zones, zoneError, normZone));
+  if (zones.some(z => normZone(z) === '.') && !root) out.push({ key: 'zones', text: t('"." stands for every name and cannot be mixed with other domains.') });
   if (f.mode === 'forward') {
-    if (!f.server.trim()) out.push({ key: 'server', text: 'Write the server to forward to.' });
+    if (!f.server.trim()) out.push({ key: 'server', text: t('Write the server to forward to.') });
     else {
       const bad = dnsmasqServerError(f.server);
-      if (bad) out.push({ key: 'server', text: `Server "${f.server.trim()}" ${bad}.` });
+      if (bad) out.push({ key: 'server', text: t('{noun} "{value}" {problem}.', { noun: t('Server'), value: f.server.trim(), problem: bad }) });
     }
-  } else if (root) out.push({ key: 'zones', text: 'Answering locally or using the default servers needs a domain, not ".".' });
+  } else if (root) out.push({ key: 'zones', text: t('Answering locally or using the default servers needs a domain, not ".".') });
   return out;
 }
 
@@ -382,7 +394,7 @@ function dnsmasqItems(draft) {
     const text = d.removed ? d.original : d.value;
     const p = parseEntry(text);
     return {
-      key: d.key, kind: 'uci', type: '', name: text || '(empty)', zones: p.zones.map(normZone), servers: p.server ? [p.server] : [], url: '', enabled: true, tls: null,
+      key: d.key, kind: 'uci', type: '', name: text || t('(empty)'), zones: p.zones.map(normZone), servers: p.server ? [p.server] : [], url: '', enabled: true, tls: null,
       flags: p.mode === 'local' ? ['local-only'] : p.mode === 'default' ? ['default-servers'] : [], mode: p.mode,
       pending: d.removed ? 'removed' : d.isNew ? 'new' : (d.value !== d.original ? 'edited' : undefined), locked: false,
     };
@@ -405,7 +417,7 @@ export function forwarderItems(data, draftIn) {
 export function matchItem(item, text) {
   const ws = String(text ?? '').toLowerCase().split(/\s+/).filter(Boolean);
   if (!ws.length) return true;
-  const hay = [item.name, typeLabel(item.type), item.url, ...item.zones, ...item.servers, ...flagWords(item.flags), item.pending ?? '', item.enabled ? '' : 'disabled'].join(' ').toLowerCase();
+  const hay = [item.name, typeLabel(item.type), item.url, ...item.zones, ...item.servers, ...flagWords(item.flags), item.pending ? t(item.pending) : '', item.enabled ? '' : t('disabled')].join(' ').toLowerCase();
   return ws.every(w => hay.includes(w));
 }
 
@@ -428,18 +440,18 @@ export function forwarderChanges(data, draftIn) {
     const base = unboundBase(data);
     for (const d of draft.forwarders) {
       const b = base.get(d.key);
-      if (d.isNew) out.push({ key: `fwd:${d.key}`, label: `New zone ${d.key}`, from: 'none', to: describe(d.values) });
-      else if (d.removed) out.push({ key: `fwd:${d.key}`, label: `Remove zone ${d.key}`, from: describe(b), to: 'removed' });
-      else for (const c of fieldDiffs(b, d.values)) out.push({ key: `fwd:${d.key}:${c.field.key}`, label: `${d.key}: ${c.field.label}`, from: c.from, to: c.to });
+      if (d.isNew) out.push({ key: `fwd:${d.key}`, label: t('New zone {zone}', { zone: d.key }), from: t('none'), to: describe(d.values) });
+      else if (d.removed) out.push({ key: `fwd:${d.key}`, label: t('Remove zone {zone}', { zone: d.key }), from: describe(b), to: t('removed') });
+      else for (const c of fieldDiffs(b, d.values)) out.push({ key: `fwd:${d.key}:${c.field.key}`, label: `${d.key}: ${t(c.field.label)}`, from: c.from, to: c.to });
     }
     return out;
   }
   for (const d of draft.forwarders) {
     const p = parseEntry(d.removed ? d.original : d.value);
-    const label = `zone ${brief(p.zones.map(normZone))}`;
-    if (d.isNew) out.push({ key: `fwd:${d.key}`, label: `New ${label}`, from: 'none', to: d.value });
-    else if (d.removed) out.push({ key: `fwd:${d.key}`, label: `Remove ${label}`, from: d.original || '(empty)', to: 'removed' });
-    else if (d.value !== d.original) out.push({ key: `fwd:${d.key}`, label: `Zone ${brief(p.zones.map(normZone))}`, from: d.original || '(empty)', to: d.value });
+    const zone = brief(p.zones.map(normZone));
+    if (d.isNew) out.push({ key: `fwd:${d.key}`, label: t('New zone {zone}', { zone }), from: t('none'), to: d.value });
+    else if (d.removed) out.push({ key: `fwd:${d.key}`, label: t('Remove zone {zone}', { zone }), from: d.original || t('(empty)'), to: t('removed') });
+    else if (d.value !== d.original) out.push({ key: `fwd:${d.key}`, label: t('Zone {zone}', { zone }), from: d.original || t('(empty)'), to: d.value });
   }
   return out;
 }
@@ -459,12 +471,12 @@ export function forwarderProblems(data, draftIn) {
       warnings.push(...unboundWarnings(d.values, d.key));
     }
     if (hasDefault([...base.values()]) && !hasDefault(live.map(d => d.values)) && !(data.forwards ?? []).some(r => r.source !== 'uci' && normZone(r.zone) === '.')) {
-      warnings.push('No forward zone takes every other name any more: Unbound will resolve those names itself, starting from the root servers.');
+      warnings.push(t('No forward zone takes every other name any more: Unbound will resolve those names itself, starting from the root servers.'));
     }
   } else if (data.configured === 'dnsmasq') {
     const had = (data.forward_uci ?? []).some(e => !e.value.startsWith('/') && e.value.trim());
     const has = draft.forwarders.some(d => !d.removed && !d.value.startsWith('/') && d.value.trim());
-    if (had && !has) warnings.push('No default server is left: dnsmasq asks only the resolvers learned from the WAN for names that no rule covers.');
+    if (had && !has) warnings.push(t('No default server is left: dnsmasq asks only the resolvers learned from the WAN for names that no rule covers.'));
   }
   return { errors, warnings };
 }
@@ -521,17 +533,17 @@ export function forwarderLeftovers(before, after, draftIn) {
     const was = unboundBase(before);
     for (const d of draft.forwarders) {
       const a = now.get(d.key);
-      if (d.removed) { if (!d.isNew && a) out.push(`${d.key} was not removed`); continue; }
-      if (d.isNew && !a) { out.push(`${d.key} was not saved`); continue; }
+      if (d.removed) { if (!d.isNew && a) out.push(t('{key} was not removed', { key: d.key })); continue; }
+      if (d.isNew && !a) { out.push(t('{key} was not saved', { key: d.key })); continue; }
       if (!d.isNew && !fieldDiffs(was.get(d.key), d.values).length) continue;
-      if (a && fieldDiffs(a, d.values).length) out.push(`${d.key} was not saved as written`);
+      if (a && fieldDiffs(a, d.values).length) out.push(t('{key} was not saved as written', { key: d.key }));
     }
     return out;
   }
   const want = draft.forwarders.filter(d => !d.removed).map(d => d.value.trim()).filter(Boolean).join('\n');
   const got = (after.forward_uci ?? []).map(e => e.value.trim()).filter(Boolean).join('\n');
   const was = (before.forward_uci ?? []).map(e => e.value.trim()).filter(Boolean).join('\n');
-  if (want !== was && want !== got) out.push('the server entries were not saved as written');
+  if (want !== was && want !== got) out.push(t('the server entries were not saved as written'));
   return out;
 }
 
@@ -550,14 +562,18 @@ export function forwardingProblem(before, after, draftIn) {
     if (d.removed || !d.values.enabled || !forwardZone(d.values)) continue;
     if (!d.isNew && !fieldDiffs(base.get(d.key), d.values).length) continue;
     const missing = d.values.zone_name.map(normZone).filter(z => !running.has(z));
-    if (missing.length) return `Unbound is not forwarding ${missing.length === 1 ? `"${missing[0]}"` : `${missing.length} of the domains of ${d.key}`} yet`;
+    if (missing.length) {
+      return missing.length === 1 ? t('Unbound is not forwarding "{zone}" yet', { zone: missing[0] }) : t('Unbound is not forwarding {n} of the domains of {key} yet', { n: missing.length, key: d.key });
+    }
   }
   for (const d of draft.forwarders) {
     if (!d.removed || d.isNew) continue;
     const b = base.get(d.key);
     if (!b.enabled || !forwardZone(b)) continue;
     const stale = b.zone_name.map(normZone).filter(z => running.has(z) && !keep.has(z) && !(before.forwards ?? []).some(r => r.source !== 'uci' && normZone(r.zone) === z));
-    if (stale.length) return `Unbound still forwards ${stale.length === 1 ? `"${stale[0]}"` : `${stale.length} domains`} of the removed ${d.key}`;
+    if (stale.length) {
+      return stale.length === 1 ? t('Unbound still forwards "{zone}" of the removed {key}', { zone: stale[0], key: d.key }) : t('Unbound still forwards {n} domains of the removed {key}', { n: stale.length, key: d.key });
+    }
   }
   return null;
 }

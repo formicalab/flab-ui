@@ -6,6 +6,7 @@
 // which direction), `interval` once a second while it runs (the bits per second of that second, with jitter and loss for
 // UDP and retransmits for the sending side of TCP), `end` with the totals and the CPU use, and `error` when something went
 // wrong. A client that goes away mid-test sends no `end`.
+import { t } from '../../core/i18n.js';
 
 // A test the server ran or is running.
 //   { n, client: { host, port }, protocol: 'TCP' | 'UDP', reverse, direction: 'upload' | 'download', streams, duration, target,
@@ -23,12 +24,12 @@ const MIN_INTERVAL = 0.25;
 
 // One `start` event as a new test.
 function newTest(n, d) {
-  const t = d.test_start ?? {};
+  const start = d.test_start ?? {};
   const conn = d.accepted_connection ?? {};
   return {
     n, client: { host: conn.host ?? d.connected?.[0]?.remote_host ?? '', port: num(+conn.port) ?? d.connected?.[0]?.remote_port ?? null },
-    protocol: String(t.protocol ?? 'TCP').toUpperCase(), reverse: Boolean(t.reverse), direction: t.reverse ? 'download' : 'upload',
-    streams: num(t.num_streams) ?? 1, duration: num(t.duration), target: num(t.target_bitrate) > 0 ? t.target_bitrate : null,
+    protocol: String(start.protocol ?? 'TCP').toUpperCase(), reverse: Boolean(start.reverse), direction: start.reverse ? 'download' : 'upload',
+    streams: num(start.num_streams) ?? 1, duration: num(start.duration), target: num(start.target_bitrate) > 0 ? start.target_bitrate : null,
     startedAt: num(d.timestamp?.timesecs) == null ? null : d.timestamp.timesecs * 1000,
     intervals: [], done: false, aborted: false, error: null, summary: null,
   };
@@ -127,9 +128,9 @@ export function clientCommand(address, { reverse = false, udp = false, streams =
 }
 
 // The test's heading for the page and the history: "Upload · TCP · 3 streams" (the streams only when there are several).
-export function describeTest(t) {
-  const parts = [t.direction === 'download' ? 'Download' : 'Upload', t.protocol];
-  if (t.streams > 1) parts.push(`${t.streams} streams`);
+export function describeTest(test) {
+  const parts = [test.direction === 'download' ? t('Download') : t('Upload'), test.protocol];
+  if (test.streams > 1) parts.push(t('{n} streams', { n: test.streams }));
   return parts.join(' · ');
 }
 

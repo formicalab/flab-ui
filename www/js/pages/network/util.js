@@ -1,6 +1,8 @@
 // Shared helpers of the wired-network pages (Ethernet ports, Devices and Interfaces, and the Traffic live view): rate
 // tracking, formatting and the live "what changed" findings.
 import { createTracker, latest } from '../../core/rates.js';
+import { fmtLinkSpeed } from '../../core/format.js';
+import { t, tn } from '../../core/i18n.js';
 
 // One tracker for all pages, fed by record() on every poll.
 const tracker = createTracker();
@@ -44,11 +46,8 @@ export const newFlaps = d => Math.max(0, (d.carrier_changes ?? 0) - (baseline.ge
 // Errors accumulated since the baseline was taken.
 export const newErrors = d => Math.max(0, errorsOf(d) - (baseline.get(d.name)?.errors ?? errorsOf(d)));
 
-// A link speed in Mbit/s as "100 Mbit/s" or "2.5 Gbit/s".
-export function fmtSpeed(mbit) {
-  if (mbit == null) return '–';
-  return mbit >= 1000 ? `${+(mbit / 1000).toFixed(1)} Gbit/s` : `${mbit} Mbit/s`;
-}
+// A link speed in Mbit/s as "100 Mbit/s" or "2.5 Gbit/s"; "–" when the link has none.
+export const fmtSpeed = mbit => (mbit == null ? '–' : fmtLinkSpeed(mbit));
 
 // An optical power level in dBm as "-4.8 dBm"; "–" when the module does not report one.
 const fmtDbm = v => (v == null ? '–' : `${v.toFixed(1)} dBm`);
@@ -89,12 +88,13 @@ export const STP_ROLE = {
 
 // The ports as jacks: in the order the board lists them (usually the order on the case) with each switch's ports kept together,
 // leaving out the SoC MACs that only feed a switch (its conduits). Ports without a board index sort after the indexed ones, in
-// discovery order. Returns { ordered, switchOf }, where switchOf(port) is the switch a port belongs to (matched by its switch node).
+// discovery order.
 export function jackOrder(net) {
   const switches = net.switches ?? [];
   const fed = new Set(switches.flatMap(s => (s.cpu_ports ?? []).map(c => c.conduit).filter(Boolean)));
   const rank = new Map(net.ports.map((p, i) => [p.name, p.board?.index ?? 1000 + i]));
   const sorted = net.ports.filter(p => !fed.has(p.name)).sort((a, b) => rank.get(a.name) - rank.get(b.name));
+  // The switch a port belongs to, matched by its switch node.
   const switchOf = p => switches.find(s => s.node === p.hardware?.switch_node);
   const ordered = [], done = new Set();
   for (const p of sorted) {
@@ -104,7 +104,7 @@ export function jackOrder(net) {
     done.add(sw.node);
     ordered.push(...sorted.filter(q => switchOf(q) === sw));
   }
-  return { ordered, switchOf };
+  return ordered;
 }
 
 // The line about a switch and its link to the SoC: the user ports (and the fastest speed any advertises, as the router reports it),
@@ -114,15 +114,16 @@ export function switchLine(net, sw) {
   const link = cpuLink(net, sw);
   const fastest = Math.max(0, ...net.ports.filter(p => sw.ports.includes(p.name)).map(p => p.max_speed ?? 0));
   const cpu = (sw.cpu_ports ?? []).map(c => c.port).filter(p => p != null);
-  const used = link?.utilization == null ? null : `${link.utilization < 10 ? link.utilization.toFixed(1) : Math.round(link.utilization)}% used`;
-  const over = link?.oversubscription > 1 ? `linked ports can send up to ${fmtSpeed(link.potential)} (${link.oversubscription.toFixed(1)}× oversubscribed)` : null;
+  const used = link?.utilization == null ? null : t('{percent}% used', { percent: link.utilization < 10 ? link.utilization.toFixed(1) : Math.round(link.utilization) });
+  const over = link?.oversubscription > 1 ? t('linked ports can send up to {speed} ({ratio}× oversubscribed)', { speed: fmtSpeed(link.potential), ratio: link.oversubscription.toFixed(1) }) : null;
+  const users = tn('{n} user port', '{n} user ports', sw.ports.length);
   return {
     busy: link?.utilization >= CPU_LINK_BUSY,
     text: [
-      `${sw.label ?? 'Switch'} switch`,
-      `${sw.ports.length} user port${sw.ports.length === 1 ? '' : 's'}${fastest ? ` (up to ${fmtSpeed(fastest)})` : ''}`,
-      cpu.length ? `CPU port${cpu.length > 1 ? 's' : ''} ${cpu.join(', ')}` : null,
-      link ? `CPU link ${fmtSpeed(link.capacity)}` : null,
+      t('{name} switch', { name: sw.label ?? 'Switch' }),
+      fastest ? t('{ports} (up to {speed})', { ports: users, speed: fmtSpeed(fastest) }) : users,
+      cpu.length ? tn('CPU port {list}', 'CPU ports {list}', cpu.length, { list: cpu.join(', ') }) : null,
+      link ? t('CPU link {speed}', { speed: fmtSpeed(link.capacity) }) : null,
       used, over,
     ].filter(Boolean).join(' · '),
   };
@@ -136,11 +137,13 @@ export function hwLines(p) {
   const hw = p.hardware;
   if (!hw) return [];
   return [
-    hw.phy ? ['PHY', `${hw.phy.name ?? 'unknown PHY'}${hw.phy.id ? ` (ID ${hw.phy.id})` : ''} · address ${hw.phy.address} on ${hw.phy.bus}`] : null,
-    hw.switch ? ['Switch', `${hw.switch}${hw.switch_port != null ? ` · port ${hw.switch_port}` : ''}`] : null,
+    hw.phy ? ['PHY', hw.phy.id
+      ? t('{name} (ID {id}) · address {address} on {bus}', { name: hw.phy.name ?? t('unknown PHY'), id: hw.phy.id, address: hw.phy.address, bus: hw.phy.bus })
+      : t('{name} · address {address} on {bus}', { name: hw.phy.name ?? t('unknown PHY'), address: hw.phy.address, bus: hw.phy.bus })] : null,
+    hw.switch ? ['Switch', `${hw.switch}${hw.switch_port != null ? ` · ${t('port {port}', { port: hw.switch_port })}` : ''}`] : null,
     hw.soc ? ['SoC MAC', `${hw.soc} Ethernet`] : null,
-    hw.driver ? ['Driver', `${hw.driver}${hw.bus ? ` · ${hw.bus}` : ''}`] : null,
-    hw.media ? ['Medium', hw.media === 'MII' ? 'MII (internal link)' : hw.media] : null,
+    hw.driver ? [t('Driver'), `${hw.driver}${hw.bus ? ` · ${hw.bus}` : ''}`] : null,
+    hw.media ? [t('Medium'), hw.media === 'MII' ? t('MII (internal link)') : hw.media] : null,
     ...sfpLines(p.sfp),
   ].filter(Boolean);
 }
@@ -149,10 +152,10 @@ export function hwLines(p) {
 // empty when nothing is known.
 export function hwSummary(p) {
   const hw = p.hardware;
-  const module = p.sfp?.present ? [p.sfp.vendor, p.sfp.part].filter(Boolean).join(' ') || 'optical module' : null;
+  const module = p.sfp?.present ? [p.sfp.vendor, p.sfp.part].filter(Boolean).join(' ') || t('optical module') : null;
   if (!hw && !module) return [];
   const phy = hw?.phy ? hw.phy.name ?? 'PHY' : null;
-  const port = hw?.switch_port != null ? `port ${hw.switch_port}` : null;
+  const port = hw?.switch_port != null ? t('port {port}', { port: hw.switch_port }) : null;
   // A switch's own PHY is named after the switch ("MediaTek MT7531 PHY"): the line of the PHY then carries the port number and the switch has no line.
   const sameChip = Boolean(hw?.switch && phy?.includes(hw.switch));
   const sw = hw?.switch && !sameChip ? [hw.switch, port].filter(Boolean).join(' · ') : hw?.soc ? `${hw.soc} MAC` : null;
@@ -162,7 +165,7 @@ export function hwSummary(p) {
 // The lines about an optical module: what it is, then what its diagnostics read (only the values it reports).
 function sfpLines(sfp) {
   if (!sfp) return [];
-  if (!sfp.present) return [['Module', 'none inserted']];
+  if (!sfp.present) return [[t('Module'), t('none inserted')]];
   const what = [[sfp.vendor, sfp.part].filter(Boolean).join(' '), sfp.type, sfp.connector, sfp.wavelength_nm ? `${sfp.wavelength_nm} nm` : null].filter(Boolean).join(' · ');
   const optics = [
     sfp.tx_power_dbm != null ? `Tx ${fmtDbm(sfp.tx_power_dbm)}` : null,
@@ -171,7 +174,7 @@ function sfpLines(sfp) {
     sfp.voltage_v != null ? `${sfp.voltage_v.toFixed(2)} V` : null,
     sfp.tx_bias_ma != null ? `${sfp.tx_bias_ma.toFixed(1)} mA` : null,
   ].filter(Boolean).join(' · ');
-  return [['Module', what || 'inserted'], optics ? ['Optics', optics] : null];
+  return [[t('Module'), what || t('inserted')], optics ? [t('Optics'), optics] : null];
 }
 
 // Problems worth surfacing immediately, computed from the current poll plus what changed since opening: a downshifted link,
@@ -179,15 +182,20 @@ function sfpLines(sfp) {
 export function portFindings(net) {
   const out = [];
   for (const p of net.ports) {
-    if (p.downshifted) out.push({ level: 'warn', text: `${p.name} runs at ${fmtSpeed(p.speed)} although both ends support ${fmtSpeed(Math.min(p.max_speed, p.partner_max))}: check the cable.${p.cable_test === false ? '' : ' A cable test on its row shows which pair is at fault.'}` });
-    if (newFlaps(p)) out.push({ level: 'warn', text: `${p.name} changed link state ${newFlaps(p)} time${newFlaps(p) === 1 ? '' : 's'} since this page was opened.` });
-    if (newErrors(p)) out.push({ level: 'bad', text: `${p.name} logged ${newErrors(p)} new error${newErrors(p) === 1 ? '' : 's'} since this page was opened.` });
-    if (p.sfp?.alarms?.length) out.push({ level: 'bad', text: `The optical module in ${p.name} reports: ${p.sfp.alarms.join(', ')}.` });
-    else if (p.sfp?.warnings?.length) out.push({ level: 'warn', text: `The optical module in ${p.name} warns about: ${p.sfp.warnings.join(', ')}.` });
+    if (p.downshifted) {
+      const vars = { port: p.name, speed: fmtSpeed(p.speed), both: fmtSpeed(Math.min(p.max_speed, p.partner_max)) };
+      out.push({ level: 'warn', text: p.cable_test === false
+        ? t('{port} runs at {speed} although both ends support {both}: check the cable.', vars)
+        : t('{port} runs at {speed} although both ends support {both}: check the cable. A cable test on its row shows which pair is at fault.', vars) });
+    }
+    if (newFlaps(p)) out.push({ level: 'warn', text: tn('{port} changed link state {n} time since this page was opened.', '{port} changed link state {n} times since this page was opened.', newFlaps(p), { port: p.name }) });
+    if (newErrors(p)) out.push({ level: 'bad', text: tn('{port} logged {n} new error since this page was opened.', '{port} logged {n} new errors since this page was opened.', newErrors(p), { port: p.name }) });
+    if (p.sfp?.alarms?.length) out.push({ level: 'bad', text: t('The optical module in {port} reports: {list}.', { port: p.name, list: p.sfp.alarms.join(', ') }) });
+    else if (p.sfp?.warnings?.length) out.push({ level: 'warn', text: t('The optical module in {port} warns about: {list}.', { port: p.name, list: p.sfp.warnings.join(', ') }) });
   }
   for (const sw of net.switches ?? []) {
     const link = cpuLink(net, sw);
-    if (link?.utilization >= CPU_LINK_BUSY) out.push({ level: 'warn', text: `The link between ${sw.label ?? 'the switch'} and the SoC is ${Math.round(link.utilization)}% used: traffic between the switch ports and the router itself shares it.` });
+    if (link?.utilization >= CPU_LINK_BUSY) out.push({ level: 'warn', text: t('The link between {name} and the SoC is {percent}% used: traffic between the switch ports and the router itself shares it.', { name: sw.label ?? t('the switch'), percent: Math.round(link.utilization) }) });
   }
   return out;
 }
@@ -197,13 +205,13 @@ export function portFindings(net) {
 export function bridgeFindings(net) {
   const out = [];
   for (const b of net.bridges) {
-    if (!b.up) out.push({ level: 'bad', text: `Bridge ${b.name} is down.` });
-    if (b.topology_change) out.push({ level: 'warn', text: `Spanning tree topology change in progress on ${b.name}.` });
+    if (!b.up) out.push({ level: 'bad', text: t('Bridge {name} is down.', { name: b.name }) });
+    if (b.topology_change) out.push({ level: 'warn', text: t('Spanning tree topology change in progress on {name}.', { name: b.name }) });
     for (const m of b.members) {
-      if (m.brport?.role === 'alternate') out.push({ level: 'warn', text: `${m.name} is blocked by spanning tree on ${b.name} (a loop would otherwise form).` });
-      else if (m.kind === 'ethernet' && m.carrier && m.brport && m.brport.state_name !== 'forwarding') out.push({ level: 'warn', text: `${m.name} has link but is ${m.brport.state_name} on ${b.name}.` });
+      if (m.brport?.role === 'alternate') out.push({ level: 'warn', text: t('{port} is blocked by spanning tree on {bridge} (a loop would otherwise form).', { port: m.name, bridge: b.name }) });
+      else if (m.kind === 'ethernet' && m.carrier && m.brport && m.brport.state_name !== 'forwarding') out.push({ level: 'warn', text: t('{port} has link but is {state} on {bridge}.', { port: m.name, state: t(m.brport.state_name), bridge: b.name }) });
     }
-    if (!b.stp && b.members.filter(m => m.carrier).length > 1) out.push({ level: 'info', text: `Spanning tree is off on ${b.name}; a cabling loop would not be detected.` });
+    if (!b.stp && b.members.filter(m => m.carrier).length > 1) out.push({ level: 'info', text: t('Spanning tree is off on {name}; a cabling loop would not be detected.', { name: b.name }) });
   }
   return out;
 }

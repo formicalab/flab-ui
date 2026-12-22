@@ -20,6 +20,7 @@ import { hooks as staticHooks, loadStatic, staticDrawerOpen, staticEditor, stati
 import { routeInventory } from './static-model.js';
 import { routesCard, rulesCard, tablesCard, howCard } from './tables.js';
 import { defaultRoutes, findings, interfaceNames, isKernelRule, routeKey, tableLabel, tablesOf } from './model.js';
+import { t, tn } from '../../core/i18n.js';
 
 const state = {
   tab: 'routes', paused: false,
@@ -78,15 +79,15 @@ async function load() {
 // A stat card for the default route of one family: its interface (or device) as the value, the next hop underneath.
 function defaultCard(s, family, names) {
   const routes = defaultRoutes(s, family);
-  const label = `IPv${family} default route`;
+  const label = t('IPv{family} default route', { family });
   const icon = { iconName: 'signpost-split' };
-  if (!routes.length) return statCard(label, 'none', family === 4 ? 'nothing leads to unknown addresses' : 'no IPv6 connectivity beyond the LAN', { ...icon, tone: family === 4 ? 'danger' : 'secondary', valueClass: family === 4 ? 'text-danger' : '' });
+  if (!routes.length) return statCard(label, t('none'), family === 4 ? t('nothing leads to unknown addresses') : t('no IPv6 connectivity beyond the LAN'), { ...icon, tone: family === 4 ? 'danger' : 'secondary', valueClass: family === 4 ? 'text-danger' : '' });
   const r = routes[0];
   const hop = r.nexthops[0];
   const dev = hop?.dev ?? null;
-  const more = routes.length > 1 ? ` · ${routes.length - 1} more` : '';
-  if (!hop) return statCard(label, r.type, `matches everything${more}`, { ...icon, tone: 'danger', valueClass: 'text-danger' });
-  return statCard(label, names.get(dev) ?? dev ?? '–', `${hop.via ? `via ${hop.via}` : 'directly'}${dev && names.get(dev) && names.get(dev) !== dev ? ` · ${dev}` : ''}${more}`, icon);
+  const more = routes.length > 1 ? ` · ${t('{n} more', { n: routes.length - 1 })}` : '';
+  if (!hop) return statCard(label, r.type, `${t('matches everything')}${more}`, { ...icon, tone: 'danger', valueClass: 'text-danger' });
+  return statCard(label, names.get(dev) ?? dev ?? '–', `${hop.via ? t('via {gateway}', { gateway: hop.via }) : t('directly')}${dev && names.get(dev) && names.get(dev) !== dev ? ` · ${dev}` : ''}${more}`, icon);
 }
 
 // The summary cards of the Routes tab: the kernel's, then the static routes' (`extra`, from static.js).
@@ -98,10 +99,10 @@ function routeCards(s, names, extra) {
   return statCards(
     defaultCard(s, 4, names),
     defaultCard(s, 6, names),
-    statCard('Routes in the main table', String(main.length), `${main.filter(r => r.family === 4).length} IPv4 · ${main.filter(r => r.family === 6).length} IPv6`, { iconName: 'list-ul' }),
-    statCard('Routing tables', String(tables.length), tables.map(t => t.name).join(', '), { iconName: 'diagram-3' }),
-    statCard('Policy rules', String(s.rules.length), custom ? `${custom} added beyond the kernel's own` : 'only the kernel\'s own', { iconName: 'arrow-left-right' }),
-    statCard('Multipath routes', String(multipath), 'load-shared over several next hops', { iconName: 'activity' }),
+    statCard(t('Routes in the main table'), String(main.length), `${main.filter(r => r.family === 4).length} IPv4 · ${main.filter(r => r.family === 6).length} IPv6`, { iconName: 'list-ul' }),
+    statCard(t('Routing tables'), String(tables.length), tables.map(table => table.name).join(', '), { iconName: 'diagram-3' }),
+    statCard(t('Policy rules'), String(s.rules.length), custom ? t('{n} added beyond the kernel\'s own', { n: custom }) : t('only the kernel\'s own'), { iconName: 'arrow-left-right' }),
+    statCard(t('Multipath routes'), String(multipath), t('load-shared over several next hops'), { iconName: 'activity' }),
     ...extra);
 }
 
@@ -111,20 +112,21 @@ function routesView(data) {
   const rerender = state.rerender;
   const s = data.status;
   const names = interfaceNames(data.dump);
-  const banner = healthBanner(findings(s), 'The routing tables are healthy.');
+  const banner = healthBanner(findings(s), t('The routing tables are healthy.'));
   const staticTop = staticCards(data.configured);
   const layout = (items, build) => {
-    const sections = createSections({ prefix: 'rt', label: 'Routing sections', items, current: state.rsec, onPick: id => { state.rsec = id; } });
+    const sections = createSections({ prefix: 'rt', label: t('Routing sections'), items, current: state.rsec, onPick: id => { state.rsec = id; } });
     staticHooks.show = () => sections.jump('static');
     build(sections);
     return h('div', { className: 'rt-sections' }, sections.build());
   };
   const staticNodes = staticView(data.configured, rerender);
-  const counts = data.configured.available ? `${data.configured.routes.length} configured` : 'cannot be read';
+  const counts = data.configured.available ? tn('{n} configured route', '{n} configured routes', data.configured.routes.length) : t('cannot be read');
+  const routesBlurb = tn('{n} route', '{n} routes', data.inventory.routes.length);
   if (!s.available) {
     return [...(staticTop.length ? [statCards(...staticTop)] : []), banner, layout([
-      { id: 'static', title: 'Static routes', iconName: 'signpost-split', blurb: counts, group: 'Configuration' },
-      { id: 'routes', title: 'Routes', iconName: 'arrow-left-right', blurb: `${data.inventory.routes.length} routes`, group: 'Routes' },
+      { id: 'static', title: t('Static routes'), iconName: 'signpost-split', blurb: counts, group: 'Configuration' },
+      { id: 'routes', title: t('Routes'), iconName: 'arrow-left-right', blurb: routesBlurb, group: 'Routes' },
     ], l => { l.panelOf('static', staticNodes); l.panelOf('routes', routesCard(data.inventory, state, rerender, names, null)); })];
   }
   const devices = [...new Set([...names.keys(), ...s.routes.flatMap(r => r.nexthops.map(n => n.dev))].filter(Boolean))].sort();
@@ -132,11 +134,11 @@ function routesView(data) {
   // A click on a table in the tables overview shows its routes: the list is the next section.
   const pickTable = () => { state.rsec = 'routes'; rerender(); };
   const items = [
-    { id: 'lookup', title: 'Next-hop lookup', iconName: 'search', blurb: 'Where a packet would go', group: 'Lookup' },
-    { id: 'rules', title: 'Policy rules', iconName: 'list-ul', blurb: `${s.rules.length} rules`, group: 'Rules and tables' },
-    { id: 'tables', title: 'Routing tables', iconName: 'diagram-3', blurb: `${tablesOf(data.inventory).length} tables`, group: 'Rules and tables' },
-    { id: 'static', title: 'Static routes', iconName: 'signpost-split', blurb: counts, group: 'Configuration' },
-    { id: 'routes', title: 'Routes', iconName: 'arrow-left-right', blurb: `${data.inventory.routes.length} routes`, group: 'Routes' },
+    { id: 'lookup', title: t('Next-hop lookup'), iconName: 'search', blurb: t('Where a packet would go'), group: 'Lookup' },
+    { id: 'rules', title: t('Policy rules'), iconName: 'list-ul', blurb: tn('{n} rule', '{n} rules', s.rules.length), group: 'Rules and tables' },
+    { id: 'tables', title: t('Routing tables'), iconName: 'diagram-3', blurb: tn('{n} table', '{n} tables', tablesOf(data.inventory).length), group: 'Rules and tables' },
+    { id: 'static', title: t('Static routes'), iconName: 'signpost-split', blurb: counts, group: 'Configuration' },
+    { id: 'routes', title: t('Routes'), iconName: 'arrow-left-right', blurb: routesBlurb, group: 'Routes' },
   ];
   return [
     routeCards(s, names, staticTop),
@@ -168,22 +170,22 @@ export default {
     // Shows the controls of the active tab and hides those of the other.
     const show = () => { routesNodes.forEach(n => { n.hidden = state.tab !== 'routes'; }); bgpNodes.forEach(n => { n.hidden = state.tab !== 'bgp'; }); };
     const tabs = tabsControl(state, 'tab', () => { state.all = false; state.bgpAll = false; show(); reload(); });
-    const family = selectControl(state, 'family', rerender, 'Address family');
-    family.setOptions([['all', 'IPv4 and IPv6'], ['4', 'IPv4 only'], ['6', 'IPv6 only']]);
-    const table = selectControl(state, 'table', rerender, 'Routing table');
-    table.setOptions([['all', 'All tables'], ['main', 'main table']]);
+    const family = selectControl(state, 'family', rerender, t('Address family'));
+    family.setOptions([['all', t('IPv4 and IPv6')], ['4', t('IPv4 only')], ['6', t('IPv6 only')]]);
+    const table = selectControl(state, 'table', rerender, t('Routing table'));
+    table.setOptions([['all', t('All tables')], ['main', t('main table')]]);
     // The cards also change the table (a click on one of the tables, "Show this table"); the selector follows.
     state.rerender = () => { table.node.value = state.table; family.node.value = state.family; rerender(); };
     state.reload = reload;
-    const peer = selectControl(state, 'peer', rerender, 'Peer');
-    const rsearch = searchControl(state, 'rq', rerender, 'Filter routes…');
-    const bsearch = searchControl(state, 'q', rerender, 'Filter paths…');
-    const best = toggleControl(state, 'best', ['Best paths only', 'All paths'], rerender);
+    const peer = selectControl(state, 'peer', rerender, t('Peer'));
+    const rsearch = searchControl(state, 'rq', rerender, t('Filter routes…'));
+    const bsearch = searchControl(state, 'q', rerender, t('Filter paths…'));
+    const best = toggleControl(state, 'best', [t('Best paths only'), t('All paths')], rerender);
     routesNodes.push(rsearch, family.node, table.node);
     bgpNodes.push(bsearch, peer.node, best);
     show();
     // The tabs offered: BGP only on a router with BIRD.
-    const tabOptions = () => [['routes', 'Routes'], ...(hasBird ? [['bgp', 'BGP']] : [])];
+    const tabOptions = () => [['routes', t('Routes')], ...(hasBird ? [['bgp', 'BGP']] : [])];
     // The review banner for static-route edits.
     const banner = staticEditor.attach(reload);
     return {
@@ -191,7 +193,7 @@ export default {
       update(data) {
         tabs.setOptions(tabOptions());
         if (data.tab === 'routes') {
-          table.setOptions([['all', 'All tables'], ...tablesOf(data.inventory).map(t => [t.name, tableLabel(t.name, data.status.table_ids)])]);
+          table.setOptions([['all', t('All tables')], ...tablesOf(data.inventory).map(tb => [tb.name, tableLabel(tb.name, data.status.table_ids)])]);
         } else if (data.tab === 'bgp') {
           peer.setOptions(peerOptions(data.bgp));
         }

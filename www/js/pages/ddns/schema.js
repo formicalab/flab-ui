@@ -3,17 +3,16 @@
 // (https://openwrt.org/docs/guide-user/base-system/ddns) and of ddns-scripts' own updater.
 //
 // On top of the usual field keys, a service field has
-//   group      the collapsible group of the card it belongs to (SERVICE_GROUPS)
+//   group      the group of the side panel it belongs to (SERVICE_GROUPS)
 //   secret     a write-only value: the router never sends it to the page, which only shows whether one is stored
 //   dynamic    the list the page fills the options from: 'providers', 'networks' or 'devices'
 //   show       (values) => whether the control is shown for these (effective) values; a hidden option keeps its value in the
 //              file, and is not validated
 //   unit       for the number of an interval: the key of the field that holds its unit
-//   needs      the provider tag (DOMAIN, USERNAME, PASSWORD) the value is required for when the provider's update address uses it
 
 //#region Service groups
 
-// The groups of a service card, in order: id, title and an explanation. They all start collapsed.
+// The groups of a service's side panel, in order: id, title and an explanation.
 export const SERVICE_GROUPS = [
   { id: 'account', title: 'Provider and account', legend: 'Which dynamic DNS provider to update, the name to keep up to date and the account the update is sent with.' },
   { id: 'source', title: 'Detecting the address', legend: 'Where the updater reads the address it sends to the provider, and which network coming up starts it.' },
@@ -39,11 +38,11 @@ export const SERVICE_FIELDS = [
     hint: 'The dynamic DNS provider, from the list that ddns-scripts knows. Choose "-- custom --" for one that is not listed and enter its update address (or script) under "Custom provider".' },
   { key: 'lookup_host', type: 'string', check: 'ddnshost', group: 'account', label: 'Lookup host name', placeholder: 'host.example.com',
     hint: 'The full name the updater resolves to find out which address the provider has registered. It compares that with the address of the router, and updates only when they differ.' },
-  { key: 'domain', type: 'string', check: 'ddnsdomain', group: 'account', label: 'Domain', needs: 'DOMAIN', placeholder: 'host.example.com',
+  { key: 'domain', type: 'string', check: 'ddnsdomain', group: 'account', label: 'Domain', placeholder: 'host.example.com',
     hint: 'The name sent to the provider in the update request. Usually the same as the lookup host name; some providers take another form (Cloudflare: "host@example.com").' },
-  { key: 'username', type: 'string', group: 'account', label: 'Username', needs: 'USERNAME',
+  { key: 'username', type: 'string', group: 'account', label: 'Username',
     hint: 'The user name or other parameter the provider asks for. It is not always your account name; check the provider\'s instructions. For Cloudflare with an API token it is "Bearer". Enter "X" when the provider does not use it.' },
-  { key: 'password', type: 'string', secret: true, group: 'account', label: 'Password or token', needs: 'PASSWORD',
+  { key: 'password', type: 'string', secret: true, group: 'account', label: 'Password or token',
     hint: 'The update password or token the provider gives you, not necessarily your account password. It is stored in the file but never shown here: leave this empty to keep the stored value, type a new one to replace it. Any character may be used.' },
   { key: 'use_ipv6', type: 'bool', group: 'account', label: 'Update the IPv6 address', default: false,
     hint: 'Send the IPv6 address (an AAAA record) instead of the IPv4 address. Not every provider supports IPv6, and updating both takes two services.' },

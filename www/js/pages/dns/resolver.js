@@ -18,6 +18,7 @@ import { engineName, findings, subject, summary } from './model.js';
 import { changesOf, checkApplied, draftFrom, engineRunning, isDirty, plan, problems, zonesReady } from './edit.js';
 import { zonesBody } from './zonescard.js';
 import { activityBody, configPanels, listeningCard } from './cards.js';
+import { t } from '../../core/i18n.js';
 
 // The view state that must survive the redraw on every poll: the zones' filter text, the section on show, which zones show all their domains, and the open side panel (`drawer`) and the zone it edits, if any.
 const state = { fq: '', section: 'general', expanded: new Set(), drawer: null, editing: null };
@@ -62,8 +63,8 @@ const editor = createEditor({
 // The resolver tab of the combined DNS page. dns/index.js owns the route, label, icon, refresh period and stylesheets, and
 // calls load(), controls(), view() and isPaused() of this object (the page contract is documented in pages/index.js).
 export default {
-  // A redraw would take the focus away from   the filter box or the zone's side panel, or throw away unsaved edits.
-    isPaused: () => state.drawer != null || editor.paused('.dns-field, .dns-areas'),
+  // A redraw would take the focus away from the filter box or the zone's side panel, or throw away unsaved edits.
+  isPaused: () => state.drawer != null || editor.paused('.dns-field, .dns-areas'),
 
   async load() {
     const data = await ubus('flab.dns', 'status');
@@ -77,16 +78,18 @@ export default {
   view(data, rerender) {
     const e = subject(data);
     const canEdit = editor.begin(data, rerender) && Boolean(data.config_section);
-    const ctx = { canEdit, inputs: {}, sync: () => {}, layout: null };
-    const edit = { canEdit, draft: editor.state.draft, inputs: ctx.inputs, touched: editor.touched(ctx), redraw: () => editor.redraw(),
-      errors: new Set(problems(data, editor.state.draft).errors.map(x => x.key)) };
+    const ctx = { canEdit, inputs: {} };
+    const edit = { canEdit, draft: editor.state.draft, inputs: ctx.inputs, touched: editor.touched(ctx), redraw: () => editor.redraw() };
     // What the Zones panel needs: the data the draft was made from and the draft as they are when it asks (a refresh can replace
     // them), and a call that updates the review banner and redraws after a zone was added, changed or removed.
     const zonesEdit = { canEdit, getBase: () => editor.state.base, getDraft: () => editor.state.draft, changed: () => { edit.touched(); editor.redraw(); } };
-    const okText = data.engine ? `${engineName(data.engine)} is running and answering queries on port 53.` : 'Nothing to report.';
+    const okText = data.engine ? t('{name} is running and answering queries on port 53.', { name: engineName(data.engine) }) : t('Nothing to report.');
     const top = [
       ...editor.notes(data).filter(Boolean),
-      statCards(...summary(data).map((t, i) => statCard(t.label, t.value, t.sub, { iconName: SUMMARY_ICONS[i] ?? 'info-circle', valueClass: t.cls ?? '' }))),
+      statCards(...summary(data).map((card, i) => statCard(card.label, card.value, card.sub, {
+        iconName: SUMMARY_ICONS[i] ?? 'info-circle', valueClass: card.cls,
+        tone: card.cls === 'text-danger' ? 'danger' : card.cls === 'text-warning' ? 'warning' : 'primary',
+      }))),
       healthBanner(findings(data), okText),
     ];
     // Without a resolver there is nothing to configure and no counters: only where the router listens.
@@ -101,12 +104,11 @@ export default {
       { id: 'activity', title: 'Activity', iconName: 'activity', blurb: activity.sub, group: 'Statistics' },
     ];
     const layout = createSections({ prefix: 'dns', label: 'DNS resolver sections', items, current: state.section, onPick: id => { state.section = id; } });
-    ctx.layout = layout;
-    for (const a of areas) layout.panel(a.id, cardHead({ iconName: a.iconName, title: a.title, subtitle: a.subtitle, end: [rollbackBadge(30), ...(Array.isArray(a.end) ? a.end : a.end ? [a.end] : [])] }), a.body);
+    for (const a of areas) layout.panel(a.id, cardHead({ iconName: a.iconName, title: a.title, subtitle: a.subtitle, end: [rollbackBadge(30), a.end] }), a.body);
     layout.panel('zones', cardHead({ iconName: 'list-ul', title: 'Zones', subtitle: zones.sub, end: rollbackBadge(30) }), zones.body);
     layout.panel('activity', cardHead({ iconName: 'activity', title: 'Activity', subtitle: activity.sub }), activity.body);
     ctx.sync = () => { editor.markErrors(ctx.inputs, canEdit); layout.markErrors(); };
-    shown = ctx;
+    shown = { layout, inputs: ctx.inputs };
     const nodes = [...top, h('div', { className: 'dns-areas' }, layout.build())];
     ctx.sync();
     return nodes;

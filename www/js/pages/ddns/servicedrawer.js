@@ -7,6 +7,7 @@ import { icon } from '../../core/icons.js';
 import { openDrawer } from '../../core/drawer.js';
 import { button } from '../../core/ui.js';
 import { note, warningNotes } from '../../core/forms.js';
+import { t } from '../../core/i18n.js';
 import { SERVICE_FIELDS, SERVICE_GROUPS } from './schema.js';
 import { isShown, newServiceValues, nextId, problems, serviceList, suggestName } from './model.js';
 import { controlFor } from './fields.js';
@@ -41,7 +42,7 @@ export function openServiceDrawer({ data, getDraft, id, canEdit, onSave, onClose
   function validate() {
     const found = problems(data, trial());
     const errors = found.errors.filter(e => e.key.startsWith(`svc:${key}:`));
-    const prefix = `${form.name.trim() || 'New service'}: `;
+    const prefix = `${form.name.trim() || t('New service')}: `;
     save.disabled = !canEdit || errors.length > 0;
     for (const el of Object.values(inputs).flat()) el?.classList.remove('is-invalid');
     errorsBox.replaceChildren(...(touchedOnce ? errors.map(e => note('bad', e.text)) : []), ...warningNotes(found.warnings.filter(w => w.startsWith(prefix))));
@@ -61,8 +62,8 @@ export function openServiceDrawer({ data, getDraft, id, canEdit, onSave, onClose
     const input = h('input', { className: 'form-control form-control-sm font-monospace', value: form.name, placeholder: 'myddns', spellcheck: false, autocomplete: 'off', disabled: !canEdit,
       oninput: e => { form.name = e.target.value; touched(); } });
     inputs[`svc:${key}:name`] = input;
-    return h('div', { className: 'set-field' }, h('label', { className: 'form-label' }, 'Section name'), input,
-      h('div', { className: 'text-secondary small mt-1' }, 'How this service is called in /etc/config/ddns, and the name of its log. Letters, digits and underscores; it cannot be changed once saved.'));
+    return h('div', { className: 'set-field' }, h('label', { className: 'form-label' }, t('Section name')), input,
+      h('div', { className: 'text-secondary small mt-1' }, t('How this service is called in /etc/config/ddns, and the name of its log. Letters, digits and underscores; it cannot be changed once saved.')));
   }
 
   // The body for the current form: the name of a new service, then the groups of options that are shown for the values chosen so far.
@@ -74,7 +75,7 @@ export function openServiceDrawer({ data, getDraft, id, canEdit, onSave, onClose
         const fields = SERVICE_FIELDS.filter(f => f.group === g.id && isShown(f, form.values));
         if (!fields.length) return null;
         return h('section', { className: 'vstack gap-3' },
-          h('div', {}, h('div', { className: 'subheader' }, g.title), h('p', { className: 'text-secondary small mb-0 mt-1' }, g.legend)),
+          h('div', {}, h('div', { className: 'subheader' }, t(g.title)), h('p', { className: 'text-secondary small mb-0 mt-1' }, t(g.legend))),
           ...fields.map(f => controlFor(ctx, f, `svc:${key}:${f.key}`, form.values, svc)));
       }),
     ];
@@ -87,12 +88,12 @@ export function openServiceDrawer({ data, getDraft, id, canEdit, onSave, onClose
   }
 
   const shown = openDrawer({
-    title: isNew ? 'Add a service' : `Settings of ${svc.name}`,
+    title: isNew ? t('Add a service') : t('Settings of {name}', { name: svc.name }),
     subtitle: 'Dynamic DNS',
     icon: icon('gear', 20),
     body: h('div', {}),
     footer: [errorsBox, cancel, save],
-    onClose: () => onClose?.(),
+    onClose,
   });
   // The messages take a row of their own above the buttons.
   errorsBox.style.flex = '1 0 100%';

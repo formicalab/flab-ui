@@ -1,6 +1,7 @@
 // The path tools' model: the live table of mtr's raw output, and the autonomous-system data a traceroute with AS lookups
 // collects. Pure functions with no DOM and no network, so they are unit-tested directly (tests/toolbox/path.test.mjs).
 import { parseBlocks } from './diagmodel.js';
+import { t } from '../../core/i18n.js';
 
 //#region mtr
 
@@ -79,15 +80,15 @@ export function pathNotes(hops, running) {
   const dest = hops.at(-1);
   if (dest && dest.recv > 0 && dest.sent >= 3 && !running) {
     notes.push(dest.lossPct > 0
-      ? { level: dest.lossPct >= 10 ? 'bad' : 'warn', text: `${dest.lossPct}% of the probes to the destination were lost.` }
-      : { level: 'ok', text: 'No probe to the destination was lost.' });
+      ? { level: dest.lossPct >= 10 ? 'bad' : 'warn', text: t('{pct}% of the probes to the destination were lost.', { pct: dest.lossPct }) }
+      : { level: 'ok', text: t('No probe to the destination was lost.') });
   } else if (dest && dest.recv === 0 && dest.sent >= 3 && !running) {
-    notes.push({ level: 'warn', text: 'The destination did not answer. It may block these probes; the path up to the last hop that answered is shown.' });
+    notes.push({ level: 'warn', text: t('The destination did not answer. It may block these probes; the path up to the last hop that answered is shown.') });
   }
-  for (const h of hops) if (lossKind(h, hops) === 'limited') notes.push({ level: 'ok', text: `Hop ${h.n} (${h.addr}) shows ${h.lossPct}% loss but later hops do not: it limits its own replies, so the path is fine.` });
+  for (const h of hops) if (lossKind(h, hops) === 'limited') notes.push({ level: 'ok', text: t('Hop {n} ({addr}) shows {pct}% loss but later hops do not: it limits its own replies, so the path is fine.', { n: h.n, addr: h.addr, pct: h.lossPct }) });
   for (let i = 1; i < answering.length; i++) {
     const a = answering[i - 1], b = answering[i];
-    if (b.avg - a.avg >= 25 && b.avg >= 2 * a.avg) { notes.push({ level: 'warn', kind: 'jump', text: `The delay rises by ${Math.round(b.avg - a.avg)} ms between hop ${a.n} and hop ${b.n} (${b.addr}).` }); break; }
+    if (b.avg - a.avg >= 25 && b.avg >= 2 * a.avg) { notes.push({ level: 'warn', kind: 'jump', text: t('The delay rises by {ms} ms between hop {a} and hop {b} ({addr}).', { ms: Math.round(b.avg - a.avg), a: a.n, b: b.n, addr: b.addr }) }); break; }
   }
   return notes;
 }
@@ -178,8 +179,8 @@ function networkKey(hop, asn) {
 
 // How a segment is named in words: "AS30722 Fastweb SpA", "VODAFONE-IT (not announced)" or "no reply".
 export function segmentLabel(s) {
-  if (s.gap) return 'no reply';
-  if (s.unannounced) return `${s.netname} (not announced)`;
+  if (s.gap) return t('no reply');
+  if (s.unannounced) return t('{netname} (not announced)', { netname: s.netname });
   return `AS${s.asn}${s.org ? ` ${s.org}` : ''}`;
 }
 
@@ -245,25 +246,24 @@ export function networkNotes(segments, hops, running) {
   const real = segments.filter(s => !s.gap);
   if (running || !real.length) return notes;
   const total = Math.max(0, ...segments.map(s => s.endMs ?? 0));
-  real.forEach(s => {
-    const index = real.indexOf(s);
+  real.forEach((s, index) => {
     if (index > 0 && s.entryMs >= 25 && s.startMs >= 2 * s.prevMs) {
       const from = real[index - 1];
-      notes.push({ level: 'warn', kind: 'jump', text: `The delay rises by ${Math.round(s.entryMs)} ms where the path passes from ${segmentLabel(from)} to ${segmentLabel(s)} (hop ${from.last} to hop ${s.first}).` });
+      notes.push({ level: 'warn', kind: 'jump', text: t('The delay rises by {ms} ms where the path passes from {from} to {to} (hop {a} to hop {b}).', { ms: Math.round(s.entryMs), from: segmentLabel(from), to: segmentLabel(s), a: from.last, b: s.first }) });
     }
     if (s.innerMs >= 25 && s.endMs >= 2 * s.startMs) {
-      notes.push({ level: 'warn', kind: 'jump', text: `The delay rises by ${Math.round(s.innerMs)} ms inside ${segmentLabel(s)} (hops ${s.first} to ${s.last}).` });
+      notes.push({ level: 'warn', kind: 'jump', text: t('The delay rises by {ms} ms inside {network} (hops {a} to {b}).', { ms: Math.round(s.innerMs), network: segmentLabel(s), a: s.first, b: s.last }) });
     }
   });
   if (real.length > 1 && total >= 20) {
     const top = real.reduce((a, b) => ((b.addMs ?? 0) > (a.addMs ?? 0) ? b : a));
-    if (top.addMs >= total / 2) notes.push({ level: 'ok', kind: 'share', text: `${Math.round(top.addMs / total * 100)}% of the delay (${Math.round(top.addMs)} of ${Math.round(total)} ms) is added in ${segmentLabel(top)}.` });
+    if (top.addMs >= total / 2) notes.push({ level: 'ok', kind: 'share', text: t('{pct}% of the delay ({ms} of {total} ms) is added in {network}.', { pct: Math.round(top.addMs / total * 100), ms: Math.round(top.addMs), total: Math.round(total), network: segmentLabel(top) }) });
   }
   const lossy = real.find(s => s.loss);
   const dest = hops.at(-1);
   if (lossy && dest?.recv > 0 && dest.lossPct > 0) {
-    const where = lossy === real[0] ? 'the first network after the router, usually the ISP\'s access link' : lossy === real.at(-1) ? 'the destination\'s own network' : 'a network between the ISP and the destination';
-    notes.push({ level: lossy.loss.pct >= 10 ? 'bad' : 'warn', kind: 'loss', text: `Loss of ${lossy.loss.pct}% starts at hop ${lossy.loss.hop} in ${segmentLabel(lossy)} and reaches the destination (${dest.lossPct}%). That is ${where}.` });
+    const where = lossy === real[0] ? t('the first network after the router, usually the ISP\'s access link') : lossy === real.at(-1) ? t('the destination\'s own network') : t('a network between the ISP and the destination');
+    notes.push({ level: lossy.loss.pct >= 10 ? 'bad' : 'warn', kind: 'loss', text: t('Loss of {pct}% starts at hop {hop} in {network} and reaches the destination ({dest}%). That is {where}.', { pct: lossy.loss.pct, hop: lossy.loss.hop, network: segmentLabel(lossy), dest: dest.lossPct, where }) });
   }
   return notes;
 }
@@ -276,19 +276,19 @@ export function mtrReport({ host, command, when, hops, asn, segments, notes }) {
   const network = hop => {
     const e = hop.addr ? asn?.byAddr.get(hop.addr) : null;
     if (e?.asn) return `AS${e.asn} ${asName(e.name).org ?? ''}${e.country ? ` (${e.country})` : ''}`.trim();
-    if (e?.net) return `${e.net.netname} (not announced${e.net.country ? `, ${e.net.country}` : ''})`;
+    if (e?.net) return `${e.net.netname} (${t('not announced')}${e.net.country ? `, ${e.net.country}` : ''})`;
     return '';
   };
   const rows = hops.map(h => [String(h.n), h.addr ? `${h.addr}${h.name ? ` (${h.name})` : ''}` : '???', network(h), h.lossPct == null ? '-' : `${h.lossPct}%`, String(h.sent), ms(h.last), ms(h.avg), ms(h.best), ms(h.worst), ms(h.stdev)]);
-  const head = ['Hop', 'Address', 'Network', 'Loss', 'Sent', 'Last', 'Avg', 'Best', 'Worst', 'StDev'];
+  const head = [t('Hop'), t('Address'), t('Network'), t('Loss'), t('Sent'), t('Last'), t('Avg'), t('Best'), t('Worst'), t('StDev')];
   const widths = head.map((c, i) => Math.max(c.length, ...rows.map(r => r[i].length)));
   const line = cells => cells.map((c, i) => (i === 0 || i >= 3 ? c.padStart(widths[i]) : c.padEnd(widths[i]))).join('  ').trimEnd();
-  const out = [`MTR to ${host}`, `${command}`, when, '', line(head), ...rows.map(line)];
+  const out = [t('MTR to {host}', { host }), `${command}`, when, '', line(head), ...rows.map(line)];
   if (segments?.some(s => !s.gap)) {
-    out.push('', 'Networks: ' + segments.map(s => `${segmentLabel(s)} (hop${s.first === s.last ? ` ${s.first}` : `s ${s.first}-${s.last}`}${s.addMs != null && !s.gap ? `, +${s.addMs.toFixed(1)} ms` : ''})`).join(' > '));
+    const range = s => (s.first === s.last ? t('hop {n}', { n: s.first }) : t('hops {first}-{last}', { first: s.first, last: s.last }));
+    out.push('', t('Networks: {list}', { list: segments.map(s => `${segmentLabel(s)} (${range(s)}${s.addMs != null && !s.gap ? `, +${s.addMs.toFixed(1)} ms` : ''})`).join(' > ') }));
   }
-  const all = notes ?? [];
-  if (all.length) out.push('', 'Findings:', ...all.map(n => `- ${n.text}`));
+  if (notes?.length) out.push('', t('Findings:'), ...notes.map(n => `- ${n.text}`));
   return out.join('\n') + '\n';
 }
 

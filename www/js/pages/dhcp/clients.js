@@ -8,11 +8,11 @@ import { icon } from '../../core/icons.js';
 import { fmtSpan, ipNum } from '../../core/format.js';
 import { badge, button, cardHead, mono, muted, rollbackBadge, sortHead } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
-import { t } from '../../core/i18n.js';
+import { t, tn } from '../../core/i18n.js';
 import { openTool, toolboxAvailable } from '../index.js';
 import { openClientDrawer } from '../../core/clientdrawer.js';
 import { clientList, hostNorm, staticFrom } from './model.js';
-import { rowClass, settingsButton } from './rows.js';
+import { rowClass, iconButton, rowAction, settingsButton } from './rows.js';
 
 // What the type filter offers, as [value, label] pairs.
 export const CLIENT_TYPES = [['all', 'All clients'], ['static', 'Static leases'], ['dynamic', 'Dynamic leases'], ['idle', 'Static, no lease now']];
@@ -38,7 +38,7 @@ const prefixSize = length => Number.isInteger(length) && length >= 48 && length 
   : '';
 
 // The preferred and valid lifetimes of an address or prefix, as a readable line.
-const lifetimes = x => `preferred ${x.preferred == null ? '–' : fmtSpan(Math.max(0, x.preferred))}, valid ${x.valid == null ? '–' : fmtSpan(Math.max(0, x.valid))}`;
+const lifetimes = x => t('preferred {preferred}, valid {valid}', { preferred: x.preferred == null ? '–' : fmtSpan(Math.max(0, x.preferred)), valid: x.valid == null ? '–' : fmtSpan(Math.max(0, x.valid)) });
 
 // The words a client can be found by in the search box.
 function searchText(c) {
@@ -57,14 +57,14 @@ function identity(c) {
     name: c.name || null,
   });
   return h('div', { className: 'd-flex flex-column cursor-pointer', style: 'min-width: 9rem', role: 'button', tabIndex: 0, title: t('Inspect client 360°'), onclick: open, onkeydown: onActivate(open) },
-    h('span', { className: 'fw-medium text-truncate', style: 'max-width: 16rem' }, c.name || muted('Unknown device')),
+    h('span', { className: 'fw-medium text-truncate', style: 'max-width: 16rem' }, c.name || muted(t('Unknown device'))),
     id ? h('span', { className: 'dhcp-client-id font-monospace small text-secondary text-truncate d-block', style: 'max-width: 13rem', title: c.macs.length ? t('MAC address') : t('DHCPv6 client identifier (DUID)') }, id) : null);
 }
 
 // The DHCPv4 cell: the addresses the client holds, or the address its static lease gives it.
 function addressV4(c) {
   if (c.v4.length) return h('div', { className: 'd-flex flex-column gap-1 text-nowrap' }, c.v4.map(l => h('div', { title: l.iface }, copyValue(l.address))));
-  if (c.ip === 'ignore') return badge('ignored', 'warning', 'odhcpd ignores DHCPv4 requests from this client');
+  if (c.ip === 'ignore') return badge(t('ignored'), 'warning', 'odhcpd ignores DHCPv4 requests from this client');
   if (c.ip) return h('div', { className: 'text-nowrap', title: t('The address this static lease gives the client') }, copyValue(c.ip));
   return muted('–');
 }
@@ -80,7 +80,7 @@ function addressV6(c) {
   ]);
   if (rows.length) return h('div', { className: 'd-flex flex-column gap-1 text-nowrap' }, rows);
   const hostid = c.row ? hostNorm(c.row.values).hostid : '';
-  if (hostid === 'ignore') return badge('ignored', 'warning', 'odhcpd ignores DHCPv6 requests from this client');
+  if (hostid === 'ignore') return badge(t('ignored'), 'warning', 'odhcpd ignores DHCPv6 requests from this client');
   return hostid ? h('div', { title: t('The interface identifier this static lease gives the client') }, mono(`::${hostid}`)) : muted('–');
 }
 
@@ -89,15 +89,12 @@ function states(c) {
   const row = c.row;
   const held = c.v4.length + c.v6.length > 0;
   return h('span', { className: 'badge-list' },
-    row?.removed ? badge('to be removed', 'danger', 'Will be deleted when changes are saved') : null,
-    row && row.section == null && !row.removed ? badge('new', 'info', 'not saved yet') : null,
-    row ? badge([icon('pin-angle-fill', 11), t('static')], 'success', 'a static lease in the configuration') : badge('dynamic', 'info', 'handed out from a pool'),
-    row && !held && !row.removed && row.section != null ? badge('no lease now', '', 'the client does not hold a lease at the moment') : null,
-    c.v4.some(l => l.flags.includes('broken-hostname')) || c.v6.some(l => l.flags.includes('broken-hostname')) ? badge('bad hostname', 'warning', 'the client sent a hostname that odhcpd could not use') : null);
+    row?.removed ? badge(t('to be removed'), 'danger', 'Will be deleted when changes are saved') : null,
+    row && row.section == null && !row.removed ? badge(t('new'), 'info', 'not saved yet') : null,
+    row ? badge([icon('pin-angle-fill', 11), t('static')], 'success', 'a static lease in the configuration') : badge(t('dynamic'), 'info', 'handed out from a pool'),
+    row && !held && !row.removed && row.section != null ? badge(t('no lease now'), '', 'the client does not hold a lease at the moment') : null,
+    c.v4.some(l => l.flags.includes('broken-hostname')) || c.v6.some(l => l.flags.includes('broken-hostname')) ? badge(t('bad hostname'), 'warning', 'the client sent a hostname that odhcpd could not use') : null);
 }
-
-// A small icon-only button of a row.
-const iconButton = (name, onclick, label, props = {}, variant = 'btn-ghost-secondary') => button('', name, onclick, `btn-icon ${variant}`, { title: label, ariaLabel: label, ...props });
 
 // The Toolbox buttons of a client (the Toolbox is an optional package): Ping when it holds an IPv4 address, and Wake for a saved
 // static lease with a MAC address that holds no lease now.
@@ -106,8 +103,8 @@ function toolButtons(c) {
   const address = c.v4[0]?.address;
   const mac = c.row && c.row.section != null && !c.row.removed && !c.v4.length && !c.v6.length ? c.macs[0] : null;
   return [
-    address ? iconButton('activity', () => openTool('ping', address), `Ping ${address}`, { title: `Ping ${address} in the Toolbox` }) : null,
-    mac ? iconButton('lightning-charge-fill', () => openTool('wol', mac), 'Wake this client', { title: 'Send a Wake-on-LAN packet to this client in the Toolbox' }) : null,
+    address ? iconButton('activity', () => openTool('ping', address), `Ping ${address}`, { title: t('Ping {address} in the Toolbox', { address }) }) : null,
+    mac ? iconButton('lightning-charge-fill', () => openTool('wol', mac), t('Wake this client'), { title: t('Send a Wake-on-LAN packet to this client in the Toolbox') }) : null,
   ];
 }
 
@@ -116,21 +113,17 @@ function actions(ctx, c) {
   const row = c.row;
   const tools = toolButtons(c);
   const list = (...nodes) => h('span', { className: 'btn-list flex-nowrap justify-content-end' }, ...nodes);
-  if (!row) return list(...tools, ctx.canEdit ? button('Make static', 'pin-angle-fill', () => ctx.openHost(null, staticFrom({ hosts: [], next: 0 }, c).values), 'btn-outline-secondary', { title: 'Keep this client\'s address and name with a static lease' }) : null);
-  if (row.removed) return button('Undo', 'arrow-counterclockwise', () => { row.removed = false; ctx.touched(); ctx.redraw(); });
-  const settings = settingsButton(() => ctx.openHost(row.key), 'Static lease settings', { disabled: !ctx.canEdit });
-  const remove = iconButton('x-lg', () => {
-    if (row.section == null) ctx.draft.hosts.splice(ctx.draft.hosts.indexOf(row), 1);
-    else row.removed = true;
-    ctx.touched();
-    ctx.redraw();
-  }, 'Remove this static lease', { disabled: !ctx.canEdit }, 'btn-ghost-danger');
-  return list(...tools, settings, remove);
+  if (!row) return list(...tools, ctx.canEdit ? button(t('Make static'), 'pin-angle-fill', () => ctx.openHost(null, staticFrom({ hosts: [], next: 0 }, c).values), 'btn-outline-secondary', { title: t('Keep this client\'s address and name with a static lease') }) : null);
+  if (row.removed) return rowAction(ctx, row, ctx.draft.hosts, t('Remove this static lease'));
+  const settings = settingsButton(() => ctx.openHost(row.key), t('Static lease settings'), { disabled: !ctx.canEdit });
+  return list(...tools, settings, rowAction(ctx, row, ctx.draft.hosts, t('Remove this static lease')));
 }
 
 // Persistent column sort for the DHCP clients table.
 const sortState = { key: null, dir: 1 };
+// The time left of the lease a client's row shows (null when it holds none).
 const expiryOf = c => c.v4[0]?.valid ?? c.v6[0]?.valid ?? null;
+// The columns as [sort key, label, value to sort by]; a column with a null key cannot be sorted.
 const SORT_COLS = [
   ['name', 'Client', c => (c.name || '').toLowerCase()],
   ['iface', 'Interface', c => (c.iface || '').toLowerCase()],
@@ -160,8 +153,9 @@ export function clientsCard(ctx, filter, { controls }) {
       return (x < y ? -1 : x > y ? 1 : 0) * sortState.dir;
     })
     : filtered;
-  const add = button('Add static lease', 'plus-lg', () => ctx.openHost(null), 'btn-outline-primary', { disabled: !ctx.canEdit });
+  const add = button(t('Add static lease'), 'plus-lg', () => ctx.openHost(null), 'btn-outline-primary', { disabled: !ctx.canEdit });
   const statics = all.filter(c => c.row && !c.row.removed).length;
+  // Empties the three filters and their controls.
   const clearFilters = () => {
     filter.q = '';
     filter.iface = 'all';
@@ -176,18 +170,18 @@ export function clientsCard(ctx, filter, { controls }) {
     ? shown.map(c => clientRow(ctx, c))
     : [h('tr', {}, h('td', { colSpan: 7, className: 'text-secondary py-3' },
       all.length
-        ? h('span', { className: 'd-inline-flex flex-wrap align-items-center gap-2' }, t('No client matches the filter.'), button('Clear filters', 'x-lg', clearFilters))
+        ? h('span', { className: 'd-inline-flex flex-wrap align-items-center gap-2' }, t('No client matches the filter.'), button(t('Clear filters'), 'x-lg', clearFilters))
         : t('No clients and no static leases.')))];
   const head = [
     ...SORT_COLS.map(([key, label]) => {
       if (!key) return h('th', {}, t(label));
       const active = sortState.key === key;
-      return sortHead(label, active ? sortState.dir : 0, () => { sortState.dir = active ? -sortState.dir : 1; sortState.key = key; ctx.redraw(); });
+      return sortHead(t(label), active ? sortState.dir : 0, () => { sortState.dir = active ? -sortState.dir : 1; sortState.key = key; ctx.redraw(); });
     }),
     h('th', {}),
   ];
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'laptop', title: 'DHCP clients', subtitle: `${shown.length} of ${all.length} · ${statics} static lease${statics === 1 ? '' : 's'}`, end: [rollbackBadge(30), add] }),
+    cardHead({ iconName: 'laptop', title: t('DHCP clients'), subtitle: `${t('{shown} of {total}', { shown: shown.length, total: all.length })} · ${tn('{n} static lease', '{n} static leases', statics)}`, end: [rollbackBadge(30), add] }),
     h('div', { className: 'card-body border-bottom d-flex flex-wrap align-items-center gap-2' },
       h('div', { className: 'flex-grow-1', style: 'min-width: 14rem; max-width: 28rem' }, controls.search), controls.iface.node, controls.type.node),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover dhcp-clients' },

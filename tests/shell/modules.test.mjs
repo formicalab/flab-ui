@@ -11,7 +11,7 @@ const manifests = (await readdir(path.join(root, 'www', 'modules'))).filter(name
   .map(async name => JSON.parse(await readFile(path.join(root, 'www', 'modules', name), 'utf8')));
 const resolved = await Promise.all(manifests);
 globalThis.location = { hash: '#overview' };
-const { basePages, installedPages } = await import(pathToFileURL(path.join(root, 'www', 'js', 'pages', 'index.js')));
+const { basePages, buildMenu, installedPages } = await import(pathToFileURL(path.join(root, 'www', 'js', 'pages', 'index.js')));
 
 test('installed feature manifests create one ordered, unique registry', () => {
   const pages = installedPages(resolved);
@@ -20,6 +20,14 @@ test('installed feature manifests create one ordered, unique registry', () => {
   assert.equal(new Set(pages.map(p => p.id)).size, pages.length);
   assert.deepEqual(pages.slice(1, -1).map(p => p.id),
     ['network', 'radios', 'firewall', 'ipsec', 'wireguard', 'interfaces', 'dhcp', 'dns', 'ddns', 'routing', 'asterisk', 'ups', 'cloudflared', 'squid', 'traffic', 'metrics', 'services', 'toolbox', 'logs']);
+});
+
+test('a manifest group the menu table does not know still appears, before More', () => {
+  const pages = installedPages([{ entries: [
+    { id: 'custom', label: 'Custom', icon: 'x', order: 1, module: './custom/index.js', group: 'Extras' },
+    { id: 'loose', label: 'Loose', icon: 'x', order: 2, module: './loose/index.js' },
+  ] }]);
+  assert.deepEqual(buildMenu(pages).map(g => g.name), ['Overview', 'System', 'Extras', 'More']);
 });
 
 test('invalid and duplicate module entries are ignored and base pages remain', () => {

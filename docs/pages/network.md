@@ -34,23 +34,17 @@ The Ethernet ports as hardware, to read and to change: a page of its own (`netwo
   switch's internal one. Nothing is assumed about the chips: the line and the rows are computed from the router's data, so any
   hardware is described the same way.
 - **Hardware** (when known): the PHY chip (driver name, ID, MDIO address and bus), the switch chip (from the
-  device tree of the DSA switch node), the SoC Ethernet MAC, the kernel driver and bus, and the medium. The
-  backend reads it once per port (`ethtool -i`, `ethtool`, `/sys/class/mdio_bus`, device-tree `compatible`)
-  and reuses it within that request. Deferred-worker caches do not persist across polls. `ethtool` is optional:
-  without it (small repeaters leave it out) the driver comes from the
-  device's `driver` link in sysfs and the switch is still found from the device tree. A SoC MAC whose netdev has
-  no device-tree node (the IPQ4019 Ethernet MAC) takes it from its parent device, so a switch's CPU port is still
-  matched to its conduit and that MAC is treated as the link into the switch, not as a port row of its own
-  (an `ethN` is only internal when a DSA switch lists it as its conduit). A DSA port's PHY is the one at its
-  `PHYAD` that is not attached to another netdev, which
-  keeps a switch port on the switch's internal PHY instead of the SoC-bus PHY with the same address.
+  device tree of the DSA switch node), the SoC Ethernet MAC, the kernel driver and bus, and the medium, read with
+  `ethtool`, `/sys/class/mdio_bus` and the device tree. `ethtool` is optional: without it the driver comes from
+  sysfs and the switch is still found from the device tree. The SoC MAC that only feeds a switch is shown as the CPU
+  link, not as a port, and a DSA port keeps the switch's internal PHY rather than a SoC-bus PHY with the same address.
 - **Error breakdown**: a port with errors or drops gets a Details button that opens a panel under it (it
   stays open across refreshes): the non-zero kernel counters with an explanation of each, the driver's own
   error counters (`ethtool -S`, error-like names only), recent system-log lines that mention the port, and
   whether anything is new since the browser page was loaded. The backend only computes this for ports that have
   errors or drops.
 - **EEE**: ports with Energy-Efficient Ethernet show a badge (active, idle or off) next to the negotiation, from
-  `ethtool --show-eee`; a port that answers without it is not asked again.
+  `ethtool --show-eee`.
 - **Optical modules** (SFP and SFP+ cages: the device tree wires the port to an `sfp`, ethtool lists FIBRE among its ports, or the
   port type is fibre or direct attach): the module (vendor, part, type, connector, wavelength) and its diagnostics (Tx and Rx
   power, temperature, voltage, laser bias) from `ethtool -m`, shown with the hardware, an `SFP` tag on the port's row and an
@@ -69,7 +63,6 @@ The Ethernet ports as hardware, to read and to change: a page of its own (`netwo
   that nothing is interrupted for a port without link). The result lists the four pairs (OK, open circuit, short within a pair,
   short to another pair) with the distance of a fault, stays under the port's row until closed, and says what it means: for
   a link at 100 Mbit/s or less, open pairs C and D are the reason it cannot reach 1 Gbit/s. The downshift finding points to
-  it. Not every PHY driver supports it: a reply with `supported: false` makes the page forget the button for that port until it is reloaded (the
-  plugin's own memory of it, `cable_test: false` in the status, only lasts within one worker). `cable_test` accepts only a physical Ethernet port that exists (never a bridge, a VLAN device or the SoC link into a
+  it. Not every PHY driver supports it: a reply with `supported: false` makes the page hide the button for that port until reloaded. `cable_test` accepts only a physical Ethernet port that exists (never a bridge, a VLAN device or the SoC link into a
   switch) and builds no command otherwise; it is the only method of this plugin under `write` in the ACL fragment, so a login
   that may read but not write sees no buttons.

@@ -9,15 +9,14 @@ import { badge, button, cardHead, muted, rollbackBadge } from '../../core/ui.js'
 import { fmtBytes, fmtNum } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
 import { describeMatch, packetsPerSec, fmtPps, ruleKey } from './util.js';
-import { addButton, clickableRow, enableSwitch, iconButton, pendingBadge, rowClass, settingsButton } from './parts.js';
+import { addButton, clickableRow, enableSwitch, iconButton, pendingBadge, rowClass, settingsButton, VERDICT_BADGE } from './parts.js';
 
-// Badge color per rule target, matching the diagram and matrix: ACCEPT green, REJECT red, DROP dark, others (DNAT/SNAT/MARK) info.
-const ACTION = { ACCEPT: 'success', REJECT: 'danger', DROP: '' };
 // Rule target as a colored uppercase badge (fw4 verdicts are never translated).
-const actionBadge = target => badge(String(target).toUpperCase(), Object.hasOwn(ACTION, target) ? ACTION[target] : 'info');
+const actionBadge = target => badge(String(target).toUpperCase(), VERDICT_BADGE[target] ?? 'info');
 
 // Persistent filter for the Traffic rules table (survives 10 s polls).
 const ruleFilter = { zone: '', q: '' };
+// Empties the filter so a rule jumped to from elsewhere is in the table; true when there was something to clear.
 export function clearRuleFilter() {
   const had = Boolean(ruleFilter.zone || ruleFilter.q);
   ruleFilter.zone = '';
@@ -115,6 +114,7 @@ export function rulesCard(fw, ctx = null) {
   if (ruleFilter.zone && ruleFilter.zone !== '__router__' && !zoneNames.includes(ruleFilter.zone)) ruleFilter.zone = '';
 
   let searchInput = null;
+  // Empties the zone and search filters and their controls.
   const clearFilters = () => {
     ruleFilter.q = '';
     ruleFilter.zone = '';
@@ -124,6 +124,7 @@ export function rulesCard(fw, ctx = null) {
     renderTable();
   };
   const tbodyHost = h('div', {});
+  // Draws the table of the rules that pass the filters (only the table, so the search box keeps the focus).
   const renderTable = () => {
     const q = ruleFilter.q.trim().toLowerCase();
     const z = ruleFilter.zone;

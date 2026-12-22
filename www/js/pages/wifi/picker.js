@@ -5,6 +5,7 @@
 // `pv`...) are hooks as much as styles: the Tabler button variant of each state is chosen next to them.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
+import { t } from '../../core/i18n.js';
 import { runningBlock, spanOf, widthOf } from './channels.js';
 
 // "5170–5330 MHz" for a span.
@@ -15,11 +16,13 @@ const mhz = s => `${s.lo}–${s.hi} MHz`;
 // of the block are counted: " and partly overlapping 4 more".
 function describeSpan(s, channel) {
   const covered = [...s.channels, ...s.inside].sort((a, b) => a - b);
-  const range = covered.length > 1 ? `channels ${covered[0]}–${covered.at(-1)}` : `channel ${covered[0]}`;
-  let text = s.secondary
-    ? `channel ${channel} with channel ${s.channels.find(c => c !== channel)} ${s.secondary} it (${mhz(s)}), covering ${range}`
-    : `${range} (${mhz(s)})`;
-  if (s.overlap.length) text += ` and partly overlapping ${s.overlap.length} more`;
+  const range = covered.length > 1 ? t('channels {from}–{to}', { from: covered[0], to: covered.at(-1) }) : t('channel {n}', { n: covered[0] });
+  let text = `${range} (${mhz(s)})`;
+  if (s.secondary) {
+    const vars = { channel, other: s.channels.find(c => c !== channel), span: mhz(s), range };
+    text = s.secondary === 'above' ? t('channel {channel} with channel {other} above it ({span}), covering {range}', vars) : t('channel {channel} with channel {other} below it ({span}), covering {range}', vars);
+  }
+  if (s.overlap.length) text += t(' and partly overlapping {n} more', { n: s.overlap.length });
   return text;
 }
 
@@ -27,6 +30,7 @@ function describeSpan(s, channel) {
 // its block outlined, what a preview covers or touches is outlined in the info colour, and what the radio cannot use is dimmed.
 const VARIANTS = [['pv-bad', 'btn-danger'], ['pv', 'btn-info'], ['sel', 'btn-success'], ['pend', 'btn-outline-success'], ['cur', 'btn-primary'],
   ['in', 'btn-outline-info'], ['ov', 'btn-ghost-info'], ['span', 'btn-outline-primary'], ['span-in', 'btn-ghost-primary']];
+// The button classes for a tile in the given states: the variant of the strongest state plus the modifiers.
 function variant(state) {
   const base = VARIANTS.find(([s]) => state.includes(s))?.[1] ?? 'btn-outline-secondary';
   return [base, state.includes('cfg') ? 'border-primary border-2' : '', state.includes('pv-main') ? 'fw-bold' : '',
@@ -52,24 +56,25 @@ export function channelPicker(r, edit) {
 
   const tiles = new Map();
   const summary = h('div', { className: 'rd-pick-sum small' });
-  const autoChip = h('button', { type: 'button', className: 'btn btn-sm btn-pill rd-auto', disabled: !edit.canEdit, title: 'Let the radio choose its channel when it starts (automatic channel selection)',
-    onclick: () => choose('auto') }, icon('broadcast'), 'Auto');
+  const autoChip = h('button', { type: 'button', className: 'btn btn-sm btn-pill rd-auto', disabled: !edit.canEdit, title: t('Let the radio choose its channel when it starts (automatic channel selection)'),
+    onclick: () => choose('auto') }, icon('broadcast'), t('Auto'));
 
   // The sentence under the tiles: what a hovered channel would use, else what the draft changes, else a hint.
   function describe() {
     const chosen = mine.channel;
     if (previewed != null) {
       const s = spanOf(eff, previewed, width);
+      const name = h('b', {}, t('Channel {n}', { n: previewed }));
       return fits.get(previewed)
-        ? [h('b', {}, `Channel ${previewed}`), ` at ${width} MHz would use ${describeSpan(s, previewed)}.`]
-        : [h('b', {}, `Channel ${previewed}`), byNo.get(previewed).disabled ? ' is not allowed in this regulatory domain.' : ` cannot carry ${width} MHz: the block ${mhz(s)} is not entirely allowed.`];
+        ? [name, t(' at {width} MHz would use {span}.', { width, span: describeSpan(s, previewed) })]
+        : [name, byNo.get(previewed).disabled ? t(' is not allowed in this regulatory domain.') : t(' cannot carry {width} MHz: the block {span} is not entirely allowed.', { width, span: mhz(s) })];
     }
-    if (chosen === 'auto') return [h('b', {}, 'Auto'), chosen === configured ? ': the radio picks its channel when it starts.' : ' selected: the radio will pick its channel when it starts.'];
+    if (chosen === 'auto') return [h('b', {}, t('Auto')), chosen === configured ? t(': the radio picks its channel when it starts.') : t(' selected: the radio will pick its channel when it starts.')];
     if (chosen !== configured) {
       const s = spanOf(eff, +chosen, width);
-      return [h('b', {}, `${configured} → ${chosen}`), ` would use ${describeSpan(s, +chosen)}, ${width} MHz.`];
+      return [h('b', {}, `${configured} → ${chosen}`), t(' would use {span}, {width} MHz.', { span: describeSpan(s, +chosen), width })];
     }
-    return [`Hover a channel to see the ${width} MHz it would use, click to choose it.`];
+    return [t('Hover a channel to see the {width} MHz it would use, click to choose it.', { width })];
   }
 
   // Sets the classes of every tile from the draft, the running channel and the hovered one.
@@ -104,7 +109,7 @@ export function channelPicker(r, edit) {
   }
 
   for (const c of r.channels) {
-    const tip = [`Channel ${c.channel} · ${c.freq} MHz`, c.disabled ? 'not allowed in this regulatory domain' : `up to ${c.max_power} dBm`, c.dfs ? 'DFS: radar detection required' : '', c.no_ir ? 'no initiating radiation' : ''].filter(Boolean).join(' · ');
+    const tip = [t('Channel {n} · {freq} MHz', { n: c.channel, freq: c.freq }), c.disabled ? t('not allowed in this regulatory domain') : t('up to {n} dBm', { n: c.max_power }), c.dfs ? t('DFS: radar detection required') : '', c.no_ir ? t('no initiating radiation') : ''].filter(Boolean).join(' · ');
     const el = h('button', { type: 'button', title: tip, disabled: !edit.canEdit || c.disabled,
       onclick: () => choose(c.channel),
       onmouseenter: () => { previewed = c.channel; paint(); }, onmouseleave: () => { previewed = null; paint(); },
@@ -115,10 +120,10 @@ export function channelPicker(r, edit) {
   }
 
   // The legend: a dot in the colour of each state.
-  const key = (kind, text) => h('span', { className: 'd-inline-flex align-items-center gap-1' }, h('span', { className: `status-dot status-${kind}` }), text);
+  const key = (kind, text) => h('span', { className: 'd-inline-flex align-items-center gap-1' }, h('span', { className: `status-dot status-${kind}` }), t(text));
   const root = h('div', { className: 'rd-pick form-control h-auto vstack gap-3' },
     h('div', { className: 'rd-pick-head d-flex flex-wrap align-items-center justify-content-between gap-2' },
-      h('div', { className: 'label subheader' }, `Channel · ${r.channels.filter(c => !c.disabled).length} allowed · frequency in MHz`), autoChip),
+      h('div', { className: 'label subheader' }, t('Channel · {n} allowed · frequency in MHz', { n: r.channels.filter(c => !c.disabled).length })), autoChip),
     h('div', { className: 'chans d-flex flex-wrap gap-2' }, [...tiles.values()]),
     summary,
     h('div', { className: 'd-flex flex-wrap gap-2 gap-md-3 text-secondary small' },

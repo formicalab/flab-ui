@@ -1,11 +1,17 @@
 // Pure DOM-free model for editing /etc/config/ipsec (OpenWrt strongswan-swanctl UCI schema):
 // globals, crypto_proposal, child, connection, local/remote auth, and write-only secret (PSK) sections.
+import { t } from '../../core/i18n.js';
+
 export const CONFIG = 'ipsec';
 
+// A UCI value as a trimmed string ('' when absent).
 const str = v => (v == null ? '' : String(v).trim());
-const list = v => (Array.isArray(v) ? v.map(str).filter(Boolean) : str(v) ? str(v).split(/[\s,]+/).filter(Boolean) : []);
+// A UCI list (or a space/comma separated string) as an array of non-empty strings.
+export const list = v => (Array.isArray(v) ? v.map(str).filter(Boolean) : str(v) ? str(v).split(/[\s,]+/).filter(Boolean) : []);
+// Whether two lists hold the same items in the same order.
 const listEq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
+// The kinds of section the editor handles: the UCI type, the label used in messages and the options it edits.
 const SCHEMAS = {
   proposals: {
     uciType: 'crypto_proposal',
@@ -75,6 +81,8 @@ const SCHEMAS = {
   },
 };
 
+// A section as the plugin reports it, in draft form: every schema option normalized, plus the _new/_removed marks. A secret
+// starts empty (the stored one is never sent; only whether there is one).
 function normItem(kind, raw) {
   const out = { name: raw.name, _new: false, _removed: false };
   if (kind === 'auths') out.kind = raw.kind === 'local' ? 'local' : 'remote';
@@ -87,6 +95,8 @@ function normItem(kind, raw) {
   return out;
 }
 
+// The form's starting values from the page data (or a bare config reply): the globals and every section by name; null
+// when the router has no ipsec config.
 export function draftFrom(base) {
   const cfg = base?.uciConfig ?? base;
   if (!cfg?.available) return null;
@@ -106,6 +116,7 @@ export function draftFrom(base) {
   return draft;
 }
 
+// The options of one section that differ, as "key: old → new" texts (a typed secret is mentioned, never shown).
 function itemDiffs(kind, orig, cur) {
   const parts = [];
   for (const f of SCHEMAS[kind].fields) {
@@ -113,15 +124,16 @@ function itemDiffs(kind, orig, cur) {
     const b = f.type === 'bool' ? Boolean(cur[f.key]) : f.type === 'list' ? list(cur[f.key]) : str(cur[f.key]);
     const same = f.type === 'list' ? listEq(a, b) : a === b;
     if (!same) {
-      const fa = f.type === 'bool' ? (a ? 'on' : 'off') : f.type === 'list' ? (a.join(', ') || '(empty)') : (a || '(default)');
-      const fb = f.type === 'bool' ? (b ? 'on' : 'off') : f.type === 'list' ? (b.join(', ') || '(empty)') : (b || '(default)');
-      parts.push(`${f.key}: ${fa} → ${fb}`);
+      // A value in words; "(empty)" or "(default)" when unset.
+      const words = v => (f.type === 'bool' ? (v ? t('on') : t('off')) : f.type === 'list' ? (v.join(', ') || t('(empty)')) : (v || t('(default)')));
+      parts.push(`${f.key}: ${words(a)} → ${words(b)}`);
     }
   }
-  if (kind === 'secrets' && str(cur.secret)) parts.push('secret: new value (hidden)');
+  if (kind === 'secrets' && str(cur.secret)) parts.push(t('secret: new value (hidden)'));
   return parts;
 }
 
+// How a section of the draft differs from the router: 'removed' | 'new' | 'modified' | '' (unchanged).
 export function itemState(base, draft, kind, name) {
   const cfg = base?.uciConfig ?? base;
   const cur = draft?.[kind]?.[name];
@@ -133,41 +145,50 @@ export function itemState(base, draft, kind, name) {
   return itemDiffs(kind, normItem(kind, raw), cur).length ? 'modified' : '';
 }
 
+// The name of a section in messages: its kind and name.
+const sectionLabel = (schema, name) => t('{kind} {name}', { kind: t(schema.label), name });
+
+// The differences between the router's values and the draft for the review list: [{ key, label, from, to }].
 export function changesOf(base, draft) {
   const cfg = base?.uciConfig ?? base;
   if (!cfg?.available || !draft) return [];
   const out = [];
   const gb = cfg.globals ?? { interface: [], zone: [], listen: [], debug: '' };
-  for (const [k, label] of [['interface', 'Globals: Interfaces'], ['zone', 'Globals: Firewall zones'], ['listen', 'Globals: Listen interfaces']]) {
+  for (const [k, label] of [['interface', t('Globals: Interfaces')], ['zone', t('Globals: Firewall zones')], ['listen', t('Globals: Listen interfaces')]]) {
     const a = list(gb[k]), b = list(draft.globals[k]);
-    if (!listEq(a, b)) out.push({ key: `globals.${k}`, label, from: a.join(', ') || '(empty)', to: b.join(', ') || '(empty)' });
+    if (!listEq(a, b)) out.push({ key: `globals.${k}`, label, from: a.join(', ') || t('(empty)'), to: b.join(', ') || t('(empty)') });
   }
   if (str(gb.debug) !== str(draft.globals.debug))
-    out.push({ key: 'globals.debug', label: 'Globals: Debug', from: str(gb.debug) || '(default)', to: str(draft.globals.debug) || '(default)' });
+    out.push({ key: 'globals.debug', label: t('Globals: Debug'), from: str(gb.debug) || t('(default)'), to: str(draft.globals.debug) || t('(default)') });
 
   for (const [kind, schema] of Object.entries(SCHEMAS)) {
     const origMap = Object.fromEntries((cfg[kind] ?? []).map(x => [x.name, normItem(kind, x)]));
     for (const [name, cur] of Object.entries(draft[kind] ?? {})) {
+      const label = sectionLabel(schema, name);
       if (cur._new && !cur._removed) {
-        out.push({ key: `${kind}.${name}`, label: `${schema.label} ${name}`, from: '(none)', to: 'added' });
+        out.push({ key: `${kind}.${name}`, label, from: t('(none)'), to: t('added') });
       } else if (cur._removed && origMap[name]) {
-        out.push({ key: `${kind}.${name}`, label: `${schema.label} ${name}`, from: 'configured', to: '(removed)' });
+        out.push({ key: `${kind}.${name}`, label, from: t('configured'), to: t('(removed)') });
       } else if (origMap[name]) {
         const diffs = itemDiffs(kind, origMap[name], cur);
-        if (diffs.length) out.push({ key: `${kind}.${name}`, label: `${schema.label} ${name}`, from: 'current', to: diffs.join(', ') });
+        if (diffs.length) out.push({ key: `${kind}.${name}`, label, from: t('current'), to: diffs.join(', ') });
       }
     }
   }
   return out;
 }
 
+// Whether the draft differs from the router in any way.
 export const isDirty = (base, draft) => changesOf(base, draft).length > 0;
 
+// The errors that block Save (broken references, missing addresses or secrets) as [{ key, text }]; no warnings yet.
 export function problems(base, draft) {
   const cfg = base?.uciConfig ?? base;
   if (!cfg?.available || !draft) return { errors: [], warnings: [] };
   const errors = [];
   const warnings = [];
+  // The review banner shows `text`; `message` is kept for the callers that read it.
+  const fail = (key, message) => errors.push({ key, text: message, message });
   const liveNames = kind => new Set(Object.values(draft[kind] ?? {}).filter(x => !x._removed).map(x => x.name));
   const proposals = liveNames('proposals');
   const children = liveNames('children');
@@ -175,27 +196,29 @@ export function problems(base, draft) {
   for (const c of Object.values(draft.connections ?? {})) {
     if (c._removed) continue;
     if (!list(c.remote_addrs).length)
-      errors.push({ key: `connections.${c.name}`, message: `Connection ${c.name}: specify at least one remote gateway address.` });
+      fail(`connections.${c.name}`, t('Connection {name}: specify at least one remote gateway address.', { name: c.name }));
     for (const p of list(c.crypto_proposal))
-      if (!proposals.has(p)) errors.push({ key: `connections.${c.name}`, message: `Connection ${c.name} references unknown proposal "${p}".` });
+      if (!proposals.has(p)) fail(`connections.${c.name}`, t('Connection {name} references unknown proposal "{ref}".', { name: c.name, ref: p }));
     for (const ch of list(c.child))
-      if (!children.has(ch)) errors.push({ key: `connections.${c.name}`, message: `Connection ${c.name} references unknown child tunnel "${ch}".` });
+      if (!children.has(ch)) fail(`connections.${c.name}`, t('Connection {name} references unknown child tunnel "{ref}".', { name: c.name, ref: ch }));
   }
   for (const ch of Object.values(draft.children ?? {})) {
     if (ch._removed) continue;
     if (str(ch.if_id) && (!/^\d+$/.test(str(ch.if_id)) || Number(ch.if_id) > 4294967295))
-      errors.push({ key: `children.${ch.name}`, message: `Child ${ch.name}: if_id must be a non-negative integer.` });
+      fail(`children.${ch.name}`, t('Child {name}: if_id must be a non-negative integer.', { name: ch.name }));
     for (const p of list(ch.crypto_proposal))
-      if (!proposals.has(p)) errors.push({ key: `children.${ch.name}`, message: `Child ${ch.name} references unknown proposal "${p}".` });
+      if (!proposals.has(p)) fail(`children.${ch.name}`, t('Child {name} references unknown proposal "{ref}".', { name: ch.name, ref: p }));
   }
   for (const s of Object.values(draft.secrets ?? {})) {
     if (s._removed) continue;
     if (s._new && !str(s.secret))
-      errors.push({ key: `secrets.${s.name}`, message: `Secret ${s.name}: enter a pre-shared key value.` });
+      fail(`secrets.${s.name}`, t('Secret {name}: enter a pre-shared key value.', { name: s.name }));
   }
   return { errors, warnings };
 }
 
+// The UCI operations that turn the router's config into the draft (see core/ops.js): globals, then per section a delete, a
+// named add, or the changed options (an emptied one is deleted; a secret is written only when typed).
 export function plan(base, draft) {
   const cfg = base?.uciConfig ?? base;
   if (!cfg?.available || !draft) return [];
@@ -256,6 +279,8 @@ export function plan(base, draft) {
   return ops;
 }
 
+// Throws unless the config read back after the save (`after`) shows the draft's removals, additions and changes (and a
+// typed secret as stored).
 export function checkApplied(base, after, draft) {
   const cfg = base?.uciConfig ?? base;
   const post = after?.uciConfig ?? after;
@@ -265,11 +290,11 @@ export function checkApplied(base, after, draft) {
     for (const [name, cur] of Object.entries(draft[kind] ?? {})) {
       const found = (post[kind] ?? []).find(x => x.name === name);
       if (cur._removed) {
-        if (found) throw new Error(`${schema.label} ${name} still exists after apply.`);
+        if (found) throw new Error(t('{kind} {name} still exists after apply.', { kind: t(schema.label), name }));
       } else if (cur._new || (origMap[name] && itemDiffs(kind, origMap[name], cur).length)) {
-        if (!found) throw new Error(`${schema.label} ${name} was not saved.`);
+        if (!found) throw new Error(t('{kind} {name} was not saved.', { kind: t(schema.label), name }));
         if (kind === 'secrets' && str(cur.secret) && !found.secret_set)
-          throw new Error(`Secret ${name} was not stored.`);
+          throw new Error(t('Secret {name} was not stored.', { name }));
       }
     }
   }

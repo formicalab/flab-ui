@@ -7,7 +7,7 @@ import { badge, button, cardHead, muted, rollbackBadge } from '../../core/ui.js'
 import { fmtBytes, fmtNum } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
 import { packetsPerSec, fmtPps } from './util.js';
-import { addButton, clickableRow, iconButton, pendingBadge, rowClass, settingsButton } from './parts.js';
+import { addButton, clickableRow, iconButton, pendingBadge, rowClass, settingsButton, VERDICT_BADGE } from './parts.js';
 
 // A zone's policy as a badge: explicit zone policies match the matrix colors (ACCEPT green, REJECT red, DROP dark);
 // when unset at zone level, shows "Default (VERDICT)" so it is clear global defaults govern it.
@@ -21,14 +21,14 @@ function policyBadge(z, field, title = '') {
       title: `${t(title)} · ${t('Inherits global default ({verdict})', { verdict })}`,
     }, t('Default ({val})', { val: verdict }));
   }
-  const kind = verdict === 'ACCEPT' ? 'success' : verdict === 'REJECT' ? 'danger' : '';
-  return badge(verdict, kind, title);
+  return badge(verdict, VERDICT_BADGE[verdict] ?? '', title);
 }
 
-// Plain selectable identifier label for an interface, kernel device, or zone (avoids badge soup on already-dense zone rows).
-const chip = (text, isMono = false) => h('span', { className: isMono ? 'font-monospace' : '' }, text);
+// A comma-separated list of plain identifiers (interfaces, devices, zones; no badge soup on dense rows). `isMono` is a flag or a test per item.
 const itemList = (items, isMono = false) => h('div', { className: 'd-flex flex-wrap column-gap-2 row-gap-1' },
-  items.map((item, i) => h('span', { className: 'text-nowrap' }, chip(item, typeof isMono === 'function' ? isMono(item) : isMono), i < items.length - 1 ? h('span', { className: 'text-secondary' }, ',') : null)));
+  items.map((item, i) => h('span', { className: 'text-nowrap' },
+    h('span', { className: (typeof isMono === 'function' ? isMono(item) : isMono) ? 'font-monospace' : '' }, item),
+    i < items.length - 1 ? h('span', { className: 'text-secondary' }, ',') : null)));
 
 // One line counting what the zone's reject/drop chains turned away in a direction ('from' the zone to the
 // router, or 'to' the zone), with the byte total and a live packet rate; null when nft has no such counter.
@@ -91,7 +91,7 @@ export function zonesCard(fw, ctx = null) {
     h('div', { className: 'table-responsive' }, h('table', { className: 'table card-table table-vcenter table-hover fw-table' },
       h('thead', {}, h('tr', {}, cols.map(([label, sub, title]) => h('th', { title: title ? t(title) : '' },
         label ? t(label) : '',
-        sub ? h('div', { className: 'fw-normal text-secondary', style: 'text-transform: none; font-size: .7rem; letter-spacing: 0' }, t(sub)) : null)))),
+        sub ? h('div', { className: 'fw-normal text-secondary small', style: 'text-transform: none; letter-spacing: 0' }, t(sub)) : null)))),
       h('tbody', {}, rows.length ? rows.map(z => zoneRow(z, ctx)) : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, t('No zones are configured. Add a zone to group interfaces under one set of policies.')))))),
     ctx ? h('div', { className: 'card-footer text-secondary small' }, t('Click a zone, or its cogwheel, for every option: policies, interfaces, masquerading and the zones it may forward to.')) : null);
 }

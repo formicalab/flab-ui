@@ -8,6 +8,7 @@
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import path from 'node:path';
+import { selectView } from '../pw-helpers.mjs';
 
 const out = process.argv[2];
 const baseUrl = process.env.FLAB_URL ?? 'https://openwrt.lab.formicalab.casa/flab/';
@@ -683,7 +684,7 @@ const logRows = () => page.locator('.log-table tbody tr');
 const atBottom = () => page.evaluate(() => { const p = document.querySelector('.log-pane'); return p.scrollHeight - p.scrollTop - p.clientHeight < 30; });
 // Picks `value` in the toolbar select with the given title.
 const choose = (title, value) => page.selectOption(`select[title="${title}"]`, value);
-const SOURCE = 'Which log to read', LEVEL = 'Hide entries below this severity', PROGRAM = 'Show one source only', LINES = 'How many of the newest lines to load';
+const LEVEL = 'Hide entries below this severity', PROGRAM = 'Show one source only', LINES = 'How many of the newest lines to load';
 check(await logRows().count() >= 20, 'system log entries from the live router', String(await logRows().count()));
 check(await before('.log-legend', '.log-pane') && /System log \(logread\)/.test(await text('.card-header')) && /logd/.test(await text('.log-legend')) && await before('.log-pane', '.log-pane + .card-footer') && /<redacted>/.test(await plain('.log-pane + .card-footer')), 'the legend sits above the entries and the note about redaction under them');
 check(/^\d+ \/ \d+$/.test(await tile(0)) && (await plain('.tile .label')) === 'Entries shown\nErrors\nWarnings\nNewest entry', 'stat cards: entries shown, errors, warnings and the newest entry', `${await tile(0)} | ${await plain('.tile .label')}`);
@@ -702,10 +703,10 @@ await page.waitForTimeout(900);
 check(await logRows().count() <= 200, 'asking for 200 lines loads at most 200', String(await logRows().count()));
 await choose(LINES, '500');
 
-await choose(SOURCE, 'kernel');
+await selectView(page, 'Kernel log');
 await page.waitForTimeout(900);
 check(/Kernel log \(dmesg\)/.test(await text('.card-header')) && /kernel ring buffer/.test(await text('.log-legend')) && (await page.locator('.log-origin').allInnerTexts()).every(t => t.trim() === 'kernel') && await logRows().count() > 10, 'the kernel log: every entry comes from the kernel');
-await choose(SOURCE, 'system');
+await selectView(page, 'System log');
 await page.waitForTimeout(900);
 
 console.log('\n== logs: filtering and states ==');

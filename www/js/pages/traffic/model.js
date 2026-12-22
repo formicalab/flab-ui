@@ -11,6 +11,7 @@
 //   usage        { ok, period, group, rows: [{ mac, ip, conns, rx_bytes, tx_bytes, ... }], totals, names: { ip, mac } }
 // The live interface list comes from flab.network status and netifd's interface dump (see network/shared.js).
 import { fmtBytes, fmtNum, fmtSpan } from '../../core/format.js';
+import { t, tn } from '../../core/i18n.js';
 
 //#region Thresholds
 
@@ -158,12 +159,12 @@ export function utilization(row, rate) {
 // What a row is, in words.
 export function kindLabel(row) {
   switch (row.kind) {
-    case 'port': return 'Ethernet port';
-    case 'conduit': return 'CPU port';
-    case 'bridge': return 'Bridge';
-    case 'vlan': return row.parent ? `VLAN on ${row.parent}` : 'VLAN';
+    case 'port': return t('Ethernet port');
+    case 'conduit': return t('CPU port');
+    case 'bridge': return t('Bridge');
+    case 'vlan': return row.parent ? t('VLAN on {parent}', { parent: row.parent }) : 'VLAN';
     case 'wifi': return row.ssid ? `Wi-Fi · ${row.ssid}` : 'Wi-Fi';
-    default: return 'Bridge member';
+    default: return t('Bridge member');
   }
 }
 
@@ -192,7 +193,7 @@ export const hostLabel = (names, addr) => (names?.[addr] ? `${names[addr]} (${ad
 function tableFinding(count, max) {
   const load = tableLoad(count, max);
   if (load.level === 'ok') return null;
-  return { level: load.level, text: `The connection table is ${fmtPct(load.pct)}% full (${fmtNum(count)} of ${fmtNum(max)}): when it is full the router drops new connections.` };
+  return { level: load.level, text: t('The connection table is {pct}% full ({count} of {max}): when it is full the router drops new connections.', { pct: fmtPct(load.pct), count: fmtNum(count), max: fmtNum(max) }) };
 }
 
 // The findings of the connection table: a table close to its limit, an analysis that did not cover everything, a
@@ -200,11 +201,11 @@ function tableFinding(count, max) {
 // Each is { level: bad | warn | info, text }.
 export function connectionFindings(data) {
   if (!data) return [];
-  if (!data.available) return [{ level: 'info', text: 'Connection tracking is not available on this router.' }];
+  if (!data.available) return [{ level: 'info', text: t('Connection tracking is not available on this router.') }];
   const out = [];
   const full = tableFinding(data.count, data.max);
   if (full) out.push(full);
-  if (data.truncated) out.push({ level: 'info', text: `Only the first ${fmtNum(data.parsed)} of ${fmtNum(data.total)} entries were analyzed, so the figures below describe those.` });
+  if (data.truncated) out.push({ level: 'info', text: t('Only the first {parsed} of {total} entries were analyzed, so the figures below describe those.', { parsed: fmtNum(data.parsed), total: fmtNum(data.total) }) });
   const a = data.aggregates;
   const names = data.names;
   const top = a?.sources?.by_connections?.[0];
@@ -213,17 +214,18 @@ export function connectionFindings(data) {
     const part = top.connections / data.parsed;
     if (top.connections >= HOST_VERY_MANY || (top.connections >= HOST_MIN && part >= HOST_SHARE)) {
       flagged = top.addr;
-      out.push({ level: 'warn', text: `${hostLabel(names, top.addr)} holds ${fmtNum(top.connections)} of ${fmtNum(data.parsed)} connections (${fmtPct(part * 100)}%): a download manager, a scan or a runaway application opens that many.` });
+      out.push({ level: 'warn', text: t('{host} holds {n} of {parsed} connections ({pct}%): a download manager, a scan or a runaway application opens that many.', { host: hostLabel(names, top.addr), n: fmtNum(top.connections), parsed: fmtNum(data.parsed), pct: fmtPct(part * 100) }) });
     }
   }
   if (a && data.parsed && a.unreplied >= UNREPLIED_MIN && a.unreplied / data.parsed >= UNREPLIED_SHARE) {
-    out.push({ level: 'warn', text: `${fmtNum(a.unreplied)} connections (${fmtPct(a.unreplied / data.parsed * 100)}%) have never been answered: unreachable destinations, a blocked port or a scan.` });
+    out.push({ level: 'warn', text: t('{n} connections ({pct}%) have never been answered: unreachable destinations, a blocked port or a scan.', { n: fmtNum(a.unreplied), pct: fmtPct(a.unreplied / data.parsed * 100) }) });
   }
   const lost = a?.unreplied_sources?.[0];
   if (lost && lost.unreplied >= UNREPLIED_HOST) {
-    out.push({ level: 'warn', text: `${hostLabel(names, lost.addr)} has ${fmtNum(lost.unreplied)} connections that were never answered${lost.addr === flagged ? ' (see above)' : ''}.` });
+    const vars = { host: hostLabel(names, lost.addr), n: fmtNum(lost.unreplied) };
+    out.push({ level: 'warn', text: lost.addr === flagged ? t('{host} has {n} connections that were never answered (see above).', vars) : t('{host} has {n} connections that were never answered.', vars) });
   }
-  if (data.acct === false) out.push({ level: 'info', text: 'Per-connection packet and byte counters are off (nf_conntrack_acct is 0), so the sizes of connections are not shown.' });
+  if (data.acct === false) out.push({ level: 'info', text: t('Per-connection packet and byte counters are off (nf_conntrack_acct is 0), so the sizes of connections are not shown.') });
   return out;
 }
 
@@ -233,30 +235,33 @@ export function liveFindings(status) {
   const out = [];
   const full = tableFinding(status.count, status.max);
   if (full) out.push(full);
-  if (status.nlbw && !status.nlbwmon_running) out.push({ level: 'warn', text: 'nlbwmon is installed but not running, so per-host data usage is not being counted.' });
+  if (status.nlbw && !status.nlbwmon_running) out.push({ level: 'warn', text: t('nlbwmon is installed but not running, so per-host data usage is not being counted.') });
   return out;
 }
 
 // The findings of the Usage tab: nlbwmon not running, a period with nothing counted, rows left out, counters that cannot be
 // right.
 export function usageFindings(status, hosts) {
-  if (status?.nlbw && !status.nlbwmon_running) return [{ level: 'warn', text: 'nlbwmon is installed but not running, so nothing is being counted. Start it on the Services page; the stored periods are listed once it runs.' }];
-  if (hosts && hosts.ok === false) return [{ level: 'warn', text: hosts.error }];
-  if (hosts && !hosts.rows?.length) return [{ level: 'info', text: 'nlbwmon has not counted any traffic in this period yet.' }];
+  if (status?.nlbw && !status.nlbwmon_running) return [{ level: 'warn', text: t('nlbwmon is installed but not running, so nothing is being counted. Start it on the Services page; the stored periods are listed once it runs.') }];
+  if (hosts && hosts.ok === false) return [{ level: 'warn', text: hosts.key ? t(hosts.key, hosts.vars) : t(hosts.error) }];
+  if (hosts && !hosts.rows?.length) return [{ level: 'info', text: t('nlbwmon has not counted any traffic in this period yet.') }];
   const out = [];
   const bad = mergeHosts(hosts?.rows, hosts?.names).filter(x => x.suspect);
   if (bad.length) {
     const worst = Math.min(...bad.map(x => Math.min(...[[x.rx, x.rxPkts], [x.tx, x.txPkts]].filter(([, p]) => p >= COUNTER_SAMPLE).map(([b, p]) => b / p))));
-    out.push({ level: 'warn', text: `nlbwmon's counters look wrong: ${bad.length === 1 ? '1 host averages' : `${fmtNum(bad.length)} hosts average`} as little as ${worst < 10 ? worst.toFixed(1) : Math.round(worst)} bytes per packet, and an IP packet is at least ${MIN_PACKET_BYTES} bytes, so the byte totals below are inflated. A known cause is flow offloading (flow_offloading and flow_offloading_hw in /etc/config/firewall), which can feed nlbwmon wrong counts. Treat these numbers as unreliable.` });
+    out.push({ level: 'warn', text: tn(
+      'nlbwmon\'s counters look wrong: {n} host averages as little as {worst} bytes per packet, and an IP packet is at least {min} bytes, so the byte totals below are inflated. A known cause is flow offloading (flow_offloading and flow_offloading_hw in /etc/config/firewall), which can feed nlbwmon wrong counts. Treat these numbers as unreliable.',
+      'nlbwmon\'s counters look wrong: {n} hosts average as little as {worst} bytes per packet, and an IP packet is at least {min} bytes, so the byte totals below are inflated. A known cause is flow offloading (flow_offloading and flow_offloading_hw in /etc/config/firewall), which can feed nlbwmon wrong counts. Treat these numbers as unreliable.',
+      bad.length, { n: fmtNum(bad.length), worst: worst < 10 ? worst.toFixed(1) : Math.round(worst), min: MIN_PACKET_BYTES }) });
   }
-  if (hosts?.truncated) out.push({ level: 'info', text: `Only the ${fmtNum(hosts.rows.length)} entries with the most traffic of ${fmtNum(hosts.total_rows)} are listed.` });
+  if (hosts?.truncated) out.push({ level: 'info', text: t('Only the {n} entries with the most traffic of {total} are listed.', { n: fmtNum(hosts.rows.length), total: fmtNum(hosts.total_rows) }) });
   return out;
 }
 
 // Whether a filter text may be sent to the router (see FILTER_MAX); returns the reason when it may not, else null.
 export function filterError(q) {
-  if (q.length > FILTER_MAX) return `The filter is limited to ${FILTER_MAX} characters.`;
-  if (!FILTER_OK.test(q)) return 'The filter may hold letters, digits and . : - _ / and spaces only.';
+  if (q.length > FILTER_MAX) return t('The filter is limited to {max} characters.', { max: FILTER_MAX });
+  if (!FILTER_OK.test(q)) return t('The filter may hold letters, digits and . : - _ / and spaces only.');
   return null;
 }
 
@@ -279,8 +284,8 @@ export function natSummary(e) {
   const dst = e.nat.dst !== e.dst || (e.dport != null && e.nat.dport !== e.dport);
   if (!src && !dst) return null;
   const parts = [];
-  if (src) parts.push(`source becomes ${endpoint(e.nat.src, e.sport != null ? e.nat.sport : null)}`);
-  if (dst) parts.push(`destination becomes ${endpoint(e.nat.dst, e.dport != null ? e.nat.dport : null)}`);
+  if (src) parts.push(t('source becomes {addr}', { addr: endpoint(e.nat.src, e.sport != null ? e.nat.sport : null) }));
+  if (dst) parts.push(t('destination becomes {addr}', { addr: endpoint(e.nat.dst, e.dport != null ? e.nat.dport : null) }));
   return { kind: src && dst ? 'both' : src ? 'source' : 'destination', text: parts.join(', ') };
 }
 
@@ -293,7 +298,7 @@ export function protoLabel(e) {
   const name = e.proto.toUpperCase();
   if (e.icmp == null) return name;
   const what = (e.proto === 'icmpv6' ? ICMP6 : ICMP)[e.icmp];
-  return what ? `${name} ${what}` : `${name} type ${e.icmp}`;
+  return what ? `${name} ${what}` : t('{name} type {type}', { name, type: e.icmp });
 }
 
 // Badge kind of a TCP state word.
@@ -306,16 +311,16 @@ export function stateBadges(e) {
   if (e.state) out.push({ text: e.state, kind: STATE_KIND[e.state] ?? '' });
   const flags = e.flags ?? [];
   if (flags.includes('UNREPLIED')) out.push({ text: 'UNREPLIED', kind: 'warning' });
-  else if (!e.state) out.push({ text: flags.includes('ASSURED') ? 'assured' : 'replied', kind: '' });
-  if (flags.includes('HW_OFFLOAD')) out.push({ text: 'HW offload', kind: 'success', title: 'Hardware flow-offloaded to switch or NIC' });
-  else if (flags.includes('OFFLOAD')) out.push({ text: 'SW offload', kind: 'info', title: 'Software flow-offloaded to kernel flowtable' });
+  else if (!e.state) out.push({ text: flags.includes('ASSURED') ? t('assured') : t('replied'), kind: '' });
+  if (flags.includes('HW_OFFLOAD')) out.push({ text: t('HW offload'), kind: 'success', title: t('Hardware flow-offloaded to switch or NIC') });
+  else if (flags.includes('OFFLOAD')) out.push({ text: t('SW offload'), kind: 'info', title: t('Software flow-offloaded to kernel flowtable') });
   return out;
 }
 
 // The remaining life of an entry: "4m 10s", or "offloaded" for a flow in the flow table (it has no timeout), or a dash.
 export function fmtTimeout(e) {
   if (e.timeout != null) return fmtSpan(e.timeout);
-  return (e.flags ?? []).some(f => f.includes('OFFLOAD')) ? 'offloaded' : '–';
+  return (e.flags ?? []).some(f => f.includes('OFFLOAD')) ? t('offloaded') : '–';
 }
 
 // An entry's size in each direction ("sent" is the original direction) as { sent, received, total }, or null when the
@@ -334,7 +339,7 @@ export function fmtSize(e) {
 
 // The options of the protocol selector: all, then the protocols the table holds (most connections first).
 export function protocolOptions(aggregates) {
-  return [['all', 'All protocols'], ...(aggregates?.protocols ?? []).map(p => [p.name, p.name.toUpperCase()])];
+  return [['all', t('All protocols')], ...(aggregates?.protocols ?? []).map(p => [p.name, p.name.toUpperCase()])];
 }
 
 // Counts for the summary cards: { tcp, udp, icmp (v4 and v6), other, total }.
@@ -426,7 +431,7 @@ export function usageTotals(usage) {
 export function protocolName(r) {
   if (r.layer7) return r.layer7;
   if (r.port) return `${r.proto} ${r.port}`;
-  return r.proto === 'IP' ? 'Other IP' : r.proto ?? 'Other';
+  return r.proto === 'IP' ? t('Other IP') : r.proto ?? t('Other');
 }
 
 // The rows grouped by layer 7 as one entry per protocol name, largest total first, the `max` largest kept and the
@@ -447,7 +452,7 @@ export function protocolRows(rows, max = 12) {
   const rest = all.slice(max);
   if (rest.length) {
     kept.push(rest.reduce((o, p) => ({ ...o, rx: o.rx + p.rx, tx: o.tx + p.tx, conns: o.conns + p.conns, total: o.total + p.total }),
-      { label: `Other (${rest.length} more)`, rx: 0, tx: 0, conns: 0, total: 0 }));
+      { label: t('Other ({n} more)', { n: rest.length }), rx: 0, tx: 0, conns: 0, total: 0 }));
   }
   return kept.map(p => ({ ...p, share: share(p.total, grand) }));
 }
@@ -456,8 +461,8 @@ export function protocolRows(rows, max = 12) {
 // first as the plugin lists them. The running period is stored too once nlbwmon has committed it; it is not listed twice
 // (its stored copy is only as new as the last commit, so the live one is the better of the two).
 export function periodOptions(periods, current = null) {
-  return [['current', current ? `Current period (since ${current})` : 'Current period'],
-    ...(periods ?? []).filter(p => p !== current).map(p => [p, `Period from ${p}`])];
+  return [['current', current ? t('Current period (since {date})', { date: current }) : t('Current period')],
+    ...(periods ?? []).filter(p => p !== current).map(p => [p, t('Period from {date}', { date: p })])];
 }
 
 // The words for an accounting window as { ongoing, title, days, detail }: "2026-11-01 to now" with "12 days" and, for the running
@@ -465,11 +470,11 @@ export function periodOptions(periods, current = null) {
 // ({ start, end, today, ongoing, days }), or null when it could not be worked out.
 export function describePeriod(w) {
   if (!w) return null;
-  const n = `${fmtNum(w.days)} day${w.days === 1 ? '' : 's'}`;
+  const n = tn('{n} day', '{n} days', w.days, { n: fmtNum(w.days) });
   const left = Math.max(0, Math.round((Date.parse(`${w.end}T00:00:00Z`) - Date.parse(`${w.today}T00:00:00Z`)) / 86400000));
   return w.ongoing
-    ? { ongoing: true, title: `${w.start} to now`, days: n, detail: `Counting since ${w.start}. The period ends on ${w.end}, in ${left} day${left === 1 ? '' : 's'}, and counting starts again from zero.` }
-    : { ongoing: false, title: `${w.start} to ${w.end}`, days: n, detail: `A finished period: it ran from ${w.start} up to, not including, ${w.end}.` };
+    ? { ongoing: true, title: t('{start} to now', { start: w.start }), days: n, detail: tn('Counting since {start}. The period ends on {end}, in {n} day, and counting starts again from zero.', 'Counting since {start}. The period ends on {end}, in {n} days, and counting starts again from zero.', left, { start: w.start, end: w.end }) }
+    : { ongoing: false, title: t('{start} to {end}', { start: w.start, end: w.end }), days: n, detail: t('A finished period: it ran from {start} up to, not including, {end}.', { start: w.start, end: w.end }) };
 }
 
 //#endregion

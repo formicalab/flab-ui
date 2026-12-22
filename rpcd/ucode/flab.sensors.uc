@@ -51,7 +51,7 @@ function thermal_zones(sensors, seen) {
 			let at = celsius(`${dir}/trip_point_${i}_temp`);
 			if (at == null)
 				break;
-			push(trips, { type: read(`${dir}/trip_point_${i}_type`), temp: at, hyst: celsius(`${dir}/trip_point_${i}_hyst`) });
+			push(trips, { type: read(`${dir}/trip_point_${i}_type`), temp: at });
 		}
 
 		let crit = null;
@@ -104,7 +104,7 @@ function collect() {
 	let cooling = [];
 	for (let dev in entries(THERMAL, /^cooling_device[0-9]+$/)) {
 		let dir = THERMAL + '/' + dev;
-		push(cooling, { id: dev, type: read(dir + '/type'), cur: num(read(dir + '/cur_state')), max: num(read(dir + '/max_state')) });
+		push(cooling, { type: read(dir + '/type'), cur: num(read(dir + '/cur_state')), max: num(read(dir + '/max_state')) });
 	}
 
 	return { generated: time(), sensors, cooling };
@@ -113,10 +113,7 @@ function collect() {
 // rpcd registration: ubus object flab.sensors with the single method `status` (no arguments).
 return deferred({
 	'flab.sensors': {
-		status: {
-			call: function() {
-				return collect();
-			},
-		},
+		// Temperature sensors and cooling devices.
+		status: { call: collect },
 	},
 });

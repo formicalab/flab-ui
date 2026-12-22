@@ -4,6 +4,7 @@
 // a `uci get` reply, so the models of those pages read it as they always did. The plugin reads the committed config: edits staged in
 // this session are not in it (the editors refuse to save over them, see core/editpage.js).
 import { ubus } from './ubus.js';
+import { t } from './i18n.js';
 
 // The sections of one type of a `flab.network config` reply as `uci get` by type gives them: { name: { '.type', '.name',
 // '.anonymous', '.index', ...options } } in file order.
@@ -24,6 +25,6 @@ export function globalsSection(reply) {
 // an error, not an empty config the editor could save over.
 export async function readNetworkConfig() {
   const reply = await ubus('flab.network', 'config');
-  if (!reply?.sections) throw new Error('flab.network config does not report the section types this page needs; the plugin on the router is older than the page.');
+  if (!reply?.sections) throw new Error(t('flab.network config does not report the section types this page needs; the plugin on the router is older than the page.'));
   return reply;
 }

@@ -2,6 +2,7 @@
 // operations a save stages (as data, see core/ops.js), and the check that the router kept what was saved and that the firewall is still
 // loaded. No DOM and no network.
 import { flag, uciBool } from '../../core/fields.js';
+import { t } from '../../core/i18n.js';
 import { CONFIG, DEFAULT_FIELDS } from './schema.js';
 import { KINDS, KIND_KEYS, changedFields, fieldFor, formValues, isShown, live, zoneName } from './edit.js';
 import { forwardingWords, ruleWords, redirectWords, zoneLine } from './describe.js';
@@ -11,10 +12,10 @@ import { titleOf } from './validate.js';
 
 // A value for the review list: on/off, a comma list, the zone words, or "not set" / "default" when empty.
 function shown(f, v) {
-  if (f.type === 'bool') return v ? 'on' : 'off';
-  if (f.type === 'list') return v.length ? v.join(', ') : 'none';
-  if (v === '' || v == null) return f.default != null ? 'default' : 'not set';
-  if (v === '*' && f.zone) return 'any zone';
+  if (f.type === 'bool') return v ? t('on') : t('off');
+  if (f.type === 'list') return v.length ? v.join(', ') : t('none');
+  if (v === '' || v == null) return f.default != null ? t('default') : t('not set');
+  if (v === '*' && f.zone) return t('any zone');
   return String(v).length > 60 ? `${String(v).slice(0, 57)}…` : String(v);
 }
 
@@ -29,27 +30,36 @@ function lineOf(key, values) {
 function diffFields(fields, from, to, keyPrefix, labelPrefix) {
   return changedFields(fields, from, to).map(f => {
     const g = fieldFor(f, to);
-    return { key: `${keyPrefix}:${f.key}`, label: `${labelPrefix}: ${g.label}`, from: shown(f, from[f.key]), to: shown(f, to[f.key]) };
+    return { key: `${keyPrefix}:${f.key}`, label: `${labelPrefix}: ${t(g.label)}`, from: shown(f, from[f.key]), to: shown(f, to[f.key]) };
   });
 }
 
 // The name an item goes by in an order entry.
 const nameOf = item => item.values.name?.trim() || item.values.src || item.id;
 
+// The label of an item of a kind that was added.
+function newLabel(key, item) {
+  if (key === 'zones') return t('New zone {zone}', { zone: zoneName(item) });
+  if (key === 'forwardings') return t('New forwarding');
+  return key === 'rules' ? t('New rule') : t('New port forward');
+}
+
 // The differences between the router's config and the draft for the review list: [{ key, label, from, to }].
 export function changesOf(data, draft) {
-  const out = diffFields(DEFAULT_FIELDS, formValues(DEFAULT_FIELDS, data.defaults.values), draft.defaults, 'defaults', 'Global settings');
+  const out = diffFields(DEFAULT_FIELDS, formValues(DEFAULT_FIELDS, data.defaults.values), draft.defaults, 'defaults', t('Global settings'));
   for (const key of KIND_KEYS) {
-    const { fields, noun } = KINDS[key];
+    const { fields } = KINDS[key];
     const baseValues = id => formValues(fields, data[key].find(s => s.section === id)?.values ?? {});
     const alive = live(draft[key]);
     for (const item of draft[key]) {
       const title = titleOf(key, item, draft);
       if (item.isNew) {
         const at = alive.indexOf(item);
-        out.push({ key: `${key}:${item.id}`, label: `New ${noun}${key === 'zones' ? ` ${zoneName(item)}` : ''}`, from: 'none', to: `${lineOf(key, item.values)}${key === 'rules' || key === 'redirects' ? (at < alive.length - 1 ? ` (position ${at + 1})` : '') : ''}` });
+        const line = lineOf(key, item.values);
+        const moved = (key === 'rules' || key === 'redirects') && at < alive.length - 1;
+        out.push({ key: `${key}:${item.id}`, label: newLabel(key, item), from: t('none'), to: moved ? t('{line} (position {n})', { line, n: at + 1 }) : line });
       } else if (item.removed) {
-        out.push({ key: `${key}:${item.id}`, label: `Remove ${title.charAt(0).toLowerCase()}${title.slice(1)}`, from: lineOf(key, baseValues(item.id)), to: 'removed' });
+        out.push({ key: `${key}:${item.id}`, label: t('Remove {item}', { item: `${title.charAt(0).toLowerCase()}${title.slice(1)}` }), from: lineOf(key, baseValues(item.id)), to: t('removed') });
       } else {
         out.push(...diffFields(fields, baseValues(item.id), item.values, `${key}:${item.id}`, title));
       }
@@ -59,7 +69,7 @@ export function changesOf(data, draft) {
       const kept = alive.filter(i => !i.isNew);
       const was = data[key].map(s => s.section).filter(id => kept.some(i => i.id === id));
       if (kept.map(i => i.id).join('\n') !== was.join('\n')) {
-        out.push({ key: `${key}:order`, label: `${key === 'rules' ? 'Traffic rules' : 'Port forwards'}: order`, from: was.map(id => nameOf(kept.find(i => i.id === id))).join(' › '), to: kept.map(nameOf).join(' › ') });
+        out.push({ key: `${key}:order`, label: key === 'rules' ? t('Traffic rules: order') : t('Port forwards: order'), from: was.map(id => nameOf(kept.find(i => i.id === id))).join(' › '), to: kept.map(nameOf).join(' › ') });
       }
     }
   }
@@ -185,12 +195,22 @@ export function plan(data, draft) {
 // must have the fw4 table, with a chain set for exactly the enabled zones of the file (a zone the firewall refuses is not loaded).
 export function notLoaded(data, after) {
   if (!data.status?.running) return null;
-  if (!after.status?.running) return 'the firewall is no longer loaded: nftables has no fw4 table after the change.';
+  if (!after.status?.running) return t('the firewall is no longer loaded: nftables has no fw4 table after the change.');
   if (!after.loadedZones) return null;
   const wanted = after.zones.filter(z => uciBool(z.values.enabled, true) && z.values.name).map(z => z.values.name);
   const missing = wanted.filter(n => !after.loadedZones.includes(n)), stale = after.loadedZones.filter(n => !wanted.includes(n));
   if (!missing.length && !stale.length) return null;
-  return `the firewall did not load the new configuration (${missing.length ? `no rules for zone ${missing.join(', ')}` : `still has rules for zone ${stale.join(', ')}`}); it may refuse the configuration.`;
+  return missing.length
+    ? t('the firewall did not load the new configuration (no rules for zone {zones}); it may refuse the configuration.', { zones: missing.join(', ') })
+    : t('the firewall did not load the new configuration (still has rules for zone {zones}); it may refuse the configuration.', { zones: stale.join(', ') });
+}
+
+// The message that the number of items of a kind read back differs from the draft's.
+function countText(key, have, want) {
+  const vars = { have, want };
+  if (key === 'zones') return t('the number of zones ({have} instead of {want})', vars);
+  if (key === 'forwardings') return t('the number of forwardings ({have} instead of {want})', vars);
+  return key === 'rules' ? t('the number of rules ({have} instead of {want})', vars) : t('the number of port forwards ({have} instead of {want})', vars);
 }
 
 // Throws unless the config read back after the change (`after`, see readFirewall) holds what the draft asked for, and the firewall is still
@@ -198,19 +218,22 @@ export function notLoaded(data, after) {
 // router names it itself), and, when the firewall was loaded before, nftables has a chain set for exactly the enabled zones of the file.
 export function checkApplied(data, draft, after) {
   const left = [];
-  for (const f of changedFields(DEFAULT_FIELDS, formValues(DEFAULT_FIELDS, after.defaults.values), draft.defaults)) left.push(`Global settings: ${f.label}`);
+  for (const f of changedFields(DEFAULT_FIELDS, formValues(DEFAULT_FIELDS, after.defaults.values), draft.defaults)) left.push(t('Global settings: {text}', { text: t(f.label) }));
   for (const key of KIND_KEYS) {
-    const { fields, noun } = KINDS[key];
+    const { fields } = KINDS[key];
     const want = live(draft[key]), have = after[key];
     if (want.length !== have.length) {
-      left.push(`the number of ${noun}s (${have.length} instead of ${want.length})`);
+      left.push(countText(key, have.length, want.length));
       continue;
     }
     want.forEach((item, i) => {
-      for (const f of changedFields(fields, formValues(fields, have[i].values), item.values)) left.push(`${titleOf(key, item, draft)}: ${f.label}`);
+      for (const f of changedFields(fields, formValues(fields, have[i].values), item.values)) left.push(`${titleOf(key, item, draft)}: ${t(f.label)}`);
     });
   }
-  if (left.length) throw new Error(`the router did not keep ${left.slice(0, 6).join('; ')}${left.length > 6 ? `; and ${left.length - 6} more` : ''}.`);
+  if (left.length) {
+    const list = left.slice(0, 6).join('; ');
+    throw new Error(left.length > 6 ? t('the router did not keep {list}; and {n} more.', { list, n: left.length - 6 }) : t('the router did not keep {list}.', { list }));
+  }
   const why = notLoaded(data, after);
   if (why) throw new Error(why);
 }

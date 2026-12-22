@@ -1,25 +1,30 @@
 // Pure interpretation of network.interface dump for the Overview page.
 
+// Whether an IPv6 address is globally routable (not unspecified/loopback, link-local or unique local).
 const isGlobalV6 = address => {
   const a = address.toLowerCase();
   return !a.startsWith('::') && !a.startsWith('fe80:') && !a.startsWith('fc') && !a.startsWith('fd');
 };
 
+// Whether an IPv4 address is public: not private, loopback, link-local or carrier-grade NAT.
 const isGlobalV4 = address => {
   const [a, b] = address.split('.').map(Number);
   return !(a === 10 || a === 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 ||
     a === 192 && b === 168 || a === 100 && b >= 64 && b <= 127);
 };
 
+// The default route of an interface for one IP family, or null.
 const routeOf = (iface, family) => {
   const route = (iface.route ?? []).find(r =>
     family === 4 ? r.target === '0.0.0.0' && Number(r.mask) === 0 :
       r.target === '::' && Number(r.mask) === 0);
-  return route ? { target: route.target, gateway: route.nexthop, metric: Number(route.metric ?? 0) } : null;
+  return route ? { gateway: route.nexthop, metric: Number(route.metric ?? 0) } : null;
 };
 
+// The first address of `iface[key]` that passes `predicate`.
 const addressOf = (iface, key, predicate) => (iface[key] ?? []).find(a => predicate(a.address));
 
+// The interface carrying the default route of one IP family (lowest metric), with its address, gateway and DNS, or null.
 function wanOf(ifaces, family) {
   const candidates = ifaces
     .filter(i => i.up && !['loopback', 'lo'].includes(i.interface))
@@ -31,7 +36,6 @@ function wanOf(ifaces, family) {
       const address = addressOf(i, key, family === 4 ? isGlobalV4 : isGlobalV6) ?? (family === 4 ? (i[key] ?? [])[0] : null);
       return route ? {
         name: i.interface,
-        device: i.l3_device || i.device,
         proto: i.proto,
         uptime: i.uptime,
         address: address?.address ?? null,
@@ -49,6 +53,7 @@ function wanOf(ifaces, family) {
   return candidates[0] ?? null;
 }
 
+// The global IPv6 prefixes delegated to the router (each once), with the parts assigned to its interfaces.
 function prefixStatus(ifaces) {
   const prefixes = ifaces.flatMap(i =>
     (i['ipv6-prefix'] ?? [])
@@ -70,6 +75,7 @@ function prefixStatus(ifaces) {
   return unique.sort((a, b) => a.mask - b.mask || a.source.localeCompare(b.source));
 }
 
+// What the Overview shows about the Internet connection, from a network.interface dump (null when the call failed).
 export function readOverviewNetwork(dump) {
   // No dump at all (call failed or not permitted) is not the same as "no WAN": say so instead of claiming Offline.
   const unavailable = !Array.isArray(dump?.interface);

@@ -1,12 +1,17 @@
 // Pure DOM-free model for the Web server (uhttpd) section of System settings: reading /etc/config/uhttpd, building
 // the editable draft, computing human-readable changes for the review bell, validating (including self-lockout guards),
 // building UCI ops, and verifying read-back after apply.
+import { trimmed } from '../../core/fields.js';
+import { sectionOps } from '../../core/ops.js';
+import { t } from '../../core/i18n.js';
+
 export const CONFIG = 'uhttpd';
 
+// A list option as an array: a single value stays one item (uhttpd listen addresses contain no separator to split on).
 const asList = v => (Array.isArray(v) ? v.map(String) : v != null && v !== '' ? [String(v)] : []);
+// The list typed in a textarea: one item per line, spaces or commas also separate.
 const parseLines = v => String(v ?? '').split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
 const boolOf = v => v === '1' || v === true;
-const strOf = v => (v == null ? '' : String(v).trim());
 const listEq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 const INSTANCE_FIELDS = [
@@ -40,17 +45,20 @@ const DEFAULT_FIELDS = [
   { key: 'location', label: 'Location', type: 'string', def: 'Unknown' },
 ];
 
+// The values of the `fields` of one raw section: lists as arrays, switches as booleans, the rest trimmed strings.
 function normSection(raw, fields) {
   const values = {};
   for (const f of fields) {
     const v = raw?.[f.key];
     if (f.type === 'list') values[f.key] = asList(v);
     else if (f.type === 'bool') values[f.key] = boolOf(v);
-    else values[f.key] = strOf(v ?? f.def ?? '');
+    else values[f.key] = trimmed(v ?? f.def ?? '');
   }
   return values;
 }
 
+// The uhttpd instances ('main' first) and the certificate defaults from `uci get uhttpd`, plus whether the daemon runs
+// (`service list`) and the certificate pairs found on the router (flab.system certs).
 export function readUhttpd(cfg, svc = null, certs = null) {
   const instances = [];
   let defaults = null;
@@ -68,6 +76,7 @@ export function readUhttpd(cfg, svc = null, certs = null) {
   };
 }
 
+// The form's values; lists become one item per line for their textarea.
 export function draftFrom(base) {
   const instances = {};
   for (const inst of base.instances) {
@@ -82,42 +91,48 @@ export function draftFrom(base) {
   return { instances, defaults };
 }
 
+// A value as the review list shows it.
 function fmtVal(f, val) {
-  if (f.type === 'bool') return val ? 'on' : 'off';
-  if (f.type === 'list') return val.length ? val.join(', ') : '(empty)';
-  return val || '(default)';
+  if (f.type === 'bool') return val ? t('on') : t('off');
+  if (f.type === 'list') return val.length ? val.join(', ') : t('(empty)');
+  return val || t('(default)');
 }
 
+// A draft value in the form it is compared and written.
 function normDraftVal(f, val) {
   if (f.type === 'list') return parseLines(val);
   if (f.type === 'bool') return Boolean(val);
-  return strOf(val);
+  return trimmed(val);
 }
 
+// Whether two normalized values of field `f` are equal.
+const sameValue = (f, a, b) => (f.type === 'list' ? listEq(a, b) : a === b);
+
+// The fields of one section that the draft `dv` changes, as [field, old, new].
+const changedFields = (fields, values, dv) => fields
+  .map(f => [f, values[f.key], normDraftVal(f, dv[f.key])])
+  .filter(([f, a, b]) => !sameValue(f, a, b));
+
+// The changes for the review list.
 export function changesOf(base, draft) {
   const out = [];
   for (const inst of base.instances) {
     const dv = draft.instances?.[inst.name];
     if (!dv) continue;
-    for (const f of INSTANCE_FIELDS) {
-      const a = inst.values[f.key];
-      const b = normDraftVal(f, dv[f.key]);
-      const same = f.type === 'list' ? listEq(a, b) : a === b;
-      if (!same) out.push({ key: `${inst.name}.${f.key}`, label: `${inst.name}: ${f.label}`, from: fmtVal(f, a), to: fmtVal(f, b) });
-    }
+    for (const [f, a, b] of changedFields(INSTANCE_FIELDS, inst.values, dv))
+      out.push({ key: `${inst.name}.${f.key}`, label: `${inst.name}: ${t(f.label)}`, from: fmtVal(f, a), to: fmtVal(f, b) });
   }
   if (base.defaults && draft.defaults) {
-    for (const f of DEFAULT_FIELDS) {
-      const a = base.defaults.values[f.key];
-      const b = normDraftVal(f, draft.defaults[f.key]);
-      if (a !== b) out.push({ key: `defaults.${f.key}`, label: `defaults: ${f.label}`, from: fmtVal(f, a), to: fmtVal(f, b) });
-    }
+    for (const [f, a, b] of changedFields(DEFAULT_FIELDS, base.defaults.values, draft.defaults))
+      out.push({ key: `defaults.${f.key}`, label: t('defaults: {label}', { label: t(f.label) }), from: fmtVal(f, a), to: fmtVal(f, b) });
   }
   return out;
 }
 
 export const isDirty = (base, draft) => changesOf(base, draft).length > 0;
 
+// Errors and warnings (see core/editpage.js), including the ones that would lock the user out of this page: `isHttps` is
+// whether the page itself was loaded over HTTPS.
 export function problems(base, draft, { isHttps = false } = {}) {
   const errors = [];
   const warnings = [];
@@ -127,41 +142,42 @@ export function problems(base, draft, { isHttps = false } = {}) {
     const isMain = inst.name === 'main';
     const http = parseLines(dv.listen_http);
     const https = parseLines(dv.listen_https);
-    const cert = strOf(dv.cert);
-    const key = strOf(dv.key);
-    const home = strOf(dv.home);
-    const ubusPrefix = strOf(dv.ubus_prefix);
+    const cert = trimmed(dv.cert);
+    const key = trimmed(dv.key);
+    const home = trimmed(dv.home);
+    const ubusPrefix = trimmed(dv.ubus_prefix);
 
     if (!http.length && !https.length)
-      errors.push({ key: `${inst.name}.listen_https`, message: `${inst.name}: Specify at least one HTTP or HTTPS listen address.` });
+      errors.push({ key: `${inst.name}.listen_https`, text: t('{name}: Specify at least one HTTP or HTTPS listen address.', { name: inst.name }) });
     if (isMain && isHttps && !https.length)
-      errors.push({ key: `${inst.name}.listen_https`, message: 'Cannot remove all HTTPS listeners on main while signed in over HTTPS.' });
+      errors.push({ key: `${inst.name}.listen_https`, text: t('Cannot remove all HTTPS listeners on main while signed in over HTTPS.') });
     if (isMain && !ubusPrefix)
-      errors.push({ key: `${inst.name}.ubus_prefix`, message: 'ubus_prefix is required on main so flab-ui can talk to rpcd.' });
+      errors.push({ key: `${inst.name}.ubus_prefix`, text: t('ubus_prefix is required on main so flab-ui can talk to rpcd.') });
     if ((cert && !key) || (!cert && key))
-      errors.push({ key: `${inst.name}.${cert ? 'key' : 'cert'}`, message: `${inst.name}: TLS certificate and private key paths must both be set or both empty.` });
+      errors.push({ key: `${inst.name}.${cert ? 'key' : 'cert'}`, text: t('{name}: TLS certificate and private key paths must both be set or both empty.', { name: inst.name }) });
     if (!home)
-      errors.push({ key: `${inst.name}.home`, message: `${inst.name}: Document root (home) is required.` });
+      errors.push({ key: `${inst.name}.home`, text: t('{name}: Document root (home) is required.', { name: inst.name }) });
     if (https.length && (!cert || !key))
-      warnings.push({ key: `${inst.name}.cert`, message: `${inst.name}: HTTPS listener configured without explicit cert/key paths (uhttpd will use self-signed defaults).` });
+      warnings.push(t('{name}: HTTPS listener configured without explicit cert/key paths (uhttpd will use self-signed defaults).', { name: inst.name }));
 
     for (const f of INSTANCE_FIELDS.filter(x => x.type === 'int')) {
-      const raw = strOf(dv[f.key]);
+      const raw = trimmed(dv[f.key]);
       if (raw === '') continue;
       if (!/^\d+$/.test(raw) || Number(raw) < f.min || Number(raw) > f.max)
-        errors.push({ key: `${inst.name}.${f.key}`, message: `${inst.name}: ${f.label} must be between ${f.min} and ${f.max}.` });
+        errors.push({ key: `${inst.name}.${f.key}`, text: t('{name}: {label} must be between {min} and {max}.', { name: inst.name, label: t(f.label), min: f.min, max: f.max }) });
     }
   }
   if (base.defaults && draft.defaults) {
     for (const f of DEFAULT_FIELDS.filter(x => x.type === 'int')) {
-      const raw = strOf(draft.defaults[f.key]);
-      if (raw === '' || !/^\d+$/.test(raw) || Number(raw) < f.min || Number(raw) > f.max)
-        errors.push({ key: `defaults.${f.key}`, message: `defaults: ${f.label} must be between ${f.min} and ${f.max}.` });
+      const raw = trimmed(draft.defaults[f.key]);
+      if (!/^\d+$/.test(raw) || Number(raw) < f.min || Number(raw) > f.max)
+        errors.push({ key: `defaults.${f.key}`, text: t('defaults: {label} must be between {min} and {max}.', { label: t(f.label), min: f.min, max: f.max }) });
     }
   }
   return { errors, warnings };
 }
 
+// The UCI operations: changed options are set, emptied ones deleted; an emptied certificate default goes back to its default.
 export function plan(base, draft) {
   const ops = [];
   for (const inst of base.instances) {
@@ -169,30 +185,21 @@ export function plan(base, draft) {
     if (!dv) continue;
     const setVals = {};
     const delOpts = [];
-    for (const f of INSTANCE_FIELDS) {
-      const a = inst.values[f.key];
-      const b = normDraftVal(f, dv[f.key]);
-      const same = f.type === 'list' ? listEq(a, b) : a === b;
-      if (same) continue;
+    for (const [f, , b] of changedFields(INSTANCE_FIELDS, inst.values, dv)) {
       if (f.type === 'bool') setVals[f.key] = b ? '1' : '0';
-      else if (f.type === 'list') { if (b.length) setVals[f.key] = b; else delOpts.push(f.key); }
-      else { if (b !== '') setVals[f.key] = b; else delOpts.push(f.key); }
+      else if (b.length) setVals[f.key] = b;
+      else delOpts.push(f.key);
     }
-    if (Object.keys(setVals).length) ops.push({ op: 'set', config: CONFIG, section: inst.name, values: setVals });
-    if (delOpts.length) ops.push({ op: 'delete', config: CONFIG, section: inst.name, options: delOpts });
+    ops.push(...sectionOps(CONFIG, inst.name, setVals, delOpts));
   }
   if (base.defaults && draft.defaults) {
-    const setVals = {};
-    for (const f of DEFAULT_FIELDS) {
-      const a = base.defaults.values[f.key];
-      const b = normDraftVal(f, draft.defaults[f.key]);
-      if (a !== b) setVals[f.key] = b || f.def || '';
-    }
-    if (Object.keys(setVals).length) ops.push({ op: 'set', config: CONFIG, section: base.defaults.name, values: setVals });
+    const setVals = Object.fromEntries(changedFields(DEFAULT_FIELDS, base.defaults.values, draft.defaults).map(([f, , b]) => [f.key, b || f.def || '']));
+    ops.push(...sectionOps(CONFIG, base.defaults.name, setVals));
   }
   return ops;
 }
 
+// Throws when the configuration read back after the apply does not hold the saved values.
 export function checkApplied(base, after, draft) {
   const stuck = [];
   for (const inst of base.instances) {
@@ -200,23 +207,12 @@ export function checkApplied(base, after, draft) {
     if (!dv) continue;
     const post = after.instances.find(i => i.name === inst.name);
     if (!post) { stuck.push(inst.name); continue; }
-    for (const f of INSTANCE_FIELDS) {
-      const before = inst.values[f.key];
-      const wanted = normDraftVal(f, dv[f.key]);
-      const same = f.type === 'list' ? listEq(before, wanted) : before === wanted;
-      if (same) continue;
-      const actual = post.values[f.key];
-      const ok = f.type === 'list' ? listEq(actual, wanted) : actual === wanted;
-      if (!ok) stuck.push(`${inst.name}.${f.key}`);
-    }
+    for (const [f, , wanted] of changedFields(INSTANCE_FIELDS, inst.values, dv))
+      if (!sameValue(f, post.values[f.key], wanted)) stuck.push(`${inst.name}.${f.key}`);
   }
   if (base.defaults && draft.defaults && after.defaults) {
-    for (const f of DEFAULT_FIELDS) {
-      const before = base.defaults.values[f.key];
-      const wanted = normDraftVal(f, draft.defaults[f.key]);
-      if (before === wanted) continue;
+    for (const [f, , wanted] of changedFields(DEFAULT_FIELDS, base.defaults.values, draft.defaults))
       if (after.defaults.values[f.key] !== wanted) stuck.push(`defaults.${f.key}`);
-    }
   }
-  if (stuck.length) throw new Error(`uhttpd did not keep the saved values (${stuck.join(', ')}).`);
+  if (stuck.length) throw new Error(t('uhttpd did not keep the saved values ({list}).', { list: stuck.join(', ') }));
 }

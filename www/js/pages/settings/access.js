@@ -5,16 +5,19 @@
 import { h } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
 import { AuthError, can, ubus } from '../../core/ubus.js';
-import { alert, badge, button, closeButton, linkButton, mono, muted } from '../../core/ui.js';
+import { alert, badge, button, dismissAlert, linkButton, mono, muted, replyText } from '../../core/ui.js';
 import { openDialog } from '../../core/modal.js';
 
+// One OpenSSH public key line: a supported type, the base64 key and an optional comment.
 const KEY_RE = /^(ssh-ed25519|sk-ssh-ed25519@openssh\.com|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa|ssh-mldsa44-ed25519)\s+[A-Za-z0-9+/=]{32,2048}(\s+\S.*)?$/;
 const STRENGTH_KIND = { good: 'success', fair: 'warning', weak: 'danger' };
 
+// Survives the redraw of every poll: a call in progress and the outcomes of the last key save and password change.
 const keyState = { busy: false, msg: null, pwMsg: null };
 
 export const accessBusy = () => keyState.busy;
 
+// Asks for a new root password (typed twice) and sets it through flab.system.
 function openPasswordDialog(rerender, reload) {
   const pw1 = h('input', { type: 'password', className: 'form-control form-control-sm', autocomplete: 'new-password', placeholder: t('At least 8 characters') });
   const pw2 = h('input', { type: 'password', className: 'form-control form-control-sm', autocomplete: 'new-password', placeholder: t('Repeat new password') });
@@ -35,7 +38,7 @@ function openPasswordDialog(rerender, reload) {
     rerender();
     try {
       const r = await ubus('flab.system', 'password_set', { password });
-      if (!r?.ok) throw new Error(r?.error || t('Could not update the root password.'));
+      if (!r?.ok) throw new Error(replyText(r, t('Could not update the root password.')));
       keyState.pwMsg = { kind: 'success', text: t('Root password updated.') };
     } catch (e) {
       if (e instanceof AuthError) { reload?.(); return; }
@@ -58,13 +61,14 @@ function openPasswordDialog(rerender, reload) {
   });
 }
 
+// Replaces /etc/dropbear/authorized_keys with `lines`.
 async function saveKeys(lines, rerender, reload) {
   keyState.busy = true;
   keyState.msg = null;
   rerender();
   try {
     const r = await ubus('flab.system', 'ssh_keys_save', { keys: lines });
-    if (!r?.ok) throw new Error(r?.error || t('Could not save SSH keys.'));
+    if (!r?.ok) throw new Error(replyText(r, t('Could not save SSH keys.')));
     keyState.msg = { kind: 'success', text: tn('{n} SSH key saved to /etc/dropbear/authorized_keys.', '{n} SSH keys saved to /etc/dropbear/authorized_keys.', r.count) };
     await reload();
   } catch (e) {
@@ -76,6 +80,7 @@ async function saveKeys(lines, rerender, reload) {
   }
 }
 
+// Asks for a public key, checks its form and appends it to the `existing` ones.
 function openAddKeyDialog(existing, rerender, reload) {
   const input = h('textarea', {
     className: 'form-control font-monospace small',
@@ -111,6 +116,7 @@ function openAddKeyDialog(existing, rerender, reload) {
   });
 }
 
+// Confirms removing a key, warning when that leaves no way to sign in by SSH.
 function confirmRemoveKey(keys, idx, passwordAuthOn, rerender, reload) {
   const target = keys[idx];
   const lastKeyLockout = keys.length === 1 && !passwordAuthOn;
@@ -129,6 +135,7 @@ function confirmRemoveKey(keys, idx, passwordAuthOn, rerender, reload) {
   });
 }
 
+// The Dropbear controls, queued in the page's draft; warns before password sign-in is off without any key.
 function dropbearCard(ctx, keys) {
   const dv = ctx.draft.dropbear;
   if (!dv) return h('div', { className: 'text-secondary' }, t('No Dropbear SSH configuration found.'));
@@ -176,6 +183,7 @@ function dropbearCard(ctx, keys) {
     warnBox);
 }
 
+// The section's body: the SSH server, the authorized keys, the root password and a link to the web server section.
 export function accessPanel(ctx) {
   const acc = ctx.data.access;
   if (!acc) return h('div', { className: 'text-secondary' }, t('Remote access configuration is not available on this router.'));
@@ -189,8 +197,7 @@ export function accessPanel(ctx) {
         h('div', { className: 'subheader mb-0' }, t('Authorized SSH keys')),
         h('div', { className: 'text-secondary small' }, mono('/etc/dropbear/authorized_keys'))),
       canEditKeys ? button('Add SSH key', 'plus-lg', () => openAddKeyDialog(keys, ctx.rerender, ctx.reload), 'btn-outline-primary', { disabled: keyState.busy }) : null),
-    keyState.msg ? h('div', { className: `alert alert-${keyState.msg.kind} alert-dismissible mb-0`, role: 'status' },
-      keyState.msg.text, closeButton(() => { keyState.msg = null; ctx.rerender(); }, 'Dismiss')) : null,
+    keyState.msg ? dismissAlert(keyState.msg.kind, keyState.msg.text, () => { keyState.msg = null; ctx.rerender(); }, 'status') : null,
     keys.length
       ? h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter mb-0' },
         h('thead', {}, h('tr', {},
@@ -211,13 +218,12 @@ export function accessPanel(ctx) {
       h('div', {},
         h('div', { className: 'subheader mb-0' }, t('Root password')),
         h('div', { className: 'text-secondary small' }, t('Change the system root password for web UI and SSH access.'))),
-      button('Change root password', 'key', () => openPasswordDialog(ctx.rerender, ctx.reload), 'btn-outline-secondary btn-sm', { disabled: keyState.busy })),
-    keyState.pwMsg ? h('div', { className: `alert alert-${keyState.pwMsg.kind} alert-dismissible mb-0`, role: 'status' },
-      keyState.pwMsg.text, closeButton(() => { keyState.pwMsg = null; ctx.rerender(); }, 'Dismiss')) : null) : null;
+      button('Change root password', 'key', () => openPasswordDialog(ctx.rerender, ctx.reload), 'btn-outline-secondary', { disabled: keyState.busy })),
+    keyState.pwMsg ? dismissAlert(keyState.pwMsg.kind, keyState.pwMsg.text, () => { keyState.pwMsg = null; ctx.rerender(); }, 'status') : null) : null;
 
   const webLink = ctx.data.uhttpd?.instances?.length ? h('div', { className: 'text-secondary small pt-3 border-top' },
     t('HTTP/HTTPS web server settings (uhttpd) are managed in the '),
-    linkButton(t('Web server'), () => ctx.layout.jump('uhttpd'), 'p-0 align-baseline'),
+    linkButton(t('Web server'), () => ctx.layout.jump('uhttpd'), {}, 'align-baseline'),
     t(' section.')) : null;
 
   return h('div', { className: 'vstack gap-3' },

@@ -162,7 +162,7 @@ function pick_options(section, names) {
 
 //#region Unbound
 
-// `unbound-control status` as { version, uptime, threads, modules, validator }, or null when it printed no version
+// `unbound-control status` as { version, uptime, threads, validator }, or null when it printed no version
 // (control disabled, no socket, unbound-control missing).
 function parse_unbound_status(text) {
 	let st = {};
@@ -175,7 +175,7 @@ function parse_unbound_status(text) {
 		return null;
 	let up = match(st.uptime ?? '', /^([0-9]+)/);
 	return {
-		version: st.version, uptime: up ? +up[1] : null, threads: num(st.threads), modules: st.modules ?? '',
+		version: st.version, uptime: up ? +up[1] : null, threads: num(st.threads),
 		validator: match(st.modules ?? '', /[[:space:]]validator[[:space:]]/) != null,
 	};
 }
@@ -308,16 +308,17 @@ function collect_unbound(info, section, warnings) {
 	let out = { version: null, uptime: null, control: null, stats: null, forwards: [], local_names: null, validating: null, private_domains: [] };
 	// The rebind-protection exceptions: those UCI generates (the local domain), then those the user lists in the srv file,
 	// each name once.
+	let confs = map(UNBOUND_CONFS, (path) => sysfs_raw(path));
 	let seen = {};
-	for (let spec in [ [ UNBOUND_CONFS[0], 'uci' ], [ UNBOUND_SRV, 'file' ] ])
-		for (let n in parse_private_domains(sysfs_raw(spec[0])))
+	for (let spec in [ [ confs[0], 'uci' ], [ sysfs_raw(UNBOUND_SRV), 'file' ] ])
+		for (let n in parse_private_domains(spec[0]))
 			if (!seen[n]) {
 				seen[n] = true;
 				push(out.private_domains, { name: n, source: spec[1] });
 			}
 	let blocks = [];
-	for (let path in UNBOUND_CONFS)
-		for (let b in parse_forward_blocks(sysfs_raw(path)))
+	for (let text in confs)
+		for (let b in parse_forward_blocks(text))
 			push(blocks, b);
 	let st = null;
 	if (info.running) {
@@ -328,7 +329,6 @@ function collect_unbound(info, section, warnings) {
 		out.version = st.version;
 		out.uptime = st.uptime;
 		out.validating = st.validator;
-		out.stats = null;
 		let raw = parse_key_values(run('unbound-control stats_noreset 2>/dev/null'));
 		if (raw)
 			out.stats = unbound_stats(raw);
@@ -592,14 +592,12 @@ function status() {
 	let sockets = resolver_sockets(parse_netstat(net), ports);
 	if (trim(net) == '')
 		push(warnings, 'The listening sockets could not be read.');
-	for (let e in ['unbound', 'dnsmasq'])
-		engines[e].listens53 = length(filter(sockets, s => s.engine == e && s.port == 53)) > 0;
-
 	// The engine that answers: the one listening on port 53, else any that runs (Unbound first).
+	let listens53 = (e) => length(filter(sockets, s => s.engine == e && s.port == 53)) > 0;
 	let engine = null;
-	if (engines.unbound.running && engines.unbound.listens53)
+	if (engines.unbound.running && listens53('unbound'))
 		engine = 'unbound';
-	else if (engines.dnsmasq.running && engines.dnsmasq.listens53)
+	else if (engines.dnsmasq.running && listens53('dnsmasq'))
 		engine = 'dnsmasq';
 	else if (engines.unbound.running)
 		engine = 'unbound';
@@ -699,6 +697,7 @@ function status() {
 // rpcd registration: ubus object flab.dns. `status` takes no arguments.
 return deferred({
 	'flab.dns': {
+		// Resolver engines, forwarders, counters and settings.
 		status: {
 			call: function(request) {
 				return status();

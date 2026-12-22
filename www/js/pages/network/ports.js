@@ -5,7 +5,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, button, cardHead, muted, trend } from '../../core/ui.js';
-import { t } from '../../core/i18n.js';
+import { t, tn } from '../../core/i18n.js';
 import { fmtBytes, fmtLine, fmtNum } from '../../core/format.js';
 import { fmtSpeed, traffic, newFlaps, newErrors, errorsOf, dropsOf, hwLines, hwSummary, jackOrder, switchLine, STP_ROLE, stpKind } from './util.js';
 import { diagnosticsPanel } from './diagnostics.js';
@@ -35,12 +35,12 @@ function negotiation(p) {
   if (!p.carrier) return null;
   const flow = p.flow ?? [];
   const limits = p.max_speed != null || p.partner_max != null || flow.length
-    ? `${p.max_speed != null ? `max ${fmtSpeed(p.max_speed)} · partner ${fmtSpeed(p.partner_max)}` : ''}${flow.length ? `${p.max_speed != null ? ' · ' : ''}pause ${flow.join('/')}` : ''}`
+    ? [p.max_speed != null ? t('max {speed} · partner {partner}', { speed: fmtSpeed(p.max_speed), partner: fmtSpeed(p.partner_max) }) : null, flow.length ? t('pause {flow}', { flow: flow.join('/') }) : null].filter(Boolean).join(' · ')
     : null;
   const badges = [
-    p.autoneg === false ? badge('forced', 'warning', 'The speed and duplex are set, not negotiated') : null,
-    p.downshifted ? badge(`downshifted from ${fmtSpeed(Math.min(p.max_speed, p.partner_max))}`, 'warning', 'Both ends can do better than the negotiated speed') : null,
-    p.eee ? badge(p.eee.enabled ? (p.eee.active ? 'EEE active' : 'EEE idle') : 'EEE off', p.eee.active ? 'info' : '',
+    p.autoneg === false ? badge(t('forced'), 'warning', 'The speed and duplex are set, not negotiated') : null,
+    p.downshifted ? badge(t('downshifted from {speed}', { speed: fmtSpeed(Math.min(p.max_speed, p.partner_max)) }), 'warning', 'Both ends can do better than the negotiated speed') : null,
+    p.eee ? badge(p.eee.enabled ? (p.eee.active ? t('EEE active') : t('EEE idle')) : t('EEE off'), p.eee.active ? 'info' : '',
       'Energy-Efficient Ethernet lets the link sleep between frames. "Idle" means it is on but the link is not sleeping now; turn it off if it causes dropped frames or latency.') : null,
   ].filter(Boolean);
   return badges.length || limits ? h('div', { className: 'neg text-wrap', style: 'min-width: 8rem; max-width: 12rem' }, badges.length ? h('div', { className: 'd-flex flex-wrap gap-1' }, badges) : null, limits ? h('div', { className: 'text-secondary small' }, limits) : null) : null;
@@ -49,13 +49,13 @@ function negotiation(p) {
 // Errors and drops with a button that opens the breakdown row below (only when the backend has one).
 function errorsCell(p) {
   const errs = errorsOf(p), drops = dropsOf(p);
-  if (!errs && !drops) return badge('clean', 'success');
+  if (!errs && !drops) return badge(t('clean'), 'success');
   const open = expanded.has(p.name);
   return h('div', {},
     h('div', { className: 'd-flex flex-wrap gap-1' },
-      errs ? badge(`${fmtNum(errs)} errors`, newErrors(p) ? 'danger' : 'warning') : null,
-      drops ? badge(`${fmtNum(drops)} drops`, '') : null),
-    p.diagnostics ? h('div', { className: 'mt-1' }, button(open ? 'Hide details' : 'Details', open ? 'chevron-up' : 'chevron-down', () => {
+      errs ? badge(tn('{n} error', '{n} errors', errs, { n: fmtNum(errs) }), newErrors(p) ? 'danger' : 'warning') : null,
+      drops ? badge(tn('{n} drop', '{n} drops', drops, { n: fmtNum(drops) }), '') : null),
+    p.diagnostics ? h('div', { className: 'mt-1' }, button(open ? t('Hide details') : t('Details'), open ? 'chevron-up' : 'chevron-down', () => {
       if (expanded.has(p.name)) expanded.delete(p.name); else expanded.add(p.name);
       rerender();
     }, 'btn-outline-secondary diag-btn')) : null);
@@ -68,12 +68,12 @@ function linkCell(p) {
   const neg = negotiation(p);
   return h('div', {},
     p.carrier
-      ? h('div', { className: 'd-flex align-items-center gap-2', title: 'Link up' }, h('span', { className: 'status-dot status-green' }), h('strong', {}, `${fmtSpeed(p.speed)} ${p.duplex ?? ''}`))
-      : badge(p.up ? 'no link' : 'disabled', ''),
+      ? h('div', { className: 'd-flex align-items-center gap-2', title: t('Link up') }, h('span', { className: 'status-dot status-green' }), h('strong', {}, `${fmtSpeed(p.speed)} ${p.duplex ?? ''}`))
+      : badge(p.up ? t('no link') : t('disabled'), ''),
     neg,
-    p.carrier_changes != null ? h('div', { className: 'text-secondary small' }, `${fmtNum(p.carrier_changes)} link change${p.carrier_changes === 1 ? '' : 's'}`) : null,
-    newFlaps(p) ? badge(`+${newFlaps(p)} now`, 'warning') : null,
-    alarms.length ? badge('optical alarm', 'danger', alarms.join(', ')) : null);
+    p.carrier_changes != null ? h('div', { className: 'text-secondary small' }, tn('{n} link change', '{n} link changes', p.carrier_changes, { n: fmtNum(p.carrier_changes) })) : null,
+    newFlaps(p) ? badge(t('+{n} now', { n: newFlaps(p) }), 'warning') : null,
+    alarms.length ? badge(t('optical alarm'), 'danger', alarms.join(', ')) : null);
 }
 
 // The jack icon's color state: 'down' without carrier, 'warn' when downshifted, flapping/erroring since the page was opened or the
@@ -89,12 +89,12 @@ const JACK = { up: 'bg-success-lt', warn: 'bg-warning-lt', down: 'bg-secondary-l
 // The role under a port's name: LAN or WAN from the board, or what a switch's CPU link is (the SoC MAC that only feeds a switch).
 function roleOf(p) {
   if (p.board?.role) return p.board.role.toUpperCase();
-  return p.role === 'conduit' ? 'CPU link' : null;
+  return p.role === 'conduit' ? t('CPU link') : null;
 }
 
 // The Port column: the jack icon (green up, amber warning, gray no link), the name, its LAN/WAN role, and its MAC.
 function portCell(p) {
-  const title = [`${p.name} · ${p.mac ?? ''}`, p.carrier ? `Link ${fmtSpeed(p.speed)} ${p.duplex ?? ''}` : 'No link'].join('\n');
+  const title = [`${p.name} · ${p.mac ?? ''}`, p.carrier ? t('Link {speed} {duplex}', { speed: fmtSpeed(p.speed), duplex: p.duplex ?? '' }) : t('No link')].join('\n');
   const role = roleOf(p);
   const state = portState(p);
   return h('td', {},
@@ -114,20 +114,16 @@ const rateLine = (arrow, now, values, cls, graph) => h('div', { className: 'd-fl
 
 // The Throughput column: the live rate in each direction with a graph of the recent rates, and the totals. A port without counters of its
 // own (a swconfig port) says so instead of drawing an empty graph.
-function throughputBody(p) {
-  const t = traffic(p.name);
+function throughputCell(p) {
+  const rate = traffic(p.name);
   const counted = p.stats?.rx_bytes != null;
-  const graph = t.rx.length >= 3 || t.tx.length >= 3;
-  return [
+  const graph = rate.rx.length >= 3 || rate.tx.length >= 3;
+  return h('td', { className: 'port-rate num text-nowrap' },
     p.carrier && counted
-      ? h('div', {}, rateLine('arrow-down', t.rxNow, t.rx, 'text-primary', graph), rateLine('arrow-up', t.txNow, t.tx, 'text-success', graph), graph ? null : h('div', { className: 'text-secondary small' }, 'measuring…'))
-      : h('div', { className: 'text-secondary' }, p.carrier ? 'no counters' : '–'),
-    counted ? h('div', { className: 'text-secondary small' }, `total ↓ ${fmtBytes(p.stats.rx_bytes)} ↑ ${fmtBytes(p.stats.tx_bytes)}`) : null,
-  ];
+      ? h('div', {}, rateLine('arrow-down', rate.rxNow, rate.rx, 'text-primary', graph), rateLine('arrow-up', rate.txNow, rate.tx, 'text-success', graph), graph ? null : h('div', { className: 'text-secondary small' }, t('measuring…')))
+      : h('div', { className: 'text-secondary' }, p.carrier ? t('no counters') : '–'),
+    counted ? h('div', { className: 'text-secondary small' }, t('total ↓ {rx} ↑ {tx}', { rx: fmtBytes(p.stats.rx_bytes), tx: fmtBytes(p.stats.tx_bytes) })) : null);
 }
-
-// The Throughput column as a table cell.
-const throughputCell = p => h('td', { className: 'port-rate num text-nowrap' }, ...throughputBody(p));
 
 // The Bridge and VLANs column: the bridge a port belongs to with its spanning-tree state and role and the MAC addresses learned on it (or "not bridged"), then
 // the VLAN devices on the port with their state. The VLAN tables are on the VLANs tab of Devices and Interfaces.
@@ -135,10 +131,10 @@ function bridgeCell(p) {
   const vlans = p.vlans ?? [];
   return h('div', {},
     p.bridge
-      ? h('div', {}, h('div', { className: 'badge-list' }, badge(p.bridge, 'info'), p.brport ? badge(p.brport.state_name, stpKind(p.brport.state_name)) : null),
-        p.brport?.role ? h('div', { className: 'text-secondary small' }, `${STP_ROLE[p.brport.role]} · cost ${p.brport.path_cost}`) : null,
-        p.macs != null ? h('div', { className: 'text-secondary small' }, `${fmtNum(p.macs)} MAC${p.macs === 1 ? '' : 's'} learned`) : null)
-      : muted('not bridged'),
+      ? h('div', {}, h('div', { className: 'badge-list' }, badge(p.bridge, 'info'), p.brport ? badge(t(p.brport.state_name), stpKind(p.brport.state_name)) : null),
+        p.brport?.role ? h('div', { className: 'text-secondary small' }, `${t(STP_ROLE[p.brport.role])} · ${t('cost {cost}', { cost: p.brport.path_cost })}`) : null,
+        p.macs != null ? h('div', { className: 'text-secondary small' }, tn('{n} MAC learned', '{n} MACs learned', p.macs, { n: fmtNum(p.macs) })) : null)
+      : muted(t('not bridged')),
     vlans.length ? h('div', { className: 'badge-list mt-1' }, vlans.map(v => badge(`${v.name} (${v.vid})`, v.up ? 'success' : 'danger'))) : null);
 }
 
@@ -146,8 +142,8 @@ function bridgeCell(p) {
 // is another chip, the optical module and what it reads; the words are the driver, its bus and the medium.
 function hwFacts(p) {
   const hw = p.hardware;
-  const optics = hwLines(p).find(([k]) => k === 'Optics')?.[1];
-  return { lines: [...hwSummary(p), optics].filter(Boolean), words: [hw?.driver, hw?.bus, hw?.media === 'MII' ? 'internal link' : hw?.media].filter(Boolean) };
+  const optics = hwLines(p).find(([k]) => k === t('Optics'))?.[1];
+  return { lines: [...hwSummary(p), optics].filter(Boolean), words: [hw?.driver, hw?.bus, hw?.media === 'MII' ? t('internal link') : hw?.media].filter(Boolean) };
 }
 
 // What three or more ports have in common (the SoC MAC, driver, bus and medium of the board's own ports) is said once above the table, not on every row.
@@ -156,16 +152,16 @@ let commonHw = [];
 // Sets commonHw: the lines and words that at least three ports have, in the order they first appear.
 function findCommon(ports) {
   const count = new Map();
-  for (const p of ports) { const f = hwFacts(p); for (const t of new Set([...f.lines, ...f.words])) count.set(t, (count.get(t) ?? 0) + 1); }
-  commonHw = [...count].filter(([, n]) => n >= 3).map(([t]) => t);
+  for (const p of ports) { const f = hwFacts(p); for (const fact of new Set([...f.lines, ...f.words])) count.set(fact, (count.get(fact) ?? 0) + 1); }
+  commonHw = [...count].filter(([, n]) => n >= 3).map(([fact]) => fact);
 }
 
 // The Hardware column: what is particular to the port (see hwFacts; what ports share is above the table). The full detail (the PHY's ID and bus address) is the tooltip.
 function hardwareCell(p) {
   const f = hwFacts(p);
-  const lines = [...f.lines.filter(t => !commonHw.includes(t)), f.words.filter(t => !commonHw.includes(t)).join(' · ')].filter(Boolean);
+  const lines = [...f.lines.filter(fact => !commonHw.includes(fact)), f.words.filter(fact => !commonHw.includes(fact)).join(' · ')].filter(Boolean);
   return h('td', { title: hwLines(p).map(([k, v]) => `${k}: ${v}`).join('\n') },
-    lines.length ? h('div', { className: 'port-hw small', style: 'min-width: 11rem; max-width: 16rem' }, lines.map((t, i) => h('div', { className: i ? 'text-secondary' : '' }, t))) : muted('–'));
+    lines.length ? h('div', { className: 'port-hw small', style: 'min-width: 11rem; max-width: 16rem' }, lines.map((line, i) => h('div', { className: i ? 'text-secondary' : '' }, line))) : muted('–'));
 }
 
 // Opens the side panel for a port, or closes it when it is already the open one. The settings form is built only while the panel is open, because it needs
@@ -184,7 +180,7 @@ function actionsCell(p) {
   if (!editable(p)) return h('td', { className: 'text-end position-sticky end-0 bg-surface' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, cableButton(p)));
   const open = panel.name === p.name;
   const set = settingsHas(p.name);
-  const title = set ? `Settings of ${p.name}: the config holds a device section for this port` : `Settings of ${p.name}: the defaults`;
+  const title = set ? t('Settings of {name}: the config holds a device section for this port', { name: p.name }) : t('Settings of {name}: the defaults', { name: p.name });
   const toggle = button('', 'gear', () => toggleDetails(p), `btn-icon port-set-btn ${open ? 'btn-primary' : set ? 'btn-ghost-primary' : 'btn-ghost-secondary'}`, { title, ariaLabel: title });
   toggle.setAttribute('aria-expanded', String(open));
   return h('td', { className: 'text-end position-sticky end-0 bg-surface' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, cableButton(p), toggle));
@@ -192,7 +188,7 @@ function actionsCell(p) {
 
 // What the side panel shows for a port: its device settings form.
 function panelBody(p) {
-  const body = h('div', {}, settingsCtx ? portSettings(settingsCtx, p.name) : muted('Loading the settings…'));
+  const body = h('div', {}, settingsCtx ? portSettings(settingsCtx, p.name) : muted(t('Loading the settings…')));
   body.setAttribute('data-port', p.name);
   return body;
 }
@@ -246,29 +242,23 @@ function row(p) {
 const HEAD = ['Port', 'Link', 'Throughput', 'Errors / drops', 'Bridge and VLANs', 'Hardware', ''];
 const COLS = HEAD.length;
 
-// Redraw callback handed in by the page; the Details buttons call it. Module-level because errorsCell
+// Redraw callback handed in by the page (portsPanel); the Details buttons call it. Module-level because errorsCell
 // is created fresh on every redraw.
 let rerender = () => {};
-
-// Points the Details buttons (and the cable test's redraw) at the redraw of the Ethernet ports page.
-function bindRedraw(redraw) {
-  rerender = redraw;
-  hooks.rerender = redraw;
-}
 
 // The "Ports" card: under the header one line per switch (its user ports, CPU ports and the state of its link to the SoC), then one
 // row per port. The rows follow the order the board lists its ports (usually the order on the case) with each switch's ports kept
 // together; the SoC MACs that only feed a switch (its conduits) come last. Nothing is assumed about how the ports are wired.
 function details(net) {
-  const { ordered } = jackOrder(net);
+  const ordered = jackOrder(net);
   const rest = net.ports.filter(p => !ordered.includes(p));
   const lines = (net.switches ?? []).filter(sw => sw.ports.length).map(sw => switchLine(net, sw));
   findCommon(net.ports);
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'ethernet', title: 'Ports', subtitle: rest.length ? `The last row${rest.length === 1 ? ' is' : 's are'} the internal CPU link${rest.length === 1 ? '' : 's'} to the switch, not a port.` : null }),
+    cardHead({ iconName: 'ethernet', title: t('Ports'), subtitle: rest.length ? tn('The last row is the internal CPU link to the switch, not a port.', 'The last rows are the internal CPU links to the switch, not a port.', rest.length) : null }),
     h('div', {},
       lines.length || commonHw.length ? h('div', { className: 'px-3 py-2 border-bottom' }, lines.map(l => h('div', { className: `cpu-link small ${l.busy ? 'text-danger' : 'text-secondary'}` }, l.text)),
-        commonHw.length ? h('div', { className: 'small text-secondary' }, `Shared by several ports: ${commonHw.join(' · ')}`) : null) : null,
+        commonHw.length ? h('div', { className: 'small text-secondary' }, t('Shared by several ports: {list}', { list: commonHw.join(' · ') })) : null) : null,
       h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover port-table' },
         h('thead', {}, h('tr', {}, HEAD.map((c, i) => h('th', i === HEAD.length - 1 ? { className: 'position-sticky end-0 bg-surface' } : {}, c ? t(c) : '')))),
         h('tbody', {}, ordered.length || rest.length
@@ -278,7 +268,8 @@ function details(net) {
 
 // `redraw` repaints the page from cached data (used by the Details and cable-test buttons); `settings` is { available, ctx, has } for the port settings panel.
 export function portsPanel(net, redraw, settings) {
-  bindRedraw(redraw);
+  rerender = redraw;
+  hooks.rerender = redraw;
   settingsAvailable = Boolean(settings?.available);
   settingsCtx = settings?.ctx ?? null;
   settingsHas = settings?.has ?? (() => false);

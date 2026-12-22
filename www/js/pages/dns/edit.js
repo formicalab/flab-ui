@@ -12,6 +12,7 @@
 // The draft is { values: { <option>: string | boolean | string[] } for every option the page shows ('' means "not set"),
 // forwarders: the working copy of the zones }.
 import { differs, errorsOf, flag, normalize, show, valueOf } from '../../core/fields.js';
+import { t } from '../../core/i18n.js';
 import { configDraft, configFields, engineName, subject } from './model.js';
 import { forwarderChanges, forwarderLeftovers, forwarderPlan, forwarderProblems, forwardersDraft, forwardingProblem } from './zones.js';
 
@@ -30,8 +31,8 @@ export const draftFrom = data => ({ values: configDraft(data), forwarders: forwa
 
 // A value in words for the review list: on/off, the words of a choice, the number or text, or "default" when empty.
 function words(field, v) {
-  if (field.type === 'bool') return v ? 'on' : 'off';
-  if (field.type === 'enum') return v === '' ? 'default' : field.labels?.[v] ?? v;
+  if (field.type === 'bool') return v ? t('on') : t('off');
+  if (field.type === 'enum') return v === '' ? t('default') : field.labels?.[v] ? t(field.labels[v]) : v;
   return show(field, v);
 }
 
@@ -44,7 +45,7 @@ function optionChanges(data, draft) {
   for (const f of editableFields(data)) {
     const from = currentOf(f, data);
     const to = normalize(f, draft.values[f.key]);
-    if (differs(f, from, to)) out.push({ key: f.key, label: f.label, from: words(f, from), to: words(f, to) });
+    if (differs(f, from, to)) out.push({ key: f.key, label: t(f.label), from: words(f, from), to: words(f, to) });
   }
   return out;
 }
@@ -62,19 +63,19 @@ const effective = (field, draft) => (draft.values[field.key] === '' ? field.defa
 // force in the draft; `data` is what the router reports (for what the build supports).
 const WARNINGS = {
   unbound: {
-    enabled: now => (now ? null : 'Unbound will be stopped and will not start at boot, so nothing on this router answers DNS until another resolver runs.'),
-    manual_conf: now => (now ? 'Unbound will ignore every other option and read /etc/unbound/unbound.conf as it is written.' : null),
-    unbound_control: now => (String(now) === '0' ? 'This page reads the counters and the forwarders through unbound-control, so with it off the statistics and the forwarders are no longer available.' : null),
-    listen_port: now => (String(now) === '53' ? null : `Unbound will answer on port ${now} instead of 53: clients, and the DNS address DHCP hands out, will not reach it.`),
-    localservice: now => (now ? null : 'Any host that can reach the router can use it as an open resolver, which can be abused for amplification attacks.'),
-    rebind_protection: now => (String(now) === '0' ? 'Answers from the internet may point to private addresses, so a web page could reach devices on the LAN through DNS.' : null),
-    validator: now => (now ? null : 'Answers are no longer checked for forgery (DNSSEC).'),
+    enabled: now => (now ? null : t('Unbound will be stopped and will not start at boot, so nothing on this router answers DNS until another resolver runs.')),
+    manual_conf: now => (now ? t('Unbound will ignore every other option and read /etc/unbound/unbound.conf as it is written.') : null),
+    unbound_control: now => (String(now) === '0' ? t('This page reads the counters and the forwarders through unbound-control, so with it off the statistics and the forwarders are no longer available.') : null),
+    listen_port: now => (String(now) === '53' ? null : t('Unbound will answer on port {port} instead of 53: clients, and the DNS address DHCP hands out, will not reach it.', { port: now })),
+    localservice: now => (now ? null : t('Any host that can reach the router can use it as an open resolver, which can be abused for amplification attacks.')),
+    rebind_protection: now => (String(now) === '0' ? t('Answers from the internet may point to private addresses, so a web page could reach devices on the LAN through DNS.') : null),
+    validator: now => (now ? null : t('Answers are no longer checked for forgery (DNSSEC).')),
   },
   dnsmasq: {
-    port: now => (String(now) === '0' ? 'dnsmasq will stop answering DNS and only serve DHCP.' : String(now) === '53' ? null : `dnsmasq will answer on port ${now} instead of 53: clients, and the DNS address DHCP hands out, will not reach it.`),
-    localservice: now => (now ? null : 'Any host that can reach the router can use it as an open resolver, which can be abused for amplification attacks.'),
-    rebind_protection: now => (now ? null : 'Answers from the internet may point to private addresses, so a web page could reach devices on the LAN through DNS.'),
-    dnssec: (now, data) => (now && data.dnssec?.supported === false ? 'This build of dnsmasq has no DNSSEC support, so the option does nothing.' : null),
+    port: now => (String(now) === '0' ? t('dnsmasq will stop answering DNS and only serve DHCP.') : String(now) === '53' ? null : t('dnsmasq will answer on port {port} instead of 53: clients, and the DNS address DHCP hands out, will not reach it.', { port: now })),
+    localservice: now => (now ? null : t('Any host that can reach the router can use it as an open resolver, which can be abused for amplification attacks.')),
+    rebind_protection: now => (now ? null : t('Answers from the internet may point to private addresses, so a web page could reach devices on the LAN through DNS.')),
+    dnssec: (now, data) => (now && data.dnssec?.supported === false ? t('This build of dnsmasq has no DNSSEC support, so the option does nothing.') : null),
   },
 };
 
@@ -84,7 +85,7 @@ export function problems(data, draft) {
   const warnings = [];
   const fields = editableFields(data);
   for (const f of fields) {
-    for (const e of errorsOf(f, draft.values[f.key])) errors.push({ key: f.key, ...e });
+    for (const e of errorsOf(f, draft.values[f.key], t(f.label))) errors.push({ key: f.key, ...e });
   }
   const table = WARNINGS[subject(data)] ?? {};
   for (const c of optionChanges(data, draft)) {
@@ -125,13 +126,16 @@ export const engineRunning = data => Boolean(data?.engines?.[data.configured]?.r
 export function checkApplied(before, after, draft) {
   const left = optionChanges(after, draft);
   const parts = [];
-  if (left.length) parts.push(`${left.map(c => c.label).join(', ')} ${left.length > 1 ? 'were' : 'was'} not saved`);
+  if (left.length) {
+    const list = left.map(c => c.label).join(', ');
+    parts.push(left.length > 1 ? t('{list} were not saved', { list }) : t('{list} was not saved', { list }));
+  }
   parts.push(...forwarderLeftovers(before, after, draft));
   if (parts.length) throw new Error(parts.join('; '));
   const problem = forwardingProblem(before, after, draft);
   if (problem) throw new Error(problem);
   const stops = subject(before) === 'unbound' && draft.values.enabled === false && optionChanges(before, draft).some(c => c.key === 'enabled');
-  if (engineRunning(before) && !engineRunning(after) && !stops) throw new Error(`${engineName(before.configured)} is not running after the change`);
+  if (engineRunning(before) && !engineRunning(after) && !stops) throw new Error(t('{name} is not running after the change', { name: engineName(before.configured) }));
 }
 
 // Whether the status read after a save already shows what the zones should look like (the resolver may still be restarting).

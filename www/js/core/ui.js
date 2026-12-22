@@ -1,13 +1,18 @@
 // Reusable presentational components; every page composes its UI from these building blocks. Markup follows Tabler's documented components
-// (the links are given where a component is not obvious). Groups: badge/alert/muted/mono/spinner (inline), card/cardHead/statCard/statCards/emptyState/healthBanner
-// (cards and summaries), table, datagrid/datagridItem/extraOptions (labelled facts), button/closeButton/linkButton, trend/ring (Tabler sparklines), accordion/accordionItem (a foldable part).
+// (the links are given where a component is not obvious). Groups: badge/alert/dismissAlert/muted/mono/spinner (inline), card/cardHead/statCard/statCards/emptyState/healthBanner
+// (cards and summaries), table/sortHead, datagrid/datagridItem/extraOptions (labelled facts), button/closeButton/linkButton, trend/ring (Tabler sparklines),
+// accordion/accordionItem (a foldable part). Strings passed to these are translated (tr); unknown keys pass through unchanged.
 
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { can } from './ubus.js';
 
-const tr = v => (typeof v === 'string' ? t(v) : v);
+// Translates a string; nodes and other values are returned unchanged.
+export const tr = v => (typeof v === 'string' ? t(v) : v);
+
+// The text of a failed plugin reply: a sentence with values arrives as `key` and `vars` beside the English `error`; `fallback` covers a reply without one.
+export const replyText = (reply, fallback) => (reply?.key ? t(reply.key, reply.vars) : reply?.error ? t(reply.error) : fallback);
 
 // Soft pill. kind: '' | success | warning | danger | info. Tabler's "light" badge variants give the tint in both color schemes.
 const BADGE = { success: 'bg-success-lt', warning: 'bg-warning-lt', danger: 'bg-danger-lt', info: 'bg-info-lt' };
@@ -51,25 +56,24 @@ export const GRADE_KIND = { 'A+': 'success', A: 'success', B: 'info', C: 'warnin
 // Badge color of a wireless security label; shared so connected-device views do not depend on the radio UI module.
 export const SECURITY_KIND = s => /WPA3|OWE/.test(s) ? 'success' : /WPA2/.test(s) ? 'warning' : /Open|WEP|^WPA-/.test(s) ? 'danger' : '';
 
-// A card with an optional header row and a body (any node or list of nodes); `extra` adds CSS classes. `actions` (optional) go at the
-// right of the header in Tabler's `card-actions`, for the buttons of the card.
-export const card = (header, body, extra = '', actions = null) => h('div', { className: `card ${extra}` },
-  header ? h('div', { className: 'card-header' },
-    h('h3', { className: 'card-title d-flex align-items-center gap-2' }, tr(header)),
-    actions ? h('div', { className: 'card-actions' }, actions) : null) : null, body);
+// Badge color of a Wi-Fi client's signal in dBm: -50 and above strong, -70 and above usable, below that weak.
+export const SIGNAL_KIND = s => s == null ? '' : s >= -50 ? 'success' : s >= -70 ? 'warning' : 'danger';
+
+// A card with an optional header row and a body (any node or list of nodes); `extra` adds CSS classes. Use cardHead() for the usual header.
+export const card = (header, body, extra = '') => h('div', { className: `card ${extra}` },
+  header ? h('div', { className: 'card-header' }, h('h3', { className: 'card-title d-flex align-items-center gap-2' }, tr(header))) : null, body);
 
 // The header of a card the way Tabler's cards do it: an avatar with an icon in the colour of `tone`, the title with an optional subtitle
 // beneath, and `end` (a badge, buttons, a tab group) at the right.
 export const cardHead = ({ iconName, tone = 'primary', title, subtitle = null, end = null }) => h('div', { className: 'card-header' },
   h('span', { className: `avatar avatar-sm bg-${tone}-lt text-${tone} me-3 flex-shrink-0` }, icon(iconName, 20)),
-  h('div', { className: 'flex-fill min-width-0' }, h('h3', { className: 'card-title text-break' }, tr(title)), subtitle ? h('div', { className: 'card-subtitle text-break' }, tr(subtitle)) : null),
+  h('div', { className: 'flex-fill min-w-0' }, h('h3', { className: 'card-title text-break' }, tr(title)), subtitle ? h('div', { className: 'card-subtitle text-break' }, tr(subtitle)) : null),
   end ? h('div', { className: 'card-actions d-flex align-items-center flex-wrap gap-2' }, end) : null);
 
 // One section of a Tabler accordion (https://docs.tabler.io/ui/components/accordion): a header button that folds the body away, with the
 // chevron of `.accordion-button-toggle`. `title` is a node or a list of nodes, `iconName` an optional leading icon, `body` a node or a list of
 // nodes. `open` is the initial state; `onToggle(open)` lets the page remember the choice across redraws. Put the items in an `accordion()`.
-// With `parent` (the id of the accordion) opening a section closes the others; without it each section folds on its own.
-export function accordionItem({ id, title, iconName = null, body, open = false, onToggle, parent = null }) {
+export function accordionItem({ id, title, iconName = null, body, open = false, onToggle }) {
   const button = h('button', { type: 'button', className: `accordion-button${open ? '' : ' collapsed'}` },
     iconName ? h('span', { className: 'accordion-button-icon' }, icon(iconName, 24)) : null, title,
     h('span', { className: 'accordion-button-toggle' }, icon('chevron-down', 24)));
@@ -78,7 +82,6 @@ export function accordionItem({ id, title, iconName = null, body, open = false, 
   button.setAttribute('aria-expanded', String(open));
   button.setAttribute('aria-controls', id);
   const panel = h('div', { id, className: `accordion-collapse collapse${open ? ' show' : ''}` }, h('div', { className: 'accordion-body' }, body));
-  if (parent) panel.setAttribute('data-bs-parent', `#${parent}`);
   // The events bubble, so a section nested in this one must not be taken for it.
   panel.addEventListener('shown.bs.collapse', e => { if (e.target === panel) onToggle?.(true); });
   panel.addEventListener('hidden.bs.collapse', e => { if (e.target === panel) onToggle?.(false); });
@@ -86,8 +89,7 @@ export function accordionItem({ id, title, iconName = null, body, open = false, 
 }
 
 // The accordion that holds the sections from accordionItem(); the chevron is at the start of the header (Tabler's `accordion-inverted`).
-// `tabs` spaces the sections apart with a full border each (`accordion-tabs`, for settings), `id` is what a section's `parent` refers to.
-export const accordion = (items, { id = null, tabs = false } = {}) => h('div', { className: `accordion accordion-inverted${tabs ? ' accordion-tabs' : ''}`, ...(id ? { id } : {}) }, items);
+export const accordion = items => h('div', { className: 'accordion accordion-inverted' }, items);
 
 // One figure as Tabler's stat card: an avatar with an icon on the left, the label above the value and a line of context beneath. `tone` is a Tabler
 // color name (the avatar's tint); `valueClass` colors the value. Its `tile`, `label`, `value` and `sub` classes are hooks of the browser tests.
@@ -97,7 +99,7 @@ export const statCard = (label, value, sub, { iconName = null, tone = 'primary',
   return h('div', { className: 'col' },
     h('div', { className: 'card card-sm tile' }, h('div', { className: 'card-body' }, h('div', { className: 'row align-items-center g-3 flex-nowrap' },
       iconName ? h('div', { className: 'col-auto' }, h('span', { className: `avatar bg-${tone}-lt text-${tone}` }, icon(iconName, 20))) : null,
-      h('div', { className: 'col min-width-0' },
+      h('div', { className: 'col min-w-0' },
         h('div', { className: 'subheader label' }, tr(label)),
         h('div', { className: `h2 mb-0 value num ${valueClass}`.trim() }, tr(value)),
         sub ? h('div', { className: 'text-secondary small sub text-truncate', title: typeof subText === 'string' ? subText : '' }, subText) : null)))));
@@ -168,6 +170,10 @@ export const closeButton = (onclick, label = 'Close', props = {}) => {
   return h('button', { type: 'button', className: 'btn-close', ariaLabel: lbl, title: lbl, ...props, onclick });
 };
 
+// A dismissible message, such as the outcome of an action: `kind` is an alert color, `content` a string or nodes, `onDismiss` forgets it.
+export const dismissAlert = (kind, content, onDismiss, role = 'alert') =>
+  h('div', { className: `alert alert-${kind} alert-dismissible mb-0`, role }, tr(content), closeButton(onDismiss, 'Dismiss'));
+
 // A button that reads as a link: a jump to another place, inside a table cell or a line of text. `cls` adds classes (`font-monospace`).
 export const linkButton = (label, onclick, props = {}, cls = '') =>
   h('button', { type: 'button', className: `btn btn-link btn-sm p-0 ${cls}`.trim(), ...props, onclick }, tr(label));
@@ -184,7 +190,7 @@ export function trend(values, { min, max, label, cls = 'text-primary', height = 
   el.setAttribute('data-bs-fill', 'auto');
   if (min != null) el.setAttribute('data-bs-min', String(min));
   if (max != null) el.setAttribute('data-bs-max', String(max));
-  el.setAttribute('aria-label', label ?? 'Trend');
+  el.setAttribute('aria-label', t(label ?? 'Trend'));
   el.setAttribute('style', `--tblr-sparkline-width: 100%; --tblr-sparkline-height: ${height}`);
   globalThis.tabler?.Sparkline?.getOrCreateInstance(el);
   return el;
@@ -200,7 +206,7 @@ export function ring(value, { label = 'auto', cls = 'text-primary', size = 96, s
   el.setAttribute('data-bs-label', label);
   el.setAttribute('data-bs-width', String(size));
   el.setAttribute('data-bs-height', String(size));
-  el.setAttribute('aria-label', title);
+  el.setAttribute('aria-label', t(title));
   el.setAttribute('style', `--tblr-sparkline-width: ${size}px; --tblr-sparkline-height: ${size}px; --tblr-sparkline-stroke-width: ${stroke}; --tblr-sparkline-label-font-size: ${Math.round(size / 4.2)}px`);
   globalThis.tabler?.Sparkline?.getOrCreateInstance(el);
   return el;

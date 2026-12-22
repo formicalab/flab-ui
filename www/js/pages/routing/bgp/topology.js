@@ -7,10 +7,10 @@
 
 import { h } from '../../../core/dom.js';
 import { icon } from '../../../core/icons.js';
-import { badge, card } from '../../../core/ui.js';
+import { badge, cardHead } from '../../../core/ui.js';
 import { fmtNum } from '../../../core/format.js';
-import { subtitle } from '../parts.js';
 import { peerClass, peerColor, peerTitle, isUp, stateKind, isPrivateAs, cmpPrefix, stateDot } from './util.js';
+import { t, tn } from '../../../core/i18n.js';
 
 // SVG namespace for the connector elements, the cap on announced prefixes listed in the router node, and the cap on the further
 // prefixes its "+N more" tooltip lists (a router can announce thousands).
@@ -81,12 +81,12 @@ function routerNode(data) {
     h('div', { className: 'badge-list justify-content-center' }, localAs.length ? badge(`AS ${localAs.join(' / ')}`, 'info') : null, badge('BIRD ' + (data.daemon.version ?? ''))),
     h('div', { className: 'text-secondary small' }, `Router ID ${data.daemon.router_id ?? '–'}`),
     h('hr', { className: 'w-75 my-1' }),
-    h('div', { className: 'text-secondary small' }, 'Announces'),
+    h('div', { className: 'text-secondary small' }, t('Announces')),
     shown.length
       ? h('div', { className: 'badge-list justify-content-center' }, shown.map(r => h('span', { className: 'badge bg-info-lt font-monospace', title: `${r.protocol} · ${r.kind}` }, r.prefix)),
-        announced.length > shown.length ? h('span', { className: 'text-secondary small', title: announced.slice(shown.length, shown.length + MAX_TOOLTIP_PREFIXES).map(r => r.prefix).join('\n') + (announced.length > shown.length + MAX_TOOLTIP_PREFIXES ? '\n…' : '') }, `+${announced.length - shown.length} more`) : null)
-      : h('span', { className: 'text-secondary small' }, 'nothing'),
-    h('div', { className: 'text-secondary small mt-1' }, `Learns ${fmtNum(learned)} prefixes`));
+        announced.length > shown.length ? h('span', { className: 'text-secondary small', title: announced.slice(shown.length, shown.length + MAX_TOOLTIP_PREFIXES).map(r => r.prefix).join('\n') + (announced.length > shown.length + MAX_TOOLTIP_PREFIXES ? '\n…' : '') }, t('+{n} more', { n: announced.length - shown.length })) : null)
+      : h('span', { className: 'text-secondary small' }, t('nothing')),
+    h('div', { className: 'text-secondary small mt-1' }, tn('Learns {n} prefix', 'Learns {n} prefixes', learned, { n: fmtNum(learned) })));
 }
 
 // Middle node for one peer: neighbor address, interface, imported/exported route counts and session state. A Tabler card with a status
@@ -102,8 +102,8 @@ function peerNode(data, p) {
           h('b', { className: 'd-block text-truncate', title: p.name }, peerTitle(p)),
           h('div', { className: 'font-monospace small text-secondary text-truncate' }, `${p.neighbor ?? '–'}${p.iface ? ' · ' + p.iface : ''}`)),
         h('div', { className: 'small' },
-          h('div', { className: 'd-flex align-items-center gap-1', title: 'Routes received from this peer' }, icon('download', 14), fmtNum(sumRoutes(p, 'imported'))),
-          h('div', { className: 'd-flex align-items-center gap-1', title: 'Routes announced to this peer' }, icon('upload', 14), fmtNum(sumRoutes(p, 'exported')))),
+          h('div', { className: 'd-flex align-items-center gap-1', title: t('Routes received from this peer') }, icon('download', 14), fmtNum(sumRoutes(p, 'imported'))),
+          h('div', { className: 'd-flex align-items-center gap-1', title: t('Routes announced to this peer') }, icon('upload', 14), fmtNum(sumRoutes(p, 'exported')))),
         h('span', { className: 'flex-shrink-0' }, badge(p.state, stateKind(p.state))))));
 }
 
@@ -114,15 +114,17 @@ function asNode(asn, peers, data) {
   return nodeBox('remote',
     nodeIcon('cloud'),
     h('b', {}, `AS ${asn}`),
-    h('div', { className: 'badge-list justify-content-center' }, badge('eBGP', 'info'), isPrivateAs(asn) ? badge('private ASN', '', 'Private-use AS number (RFC 6996)') : null),
-    h('div', { className: 'text-secondary small' }, `${upCount}/${peers.length} peers up`),
-    h('div', { className: 'text-secondary small' }, `${fmtNum(prefixes)} prefixes`));
+    h('div', { className: 'badge-list justify-content-center' }, badge('eBGP', 'info'), isPrivateAs(asn) ? badge(t('private ASN'), '', 'Private-use AS number (RFC 6996)') : null),
+    h('div', { className: 'text-secondary small' }, t('{up}/{total} peers up', { up: upCount, total: peers.length })),
+    h('div', { className: 'text-secondary small' }, tn('{n} prefix', '{n} prefixes', prefixes, { n: fmtNum(prefixes) })));
 }
 
 // The diagram card. Peers are grouped by neighbor AS; the router-to-peers connector spans all peers at
 // once, while each AS block draws its own peers-to-AS connector.
 export function topologyCard(data) {
-  if (!data.peers.length) return card([icon('diagram-2', 20), 'BGP topology'], h('div', { className: 'card-body text-secondary' }, 'No BGP sessions are configured.'));
+  // The card with the given header facts and body.
+  const wrap = (subtitle, body, extra = '') => h('div', { className: `card ${extra}` }, cardHead({ iconName: 'diagram-2', title: t('BGP topology'), subtitle }), body);
+  if (!data.peers.length) return wrap(null, h('div', { className: 'card-body text-secondary' }, t('No BGP sessions are configured.')));
 
   const groups = new Map();
   for (const p of data.peers) {
@@ -136,7 +138,7 @@ export function topologyCard(data) {
     links(peers.map(p => ({ color: peerColor(data, p.name), up: isUp(p) })), false, 70),
     h('div', { className: 'align-self-lg-center flex-shrink-0 py-2 py-lg-0 mx-auto mx-lg-0', style: 'width: min(100%, 170px)' }, asNode(asn, peers, data))));
 
-  return card([icon('diagram-2', 20), 'BGP topology', subtitle(`${data.peers.length} sessions · ${groups.size} remote AS`)],
+  return wrap(`${tn('{n} session', '{n} sessions', data.peers.length)} · ${t('{n} remote AS', { n: groups.size })}`,
     h('div', { className: 'card-body d-flex flex-column flex-lg-row align-items-stretch' },
       h('div', { className: 'align-self-lg-center flex-shrink-0 pb-3 pb-lg-0 mx-auto mx-lg-0', style: 'width: min(100%, 200px)' }, routerNode(data)),
       links(items, true, 80),

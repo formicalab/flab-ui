@@ -9,12 +9,13 @@ import { t, tn } from '../../core/i18n.js';
 import { icon } from '../../core/icons.js';
 import { badge, mono, trend } from '../../core/ui.js';
 import { fmtBps, fmtBytes, fmtNum, fmtSpan } from '../../core/format.js';
-import { encName, hashName, keName, authName } from './names.js';
+import { connTitle, encName, hashName, keName, authName } from './names.js';
 import { series, latest } from './rates.js';
 import { alg as chip } from './parts.js';
 import { openBgpPeer } from '../index.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+// An SVG element with attributes (null ones skipped) and children; strings become text nodes.
 const svgEl = (tag, attrs = {}, ...kids) => {
   const el = document.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, String(v));
@@ -22,6 +23,7 @@ const svgEl = (tag, attrs = {}, ...kids) => {
   return el;
 };
 
+// Whether the user asked the system for less motion (no moving packet dots then).
 const prefersReducedMotion = () => Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 
 // Smooth GPU-composited packet dot traveling along `pathId`, optionally in reverse (Peer -> Router).
@@ -45,9 +47,8 @@ function endpointNode(iconName, title, addr, id, { behindNat = false, extra = nu
     footer);
 }
 
-// Phase 1 UDP transport + NAT-T summary for the diagram header.
+// Phase 1 UDP transport + NAT-T summary for the diagram header of an established connection.
 function p1Transport(ike) {
-  if (!ike) return h('span', { className: 'text-secondary' }, t('Down'));
   const lp = ike.local_port ?? 500;
   const rp = ike.remote_port ?? 500;
   const ports = lp === rp ? `UDP/${lp}` : `UDP/${lp}→${rp}`;
@@ -62,6 +63,7 @@ function p1Transport(ike) {
   return h('span', { className: 'text-secondary', title: t('Direct IKE over UDP without NAT traversal') }, t('{ports} · Direct (no NAT)', { ports }));
 }
 
+// The xfrm interfaces the child SAs are bound to, each once.
 function uniqueIfaces(children) {
   const ifaces = new Map();
   for (const ch of children) {
@@ -86,7 +88,7 @@ function localIfaceInfo(children) {
         badge(ifc.up ? 'up' : 'down', ifc.up ? 'success' : 'danger')),
       (ifc.local || ifc.peer) ? h('div', { className: 'text-secondary text-break' }, mono(`${ifc.local ?? '–'} ⇄ ${ifc.peer ?? '–'}`)) : null,
       ifc.addrs6?.length ? h('div', { className: 'text-secondary text-break' },
-        h('span', { className: 'me-1' }, 'IPv6 address:'),
+        h('span', { className: 'me-1' }, t('IPv6 address:')),
         ifc.addrs6.map(a => h('div', {}, mono(`${a.addr}${a.prefix != null ? '/' + a.prefix : ''}${a.peer ? ' ⇄ ' + a.peer : ''}`)))) : null,
       meta ? h('div', { className: 'text-secondary' }, meta) : null);
   }));
@@ -104,7 +106,8 @@ function localIfaceCounters(children) {
         h('span', {}, `↓ ${fmtBytes(ifc.rx_bytes)} (${fmtNum(ifc.rx_packets)} ${t('pkts')})`),
         h('span', {}, `↑ ${fmtBytes(ifc.tx_bytes)} (${fmtNum(ifc.tx_packets)} ${t('pkts')})`)),
       (errs || drops) ? h('div', { className: 'text-warning' },
-        `${errs ? `errors ${fmtNum(ifc.rx_errors)}/${fmtNum(ifc.tx_errors)}` : ''}${errs && drops ? ' · ' : ''}${drops ? `dropped ${fmtNum(ifc.rx_dropped)}/${fmtNum(ifc.tx_dropped)}` : ''}`) : null);
+        [errs ? t('errors {rx}/{tx}', { rx: fmtNum(ifc.rx_errors), tx: fmtNum(ifc.tx_errors) }) : null,
+          drops ? t('dropped {rx}/{tx}', { rx: fmtNum(ifc.rx_dropped), tx: fmtNum(ifc.tx_dropped) }) : null].filter(Boolean).join(' · ')) : null);
   }));
 }
 
@@ -172,12 +175,12 @@ function inlineLine({ dir = 'bidi', toneClass = 'text-primary', label = '', dash
 // - Bottom box(es): Phase 2 · Tunnel (data plane) with directional inline arrows + moving dots, sparklines, algos & SA counters.
 export function connectionDiagram(conn, bgpPeers = []) {
   const ike = conn.ike, cfg = conn.config;
-  const sa = conn.children.find(c => c.sas.length)?.sas[0];
   const up = conn.state === 'ESTABLISHED';
   const local = ike ? `${ike.local_host}:${ike.local_port}` : `${cfg.local_addrs[0] ?? '%any'}:${cfg.local_port ?? 500}`;
   const remote = ike ? `${ike.remote_host}:${ike.remote_port}` : `${cfg.remote_addrs[0] ?? '%any'}:${cfg.remote_port ?? 500}`;
   const partLvl = key => conn.rating.parts.find(p => p.key === key)?.level ?? '';
-  const enc = sa ?? { encr: conn.rating.parts.find(p => p.key === 'esp_enc')?.value };
+  // The configured ESP cipher, shown when no child SA is installed.
+  const espCipher = conn.rating.parts.find(p => p.key === 'esp_enc')?.value;
   const authClass = (cfg.remote_auth[0] ?? cfg.local_auth[0])?.auth;
   const animate = !prefersReducedMotion();
 
@@ -192,7 +195,6 @@ export function connectionDiagram(conn, bgpPeers = []) {
         toneClass: up ? 'text-primary' : 'text-danger',
         label: t(up ? 'Bidirectional IKE control traffic' : 'Control channel down'),
         dashed: !up,
-        animate: false,
       }))),
     up ? h('div', { className: 'badge-list' },
       chip(encName(ike.encr, ike.keysize), partLvl('ike_enc')),
@@ -228,10 +230,10 @@ export function connectionDiagram(conn, bgpPeers = []) {
         ? chip(`PFS · ${keName(csa.ke)}`, partLvl('esp_pfs'))
         : csa.ke_configured
           ? chip(t('PFS · {ke} (on rekey)', { ke: keName(csa.ke_configured) }), partLvl('esp_pfs'), t('Initial IKEv2 child SA created during IKE_AUTH; PFS key exchange runs on the first rekey'))
-          : chip('No PFS', 'weak');
+          : chip(t('No PFS'), 'weak');
       return h('div', { className: 'border rounded bg-surface-secondary p-2 vstack gap-2 text-start' },
         h('div', { className: 'd-flex flex-wrap justify-content-between align-items-center gap-2 small' },
-          h('span', { className: 'fw-semibold text-body' }, `Phase 2 · ${csa.protocol} ${csa.mode} · ${child.name}`),
+          h('span', { className: 'fw-semibold text-body' }, t('Phase 2 · {protocol} {mode} · {name}', { protocol: csa.protocol, mode: csa.mode, name: child.name })),
           csa.iface ? mono(csa.iface.name) : null),
         h('div', { className: 'badge-list' },
           chip(`ESP · ${encName(csa.encr, csa.keysize)}`, partLvl('esp_enc')),
@@ -247,8 +249,8 @@ export function connectionDiagram(conn, bgpPeers = []) {
       h('div', { className: 'd-flex justify-content-between align-items-center small' },
         h('span', { className: 'fw-semibold text-body' }, t('Phase 2 · Data tunnel')),
         h('span', { className: 'text-danger' }, t(up ? 'Not installed' : 'Tunnel is not established'))),
-      inlineLine({ dir: 'bidi', toneClass: 'text-danger', label: t('Tunnel is not established'), dashed: true, animate: false }),
-      enc.encr ? h('div', { className: 'badge-list' }, chip(`ESP · ${encName(enc.encr, enc.keysize)}`, partLvl('esp_enc'))) : null)];
+      inlineLine({ dir: 'bidi', toneClass: 'text-danger', label: t('Tunnel is not established'), dashed: true }),
+      espCipher ? h('div', { className: 'badge-list' }, chip(`ESP · ${encName(espCipher)}`, partLvl('esp_enc'))) : null)];
 
   return h('div', { className: 'row g-3 align-items-stretch' },
     h('div', { className: 'col-md-3' }, endpointNode('router', 'This router', local, ike?.local_id, {
@@ -282,7 +284,7 @@ export function topologyDiagram(conns, open) {
     viewBox: `0 0 ${W} ${H}`,
     style: 'width: 100%; max-width: 54rem; height: auto; display: block; margin: 0 auto',
     role: 'img',
-    'aria-label': 'IPsec VPN topology map',
+    'aria-label': t('IPsec VPN topology map'),
   });
 
   const defs = svgEl('defs', {},
@@ -313,7 +315,7 @@ export function topologyDiagram(conns, open) {
     const installed = conn.children.filter(c => c.sas.length).length;
     const linkText = up
       ? tn('{installed}/{total} tunnel up', '{installed}/{total} tunnels up', conn.children.length, { installed, total: conn.children.length })
-      : conn.state;
+      : t(conn.state);
 
     const go = () => open(conn);
     const edgeG = svgEl('g', { class: `text-${tone} cursor-pointer`, role: 'button', tabindex: 0 });
@@ -353,7 +355,7 @@ export function topologyDiagram(conns, open) {
     }
     edgesG.append(edgeG);
 
-    const title = conn.instance != null ? `${conn.name} #${conn.instance}` : conn.name;
+    const title = connTitle(conn);
     const nets = [...new Set(conn.children.flatMap(c => c.remote_ts))].join(', ');
     const peerSub = nets || (conn.ike ? `${conn.ike.remote_host}:${conn.ike.remote_port}` : (conn.config.remote_addrs[0] ?? '%any'));
     const peerG = svgEl('g', { class: 'cursor-pointer', role: 'button', tabindex: 0 });
@@ -380,5 +382,5 @@ export function topologyDiagram(conns, open) {
     svgEl('text', { x: hubX, y: hubY - 5, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, style: 'fill: var(--tblr-body-color)' }, t('This router')),
     svgEl('text', { x: hubX, y: hubY + 13, 'text-anchor': 'middle', 'font-size': 11, style: 'fill: var(--tblr-secondary-color)' }, t('{up} / {total} established', { up: upCount, total: conns.length })));
 
-  return { svg, nattCount, upCount };
+  return { svg, nattCount };
 }

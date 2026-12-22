@@ -7,8 +7,8 @@
 // traffic rules, the port forwards and the global settings are listed on the left and the one picked is the panel on the right.
 //
 // Editing: a zone, a traffic rule or a port forward is added or edited in the side panel (itemdrawer.js; the zone's panel also holds its forwardings),
-// opened by a click on its row or its cogwheel; a forwarding can also be switched by clicking a cell of the matrix, rules and port forwards are enabled,
-// disabled, moved and removed in their tables, and the global defaults are edited in their panel. All of it goes
+// opened by a click on its row or its cogwheel; rules and port forwards are enabled,
+// disabled, moved and removed in their tables, and the global defaults are edited in their panel (a click on a matrix cell only inspects the path). All of it goes
 // into a draft (the cards show the draft laid over the live state, see view.js) that the review in the bell saves: stage, apply with the rollback countdown,
 // read the config back and check that nftables still has the ruleset loaded, confirm. The model is in edit.js (draft), validate.js, plan.js and
 // view.js; this file wires them to the cards. A login that may not read or write the config, or a reply of the plugin that does not match the config,
@@ -125,8 +125,8 @@ const offloadLabel = fw => !fw.defaults.flow_offloading ? t('Off') : fw.defaults
 function summary(fw) {
   const rules = fw.rules, on = rules.filter(r => r.enabled);
   const wan = wanZones(fw);
-  const blocked = wan.reduce((t, z) => t + (z.blocked_from?.packets ?? 0), 0);
-  const pps = wan.reduce((t, z) => t + (packetsPerSec(`zone/${z.name}/from`) ?? 0), 0);
+  const blocked = wan.reduce((sum, z) => sum + (z.blocked_from?.packets ?? 0), 0);
+  const pps = wan.reduce((sum, z) => sum + (packetsPerSec(`zone/${z.name}/from`) ?? 0), 0);
   const { count, max } = fw.conntrack;
   const crowded = max && count / max > 0.8;
   return statCards(

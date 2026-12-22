@@ -4,11 +4,13 @@ import { h } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
 import { badge, datagrid, linkButton, mono, muted } from '../../core/ui.js';
 
+// Records a control under its draft key, so that errors can be marked on it, and returns it.
 function register(ctx, key, el) {
   ctx.inputs[key] = el;
   return el;
 }
 
+// The listeners, TLS, paths and limits of one uhttpd instance.
 function instanceBlock(ctx, uh, inst, idx) {
   const dv = ctx.draft.uhttpd.instances[inst.name];
   const dis = !ctx.canEdit;
@@ -49,7 +51,7 @@ function instanceBlock(ctx, uh, inst, idx) {
     },
   },
   h('option', { value: '' }, t('Pick a discovered certificate pair…')),
-  ...certPairs.map((p, i) => h('option', { value: String(i), selected: p.cert === dv.cert && p.key === dv.key }, p.label))) : null;
+  ...certPairs.map((p, i) => h('option', { value: String(i), selected: p.cert === dv.cert && p.key === dv.key }, t(p.label)))) : null;
 
   return h('div', { className: idx > 0 ? 'vstack gap-3 pt-4 border-top' : 'vstack gap-3' },
     h('div', { className: 'd-flex flex-wrap justify-content-between align-items-center gap-2' },
@@ -67,7 +69,7 @@ function instanceBlock(ctx, uh, inst, idx) {
         switchRow('rfc1918_filter', 'RFC1918 filter')),
       pairSel ? h('div', { className: 'row g-2 align-items-end pt-1' },
         h('div', { className: 'col-md-8' }, h('label', { className: 'form-label' }, t('Use discovered certificate')), pairSel),
-        h('div', { className: 'col-md-4 small' }, linkButton(t('Manage certificates & ACME →'), () => ctx.layout.jump('certs'), 'p-0'))) : null,
+        h('div', { className: 'col-md-4 small' }, linkButton(t('Manage certificates & ACME →'), () => ctx.layout.jump('certs')))) : null,
       h('div', { className: 'row g-3' },
         h('div', { className: 'col-md-6' }, h('label', { className: 'form-label' }, t('TLS certificate path')), certIn),
         h('div', { className: 'col-md-6' }, h('label', { className: 'form-label' }, t('TLS private key path')), keyIn))),
@@ -91,6 +93,7 @@ function instanceBlock(ctx, uh, inst, idx) {
         h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('TCP keepalive (s)')), numInput('tcp_keepalive', 0, 3600)))));
 }
 
+// The [req] defaults uhttpd uses to generate its self-signed certificate.
 function defaultsBlock(ctx) {
   const dv = ctx.draft.uhttpd.defaults;
   const dis = !ctx.canEdit;
@@ -98,7 +101,7 @@ function defaultsBlock(ctx) {
   const sel = (opt, options) => register(ctx, `uhttpd.defaults.${opt}`, h('select', {
     className: 'form-select form-select-sm', disabled: dis,
     onchange: e => { dv[opt] = e.target.value; ctx.touched(); },
-  }, options.map(([v, l]) => h('option', { value: v, selected: v === String(dv[opt] ?? '') }, l))));
+  }, options.map(([v, l]) => h('option', { value: v, selected: v === String(dv[opt] ?? '') }, t(l)))));
 
   const txt = (opt, extra = {}) => register(ctx, `uhttpd.defaults.${opt}`, h('input', {
     className: 'form-control form-control-sm', value: dv[opt] ?? '', disabled: dis, ...extra,
@@ -121,6 +124,7 @@ function defaultsBlock(ctx) {
       h('div', { className: 'col-md-3' }, h('label', { className: 'form-label' }, t('Location')), txt('location'))));
 }
 
+// The section's body: the summary of the main instance, each instance, then the certificate defaults; null without uhttpd.
 export function uhttpdPanel(ctx) {
   const uh = ctx.data.uhttpd;
   if (!uh?.instances?.length || !ctx.draft.uhttpd) return null;

@@ -2,18 +2,12 @@
 // 3-tier layout (Local origin services <-> This router / cloudflared <-> Cloudflare Edge PoPs) when ingress rules
 // are known, or 2-tier (This router <-> Cloudflare Edge PoPs) otherwise, with bidirectional arrows & animated dots.
 import { t, tn } from '../../core/i18n.js';
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const svgEl = (tag, attrs = {}, ...kids) => {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, String(v));
-  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(typeof k === 'string' ? document.createTextNode(k) : k);
-  return el;
-};
+import { svgEl } from '../../core/dom.js';
 
 const prefersReducedMotion = () => Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 
-function packetDot(pathId, dur = 2.6, delay = 0, reverse = false) {
+// A dot that travels along the path `pathId` for ever; `reverse` sends it the other way.
+function packetDot(pathId, dur, delay, reverse = false) {
   const attrs = { dur: `${dur}s`, begin: `${delay.toFixed(2)}s`, repeatCount: 'indefinite' };
   if (reverse) { attrs.keyPoints = '1;0'; attrs.keyTimes = '0;1'; attrs.calcMode = 'linear'; }
   const motion = svgEl('animateMotion', attrs, svgEl('mpath', { href: `#${pathId}` }));
@@ -22,12 +16,14 @@ function packetDot(pathId, dur = 2.6, delay = 0, reverse = false) {
 
 const trunc = (s, n) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : (s ?? ''));
 
+// The <svg> for a flab.cloudflared status reply (layout in the file header); links are dashed and red while down.
 export function tunnelDiagram(data) {
   const running = Boolean(data.service?.running);
   const conns = data.connections ?? [];
   const rules = data.ingress?.rules ?? [];
   const hasIngress = rules.length > 0;
-  const edgeNodes = conns.length ? conns : [{ index: 0, location: running ? 'Cloudflare Edge' : t('Disconnected'), protocol: data.config?.protocol || 'auto', ip: '' }];
+  // Without a registered connection one placeholder stands for the Cloudflare edge.
+  const edgeNodes = conns.length ? conns : [{ location: running ? 'Cloudflare Edge' : t('Disconnected'), protocol: data.config?.protocol || 'auto', ip: '' }];
 
   const W = hasIngress ? 900 : 720;
   const rowH = 62;

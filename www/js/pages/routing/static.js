@@ -11,15 +11,16 @@
 import { h, sleep } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { AuthError, optional, ubus } from '../../core/ubus.js';
-import { badge, button, card, mono, rollbackBadge, statCard } from '../../core/ui.js';
+import { badge, button, cardHead, mono, rollbackBadge, statCard } from '../../core/ui.js';
 import { note } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
 import { openDialog } from '../../core/modal.js';
 import { APPLY_TIMEOUT_S } from '../../core/uci.js';
 import { readNetworkConfig, sectionsOfType } from '../../core/netconfig.js';
 import { openRouteDrawer } from './routedrawer.js';
-import { subtitle, tag } from './parts.js';
+import { tag } from './parts.js';
 import { CONFIG, FAMILIES, ROUTE_TYPES, changesOf, checkApplied, checkInstalled, counts, draftFrom, interfaceChoices, isDirty, kernelState, newRow, plan, problems, reachedBy, readStatic, risksOf } from './static-model.js';
+import { t, tn } from '../../core/i18n.js';
 
 // The side panel that is open (the Routing page does not redraw under it), and what the Show button of the review needs: the section list of the page, and the
 // state of the last view.
@@ -35,15 +36,15 @@ function confirmSave(base, draft) {
   if (!risks.length) return Promise.resolve(true);
   return new Promise(resolve => {
     let go = false;
-    const apply = button('Apply the change', 'check2', () => { go = true; dialog.close(); }, 'btn-primary');
-    const cancel = button('Cancel', 'x-lg', () => dialog.close());
+    const apply = button(t('Apply the change'), 'check2', () => { go = true; dialog.close(); }, 'btn-primary');
+    const cancel = button(t('Cancel'), 'x-lg', () => dialog.close());
     const dialog = openDialog({
-      title: 'This change affects the default route',
-      subtitle: `${risks.length} change${risks.length === 1 ? '' : 's'}`,
+      title: t('This change affects the default route'),
+      subtitle: tn('{n} change', '{n} changes', risks.length),
       staticBackdrop: true,
       body: h('div', {},
         h('ul', {}, risks.map(r => h('li', {}, r))),
-        h('p', { className: 'text-secondary small' }, `This page checks the saved configuration and installation of changed, enabled routes on running interfaces, not that the gateway or internet works. Unless the page confirms the apply, rpcd is set to restore the previous configuration after ${APPLY_TIMEOUT_S} seconds. A default-route change can also interrupt a routed management connection. Keep a second way to reach the router.`)),
+        h('p', { className: 'text-secondary small' }, t('This page checks the saved configuration and installation of changed, enabled routes on running interfaces, not that the gateway or internet works. Unless the page confirms the apply, rpcd is set to restore the previous configuration after {seconds} seconds. A default-route change can also interrupt a routed management connection. Keep a second way to reach the router.', { seconds: APPLY_TIMEOUT_S }))),
       footer: [cancel, apply],
       onClose: () => resolve(go),
     });
@@ -104,13 +105,13 @@ export async function loadStatic(live) {
 
 // What the state column says about a route: what the page knows of it, in one badge.
 function stateBadge(ctx, row) {
-  if (row.removed) return badge('to be removed', 'danger');
-  if (row.section == null) return badge('new', 'info', 'not saved yet');
-  if (changesOf(ctx.base, { rows: [row], next: 0 }).length > 0) return badge('edited', 'info', 'not saved yet');
+  if (row.removed) return badge(t('to be removed'), 'danger');
+  if (row.section == null) return badge(t('new'), 'info', 'not saved yet');
+  if (changesOf(ctx.base, { rows: [row], next: 0 }).length > 0) return badge(t('edited'), 'info', 'not saved yet');
   const k = kernelState(row, ctx.data);
-  if (k === 'active') return badge('installed', 'success', 'the kernel holds this route');
-  if (k === 'missing') return badge('not installed', 'warning', 'the kernel does not hold this route: its interface may be down or its gateway unreachable');
-  if (k === 'disabled') return badge('disabled', '', 'switched off in the config');
+  if (k === 'active') return badge(t('installed'), 'success', 'the kernel holds this route');
+  if (k === 'missing') return badge(t('not installed'), 'warning', 'the kernel does not hold this route: its interface may be down or its gateway unreachable');
+  if (k === 'disabled') return badge(t('disabled'), '', 'switched off in the config');
   return null;
 }
 
@@ -120,8 +121,8 @@ function reachCell(ctx, row) {
   if (row.removed) return [];
   const { table, rules } = reachedBy(row, ctx.data);
   if (!rules) return [mono(table)];
-  if (!rules.length) return [mono(table), ' ', badge('no rule', 'warning', 'No policy rule looks up this table, so the route is never used')];
-  return [mono(table), ' ', ...rules.map(p => tag(`rule ${p}`, 'A policy rule that consults this table'))];
+  if (!rules.length) return [mono(table), ' ', badge(t('no rule'), 'warning', 'No policy rule looks up this table, so the route is never used')];
+  return [mono(table), ' ', ...rules.map(p => tag(t('rule {priority}', { priority: p }), t('A policy rule that consults this table')))];
 }
 
 // Opens the side panel for a route of the draft (key null: a new route of `family`). Accepting it changes the draft; the row being edited is marked.
@@ -144,29 +145,30 @@ function openRoute(ctx, choices, family, key) {
 // The target of a route and what narrows it: a source, an MTU, on-link.
 function targetCell(row) {
   const v = row.values;
-  const extra = [v.source ? tag(`from ${v.source}`, 'Only for packets from this source') : null, v.mtu ? tag(`MTU ${v.mtu}`, 'Limits the size of packets') : null, v.onlink ? tag('on-link', 'The gateway is treated as directly reachable') : null].filter(Boolean);
-  return h('td', {}, mono(v.target || '(no target yet)'), extra.length ? h('div', { className: 'badge-list mt-1' }, extra) : null);
+  const extra = [v.source ? tag(t('from {source}', { source: v.source }), t('Only for packets from this source')) : null, v.mtu ? tag(`MTU ${v.mtu}`, t('Limits the size of packets')) : null, v.onlink ? tag(t('on-link'), t('The gateway is treated as directly reachable')) : null].filter(Boolean);
+  return h('td', {}, mono(v.target || t('(no target yet)')), extra.length ? h('div', { className: 'badge-list mt-1' }, extra) : null);
 }
 
 // One row of a table: the route as it is, its state, and the buttons for its options and for removing it (or Undo for a row that is marked for removal).
 function routeRow(ctx, row, choices) {
   const v = row.values;
+  const type = ROUTE_TYPES.find(([kind]) => kind === v.type)?.[1];
   const cells = [
     targetCell(row),
-    h('td', {}, v.gateway ? mono(v.gateway) : h('span', { className: 'text-secondary' }, 'direct')),
+    h('td', {}, v.gateway ? mono(v.gateway) : h('span', { className: 'text-secondary' }, t('direct'))),
     h('td', {}, v.interface || h('span', { className: 'text-secondary' }, '–')),
-    h('td', {}, v.metric || h('span', { className: 'text-secondary' }, 'inherit')),
-    h('td', {}, v.table || h('span', { className: 'text-secondary' }, 'inherit')),
-    h('td', {}, ROUTE_TYPES.find(([t]) => t === v.type)?.[1].replace(/ \(.*/, '') ?? v.type),
+    h('td', {}, v.metric || h('span', { className: 'text-secondary' }, t('inherit'))),
+    h('td', {}, v.table || h('span', { className: 'text-secondary' }, t('inherit'))),
+    h('td', {}, type ? t(type).replace(/ \(.*/, '') : v.type),
   ];
   const settings = h('button', {
-    type: 'button', className: 'btn btn-icon btn-sm btn-ghost-secondary', title: 'Route settings', ariaLabel: 'Route settings', disabled: row.removed,
+    type: 'button', className: 'btn btn-icon btn-sm btn-ghost-secondary', title: t('Route settings'), ariaLabel: t('Route settings'), disabled: row.removed,
     onclick: () => openRoute(ctx, choices, row.family, row.key),
   }, icon('gear', 20));
   const action = row.removed
-    ? button('Undo', 'arrow-counterclockwise', () => { row.removed = false; ctx.touched(); ctx.redraw(); }, 'btn-ghost-secondary')
+    ? button(t('Undo'), 'arrow-counterclockwise', () => { row.removed = false; ctx.touched(); ctx.redraw(); })
     : h('button', {
-      type: 'button', className: 'btn btn-icon btn-sm btn-ghost-secondary', title: 'Remove this route', ariaLabel: 'Remove this route', disabled: !ctx.canEdit,
+      type: 'button', className: 'btn btn-icon btn-sm btn-ghost-danger', title: t('Remove this route'), ariaLabel: t('Remove this route'), disabled: !ctx.canEdit,
       onclick: () => {
         if (row.section == null) ctx.draft.rows.splice(ctx.draft.rows.indexOf(row), 1);
         else row.removed = true;
@@ -185,14 +187,13 @@ function routeRow(ctx, row, choices) {
 // The card of one address family: its routes, and a button that adds one.
 function familyCard(ctx, fam, choices) {
   const rows = ctx.draft.rows.filter(r => r.family === fam.family);
-  const add = button(`Add ${fam.label} route`, 'plus-lg', () => openRoute(ctx, choices, fam.family, null), 'btn-outline-primary', { disabled: !ctx.canEdit });
+  const add = button(t('Add {family} route', { family: fam.label }), 'plus-lg', () => openRoute(ctx, choices, fam.family, null), 'btn-outline-primary', { disabled: !ctx.canEdit });
   const count = rows.filter(r => !r.removed).length;
-  return card(
-    [icon('signpost-split', 20), h('span', {}, `${fam.label} static routes`), subtitle(`${count} route${count === 1 ? '' : 's'}`)],
+  return h('div', { className: 'card' },
+    cardHead({ iconName: 'signpost-split', title: t('{family} static routes', { family: fam.label }), subtitle: tn('{n} route', '{n} routes', count), end: [rollbackBadge(30), add] }),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter card-table text-nowrap rt-static-table' },
-      h('thead', {}, h('tr', {}, ...['Target', 'Gateway', 'Interface', 'Metric', 'Table', 'Type'].map(c => h('th', {}, c)), h('th', { title: 'The table the route lands in, and the policy rules that look it up' }, 'Consulted by'), h('th', {}, 'State'), h('th', {}))),
-      h('tbody', {}, rows.length ? rows.map(r => routeRow(ctx, r, choices)) : h('tr', {}, h('td', { colSpan: 9, className: 'text-secondary' }, `No ${fam.label} static routes.`))))),
-    '', h('div', { className: 'd-flex align-items-center gap-2' }, rollbackBadge(30), add));
+      h('thead', {}, h('tr', {}, ...[t('Target'), t('Gateway'), t('Interface'), t('Metric'), t('Table'), t('Type')].map(c => h('th', {}, c)), h('th', { title: t('The table the route lands in, and the policy rules that look it up') }, t('Consulted by')), h('th', {}, t('State')), h('th', {}))),
+      h('tbody', {}, rows.length ? rows.map(r => routeRow(ctx, r, choices)) : h('tr', {}, h('td', { colSpan: 9, className: 'text-secondary' }, t('No {family} static routes.', { family: fam.label })))))));
 }
 //#endregion
 
@@ -202,14 +203,16 @@ function familyCard(ctx, fam, choices) {
 export function staticCards(data) {
   if (!data.available) return [];
   const c = counts(draftFrom(data), data);
-  const sub = data.kernel ? `${c.active} installed · ${c.missing} not installed · ${c.disabled} disabled` : `kernel state not available · ${c.disabled} disabled`;
-  return [statCard('Static routes', String(c.total), sub, { iconName: 'signpost-split', tone: c.missing ? 'warning' : 'primary', valueClass: c.missing ? 'text-warning' : '' })];
+  const sub = data.kernel
+    ? t('{active} installed · {missing} not installed · {disabled} disabled', { active: c.active, missing: c.missing, disabled: c.disabled })
+    : t('kernel state not available · {disabled} disabled', { disabled: c.disabled });
+  return [statCard(t('Static routes'), String(c.total), sub, { iconName: 'signpost-split', tone: c.missing ? 'warning' : 'primary', valueClass: c.missing ? 'text-warning' : '' })];
 }
 
 // The nodes of the static routes for one poll. `data` is what loadStatic returned.
 export function staticView(data, rerender) {
   if (!data.available) {
-    return [note('bad', 'The routes in /etc/config/network cannot be read: this login may not read the network configuration, or the router did not answer.')];
+    return [note('bad', t('The routes in /etc/config/network cannot be read: this login may not read the network configuration, or the router did not answer.'))];
   }
   const canEdit = editor.begin(data, rerender);
   const ctx = { data, base: editor.state.base, draft: editor.state.draft, canEdit, inputs: {}, sync: () => {}, touched: () => {}, redraw: () => editor.redraw() };
@@ -220,7 +223,7 @@ export function staticView(data, rerender) {
   const choices = interfaceChoices(ctx.base, ctx.draft);
   // The wrapper is what the page's isPaused looks in for a focused control.
   const form = h('div', { className: 'rt-static vstack gap-3' },
-    h('p', { className: 'text-secondary small mb-0' }, 'A target without a prefix length is one host. Leave the gateway empty for a network that is directly connected to the interface. "From" limits the route to packets from one source. How static routes fit with the policy rules is explained in "How the kernel picks a route" in the Next-hop lookup section.'),
+    h('p', { className: 'text-secondary small mb-0' }, t('A target without a prefix length is one host. Leave the gateway empty for a network that is directly connected to the interface. "From" limits the route to packets from one source. How static routes fit with the policy rules is explained in "How the kernel picks a route" in the Next-hop lookup section.')),
     ...FAMILIES.map(fam => familyCard(ctx, fam, choices)));
   ctx.sync();
   shown = { ctx, choices };

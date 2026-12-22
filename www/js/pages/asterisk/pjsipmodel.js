@@ -74,13 +74,13 @@ export function endpointNotes(e) {
   const notes = [];
   if (e.role === 'phone' && e.state === 'Unavailable') {
     notes.push({ level: 'warn', text: e.contacts.length
-      ? 'The device registered, but none of its contacts answers the periodic check: calls to it fail until it is reachable again.'
-      : 'No contact is registered: calls to this phone fail until a device registers.' });
+      ? t('The device registered, but none of its contacts answers the periodic check: calls to it fail until it is reachable again.')
+      : t('No contact is registered: calls to this phone fail until a device registers.') });
   }
-  if (e.role === 'trunk' && e.registration == null && !e.contacts.length) notes.push({ level: 'warn', text: 'No contact: the provider is not reachable.' });
-  if (e.role === 'trunk' && e.contacts.some(c => c.status === 'Unavail')) notes.push({ level: 'warn', text: 'The provider’s contact does not answer the periodic check.' });
-  if (!e.context) notes.push({ level: 'info', text: 'No context is known: the page did not read this endpoint’s settings.' });
-  if (e.settings?.media_encryption === 'no' && e.role === 'trunk') notes.push({ level: 'info', text: 'Media is not encrypted (normal for an Italian VoIP line over UDP).' });
+  if (e.role === 'trunk' && e.registration == null && !e.contacts.length) notes.push({ level: 'warn', text: t('No contact: the provider is not reachable.') });
+  if (e.role === 'trunk' && e.contacts.some(c => c.status === 'Unavail')) notes.push({ level: 'warn', text: t('The provider’s contact does not answer the periodic check.') });
+  if (!e.context) notes.push({ level: 'info', text: t('No context is known: the page did not read this endpoint’s settings.') });
+  if (e.settings?.media_encryption === 'no' && e.role === 'trunk') notes.push({ level: 'info', text: t('Media is not encrypted (normal for an Italian VoIP line over UDP).') });
   return notes;
 }
 

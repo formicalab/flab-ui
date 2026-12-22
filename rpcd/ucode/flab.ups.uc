@@ -11,6 +11,7 @@
 
 import { deferred } from 'flab.worker';
 import { as_list, command_result, num, one_line, run, uci_all } from 'flab.util';
+import { quote } from 'flab.exec';
 import { stat } from 'fs';
 
 const UPS_NAME_RE = /^[A-Za-z0-9_.-]{1,64}$/;
@@ -26,18 +27,17 @@ const SAFE_CMDS = [
 	'test.battery.stop',
 ];
 
+// Whether `s` is usable as a UPS name in a command line.
 function valid_name(s) {
 	return one_line(s) && match(s, UPS_NAME_RE) != null && substr(s, 0, 1) != '-';
 }
 
+// Whether `s` is usable as a NUT server host in a command line.
 function valid_host(s) {
 	return one_line(s) && match(s, HOST_RE) != null && substr(s, 0, 1) != '-';
 }
 
-function sh_quote(s) {
-	return "'" + replace(s, "'", "'\\''") + "'";
-}
-
+// Whether a host or listen address is the router itself.
 function is_loopback(h) {
 	return h == '' || h == 'localhost' || h == '127.0.0.1' || h == '::1';
 }
@@ -122,8 +122,6 @@ function parse_upsc(meta, text, clients, safe_commands) {
 	return {
 		target: meta.target,
 		name: meta.name,
-		host: meta.host,
-		port: meta.port,
 		local: meta.local,
 		monitor_role: meta.monitor_role ?? null,
 		status,
@@ -180,7 +178,7 @@ function discover_targets(has_upsc) {
 			for (let line in split(list_r.output ?? '', '\n')) {
 				let name = trim(line);
 				if (!valid_name(name)) continue;
-				let entry = { target: name, name, host: 'localhost', port: 3493, local: true, monitor_role: null };
+				let entry = { target: name, name, local: true, monitor_role: null };
 				by_key[`${name}@localhost:3493`] = entry;
 				push(targets, entry);
 			}
@@ -204,7 +202,7 @@ function discover_targets(has_upsc) {
 			continue;
 		}
 		let target = (local && port == 3493) ? name : (port == 3493 ? `${name}@${host}` : `${name}@${host}:${port}`);
-		let entry = { target, name, host: local ? 'localhost' : host, port, local, monitor_role: role };
+		let entry = { target, name, local, monitor_role: role };
 		by_key[key] = entry;
 		push(targets, entry);
 	}
@@ -212,6 +210,8 @@ function discover_targets(has_upsc) {
 	return { targets, local_ok };
 }
 
+// The NUT services of this router: mode (netserver, standalone, netclient, stopped or none), upsd listeners and the
+// upsmon settings.
 function daemon_info(local_ok, targets) {
 	let listeners = [];
 	let non_local = false;
@@ -227,7 +227,6 @@ function daemon_info(local_ok, targets) {
 			mon_cfg = {
 				pollfreq: num(s.pollfreq),
 				deadtime: num(s.deadtime),
-				minsupplies: num(s.minsupplies),
 				notifycmd: s.notifycmd ?? null,
 			};
 			break;
@@ -250,10 +249,11 @@ function daemon_info(local_ok, targets) {
 		monitor_installed,
 		monitor_running,
 		monitor: mon_cfg,
-		has_instcmd_auth: instcmd_credentials(null) != null && trim(run('command -v upscmd 2>/dev/null') ?? '') != '',
 	};
 }
 
+// The reply of `status`: the daemons and every reachable UPS with its readings, clients and (for local ones) the safe
+// commands it accepts.
 function collect() {
 	let upsc_bin = trim(run('command -v upsc 2>/dev/null') ?? '') != '';
 	let disc = discover_targets(upsc_bin);
@@ -261,12 +261,14 @@ function collect() {
 	if (!upsc_bin) {
 		return { generated: time(), installed: false, running: false, daemon, units: [] };
 	}
+	// Instant commands need a nut_server user that may run them, and the upscmd program.
+	let can_command = instcmd_credentials(null) != null && trim(run('command -v upscmd 2>/dev/null') ?? '') != '';
 	let units = [];
 	for (let meta in disc.targets) {
 		let r = command_result(`upsc ${meta.target} 2>/dev/null`, { timeout: 6, max_output: 65536 });
 		if (!r.ok || !r.output) continue;
 		let clients = list_clients(meta.target);
-		let safe_cmds = (meta.local && daemon.has_instcmd_auth) ? list_safe_commands(meta.target) : [];
+		let safe_cmds = (meta.local && can_command) ? list_safe_commands(meta.target) : [];
 		push(units, parse_upsc(meta, r.output, clients, safe_cmds));
 	}
 	return {
@@ -282,29 +284,28 @@ function collect() {
 function run_command(args) {
 	let target = args?.target;
 	let cmd = args?.cmd;
+	let fail = (error) => ({ ok: false, output: '', error });
 	if (!valid_name(target))
-		return { ok: false, target, cmd, output: '', error: 'The UPS target name is not valid.' };
+		return fail('The UPS target name is not valid.');
 	if (!one_line(cmd) || index(SAFE_CMDS, cmd) < 0)
-		return { ok: false, target, cmd, output: '', error: 'Only safe beeper and battery self-test commands are allowed.' };
+		return fail('Only safe beeper and battery self-test commands are allowed.');
 
 	// Verify target exists on local upsd and actually advertises `cmd`.
 	let disc = discover_targets(true);
 	let local_match = filter(disc.targets, (t) => t.local && t.target == target)[0];
 	if (!local_match)
-		return { ok: false, target, cmd, output: '', error: 'Unknown local UPS target.' };
+		return fail('Unknown local UPS target.');
 	if (index(list_safe_commands(target), cmd) < 0)
-		return { ok: false, target, cmd, output: '', error: 'This UPS does not advertise that command.' };
+		return fail('This UPS does not advertise that command.');
 
 	let creds = instcmd_credentials(cmd);
 	if (!creds)
-		return { ok: false, target, cmd, output: '', error: 'No nut_server user with instant-command permission is configured.' };
+		return fail('No nut_server user with instant-command permission is configured.');
 
-	let r = command_result(`upscmd -u ${sh_quote(creds.username)} -p ${sh_quote(creds.password)} -w -t 10 ${target} ${cmd} 2>&1`, { timeout: 14 });
+	let r = command_result(`upscmd -u ${quote(creds.username)} -p ${quote(creds.password)} -w -t 10 ${target} ${cmd} 2>&1`, { timeout: 14 });
 	let out = trim(r.output ?? '');
 	return {
 		ok: r.ok,
-		target,
-		cmd,
 		output: out,
 		error: r.ok ? null : (out || 'upscmd returned an error.'),
 	};
@@ -313,11 +314,9 @@ function run_command(args) {
 // rpcd registration: ubus object flab.ups (`status` reads, `command` runs safe-only instant commands).
 return deferred({
 	'flab.ups': {
-		status: {
-			call: function() {
-				return collect();
-			},
-		},
+		// Daemons and UPS readings.
+		status: { call: collect },
+		// One safe instant command on a local UPS.
 		command: {
 			args: { target: '', cmd: '' },
 			call: function(request) {

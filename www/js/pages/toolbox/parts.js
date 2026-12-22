@@ -7,7 +7,11 @@ import { AuthError } from '../../core/ubus.js';
 import { accordion, accordionItem, alert, spinner } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
 
+// Translates a string; nodes pass through.
 const tr = v => (typeof v === 'string' ? t(v) : v);
+
+// Puts nodes (or text) in the {name} places of a translated sentence, so its word order can change with the language.
+export const rich = (text, parts) => text.split(/\{(\w+)\}/).map((part, i) => (i % 2 ? parts[part] ?? `{${part}}` : part));
 
 // The Tabler alert variant, the icon and the extra hook class of each kind of message line (`rt-error` is the base class: it is the
 // one the page's tests know).
@@ -47,8 +51,6 @@ export const timeBar = (text, ms, max) => h('span', { className: 'd-inline-flex 
 
 // A table in a card of its own, scrolling sideways when it is wider than the screen (Tabler's card-table inside a small card): the frame every result table uses.
 export const tableFrame = table => h('div', { className: 'card card-sm overflow-hidden' }, h('div', { className: 'table-responsive' }, table));
-
-export { cardHead } from '../../core/ui.js';
 
 // Which folds are open, by id: the views are rebuilt every time output arrives, so the choice is kept here.
 const folds = new Map();

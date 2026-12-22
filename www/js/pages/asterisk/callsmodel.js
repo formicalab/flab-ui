@@ -13,6 +13,7 @@ const RESULTS = {
   CONGESTION: ['Congestion', 'danger', 'failed'],
 };
 
+// The word shown for each call direction.
 export const DIRECTION_TEXT = { in: 'Incoming', out: 'Outgoing', internal: 'Internal' };
 
 // The word, badge kind and group of a disposition; an unknown one is shown as it is.
@@ -225,6 +226,7 @@ export function summarizeActive(calls, trunks, pjsip) {
   }
   return s;
 }
+// A number as two digits, for dates and times.
 const two = n => String(n).padStart(2, '0');
 
 // A moment (epoch seconds) in the browser's time zone as "2026-11-25 13:02:10"; with `relativeTo` (epoch seconds) a moment on the same day is just

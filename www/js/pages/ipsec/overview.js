@@ -5,9 +5,9 @@ import { t } from '../../core/i18n.js';
 import { badge, button, cardHead, muted, sortHead, GRADE_KIND } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
 import { fmtBps, fmtSpan } from '../../core/format.js';
-import { stateKind } from './names.js';
-import { series, latest } from './rates.js';
-import { connTitle, stateBadges } from './connection.js';
+import { connTitle, stateKind } from './names.js';
+import { rateOf } from './rates.js';
+import { stateBadges } from './connection.js';
 import { topologyDiagram } from './diagram.js';
 
 // What the state filter offers, as [value, label] pairs.
@@ -18,22 +18,12 @@ function passes(conn, { q, filter }) {
   if (filter === 'up' && conn.state !== 'ESTABLISHED') return false;
   if (filter === 'down' && conn.state === 'ESTABLISHED') return false;
   const hay = [conn.name, conn.state, conn.config.remote_addrs.join(' '), conn.ike?.remote_host, conn.ike?.remote_id, ...conn.children.map(x => x.name)].join(' ').toLowerCase();
-  return q.toLowerCase().split(/\s+/).filter(Boolean).every(t => hay.includes(t));
-}
-
-// The live rate of a connection: the browser-measured rates of its tunnels added up, or null before two samples exist.
-function rateOf(conn) {
-  let rx = 0, tx = 0, any = false;
-  for (const child of conn.children) {
-    const r = latest(series(conn, child));
-    if (r.rx != null) { rx += r.rx; tx += r.tx; any = true; }
-  }
-  return any ? { rx, tx } : null;
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every(word => hay.includes(word));
 }
 
 // The soonest rekey of the IKE SA and of the tunnels, in seconds, or null.
 const nextRekey = conn => {
-  const times = [conn.ike?.rekey_time, ...conn.children.flatMap(c => c.sas.map(sa => sa.rekey_time))].filter(t => t != null);
+  const times = [conn.ike?.rekey_time, ...conn.children.flatMap(c => c.sas.map(sa => sa.rekey_time))].filter(s => s != null);
   return times.length ? Math.min(...times) : null;
 };
 
@@ -63,6 +53,7 @@ function row(conn, open) {
 
 // Persistent column sort for the IPsec overview table.
 const ipsecSort = { key: null, dir: 1 };
+// The table's columns as [sort key or null, heading, value to sort by].
 const IPSEC_COLS = [
   ['name', 'Connection', c => connTitle(c).toLowerCase()],
   ['state', 'State', c => (c.state === 'ESTABLISHED' ? 0 : 1)],
@@ -75,7 +66,7 @@ const IPSEC_COLS = [
 ];
 
 // The card. `all` is every connection, `controls` the search box and the state selector (their state survives the redraws of the poll), `open(conn)` shows a connection's section.
-export function overviewCard(all, { search, filter }, state, open, rerender = null) {
+export function overviewCard(all, { search, filter }, state, open, rerender) {
   const filtered = all.filter(c => passes(c, state));
   const activeCol = IPSEC_COLS.find(([k]) => k && k === ipsecSort.key);
   const shown = activeCol
@@ -91,18 +82,18 @@ export function overviewCard(all, { search, filter }, state, open, rerender = nu
     state.filter = 'all';
     const box = search?.querySelector?.('input');
     if (box) { box.value = ''; search.classList.remove('has-value'); }
-    if (filter?.node) filter.node.value = 'all';
-    rerender?.();
+    filter.node.value = 'all';
+    rerender();
   };
   const body = shown.length
     ? shown.map(c => row(c, open))
     : [h('tr', {}, h('td', { colSpan: 8, className: 'text-secondary py-3' },
       all.length
-        ? h('span', { className: 'd-inline-flex flex-wrap align-items-center gap-2' }, t('No connection matches the filter.'), rerender ? button('Clear filters', 'x-lg', clearFilters) : null)
+        ? h('span', { className: 'd-inline-flex flex-wrap align-items-center gap-2' }, t('No connection matches the filter.'), button('Clear filters', 'x-lg', clearFilters))
         : t('No IPsec connections are configured. Add them in /etc/config/swanctl.')))];
   const head = IPSEC_COLS.map(([key, col], i) => {
     const cls = i === 4 || i === 5 ? 'text-end' : '';
-    if (!key || !rerender) return h('th', { className: cls }, col ? t(col) : '');
+    if (!key) return h('th', { className: cls }, col ? t(col) : '');
     const active = ipsecSort.key === key;
     return sortHead(col, active ? ipsecSort.dir : 0, () => { ipsecSort.dir = active ? -ipsecSort.dir : (key === 'rate' || key === 'grade' ? -1 : 1); ipsecSort.key = key; rerender(); }, { cls });
   });
@@ -113,7 +104,7 @@ export function overviewCard(all, { search, filter }, state, open, rerender = nu
       subtitle: t('{shown} of {total} shown · {up} established', { shown: shown.length, total: all.length, up }),
       end: topo ? [
         topo.nattCount ? badge(t('{n} NAT-T', { n: topo.nattCount }), 'warning') : null,
-        badge(t('{up} / {total} up', { up: topo.upCount, total: all.length }), topo.upCount === all.length ? 'success' : topo.upCount === 0 && all.length ? 'danger' : 'info'),
+        badge(t('{up} / {total} up', { up, total: all.length }), up === all.length ? 'success' : up === 0 && all.length ? 'danger' : 'info'),
       ] : null,
     }),
     topo ? h('div', { className: 'card-body border-bottom' }, topo.svg) : null,

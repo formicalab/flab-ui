@@ -71,6 +71,7 @@ export function weekdaysField(f, io) {
     h('input', { className: 'form-check-input', type: 'checkbox', checked: state.days.has(value), disabled: io.disabled,
       onchange: e => { if (e.target.checked) state.days.add(value); else state.days.delete(value); write(); } }),
     t(label)));
+  // "Every day except the selected" turns the list round (a leading "!").
   const invert = checkBox(
     h('input', { className: 'form-check-input', type: 'checkbox', checked: state.inverted, disabled: io.disabled, onchange: e => { state.inverted = e.target.checked; write(); } }),
     t('Every day except the selected'));

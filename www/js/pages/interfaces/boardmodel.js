@@ -13,6 +13,7 @@
 // (tests/netboard/boardmodel.test.mjs).
 import { deviceList, ifaceList } from './model.js';
 import { hwSummary } from '../network/util.js';
+import { t } from '../../core/i18n.js';
 
 // Description of the device a netifd protocol creates under its interface, by protocol name.
 const PROTO_DEVICE = {
@@ -34,13 +35,17 @@ const DEVICE_ORDER = { bridge: 0, vlan: 1, other: 2, unknown: 3 };
 // An interface's IPv4 and IPv6 addresses as "address/prefix" strings.
 const addressesOf = (i, key) => (i?.[key] ?? []).map(a => `${a.address}/${a.mask}`);
 
-// Default route's next hop (0.0.0.0/0 or ::/0), shown as the gateway.
-const gatewayOf = i => (i?.route ?? []).find(r => r.mask === 0 && (r.target === '0.0.0.0' || r.target === '::'))?.nexthop ?? null;
+// Whether a route of netifd's dump is a default route (0.0.0.0/0 or ::/0).
+const isDefaultRoute = r => r.mask === 0 && (r.target === '0.0.0.0' || r.target === '::');
+
+// The default route's next hop, shown as the gateway.
+const gatewayOf = i => (i?.route ?? []).find(isDefaultRoute)?.nexthop ?? null;
 
 // A route that is not a default route, as text: "10.0.0.0/8 via 1.2.3.4" or "192.168.8.0/24 on link".
 function routeText(r) {
   const direct = !r.nexthop || r.nexthop === '0.0.0.0' || r.nexthop === '::';
-  return `${r.target}/${r.mask} ${direct ? 'on link' : `via ${r.nexthop}`}${r.metric ? ` (metric ${r.metric})` : ''}`;
+  const net = `${r.target}/${r.mask}`;
+  return `${direct ? t('{net} on link', { net }) : t('{net} via {gateway}', { net, gateway: r.nexthop })}${r.metric ? ` ${t('(metric {metric})', { metric: r.metric })}` : ''}`;
 }
 
 // The editor's view of its draft, in the plain shape buildBoard() reads: `ifaces` ({ id, name, isNew, removed, editable, proto, device })
@@ -82,10 +87,10 @@ export function buildBoard(data, edit = null) {
   // Adds the edge from -> to once.
   const link = (from, to, kind = 'carry') => { if (from && to && from !== to && !edges.has(`${from}>${to}`)) edges.set(`${from}>${to}`, { id: `${from}>${to}`, from, to, kind }); };
   // The group of Wi-Fi interfaces that no radio data describes.
-  const looseGroup = () => { if (!groups.has('rg:')) groups.set('rg:', { id: 'rg:', title: 'Wi-Fi interfaces', band: null, up: null, enabled: true, items: [] }); return groups.get('rg:'); };
+  const looseGroup = () => { if (!groups.has('rg:')) groups.set('rg:', { id: 'rg:', title: t('Wi-Fi interfaces'), band: null, up: null, enabled: true, items: [] }); return groups.get('rg:'); };
 
   //#region Ports and radios
-  const portsGroup = { id: 'pg', title: 'Ethernet ports', band: null, up: null, enabled: true, items: [] };
+  const portsGroup = { id: 'pg', title: t('Ethernet ports'), band: null, up: null, enabled: true, items: [] };
   for (const p of net.ports ?? []) {
     const item = add({ id: `port:${p.name}`, kind: 'port', lane: 'ports', devName: p.name, name: p.name, up: Boolean(p.carrier), speed: p.speed ?? null, role: p.board?.role ?? null,
       index: p.board?.index ?? null, hw: hwSummary(p), hidden: p.role === 'conduit' || p.type === 'swconfig', settings: null, runtime: p });
@@ -148,9 +153,8 @@ export function buildBoard(data, edit = null) {
   for (const d of plain) {
     const target = items.get(byName.get(d.name));
     const info = { id: d.id, removed: d.removed, isNew: d.isNew, editable: d.editable };
-    if (target && target.kind === 'port') target.settings = info;
-    else if (target && target.kind === 'device') target.settingsSection = info;
-    else device(`dev:${d.id}`, 'other', d.name, { section: d.id, isNew: d.isNew, removed: d.removed, editable: d.editable, sectionType: 'plain', settingsOnly: true });
+    if (target?.kind === 'port') target.settings = info;
+    else if (target?.kind !== 'device') device(`dev:${d.id}`, 'other', d.name, { section: d.id, isNew: d.isNew, removed: d.removed, editable: d.editable, sectionType: 'plain', settingsOnly: true });
   }
 
   // The item of a device name, created as an unknown device (or a Wi-Fi interface the radio data does not know) when nothing has it. `hint` is the
@@ -196,15 +200,15 @@ export function buildBoard(data, edit = null) {
     const deviceName = r.device || live?.device || '';
     // The device a protocol created under this interface (pppoe-wan), or the one it shares with the interface that owns it.
     let protoDevice = null;
-    if (live?.l3_device && live.l3_device !== live.device) protoDevice = { name: live.l3_device, label: PROTO_DEVICE[proto] ?? null, shared: false };
-    else if (live?.l3_device && owner.has(live.l3_device)) protoDevice = { name: live.l3_device, label: PROTO_DEVICE[liveOf.get(owner.get(live.l3_device))?.proto] ?? null, shared: true };
+    if (live?.l3_device && live.l3_device !== live.device) protoDevice = { name: live.l3_device, label: PROTO_DEVICE[proto] ? t(PROTO_DEVICE[proto]) : null, shared: false };
+    else if (live?.l3_device && owner.has(live.l3_device)) { const label = PROTO_DEVICE[liveOf.get(owner.get(live.l3_device))?.proto]; protoDevice = { name: live.l3_device, label: label ? t(label) : null, shared: true }; }
     const item = add({
-      id: `if:${r.id}`, kind: 'interface', lane: 'interfaces', devName: null, name: r.name || 'New network', section: r.section, isNew: r.isNew, removed: r.removed, editable: r.editable,
-      proto, noProto, protoText: PROTO_SHORT[proto] ?? (proto || 'no protocol'), device: deviceName, deviceText: null, over: null, protoDevice, live,
+      id: `if:${r.id}`, kind: 'interface', lane: 'interfaces', devName: null, name: r.name || t('New network'), section: r.section, isNew: r.isNew, removed: r.removed, editable: r.editable,
+      proto, noProto, protoText: PROTO_SHORT[proto] ? t(PROTO_SHORT[proto]) : (proto || t('no protocol')), device: deviceName, deviceText: null, over: null, protoDevice, live,
       up: Boolean(live?.up), pending: Boolean(live?.pending), running: Boolean(live), uptime: live?.uptime ?? null,
       v4: addressesOf(live, 'ipv4-address'), v6: addressesOf(live, 'ipv6-address'), gateway: gatewayOf(live), dns: live?.['dns-server'] ?? [],
-      routes: (live?.route ?? []).filter(x => !(x.mask === 0 && (x.target === '0.0.0.0' || x.target === '::'))).map(routeText),
-      prefixes: [...(live?.['ipv6-prefix-assignment'] ?? []).map(p => `${p.address}/${p.mask}`), ...(live?.['ipv6-prefix'] ?? []).map(p => `${p.address}/${p.mask} (received)`)],
+      routes: (live?.route ?? []).filter(x => !isDefaultRoute(x)).map(routeText),
+      prefixes: [...(live?.['ipv6-prefix-assignment'] ?? []).map(p => `${p.address}/${p.mask}`), ...(live?.['ipv6-prefix'] ?? []).map(p => t('{prefix} (received)', { prefix: `${p.address}/${p.mask}` }))],
     });
     byIface.set(r.name, item.id);
   }
@@ -213,19 +217,19 @@ export function buildBoard(data, edit = null) {
     const name = item.device;
     if (name.startsWith('@')) {
       item.over = name.slice(1);
-      item.deviceText = `on the ${PROTO_DEVICE[liveOf.get(item.over)?.proto] ?? 'device'} of ${item.over}`;
+      item.deviceText = t('on the {kind} of {name}', { kind: t(PROTO_DEVICE[liveOf.get(item.over)?.proto] ?? 'device'), name: item.over });
       link(byIface.get(item.over), item.id, 'rides');
     } else if (name && owner.has(name)) {
       item.over = owner.get(name);
       const label = PROTO_DEVICE[liveOf.get(item.over)?.proto];
-      item.deviceText = `on the ${label ?? 'device'} of ${item.over}`;
+      item.deviceText = t('on the {kind} of {name}', { kind: t(label ?? 'device'), name: item.over });
       link(byIface.get(item.over), item.id, 'rides');
     } else if (name) {
-      item.deviceText = `on ${name}`;
+      item.deviceText = t('on {device}', { device: name });
       link(resolve(name), item.id);
     } else if (tunlinks[item.name] && byIface.has(tunlinks[item.name])) {
       item.over = tunlinks[item.name];
-      item.deviceText = `runs over ${item.over}`;
+      item.deviceText = t('runs over {name}', { name: item.over });
       link(byIface.get(item.over), item.id, 'tunlink');
     }
   }
@@ -258,7 +262,7 @@ export function buildBoard(data, edit = null) {
   }
   const loose = rows.filter(r => !zoned.has(r.name) && !r.removed).map(r => r.name);
   if (loose.length) {
-    const item = add({ id: 'zone:none', kind: 'zone', lane: 'zones', devName: null, name: 'No zone', zone: null, networks: loose, services: {} });
+    const item = add({ id: 'zone:none', kind: 'zone', lane: 'zones', devName: null, name: t('No zone'), zone: null, networks: loose, services: {} });
     for (const n of loose) { link(byIface.get(n), item.id, 'zone'); if (net.dhcp?.[n]) item.services[n] = net.dhcp[n]; }
     zoneItems.push(item);
   }
@@ -300,10 +304,10 @@ export function buildBoard(data, edit = null) {
 
   //#region Findings and counts
   const ifaces = board.lanes.interfaces.filter(i => i.running && !i.removed);
-  for (const i of ifaces) if (!i.up) board.findings.push({ level: i.pending ? 'warn' : 'bad', text: `Interface ${i.name} (${i.proto}) is ${i.pending ? 'pending' : 'down'}.` });
-  for (const i of board.lanes.interfaces) if (i.noProto) board.findings.push({ level: 'warn', text: `Interface ${i.name} has no protocol: netifd ignores all its settings and its device stays down.` });
+  for (const i of ifaces) if (!i.up) board.findings.push({ level: i.pending ? 'warn' : 'bad', text: i.pending ? t('Interface {name} ({proto}) is pending.', { name: i.name, proto: i.proto }) : t('Interface {name} ({proto}) is down.', { name: i.name, proto: i.proto }) });
+  for (const i of board.lanes.interfaces) if (i.noProto) board.findings.push({ level: 'warn', text: t('Interface {name} has no protocol: netifd ignores all its settings and its device stays down.', { name: i.name }) });
   for (const w of items.values()) {
-    if ((w.kind === 'wifi' || w.kind === 'mesh') && !used.has(w.id)) board.findings.push({ level: 'warn', text: `Wireless interface ${w.name}${w.radio ? ` (radio ${w.radio})` : ''} is not attached to any network interface.` });
+    if ((w.kind === 'wifi' || w.kind === 'mesh') && !used.has(w.id)) board.findings.push({ level: 'warn', text: w.radio ? t('Wireless interface {name} (radio {radio}) is not attached to any network interface.', { name: w.name, radio: w.radio }) : t('Wireless interface {name} is not attached to any network interface.', { name: w.name }) });
   }
   const wl = radios.flatMap(r => r.interfaces ?? []);
   const mesh = wl.filter(w => w.mode === 'mesh').length;

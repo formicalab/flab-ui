@@ -75,7 +75,7 @@ function dialplanTab(data) {
   const endpoints = new Map((pjsip?.available ? pjsip.endpoints : []).map(e => [e.name, e]));
   const map = buildMap(dp, pjsip);
   map.endpointByName = endpoints;
-  return [dialplanStats(dp), browseView(dp, map, { map: mapView(dp, map, endpoints), tester: testerView(dp, map, sources(dp, endpoints)) })];
+  return [dialplanStats(dp), browseView(dp, map, { map: mapView(map, endpoints), tester: testerView(dp, map, sources(dp, endpoints)) })];
 }
 
 // Page object registered in pages/index.js (contract documented there).
@@ -97,8 +97,9 @@ export default {
     const search = searchControl(state, 'q', rerender, 'Filter endpoints…');
     const role = selectControl(state, 'role', rerender, 'Kind of endpoint');
     role.setOptions([['all', 'All endpoints'], ['trunk', 'Trunks'], ['phone', 'Phones']]);
-    const csearch = searchControl(state, 'cq', rerender, 'Filter calls…');
+    const csearch = searchControl(state, 'cq', rerender, 'Filter calls…', { cls: 'ast-calls-search' });
     const ckind = selectControl(state, 'ckind', rerender, 'Kind of call');
+    ckind.node.classList.add('ast-calls-kind');
     ckind.setOptions([['all', 'All calls'], ['in', 'Incoming'], ['out', 'Outgoing'], ['internal', 'Internal'], ['missed', 'Missed']]);
     const endpointNodes = [search, role.node];
     const callsNodes = [csearch, ckind.node];

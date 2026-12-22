@@ -2,27 +2,22 @@
 
 // Request validators and command-line quoting for flab.diag. Keep every browser-supplied value behind these
 // helpers before it reaches a shell command, script or job path.
-import { safe_ifname } from 'flab.util';
+import { whole } from 'flab.util';
+import { quote } from 'flab.exec';
 
-export function whole(s, re) {
-	let m = type(s) == 'string' ? match(s, re) : null;
-	return m != null && m[0] == s;
-};
-
+// Whether `s` is a host name or IP address literal that is safe to pass to the diagnostic tools (no leading "-").
 export function valid_host(s) {
 	return whole(s, /^[A-Za-z0-9_.:][A-Za-z0-9_.:-]{0,252}$/);
 };
 
+// Whether `s` is shaped like an IPv4 or IPv6 address.
 export function is_address(s) {
 	if (whole(s, /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/))
 		return true;
 	return type(s) == 'string' && index(s, ':') >= 0 && whole(s, /^[0-9A-Fa-f:.]{2,45}$/);
 };
 
-export function valid_iface(s) {
-	return safe_ifname(s);
-};
-
+// The integer `v` when it lies in lo..hi; `def` when it is unset or empty; null when it is invalid.
 export function int_in(v, lo, hi, def) {
 	if (v == null || (type(v) == 'string' && v == ''))
 		return def;
@@ -30,6 +25,7 @@ export function int_in(v, lo, hi, def) {
 	return (n >= lo && n <= hi && n == int(n)) ? int(n) : null;
 };
 
+// Whether `s` is a job id as flab.diag-jobs creates them (12 hex digits).
 export function valid_job_id(s) {
 	return whole(s, /^[0-9a-f]{12}$/);
 };
@@ -39,7 +35,7 @@ function shell_word(value) {
 	let s = '' + value;
 	if (index(s, '\n') >= 0 || index(s, '\r') >= 0 || index(s, '\0') >= 0)
 		return null;
-	return match(s, /^[A-Za-z0-9_./:=+@,-]+$/) ? s : "'" + replace(s, "'", "'\\''") + "'";
+	return match(s, /^[A-Za-z0-9_./:=+@,-]+$/) ? s : quote(s);
 }
 
 // A command assembled from already-validated words. It rejects line breaks and quotes every argument, so a

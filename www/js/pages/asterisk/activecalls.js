@@ -17,9 +17,13 @@ import { qos } from './state.js';
 // The facts of the side panel, in columns that fit its width.
 const dfacts = rows => facts(rows, '9rem');
 
+// A delay in ms from seconds (two decimals under 10 ms).
 const ms = seconds => `${(seconds * 1000).toFixed(seconds < 0.01 ? 2 : 1)} ms`;
+// A loss percentage; anything above zero but tiny reads "<0.1%".
 const pct = v => v === 0 ? '0%' : v < 0.05 ? '<0.1%' : `${v.toFixed(v < 10 ? 1 : 0)}%`;
+// Tooltip of the "on hold" badge.
 const HOLD_TEXT = 'Asterisk reports the endpoint On Hold: music on hold is played on this channel. Asterisk generates that music in its own format and converts it to the codec of the channel.';
+// Text color of a quality or urgency kind.
 const KIND_CLASS = { success: 'text-success', warning: 'text-warning', danger: 'text-danger' };
 
 // Why a channel is converted. Music on hold and the prompts of a menu are audio of Asterisk's own (in its own format, converted to the channel's codec),
@@ -137,12 +141,11 @@ function summaryTiles(calls, trunks, pjsip) {
   const lossKind = s.loss >= 5 ? 'danger' : s.loss >= 1 ? 'warning' : 'success';
   const jitterKind = s.jitter >= 80 ? 'danger' : s.jitter >= 30 ? 'warning' : 'success';
   const measured = s.worst !== 'success' || s.loss > 0 || s.jitter > 0 || calls.some(c => c.legs.some(l => l.rtp));
-  const tone = kind => ({ success: 'success', warning: 'warning', danger: 'danger' })[kind] ?? 'primary';
   return statCards(
     statCard('Calls now', String(s.calls), dirs || tn('{n} channel', '{n} channels', s.channels), { iconName: 'telephone' }),
     statCard('Transcoding', s.transcoding ? tn('{n} channel', '{n} channels', s.transcoding) : 'none', s.between ? t('{n} in a bridge', { n: s.between }) : s.transcoding ? 'menu or music on hold' : 'no conversion', { iconName: 'arrow-left-right', tone: s.between ? 'warning' : 'primary', valueClass: s.between ? 'text-warning' : '' }),
-    statCard('Worst loss', measured ? pct(s.loss) : '–', 'over all channels', { iconName: 'activity', tone: measured ? tone(lossKind) : 'secondary', valueClass: measured ? KIND_CLASS[lossKind] : '' }),
-    statCard('Worst jitter', measured ? `${s.jitter.toFixed(1)} ms` : '–', 'over all channels', { iconName: 'clock', tone: measured ? tone(jitterKind) : 'secondary', valueClass: measured ? KIND_CLASS[jitterKind] : '' }),
+    statCard('Worst loss', measured ? pct(s.loss) : '–', 'over all channels', { iconName: 'activity', tone: measured ? lossKind : 'secondary', valueClass: measured ? KIND_CLASS[lossKind] : '' }),
+    statCard('Worst jitter', measured ? `${s.jitter.toFixed(1)} ms` : '–', 'over all channels', { iconName: 'clock', tone: measured ? jitterKind : 'secondary', valueClass: measured ? KIND_CLASS[jitterKind] : '' }),
     statCard('On hold', String(s.held), s.held ? 'music on hold is playing' : 'none', { iconName: 'pause-fill', tone: s.held ? 'warning' : 'secondary', valueClass: s.held ? 'text-warning' : '' }));
 }
 

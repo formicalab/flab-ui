@@ -84,7 +84,7 @@ export function ubus_call(conn, object, method, args) {
 		let raw = fixture(slug(`${object} ${method}`) + '.json');
 		return raw ? json(raw) : null;
 	}
-	let res = conn.call(object, method, args);
+	let res = conn?.call(object, method, args);
 	if (RECORD)
 		record_file(slug(`${object} ${method}`) + '.json', res != null ? sprintf('%J', scrub(res)) : '');
 	return res;
@@ -163,6 +163,13 @@ export function one_line(s) {
 	return type(s) == 'string' && index(s, '\n') < 0 && index(s, '\r') < 0;
 };
 
+// Whether `s` is a string that matches `re` as a whole (the anchors of `^...$` also match at line breaks, so the match must
+// cover the entire string).
+export function whole(s, re) {
+	let m = type(s) == 'string' ? match(s, re) : null;
+	return m != null && m[0] == s;
+};
+
 // Interface names reach shell command lines and sysfs paths, so restrict them to a safe alphabet. A leading "-" (an option to
 // the command) and the path components "." and ".." are refused too.
 export function safe_ifname(name) {
@@ -198,32 +205,66 @@ export function dhcpv6_by_mac(conn, hosts) {
 	let out = {};
 	let reply = ubus_call(conn, 'dhcp', 'ipv6leases', {}) ?? {};
 	for (let l in odhcpd_leases(reply)) {
-			let mac = null;
-			let duid = lc(l.duid ?? '');
-			let m = match(duid, /^00010001[0-9a-f]{8}([0-9a-f]{12})$/) ?? match(duid, /^00030001([0-9a-f]{12})$/);
-			if (m)
-				mac = normalize_mac(m[1]);
-			let name = l.hostname ? lc(split(l.hostname, '.')[0]) : null;
-			if (!mac && name && hosts?.[name])
-				mac = hosts[name];
-			if (!mac)
-				continue;
-			out[mac] ??= { addresses: [], prefixes: [] };
-			for (let a in l['ipv6-addr'] ?? [])
-				if (a.address && index(out[mac].addresses, a.address) < 0)
-					push(out[mac].addresses, a.address);
-			for (let p in l['ipv6-prefix'] ?? []) {
-				let text = p.address + '/' + (p['prefix-length'] ?? 64);
-				if (p.address && index(out[mac].prefixes, text) < 0)
-					push(out[mac].prefixes, text);
-			}
+		let mac = null;
+		let duid = lc(l.duid ?? '');
+		let m = match(duid, /^00010001[0-9a-f]{8}([0-9a-f]{12})$/) ?? match(duid, /^00030001([0-9a-f]{12})$/);
+		if (m)
+			mac = normalize_mac(m[1]);
+		let name = l.hostname ? lc(split(l.hostname, '.')[0]) : null;
+		if (!mac && name && hosts?.[name])
+			mac = hosts[name];
+		if (!mac)
+			continue;
+		out[mac] ??= { addresses: [], prefixes: [] };
+		for (let a in l['ipv6-addr'] ?? [])
+			if (a.address && index(out[mac].addresses, a.address) < 0)
+				push(out[mac].addresses, a.address);
+		for (let p in l['ipv6-prefix'] ?? []) {
+			let text = p.address + '/' + (p['prefix-length'] ?? 64);
+			if (p.address && index(out[mac].prefixes, text) < 0)
+				push(out[mac].prefixes, text);
+		}
 	}
 	return out;
+};
+
+// Which of the commands `names` are installed, as { name: bool }, with one shell instead of one per command. Only pass
+// fixed names, never a request value.
+export function installed_commands(names) {
+	let found = {};
+	for (let name in names)
+		found[name] = false;
+	for (let line in split(run(`for t in ${join(' ', names)}; do command -v $t >/dev/null 2>&1 && echo $t; done`) ?? '', '\n'))
+		if (trim(line) in found)
+			found[trim(line)] = true;
+	return found;
 };
 
 // Numeric value of a string field, or null when absent or empty.
 export function num(v) {
 	return (v == null || v == '') ? null : +v;
+};
+
+// The first running instance of the procd service `name` ({ pid, respawn_count, ... }), or null. `conn` is a ubus connection
+// (or null when connecting failed).
+export function procd_instance(conn, name) {
+	let reply = ubus_call(conn, 'service', 'list', { name });
+	for (let _, inst in reply?.[name]?.instances ?? {})
+		if (inst.running)
+			return inst;
+	return null;
+};
+
+// Resident memory of a process in KiB (VmRSS), or null without a pid or when it cannot be read.
+export function proc_rss_kb(pid) {
+	let m = pid ? match(sysfs_raw(`/proc/${pid}/status`) ?? '', /VmRSS:[ \t]+([0-9]+)[ \t]+kB/) : null;
+	return m ? +m[1] : null;
+};
+
+// Normalized object key for a label of a program's text output: lower case, runs of non-alphanumerics become "_"
+// ("Neighbor AS" -> "neighbor_as").
+export function key_of(text) {
+	return lc(replace(trim(text), /[^A-Za-z0-9]+/g, '_'));
 };
 
 // A UCI option as a list: UCI stores multi-value options as arrays but a single value as a plain string

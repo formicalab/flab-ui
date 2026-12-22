@@ -8,6 +8,7 @@ import { icon } from '../../core/icons.js';
 import { fmtNum } from '../../core/format.js';
 import { newErrors, errorsOf, dropsOf } from './util.js';
 import { IN_VIEW } from './parts.js';
+import { t, tn } from '../../core/i18n.js';
 
 // [label, explanation] per kernel net_device_stats counter that can appear in the backend's `counters`.
 // Counters not listed here are shown under their raw name without a hint.
@@ -49,9 +50,9 @@ function counterTable(title, entries) {
   if (!entries.length) return null;
   return h('div', { className: 'col-xl-6' }, h('div', { className: 'subheader mb-2' }, title),
     h('table', { className: 'table table-sm table-vcenter mb-0' }, h('tbody', {}, entries.map(([name, label, value, hint]) => h('tr', {},
-      h('td', {}, h('div', { className: 'fw-semibold' }, label), name !== label ? h('div', { className: 'text-secondary small font-monospace' }, name) : null),
+      h('td', {}, h('div', { className: 'fw-semibold' }, t(label)), name !== label ? h('div', { className: 'text-secondary small font-monospace' }, name) : null),
       h('td', { className: 'fw-semibold text-nowrap' }, fmtNum(value)),
-      h('td', { className: 'text-secondary small' }, hint))))));
+      h('td', { className: 'text-secondary small' }, hint ? t(hint) : ''))))));
 }
 
 // The breakdown block for port `p` (its backend `diagnostics`): counters largest first, and how many
@@ -65,12 +66,12 @@ export function diagnosticsPanel(p) {
 
   return h('div', { className: 'diag vstack gap-3 p-3 text-wrap', style: IN_VIEW },
     h('div', { className: 'd-flex align-items-center gap-2' }, icon('info-circle'),
-      h('span', {}, `${p.name}: ${fmtNum(errorsOf(p))} error${errorsOf(p) === 1 ? '' : 's'}, ${fmtNum(dropsOf(p))} drop${dropsOf(p) === 1 ? '' : 's'} since the router booted. `,
-        fresh ? h('b', { className: 'text-danger' }, `${fresh} new since this page was opened.`) : h('span', { className: 'text-secondary' }, 'None new since this page was opened: these are historical counts.'))),
+      h('span', {}, `${t('{name}: {errors}, {drops} since the router booted.', { name: p.name, errors: tn('{n} error', '{n} errors', errorsOf(p), { n: fmtNum(errorsOf(p)) }), drops: tn('{n} drop', '{n} drops', dropsOf(p), { n: fmtNum(dropsOf(p)) }) })} `,
+        fresh ? h('b', { className: 'text-danger' }, t('{n} new since this page was opened.', { n: fresh })) : h('span', { className: 'text-secondary' }, t('None new since this page was opened: these are historical counts.')))),
     h('div', { className: 'row g-3' },
-      counterTable('Kernel counters', kernel),
-      counterTable('Driver counters (ethtool -S)', driver)),
-    kernel.length === 1 && !driver.length ? h('div', { className: 'text-secondary small' }, 'The kernel reports only this total for the port, and the driver exposes no error counters, so the cause cannot be broken down further.') : null,
-    h('div', {}, h('div', { className: 'subheader mb-2' }, 'Recent system log lines mentioning this port'),
-      log.length ? h('pre', { className: 'font-monospace text-body border rounded p-2 mb-0 overflow-auto bg-surface', style: 'max-height: 12rem; white-space: pre-wrap' }, log.join('\n')) : h('div', { className: 'text-secondary small' }, `Nothing in the system log mentions ${p.name} (the log only keeps recent messages).`)));
+      counterTable(t('Kernel counters'), kernel),
+      counterTable(t('Driver counters (ethtool -S)'), driver)),
+    kernel.length === 1 && !driver.length ? h('div', { className: 'text-secondary small' }, t('The kernel reports only this total for the port, and the driver exposes no error counters, so the cause cannot be broken down further.')) : null,
+    h('div', {}, h('div', { className: 'subheader mb-2' }, t('Recent system log lines mentioning this port')),
+      log.length ? h('pre', { className: 'font-monospace text-body border rounded p-2 mb-0 overflow-auto bg-surface', style: 'max-height: 12rem; white-space: pre-wrap' }, log.join('\n')) : h('div', { className: 'text-secondary small' }, t('Nothing in the system log mentions {name} (the log only keeps recent messages).', { name: p.name }))));
 }

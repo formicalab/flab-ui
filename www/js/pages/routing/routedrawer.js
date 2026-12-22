@@ -7,6 +7,7 @@ import { openDrawer } from '../../core/drawer.js';
 import { button } from '../../core/ui.js';
 import { fieldRow, note, warningNotes } from '../../core/forms.js';
 import { FIELDS, ROUTE_TYPES, blankValues, familyLabel, nextKey, problems, title } from './static-model.js';
+import { t } from '../../core/i18n.js';
 
 // The options in the order the form shows them: the route itself, where it goes, how it competes, and the switches.
 const ORDER = ['enabled', 'target', 'interface', 'gateway', 'type', 'metric', 'table', 'source', 'mtu', 'onlink'];
@@ -33,8 +34,8 @@ export function openRouteDrawer({ data, getDraft, family, key, canEdit, choices,
   let touchedOnce = false;
 
   const errorsBox = h('div', { className: 'set-notes vstack gap-1' });
-  const save = button(isNew ? 'Add to the changes' : 'Update the changes', 'check2', () => { onSave(form); shown.close(); }, 'btn-primary');
-  const cancel = button('Cancel', null, () => shown.close());
+  const save = button(isNew ? t('Add to the changes') : t('Update the changes'), 'check2', () => { onSave(form); shown.close(); }, 'btn-primary');
+  const cancel = button(t('Cancel'), null, () => shown.close());
 
   // The draft as it would be with this form accepted, for the rules of the page to check.
   const trial = () => {
@@ -48,8 +49,8 @@ export function openRouteDrawer({ data, getDraft, family, key, canEdit, choices,
     const found = problems(data, trial());
     const errors = found.errors.filter(e => e.key.startsWith(`route:${id}:`));
     // A new route with no target is ignored by the page's rules as an empty row, but it cannot be added.
-    if (isNew && !form.target.trim()) errors.push({ key: `route:${id}:target`, text: `${familyLabel(fam)} route: the target is required.` });
-    const prefix = `${title({ family: fam, values: form })}`;
+    if (isNew && !form.target.trim()) errors.push({ key: `route:${id}:target`, text: t('{family} route: the target is required.', { family: familyLabel(fam) }) });
+    const prefix = title({ family: fam, values: form });
     save.disabled = !canEdit || errors.length > 0;
     for (const el of Object.values(inputs).flat()) el?.classList.remove('is-invalid');
     errorsBox.replaceChildren(...(touchedOnce ? errors.map(e => note('bad', e.text)) : []), ...warningNotes(found.warnings.filter(w => w.startsWith(prefix))));
@@ -68,18 +69,18 @@ export function openRouteDrawer({ data, getDraft, family, key, canEdit, choices,
   function render() {
     for (const k of Object.keys(inputs)) delete inputs[k];
     shown.setBody(h('div', { className: 'vstack gap-3' },
-      h('p', { className: 'text-secondary small mb-0' }, 'A target without a prefix length is one host. Leave the gateway empty for a network that is directly connected to the interface. "From" limits the route to packets from one source.'),
+      h('p', { className: 'text-secondary small mb-0' }, t('A target without a prefix length is one host. Leave the gateway empty for a network that is directly connected to the interface. "From" limits the route to packets from one source.')),
       ...ORDER.map(k => control(FIELDS.find(f => f.key === k)))));
     validate();
   }
 
   const shown = openDrawer({
-    title: isNew ? `Add an ${familyLabel(fam)} route` : `${familyLabel(fam)} route ${row.values.target || '(no target yet)'}`,
-    subtitle: 'Static route',
+    title: isNew ? t('Add an {family} route', { family: familyLabel(fam) }) : title({ family: fam, values: row.values }),
+    subtitle: t('Static route'),
     icon: icon('gear', 20),
     body: h('div', {}),
     footer: [errorsBox, cancel, save],
-    onClose: () => onClose?.(),
+    onClose,
   });
   // The messages take a row of their own above the buttons.
   errorsBox.style.flex = '1 0 100%';

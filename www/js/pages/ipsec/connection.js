@@ -8,7 +8,7 @@ import { icon } from '../../core/icons.js';
 import { badge, button, cardHead, datagrid, muted, mono, GRADE_KIND } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
 import { fmtBytes, fmtNum, fmtSpan } from '../../core/format.js';
-import { encName, encDetail, hashName, hashDetail, keName, keDetail, authName, authDetail, isAead, stateKind } from './names.js';
+import { connTitle, encName, encDetail, hashName, hashDetail, keName, keDetail, authName, authDetail, isAead, stateKind } from './names.js';
 import { alg as chip, levelBar, lifetime } from './parts.js';
 import { connectionDiagram } from './diagram.js';
 import { ikeActions, childAction } from './actions.js';
@@ -24,16 +24,14 @@ const hex = n => n == null ? '–' : `0x${n.toString(16)} (${n})`;
 
 // The id of a connection's section: the key (the name, or name#id for a second IKE SA) with what an id cannot hold made safe.
 export const connId = conn => `conn-${conn.key.replace(/[^A-Za-z0-9_-]/g, '_')}`;
-// The name a connection is listed under: a second IKE SA of the same connection carries its id.
-export const connTitle = conn => conn.instance != null ? `${conn.name} #${conn.instance}` : conn.name;
 
 //#region header and flow diagram
 // Human-readable NAT badge text when NAT is detected on an IKE SA.
 function natLabel(ike) {
-  if (ike.nat_local && ike.nat_remote) return 'NAT (both sides)';
-  if (ike.nat_local) return 'NAT (local)';
-  if (ike.nat_remote) return 'NAT (remote)';
-  return 'NAT detected';
+  if (ike.nat_local && ike.nat_remote) return t('NAT (both sides)');
+  if (ike.nat_local) return t('NAT (local)');
+  if (ike.nat_remote) return t('NAT (remote)');
+  return t('NAT detected');
 }
 
 // The badges of a connection: IKE SA id, IKE version, state (unless `withState` is false: a table that has a column for it), and the warnings (not in the configuration, NAT, NAT-T port).
@@ -95,11 +93,12 @@ function headCard(conn, onReload, bgp) {
       connectionDiagram(conn, bgpPeers),
       warnings.length ? h('ul', { className: 'warnings list-unstyled vstack gap-2 mt-3 mb-0 pt-3 border-top' },
         warnings.map(w => h('li', { className: `${w.level} d-flex align-items-center gap-2 ${w.level === 'bad' ? 'text-danger' : 'text-warning'}` },
-          h('span', { className: 'flex-shrink-0' }, icon(w.level === 'bad' ? 'shield-exclamation' : 'exclamation-triangle')), t(w.text)))) : null));
+          h('span', { className: 'flex-shrink-0' }, icon(w.level === 'bad' ? 'shield-exclamation' : 'exclamation-triangle')), w.key ? t(w.key, w.vars) : t(w.text)))) : null));
 }
 //#endregion
 
 //#region shared algorithm + score helpers
+// The points earned and possible over the scored parts `keys`, or null when none is rated.
 const scoreSubtotal = (conn, keys) => {
   let got = 0, max = 0;
   for (const k of keys) {
@@ -109,6 +108,7 @@ const scoreSubtotal = (conn, keys) => {
   return max ? { got: Math.round(got * 10) / 10, max } : null;
 };
 
+// A phase's "got / max pts" badge: green from 85 %, amber from 60 %, else red.
 const scoreBadge = (conn, keys) => {
   const s = scoreSubtotal(conn, keys);
   if (!s) return null;
@@ -123,11 +123,12 @@ function algoRow(badgeNode, detail, part) {
     h('div', { className: 'd-flex flex-wrap align-items-center gap-2' },
       badgeNode,
       part ? h('span', { className: 'text-secondary small fw-semibold' }, t('{score}/{max} pts', { score: Math.round(part.score * 10) / 10, max: part.max })) : null),
-    part ? h('div', { style: 'max-width: 14rem' }, levelBar(part.score, part.max, part.level, part.label)) : null,
+    part ? h('div', { style: 'max-width: 14rem' }, levelBar(part.score, part.max, part.level, t(part.label))) : null,
     detail ? h('div', { className: 'text-secondary small' }, detail) : null,
-    part?.note ? h('div', { className: 'text-secondary small' }, t(part.note)) : null);
+    part?.note ? h('div', { className: 'text-secondary small' }, part.note_list ? part.note_list.map(n => t(n)).join(', ') : t(part.note)) : null);
 }
 
+// The configured proposals as boxes, one row of badges per transform type (`includePfs` words the key exchange as PFS).
 function proposalList(proposals, { includePfs = false } = {}) {
   if (!proposals?.length) return muted('none configured');
   return h('div', { className: 'vstack gap-2' }, proposals.map(p => h('div', { className: 'vstack gap-1 border rounded p-2 bg-surface-secondary' },
@@ -191,6 +192,7 @@ function ikeCard(conn) {
 //#endregion
 
 //#region child SA (Phase 2 tunnel)
+// What each DPD or close action does, in words.
 const ACTION_DESC = {
   restart: 're-negotiates the tunnel automatically',
   clear: 'tears down the Child SA without restarting',
@@ -198,6 +200,7 @@ const ACTION_DESC = {
   none: 'leaves the SA as-is',
 };
 
+// A DPD or close action with its explanation.
 const actionCell = val => val
   ? h('div', {}, mono(val), ACTION_DESC[val] ? h('div', { className: 'text-secondary small' }, t(ACTION_DESC[val])) : null)
   : muted('–');

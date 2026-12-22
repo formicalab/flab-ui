@@ -11,7 +11,7 @@ import { searchControl } from '../../core/controls.js';
 import { badge, button, muted } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
 import { fmtNum } from '../../core/format.js';
-import { t } from '../../core/i18n.js';
+import { t, tn } from '../../core/i18n.js';
 import { clearTextHint, defaultForwarders, engineName, FLAG_HINTS, flagWords, isPublicIp, serverAddress, subject, wanNote, wanResolvers } from './model.js';
 import { canEditForwarders, forwarderCounts, forwarderItems, matchItem, removeForwarder, restoreForwarder, saveForwarder, typeLabel } from './zones.js';
 import { ZONE_TYPES } from './schema.js';
@@ -51,8 +51,8 @@ function labelsLegend(engine) {
 function noDefaultNote(data, engine) {
   if (defaultForwarders(data).length) return null;
   return engine === 'unbound'
-    ? 'No default forwarders: Unbound resolves names itself, starting from the root servers.'
-    : 'No default forwarders: dnsmasq asks the resolvers learned from the WAN (see Resolvers from the WAN).';
+    ? t('No default forwarders: Unbound resolves names itself, starting from the root servers.')
+    : t('No default forwarders: dnsmasq asks the resolvers learned from the WAN (see Resolvers from the WAN).');
 }
 
 // The resolvers the WAN connection handed to the router, each marked as in use or not, and a sentence that says whether the
@@ -71,11 +71,15 @@ function wanBlock(data) {
 const wanWords = { used: 'WAN resolvers in use', partly: 'some WAN resolvers in use', unused: 'WAN resolvers not used' };
 
 // What a zone is and how many there are, then what the labels of the table mean.
-function editBar(data, engine, items, edit) {
+function editBar(data, engine, edit) {
   const { forwarders, domains, file } = forwarderCounts(data, edit.getDraft());
-  const text = engine === 'dnsmasq'
-    ? `Each entry of the server list of dnsmasq in /etc/config/dhcp is a zone: ${fmtNum(forwarders)} here, for ${fmtNum(domains)} domain${domains === 1 ? '' : 's'}. They are listed in the order of the list; the entry with the longest matching domain answers a query. Edit, remove or add one; the review bar at the top saves the changes.`
-    : `A zone is a block of /etc/config/unbound with the servers and settings for a list of domains: ${fmtNum(forwarders)} here, for ${fmtNum(domains)} domain${domains === 1 ? '' : 's'}. They are listed in the order of the configuration; the zone with the longest matching domain answers a query, whatever its position. Edit, remove or add one; the review bar at the top saves the changes.${file ? ` ${fmtNum(file)} more only exist in /etc/unbound/unbound_ext.conf, which is read last, and stay read only here.` : ''}`;
+  const counts = { zones: fmtNum(forwarders), count: fmtNum(domains) };
+  let text = engine === 'dnsmasq'
+    ? tn('Each entry of the server list of dnsmasq in /etc/config/dhcp is a zone: {zones} here, for {count} domain. They are listed in the order of the list; the entry with the longest matching domain answers a query. Edit, remove or add one; the review bar at the top saves the changes.',
+      'Each entry of the server list of dnsmasq in /etc/config/dhcp is a zone: {zones} here, for {count} domains. They are listed in the order of the list; the entry with the longest matching domain answers a query. Edit, remove or add one; the review bar at the top saves the changes.', domains, counts)
+    : tn('A zone is a block of /etc/config/unbound with the servers and settings for a list of domains: {zones} here, for {count} domain. They are listed in the order of the configuration; the zone with the longest matching domain answers a query, whatever its position. Edit, remove or add one; the review bar at the top saves the changes.',
+      'A zone is a block of /etc/config/unbound with the servers and settings for a list of domains: {zones} here, for {count} domains. They are listed in the order of the configuration; the zone with the longest matching domain answers a query, whatever its position. Edit, remove or add one; the review bar at the top saves the changes.', domains, counts);
+  if (engine !== 'dnsmasq' && file) text += ` ${t('{n} more only exist in /etc/unbound/unbound_ext.conf, which is read last, and stay read only here.', { n: fmtNum(file) })}`;
   return h('div', { className: 'text-secondary dns-fwd-bar' }, h('p', { className: 'mb-0' }, text), labelsLegend(engine));
 }
 
@@ -86,13 +90,13 @@ const iconButton = (name, label, onclick, disabled, variant = 'btn-ghost-seconda
 // The buttons and badges of the "Defined in" cell of one row.
 function sourceNodes(item, engine, edit, act) {
   if (item.kind === 'file') {
-    return [h('span', { className: 'd-inline-flex align-items-center gap-1 text-secondary small', title: 'Defined in /etc/unbound/unbound_ext.conf. This page cannot change it: edit that file.' }, icon('lock'), 'unbound_ext.conf')];
+    return [h('span', { className: 'd-inline-flex align-items-center gap-1 text-secondary small', title: t('Defined in /etc/unbound/unbound_ext.conf. This page cannot change it: edit that file.') }, icon('lock'), 'unbound_ext.conf')];
   }
-  const where = engine === 'dnsmasq' ? 'A server entry of the dnsmasq section in /etc/config/dhcp.' : `The zone section ${item.name} of /etc/config/unbound.`;
+  const where = engine === 'dnsmasq' ? t('A server entry of the dnsmasq section in /etc/config/dhcp.') : t('The zone section {name} of /etc/config/unbound.', { name: item.name });
   const can = edit.canEdit && canEditForwarders(edit.getBase());
-  if (item.pending === 'removed') return [badge('UCI', 'info', where), iconButton('arrow-counterclockwise', 'Keep this zone (undo the removal)', () => act.restore(item.key), !can)];
-  const why = item.locked ? ' This zone cannot be changed here: its lists are too long to read completely, or its type is unknown.' : '';
-  return [badge('UCI', 'info', where + why), iconButton('gear', 'Zone settings', () => act.edit(item.key), !can || item.locked), iconButton('x-lg', 'Remove', () => act.remove(item.key), !can || item.locked, 'btn-ghost-danger')];
+  if (item.pending === 'removed') return [badge('UCI', 'info', where), iconButton('arrow-counterclockwise', t('Keep this zone (undo the removal)'), () => act.restore(item.key), !can)];
+  const why = item.locked ? ` ${t('This zone cannot be changed here: its lists are too long to read completely, or its type is unknown.')}` : '';
+  return [badge('UCI', 'info', where + why), iconButton('gear', t('Zone settings'), () => act.edit(item.key), !can || item.locked), iconButton('x-lg', t('Remove'), () => act.remove(item.key), !can || item.locked, 'btn-ghost-danger')];
 }
 
 // The first column: the name of the block (Unbound) or the text of the entry (dnsmasq), what kind of zone it is, and its state.
@@ -114,13 +118,13 @@ function domainsCell(item, state, draw) {
   const open = state.expanded.has(item.key);
   const shown = open ? item.zones : item.zones.slice(0, DOMAIN_LIMIT);
   // One domain as a chip.
-  const chip = z => h('span', { className: 'dns-domain font-monospace' }, z === '.' ? [z, ' ', h('span', { className: 'text-secondary' }, '(every other name)')] : z);
+  const chip = z => h('span', { className: 'dns-domain font-monospace' }, z === '.' ? [z, ' ', h('span', { className: 'text-secondary' }, t('(every other name)'))] : z);
   const more = item.zones.length > DOMAIN_LIMIT
-    ? button(open ? 'Show fewer' : `${fmtNum(item.zones.length - DOMAIN_LIMIT)} more`, open ? 'chevron-up' : 'chevron-down',
+    ? button(open ? t('Show fewer') : t('{n} more', { n: fmtNum(item.zones.length - DOMAIN_LIMIT) }), open ? 'chevron-up' : 'chevron-down',
       () => { if (open) state.expanded.delete(item.key); else state.expanded.add(item.key); draw(); }, 'btn-outline-secondary text-nowrap dns-toggle', { ariaExpanded: String(open) })
     : null;
   return h('td', {}, h('div', { className: `dns-domains d-flex flex-wrap align-items-center column-gap-3 row-gap-1${item.pending === 'removed' ? ' text-decoration-line-through' : ''}` }, shown.map(chip), more),
-    item.zones.length > 1 ? h('div', { className: 'text-secondary small mt-1' }, `${fmtNum(item.zones.length)} domains`) : null);
+    item.zones.length > 1 ? h('div', { className: 'text-secondary small mt-1' }, t('{n} domains', { n: fmtNum(item.zones.length) })) : null);
 }
 
 // The table body for the current filter.
@@ -133,7 +137,7 @@ function zoneRows(items, state, engine, edit, act, draw, clearFilter) {
   }
   const body = filtered.map(item => {
     const cells = [
-      h('td', { className: 'dns-order text-secondary text-end', title: item.kind === 'file' ? 'unbound_ext.conf is read after every block of /etc/config/unbound' : 'Position in the configuration, the order the clauses are written' }, String(item.order)),
+      h('td', { className: 'dns-order text-secondary text-end', title: item.kind === 'file' ? t('unbound_ext.conf is read after every block of /etc/config/unbound') : t('Position in the configuration, the order the clauses are written') }, String(item.order)),
       nameCell(item, engine), domainsCell(item, state, draw),
       h('td', {}, h('div', { className: 'dns-servers d-flex flex-wrap column-gap-3 row-gap-1' }, item.servers.map(s => serverChip(s, item.tls, engine))), item.url ? h('div', { className: 'text-secondary small font-monospace' }, item.url) : null),
       h('td', {}, flagBadges(item.flags)),
@@ -153,6 +157,7 @@ function zoneList(data, state, engine, items, edit, act, add) {
   const note = noDefaultNote(data, engine);
   const holder = h('div', {});
   let searchWrap = null;
+  // Empties the filter box and redraws.
   const clearFilter = () => {
     state.fq = '';
     const box = searchWrap?.querySelector('input');
@@ -193,16 +198,17 @@ export function zonesBody(data, state, edit) {
     mark(true);
   };
   const act = {
-    edit: key => drawerFor(key),
+    edit: drawerFor,
     remove: key => { removeForwarder(edit.getDraft(), key); edit.changed(); },
     restore: key => { restoreForwarder(edit.getDraft(), key); edit.changed(); },
   };
   const body = h('div', { className: 'vstack gap-4' },
-    editBar(data, engine, items, edit),
+    editBar(data, engine, edit),
     data.engine === 'unbound' && data.engines?.unbound?.control === false
-      ? h('p', { className: 'text-secondary small mb-0' }, 'unbound-control is not available, so the running forwarders come from Unbound\'s generated configuration and may not be what the running process uses.') : null,
+      ? h('p', { className: 'text-secondary small mb-0' }, t('unbound-control is not available, so the running forwarders come from Unbound\'s generated configuration and may not be what the running process uses.')) : null,
     wanBlock(data),
     zoneList(data, state, engine, items, edit, act, () => drawerFor(null)));
-  const sub = `${engineName(engine)} · ${fmtNum(items.length)} zone${items.length === 1 ? '' : 's'} · ${fmtNum(domains)} domain${domains === 1 ? '' : 's'}${data.truncated?.forwards ? ' (cut)' : ''}${wan ? ` · ${wan}` : ''}`;
+  const cut = data.truncated?.forwards ? ` ${t('(cut)')}` : '';
+  const sub = `${engineName(engine)} · ${tn('{n} zone', '{n} zones', items.length, { n: fmtNum(items.length) })} · ${tn('{n} domain', '{n} domains', domains, { n: fmtNum(domains) })}${cut}${wan ? ` · ${t(wan)}` : ''}`;
   return { sub, body };
 }

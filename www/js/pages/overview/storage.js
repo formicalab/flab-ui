@@ -137,6 +137,7 @@ const KIND_TEXT = {
   'Loop': 'a file or partition presented as a disk',
   'Loop device': 'a file or partition presented as a disk',
 };
+// The same for filesystem types.
 const FS_TEXT = {
   overlay: 'a writable layer on top of the read-only firmware: your settings and installed packages live here',
   squashfs: 'a compressed read-only filesystem, used for the firmware image',
@@ -155,46 +156,54 @@ const FS_TEXT = {
 };
 
 // The name of a piece of hardware as it should read: its vendor (known for the disks) and model, e.g. "Samsung 8GTF4R".
-const hardwareName = (hw, names) => names.get(hw.model) ?? hw.model;
+const hardwareName = (hw, names) => names.get(hw.model) ?? (hw.model ? t(hw.model) : hw.model);
 
 // The line saying what a mount point is stored on: the partition, in the color it has in the map above, and the hardware it is part of.
 function backingLine(fs, names, part, spaced = true) {
   const hw = fs.hardware || {};
   if (!part && !hw.model && !hw.partition) return null;
   return h('div', { className: `text-secondary small${spaced ? ' mt-1' : ''}` },
-    part ? h('span', { className: `legend legend-${part.color} me-1`, title: `The "${part.label}" partition, in the map above` }, h('span', { className: 'legend-dot' }), part.label,
+    part ? h('span', { className: `legend legend-${part.color} me-1`, title: t('The "{label}" partition, in the map above', { label: part.label }) }, h('span', { className: 'legend-dot' }), part.label,
       part.label !== part.name ? h('span', { className: 'font-monospace ms-1' }, part.name) : null) : null,
     // A partition the disk panel does not list (another kind of device) is still named.
     !part && hw.partition ? h('span', { className: 'font-monospace me-1' }, hw.partition.replace(/^\//, '')) : null,
-    hw.model ? [part || hw.partition ? 'on ' : '', hardwareName(hw, names)].join('') : null);
+    hw.model ? (part || hw.partition ? t('on {hardware}', { hardware: hardwareName(hw, names) }) : hardwareName(hw, names)) : null);
+}
+
+// The usage bar of a mount point (amber from 75 %, red from 90 %, grey when read-only) and the "used of total" line under it.
+function usage(fs) {
+  const color = fs.readonly ? 'bg-secondary' : fs.percent >= 90 ? 'bg-danger' : fs.percent >= 75 ? 'bg-warning' : 'bg-primary';
+  return {
+    bar: progress(t('Storage usage for {mount}: {pct}%', { mount: fs.mount, pct: fs.percent }), fs.percent, color),
+    text: `${t('{used} of {total}', { used: fmtBytes(fs.used), total: fmtBytes(fs.total) })} · ${fs.percent}%`,
+  };
 }
 
 // One mount point as a table row: where it is and what it is for, what it is stored on (hardware and filesystem), how full it is and how much is free.
 function mountRow(fs, names, parts) {
   const hw = fs.hardware || {};
-  const bar = fs.readonly ? 'bg-secondary' : fs.percent >= 90 ? 'bg-danger' : fs.percent >= 75 ? 'bg-warning' : 'bg-primary';
+  const { bar, text } = usage(fs);
   const part = parts.get(partitionOf(fs));
   return h('tr', { title: `${fs.device}${fs.deviceSize ? ` · ${fmtBytes(fs.deviceSize)}` : ''}` },
     h('td', {}, h('div', { className: 'fw-bold font-monospace' }, fs.mount), h('div', { className: 'text-secondary small', style: 'max-width: 18rem' }, mountRole(fs))),
     h('td', {}, h('div', { className: 'badge-list' }, hw.kind ? h('span', { title: KIND_TEXT[hw.kind] ? t(KIND_TEXT[hw.kind]) : '' }, badge(hw.kind, 'info')) : null, fs.fstype ? chip(fs.fstype, FS_TEXT[fs.fstype] ? t(FS_TEXT[fs.fstype]) : '') : null),
       backingLine(fs, names, part)),
-    h('td', { style: 'min-width: 13rem' }, progress(t('Storage usage for {mount}: {pct}%', { mount: fs.mount, pct: fs.percent }), fs.percent, bar),
-      h('div', { className: 'text-secondary small mt-1' }, `${t('{used} of {total}', { used: fmtBytes(fs.used), total: fmtBytes(fs.total) })} · ${fs.percent}%`)),
+    h('td', { style: 'min-width: 13rem' }, bar, h('div', { className: 'text-secondary small mt-1' }, text)),
     h('td', { className: 'text-end text-nowrap' }, fs.readonly ? badge(t('read-only')) : [h('div', { className: 'fw-bold' }, fmtBytes(fs.available)), h('div', { className: 'text-secondary small' }, t('free'))]));
 }
 
 // A mount point as a small block, for screens too narrow for the table: the same facts in a column.
 function mountBlock(fs, names, parts) {
   const hw = fs.hardware || {};
-  const bar = fs.readonly ? 'bg-secondary' : fs.percent >= 90 ? 'bg-danger' : fs.percent >= 75 ? 'bg-warning' : 'bg-primary';
+  const { bar, text } = usage(fs);
   return h('div', { className: 'border rounded p-3 vstack gap-2', title: fs.device },
     h('div', { className: 'd-flex align-items-baseline gap-2' }, h('b', { className: 'font-monospace' }, fs.mount),
       h('span', { className: 'ms-auto' }, fs.readonly ? badge(t('read-only')) : h('span', { className: 'fw-bold' }, t('{size} free', { size: fmtBytes(fs.available) })))),
     mountRole(fs) ? h('div', { className: 'text-secondary small' }, mountRole(fs)) : null,
     h('div', { className: 'badge-list' }, hw.kind ? badge(hw.kind, 'info') : null, fs.fstype ? chip(fs.fstype) : null),
     backingLine(fs, names, parts.get(partitionOf(fs)), false),
-    progress(t('Storage usage for {mount}: {pct}%', { mount: fs.mount, pct: fs.percent }), fs.percent, bar),
-    h('div', { className: 'text-secondary small' }, `${t('{used} of {total}', { used: fmtBytes(fs.used), total: fmtBytes(fs.total) })} · ${fs.percent}%`));
+    bar,
+    h('div', { className: 'text-secondary small' }, text));
 }
 
 // The Storage section: a card for each disk (health, activity, how it is divided), then the mount points. Returns the cards.
@@ -206,12 +215,12 @@ export function storageCards(storage) {
   const names = new Map(disks.filter(d => d.model).map(d => [d.model, [d.vendor, d.model].filter(Boolean).join(' ')]));
   // The kinds of storage and filesystems the table uses, each explained once.
   const kinds = [...new Set(mounts.map(m => m.hardware?.kind).filter(k => KIND_TEXT[k]))];
-  const systems = [...new Set(mounts.map(m => m.fstype).filter(t => FS_TEXT[t]))];
+  const systems = [...new Set(mounts.map(m => m.fstype).filter(type => FS_TEXT[type]))];
   const parts = partitionLookup(disks);
   // The mount points each partition holds, for its entry in the map.
   const onPartition = new Map();
   for (const m of mounts) { const name = partitionOf(m); if (name) onPartition.set(name, [...(onPartition.get(name) ?? []), m.mount]); }
-  const terms = [...kinds.map(k => [k, KIND_TEXT[k]]), ...systems.map(t => [t, FS_TEXT[t]])];
+  const terms = [...kinds.map(k => [k, KIND_TEXT[k]]), ...systems.map(type => [type, FS_TEXT[type]])];
   const mountCard = mounts.length
     ? h('div', { className: 'card' },
       cardHead({ iconName: 'list-ul', title: t('Mount points'), subtitle: tn('{n} mounted filesystem', '{n} mounted filesystems', mounts.length) }),
@@ -222,7 +231,7 @@ export function storageCards(storage) {
       terms.length ? h('div', { className: 'card-footer' }, h('div', { className: 'subheader mb-2' }, t('What these mean')),
         h('dl', { className: 'row g-2 mb-0' }, terms.flatMap(([term, text]) => {
           const translated = t(text);
-          return [h('dt', { className: 'col-sm-3 col-xl-2 fw-medium' }, term), h('dd', { className: 'col-sm-9 col-xl-10 mb-0 text-secondary' }, translated.charAt(0).toUpperCase() + translated.slice(1) + '.')];
+          return [h('dt', { className: 'col-sm-3 col-xl-2 fw-medium' }, t(term)), h('dd', { className: 'col-sm-9 col-xl-10 mb-0 text-secondary' }, translated.charAt(0).toUpperCase() + translated.slice(1) + '.')];
         }))) : null)
     : h('div', { className: 'card' }, cardHead({ iconName: 'list-ul', title: t('Mount points') }), h('div', { className: 'card-body text-secondary' }, t('Filesystem capacity is unavailable.')));
   return [...disks.map(d => diskPanel(d, onPartition)), mountCard];

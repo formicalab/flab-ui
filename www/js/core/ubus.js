@@ -8,6 +8,8 @@
 // granted at login are cached next to the session id; `can()` answers "may this login call that method?"
 // without a round trip, so a page can disable controls the login is not allowed to use.
 
+import { t } from './i18n.js';
+
 const NULL_SID = '00000000000000000000000000000000';   // the anonymous session rpcd gives to unauthenticated calls
 // Idle time after which rpcd ends a session (every call restarts the countdown).
 export const SESSION_TIMEOUT_S = 900;
@@ -73,7 +75,7 @@ async function rpc(obj, method, args = {}, token = sid || NULL_SID, timeoutMs = 
   let timer;
   const deadline = new Promise((_, reject) => {
     timer = setTimeout(() => {
-      reject(new Error(`The router did not answer ${obj}.${method} within ${timeoutMs / 1000} seconds.`));
+      reject(new Error(t('The router did not answer {call} within {seconds} seconds.', { call: `${obj}.${method}`, seconds: timeoutMs / 1000 })));
       controller.abort();
     }, timeoutMs);
   });
@@ -90,26 +92,26 @@ async function rpc(obj, method, args = {}, token = sid || NULL_SID, timeoutMs = 
           signal: controller.signal,
         });
       } catch {
-        throw new Error('The router cannot be reached.');
+        throw new Error(t('The router cannot be reached.'));
       }
-      if (!res.ok) throw new Error(`The router answered HTTP ${res.status} to ${obj}.${method}.`);
+      if (!res.ok) throw new Error(t('The router answered HTTP {status} to {call}.', { status: res.status, call: `${obj}.${method}` }));
       let j;
-      try { j = await res.json(); } catch { throw new Error(`The router sent an unreadable reply to ${obj}.${method}.`); }
+      try { j = await res.json(); } catch { throw new Error(t('The router sent an unreadable reply to {call}.', { call: `${obj}.${method}` })); }
       if (j?.error) {
-        const message = j.error.message || 'The router rejected the ubus call.';
+        const message = j.error.message || t('The router rejected the ubus call.');
         // A missing object or method is an optional feature that is not installed; it is recognized by the JSON-RPC code or by the message text.
         if (j.error.code === -32601 || /not found|unknown (object|method)|method not found/i.test(message))
           throw unavailable(message, j.error.code);
         throw Object.assign(new Error(message), { denied: j.error.code === -32002 });
       }
-      if (!Array.isArray(j?.result)) throw new Error(`The router sent an unexpected reply to ${obj}.${method}.`);
+      if (!Array.isArray(j?.result)) throw new Error(t('The router sent an unexpected reply to {call}.', { call: `${obj}.${method}` }));
       const [code, data] = j.result;
       // Any answer other than "permission denied" means rpcd accepted the session, which restarts its idle countdown.
       if (code !== 6 && sid && token === sid && meta) { meta.lastAt = Date.now(); saveMeta(); }
       if (code !== 0) {
         const detail = typeof data?.error === 'string' ? data.error : '';
         const summary = detail.length > 500 ? `${detail.slice(0, 499)}…` : detail;
-        const error = `${obj}.${method} failed (ubus code ${code})${summary ? `: ${summary}` : ''}`;
+        const error = `${t('{call} failed (ubus code {code})', { call: `${obj}.${method}`, code })}${summary ? `: ${summary}` : ''}`;
         // ubus 3 is METHOD_NOT_FOUND and 4 is NOT_FOUND. They represent an optional object/method that is
         // not installed, unlike NO_DATA, TIMEOUT or UNKNOWN_ERROR, which indicate a failing implementation.
         if (code === 3 || code === 4) throw unavailable(error, code);
@@ -139,7 +141,7 @@ export async function ubus(obj, method, args, { timeoutMs = obj.startsWith('flab
       if (probeError.denied) throw new AuthError('Session expired');
       throw probeError;
     }
-    throw new AccessError(`Access denied by ACL: ${obj}.${method}`);
+    throw new AccessError(t('Access denied by ACL: {call}', { call: `${obj}.${method}` }));
   }
 }
 
@@ -163,7 +165,7 @@ export function can(obj, method) {
 // by signing out (rpcd itself would keep a session that stays active alive indefinitely).
 export async function login(username, password, { timeoutS = SESSION_TIMEOUT_S, maxAgeS = SESSION_MAX_AGE_S } = {}) {
   const storage = globalThis.sessionStorage;
-  if (!storage) throw new Error('Browser session storage is required to sign in.');
+  if (!storage) throw new Error(t('Browser session storage is required to sign in.'));
   if (!Number.isFinite(timeoutS) || timeoutS <= 0) throw new Error('The session timeout must be a positive number of seconds.');
   if (maxAgeS !== null && (!Number.isFinite(maxAgeS) || maxAgeS <= 0)) throw new Error('The maximum session age must be a positive number of seconds.');
   const r = await rpc('session', 'login', { username, password, timeout: timeoutS }, NULL_SID);

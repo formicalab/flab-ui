@@ -19,7 +19,7 @@
 
 import { deferred } from 'flab.worker';
 import { readfile, stat } from 'fs';
-import { run, command_result, num, one_line } from 'flab.util';
+import { run, command_result, num, one_line, key_of } from 'flab.util';
 
 // Multipliers from the unit printed by `birdc show memory` to bytes (BIRD uses 1024-based units).
 const MEM_UNITS = { B: 1, kB: 1024, MB: 1048576, GB: 1073741824 };
@@ -65,12 +65,6 @@ function safe_name(name) {
 // command with non-alphanumerics turned into "_".
 function birdc(cmd) {
 	return source(replace(cmd, /[^A-Za-z0-9]+/g, '_'), 'birdc ' + cmd + ' 2>&1');
-}
-
-// Normalized object key for a birdc label: lower case, runs of non-alphanumerics become "_"
-// ("Neighbor AS" -> "neighbor_as").
-function key_of(text) {
-	return lc(replace(trim(text), /[^A-Za-z0-9]+/g, '_'));
 }
 
 // Numeric value of a birdc cell, or null for the placeholders "---", "-" and empty.
@@ -299,7 +293,7 @@ function parse_protocols(text) {
 //#region birdc show route all
 
 // Parse the first line of a route entry (prefix may be omitted for additional paths of a prefix).
-// Returns the route skeleton { prefix, type, protocol, since, best, preference, origin_as, nexthops,
+// Returns the route skeleton { prefix, type, protocol, since, best, preference, nexthops,
 // attrs }, or null when the line is not a route head. Format: "<prefix> unicast [peer since] * (pref) [ASnnni]".
 function parse_route_head(line, last_prefix) {
 	let m = match(line, /^([^ ]*)[ ]+(unicast|blackhole|unreachable|prohibit|multicast)[ ]+/);
@@ -312,10 +306,8 @@ function parse_route_head(line, last_prefix) {
 		return null;
 
 	let src = split(substr(rest, 1, end - 1), ' ', 2);
-	let after = substr(rest, end + 1);
 	// "*" marks the best path; the number in parentheses is the route preference.
-	let flags = match(after, /^[ ]*(\*?)[ ]*\(([0-9]+)/);
-	let summary = match(after, /\[(AS[0-9]+)([ie?])\]/);
+	let flags = match(substr(rest, end + 1), /^[ ]*(\*?)[ ]*\(([0-9]+)/);
 
 	return {
 		prefix: m[1] != '' ? m[1] : last_prefix,
@@ -324,18 +316,16 @@ function parse_route_head(line, last_prefix) {
 		since: trim(src[1] ?? ''),
 		best: flags ? flags[1] == '*' : false,
 		preference: flags ? +flags[2] : null,
-		origin_as: summary ? summary[1] : null,
 		nexthops: [],
 		attrs: {},
 	};
 }
 
 // Derives the BGP-specific fields of a parsed route from its attribute lines (AS path, communities, MED,
-// ...). Non-BGP routes only get source and from.
+// ...). Non-BGP routes only get source.
 function finish_route(r) {
 	let a = r.attrs;
 	r.source = a.source;
-	r.from = a.from;
 	r.is_bgp = a.source == 'BGP';
 	if (!r.is_bgp)
 		return;
@@ -348,8 +338,6 @@ function finish_route(r) {
 	r.communities = groups(a.bgp_community);
 	r.large_communities = groups(a.bgp_large_community);
 	r.ext_communities = groups(a.bgp_ext_community);
-	r.aggregator = a.bgp_aggregator;
-	r.atomic_aggregate = a.bgp_atomic_aggr != null;
 }
 
 // Parses `birdc show route all` (or `show route export <peer>`) into a list of routes, one per path.
@@ -462,9 +450,9 @@ function path_view(r, kernel) {
 
 	return {
 		prefix: r.prefix, table: r.table, peer: r.protocol, best: r.best, preference: r.preference,
-		local_pref: r.local_pref, med: r.med, as_path: r.as_path, origin: r.origin, origin_as: r.origin_as,
+		local_pref: r.local_pref, med: r.med, as_path: r.as_path, origin: r.origin,
 		next_hop: via, dev: r.nexthops[0]?.dev, communities: r.communities, large_communities: r.large_communities,
-		ext_communities: r.ext_communities, aggregator: r.aggregator, since: r.since,
+		ext_communities: r.ext_communities, since: r.since,
 		in_kernel: installed, kernel_paths: length(k?.nexthops ?? []),
 	};
 }
@@ -475,6 +463,11 @@ function local_view(r, kernel) {
 		prefix: r.prefix, table: r.table, protocol: r.protocol, kind: r.type, source: r.source, preference: r.preference,
 		best: r.best, dev: r.nexthops[0]?.dev, since: r.since, in_kernel: kernel[r.prefix] != null,
 	};
+}
+
+// The routes of one protocol's export table as the page lists them.
+function exported_view(routes) {
+	return map(routes, (r) => ({ prefix: r.prefix, table: r.table, protocol: r.protocol, kind: r.type, preference: r.preference }));
 }
 
 // JSON view of one BGP peer: session state and timers, negotiated capabilities, the carrying interface
@@ -492,7 +485,7 @@ function peer_view(p, exports, interfaces) {
 		tx_pending: bgp.tx_pending, last_error: bgp.last_error, connect_delay: bgp.connect_delay,
 		local_caps: bgp.local_caps ?? [], neighbor_caps: bgp.neighbor_caps ?? [],
 		channels: p.channels,
-		exported: map(exports[p.name] ?? [], (r) => ({ prefix: r.prefix, table: r.table, protocol: r.protocol, kind: r.type, preference: r.preference })),
+		exported: exported_view(exports[p.name] ?? []),
 	};
 }
 
@@ -511,15 +504,17 @@ function neighbor_interfaces(routes, neighbors) {
 	return map;
 }
 
-// Plain-language health notes as [{ level: good|warn|bad|info, text }]: session states, kernel
+// Plain-language health notes as [{ level: good|warn|bad|info, text, key?, vars? }]: session states, kernel
 // installation of best routes, single-peer prefixes, empty exports, import filtering and graceful restart.
 function findings(peers, paths) {
 	let out = [];
-	// Shorthands that append a finding of the given level.
-	let ok = (text) => push(out, { level: 'good', text });
-	let warn = (text) => push(out, { level: 'warn', text });
-	let bad = (text) => push(out, { level: 'bad', text });
-	let info = (text) => push(out, { level: 'info', text });
+	// Shorthands that append a finding of the given level. A sentence with values also carries `key` (the template) and `vars`, so the
+	// page can translate it.
+	let add = (level, text, key, vars) => push(out, key ? { level, text, key, vars } : { level, text });
+	let ok = (text, key, vars) => add('good', text, key, vars);
+	let warn = (text, key, vars) => add('warn', text, key, vars);
+	let bad = (text, key, vars) => add('bad', text, key, vars);
+	let info = (text, key, vars) => add('info', text, key, vars);
 
 	if (!length(peers))
 		return [{ level: 'info', text: 'No BGP protocols are configured in BIRD.' }];
@@ -527,9 +522,11 @@ function findings(peers, paths) {
 	let down = filter(peers, (p) => p.state != 'Established');
 	if (length(down))
 		for (let p in down)
-			bad(`${p.name} is ${p.state}${p.last_error ? ' (' + p.last_error + ')' : ''}; its routes are unavailable.`);
+			bad(`${p.name} is ${p.state}${p.last_error ? ' (' + p.last_error + ')' : ''}; its routes are unavailable.`,
+				p.last_error ? '{name} is {state} ({error}); its routes are unavailable.' : '{name} is {state}; its routes are unavailable.',
+				{ name: p.name, state: p.state, error: p.last_error });
 	else
-		ok(`All ${length(peers)} BGP sessions are Established.`);
+		ok(`All ${length(peers)} BGP sessions are Established.`, 'All {n} BGP sessions are Established.', { n: length(peers) });
 
 	// Per prefix: which peers offer it and whether the best path made it into the kernel.
 	let by_prefix = {};
@@ -550,37 +547,43 @@ function findings(peers, paths) {
 			push(missing, prefix);
 	}
 	if (length(missing))
-		bad(`${length(missing)} best BGP route(s) are not installed in the kernel: ${join(', ', slice(missing, 0, 5))}.`);
+		bad(`${length(missing)} best BGP route(s) are not installed in the kernel: ${join(', ', slice(missing, 0, 5))}.`,
+			'{n} best BGP route(s) are not installed in the kernel: {list}.', { n: length(missing), list: join(', ', slice(missing, 0, 5)) });
 	else if (length(paths))
 		ok('Every best BGP route is installed in the kernel routing table.');
-	if (length(single))
-		warn(`${length(single)} prefix(es) are learned from a single peer only (no redundancy): ${join(', ', slice(single, 0, 5))}${length(single) > 5 ? ', …' : ''}.`);
-	else if (length(paths))
+	if (length(single)) {
+		let list = join(', ', slice(single, 0, 5)) + (length(single) > 5 ? ', …' : '');
+		warn(`${length(single)} prefix(es) are learned from a single peer only (no redundancy): ${list}.`,
+			'{n} prefix(es) are learned from a single peer only (no redundancy): {list}.', { n: length(single), list });
+	} else if (length(paths))
 		ok('Every learned prefix is reachable through at least two peers.');
 
 	for (let p in peers) {
 		if (p.state != 'Established')
 			continue;
 		if (!length(p.exported))
-			warn(`${p.name} is not receiving any announcement from this router.`);
+			warn(`${p.name} is not receiving any announcement from this router.`, '{name} is not receiving any announcement from this router.', { name: p.name });
 		let dropped = 0, imported = 0;
 		for (let ch in p.channels) {
 			dropped += (ch.stats?.import_updates?.filtered ?? 0) + (ch.stats?.import_updates?.rejected ?? 0);
 			imported += ch.routes?.imported ?? 0;
 			if (ch.state != null && ch.state != 'UP')
-				warn(`${p.name}: the ${ch.afi} channel is ${ch.state}, not UP, although the session is Established.`);
+				warn(`${p.name}: the ${ch.afi} channel is ${ch.state}, not UP, although the session is Established.`,
+					'{name}: the {afi} channel is {state}, not UP, although the session is Established.', { name: p.name, afi: ch.afi, state: ch.state });
 		}
 		if (length(p.channels) && imported == 0)
-			info(`${p.name} is Established but no route was imported from it.`);
+			info(`${p.name} is Established but no route was imported from it.`, '{name} is Established but no route was imported from it.', { name: p.name });
 		if (dropped > 0)
-			info(`${p.name}: the import filter dropped ${dropped} received route(s).`);
+			info(`${p.name}: the import filter dropped ${dropped} received route(s).`, '{name}: the import filter dropped {n} received route(s).', { name: p.name, n: dropped });
 		// A peer that is silent for less than three keepalives is declared dead by a single lost packet.
 		if (p.hold_timer?.total != null && p.keepalive_timer?.total != null && p.hold_timer.total < 3 * p.keepalive_timer.total)
-			warn(`${p.name}: the hold time (${p.hold_timer.total} s) is shorter than three keepalive intervals (${p.keepalive_timer.total} s each), so one lost keepalive can drop the session.`);
+			warn(`${p.name}: the hold time (${p.hold_timer.total} s) is shorter than three keepalive intervals (${p.keepalive_timer.total} s each), so one lost keepalive can drop the session.`,
+				'{name}: the hold time ({hold} s) is shorter than three keepalive intervals ({keepalive} s each), so one lost keepalive can drop the session.',
+				{ name: p.name, hold: p.hold_timer.total, keepalive: p.keepalive_timer.total });
 		let local_gr = filter(p.local_caps, (c) => c.name == 'Graceful restart');
 		let remote_gr = filter(p.neighbor_caps, (c) => c.name == 'Graceful restart');
 		if (length(local_gr) && !length(remote_gr))
-			warn(`${p.name}: graceful restart is configured here but the neighbor did not negotiate it.`);
+			warn(`${p.name}: graceful restart is configured here but the neighbor did not negotiate it.`, '{name}: graceful restart is configured here but the neighbor did not negotiate it.', { name: p.name });
 	}
 	return out;
 }
@@ -638,7 +641,7 @@ function collect() {
 			name: p.name, proto: p.proto, table: p.table, state: p.state, since: p.since, info: p.info,
 			channels: map(p.channels, (c) => ({ afi: c.afi, table: c.table, state: c.state, import_state: c.import_state, export_state: c.export_state,
 				preference: num(c.preference), input_filter: c.input_filter, output_filter: c.output_filter, routes: c.routes, stats: c.stats })),
-			exported: handed[p.name] ? map(handed[p.name], (r) => ({ prefix: r.prefix, table: r.table, protocol: r.protocol, kind: r.type, preference: r.preference })) : null,
+			exported: handed[p.name] ? exported_view(handed[p.name]) : null,
 		})),
 		memory: parse_memory(birdc('show memory')),
 		findings: findings(peers, paths),
@@ -709,10 +712,15 @@ function action(request) {
 	if (!length(known))
 		return refuse(name, act, 'BIRD has no BGP protocol of that name.');
 	let r = birdc_result(ACTIONS[act] + ' ' + name);
-	return {
+	let reply = {
 		name, action: act, ok: r.ok, output: r.output,
 		error: r.ok ? null : (r.timed_out ? `birdc did not answer within ${BIRDC_TIMEOUT} seconds.` : (r.output || 'birdc reported an error.')),
 	};
+	if (!r.ok && r.timed_out) {
+		reply.key = 'birdc did not answer within {seconds} seconds.';
+		reply.vars = { seconds: BIRDC_TIMEOUT };
+	}
+	return reply;
 }
 //#endregion
 
@@ -720,26 +728,13 @@ function action(request) {
 // file; `action` (the only method that changes anything) takes { name, action }.
 return deferred({
 	'flab.bgp': {
-		status: {
-			call: function(request) {
-				return collect();
-			},
-		},
-		config: {
-			call: function(request) {
-				return config();
-			},
-		},
-		check: {
-			call: function(request) {
-				return check();
-			},
-		},
-		action: {
-			args: { name: '', action: '' },
-			call: function(request) {
-				return action(request);
-			},
-		},
+		// Daemon, peers, paths, local routes, protocols, memory and findings.
+		status: { call: collect },
+		// The configuration file, secrets redacted.
+		config: { call: config },
+		// `birdc configure check`.
+		check: { call: check },
+		// One ACTIONS command on one BGP protocol.
+		action: { args: { name: '', action: '' }, call: action },
 	},
 });

@@ -17,6 +17,8 @@ import {
   vlanBases,
 } from './wizardmodel.js';
 import { optionList, protoCards, section, choiceButton, choiceGrid, fieldRows } from './panelparts.js';
+import { portList, portRow } from './controls.js';
+import { t, tn } from '../../core/i18n.js';
 
 // How many wizards are open: the page must not replace its draft (a poll redraw) while one is, because the wizard adds to the draft it was opened on.
 let openCount = 0;
@@ -35,8 +37,8 @@ export function openWizard(ctx, onDone, onOpen) {
   openCount++;
   const glyph = icon('diagram-3', 20);
   if (!ctx.canEdit) {
-    const close = button('Close', 'x-lg', () => drawer.close());
-    const drawer = openDrawer({ title: 'New network', icon: glyph, body: note('warn', 'This login is not allowed to change the configuration, so a network cannot be added.'), footer: [close], onClose: () => { openCount--; } });
+    const close = button(t('Close'), 'x-lg', () => drawer.close());
+    const drawer = openDrawer({ title: t('New network'), icon: glyph, body: note('warn', t('This login is not allowed to change the configuration, so a network cannot be added.')), footer: [close], onClose: () => { openCount--; } });
     return;
   }
 
@@ -45,7 +47,7 @@ export function openWizard(ctx, onDone, onOpen) {
   let finished = null;
   // The inputs of the current page by name (`part:field`), so the errors can mark them; the nodes the light refresh updates; the last preview.
   let inputs = {}, problemsBox = null, summaryBox = null, nextBtn = null, preview = null;
-  const drawer = openDrawer({ title: 'New network', subtitle: 'Add a network to the draft; nothing is saved until you press "Save and apply".', icon: glyph, body: h('div', {}), footer: [],
+  const drawer = openDrawer({ title: t('New network'), subtitle: t('Add a network to the draft; nothing is saved until you press "Save and apply".'), icon: glyph, body: h('div', {}), footer: [],
     onClose: () => { openCount--; } });
 
   // Recomputes the interface's name from what was chosen, unless the user typed one.
@@ -66,7 +68,7 @@ export function openWizard(ctx, onDone, onOpen) {
   const whereCards = () => choiceGrid(WHERE.map(w => {
     const on = choice.where === w.id;
     const b = choiceButton(on, false, () => { choice.where = w.id; autoName(); render(); },
-      h('div', { className: 'd-flex flex-wrap align-items-center gap-1 column-gap-2' }, h('strong', {}, w.title), on ? badge('selected', 'info') : null), h('div', { className: 'text-secondary small' }, w.blurb));
+      h('div', { className: 'd-flex flex-wrap align-items-center gap-1 column-gap-2' }, h('strong', {}, t(w.title)), on ? badge(t('selected'), 'info') : null), h('div', { className: 'text-secondary small' }, t(w.blurb)));
     b.dataset.where = w.id;
     return b;
   }), undefined, 'col-12');
@@ -77,38 +79,34 @@ export function openWizard(ctx, onDone, onOpen) {
     if (choice.where === 'device') {
       const { free, hidden } = existingDevices(base, draft);
       return [
-        free.length ? optionList({ name: 'np-w-dev', items: free, value: choice.device, onPick: v => { choice.device = v; autoName(); render(); } }) : muted('Every device already carries an interface. Make a new VLAN device or a new bridge.'),
-        hidden ? muted(`${hidden} more device${hidden > 1 ? 's' : ''} already carry an interface and ${hidden > 1 ? 'are' : 'is'} not listed: an interface sits on one device only.`) : null,
+        free.length ? optionList({ name: 'np-w-dev', items: free, value: choice.device, onPick: v => { choice.device = v; autoName(); render(); } }) : muted(t('Every device already carries an interface. Make a new VLAN device or a new bridge.')),
+        hidden ? muted(tn('{n} more device already carry an interface and is not listed: an interface sits on one device only.', '{n} more devices already carry an interface and are not listed: an interface sits on one device only.', hidden)) : null,
       ];
     }
     if (choice.where === 'vlan') {
       const bases = vlanBases(base, draft);
-      const idBox = textBox('device:vid', () => choice.vid, v => { chooseVid(choice, v); autoName(); nameBox.value = choice.vlanName; }, { type: 'number', min: 1, max: 4094, step: 1, inputMode: 'numeric', placeholder: '1 to 4094' });
+      const idBox = textBox('device:vid', () => choice.vid, v => { chooseVid(choice, v); autoName(); nameBox.value = choice.vlanName; }, { type: 'number', min: 1, max: 4094, step: 1, inputMode: 'numeric', placeholder: t('1 to 4094') });
       const nameBox = textBox('device:name', () => choice.vlanName, v => { choice.vlanName = v; autoName(); }, { placeholder: 'eth1.200' });
       return [
-        h('p', { className: 'small mb-0' }, h('strong', {}, 'Base device'), muted(': the port or bridge whose frames carry the tag.')),
+        h('p', { className: 'small mb-0' }, h('strong', {}, t('Base device')), muted(t(': the port or bridge whose frames carry the tag.'))),
         optionList({ name: 'np-w-base', items: bases, value: choice.vlanBase, onPick: v => { chooseVlanBase(base, draft, choice, v); autoName(); render(); } }),
-        fieldRows([field('VLAN ID', idBox, 'The VLAN number, 1 to 4094. The switch or the provider on the other end must use the same.'),
-          field('Device name', nameBox, `Usually base.id. At most ${DEVICE_NAME_MAX} characters.`)]),
+        fieldRows([field(t('VLAN ID'), idBox, t('The VLAN number, 1 to 4094. The switch or the provider on the other end must use the same.')),
+          field(t('Device name'), nameBox, t('Usually base.id. At most {max} characters.', { max: DEVICE_NAME_MAX }))]),
       ];
     }
     const owners = portOwners(base, draft);
     const nameBox = textBox('device:name', () => choice.bridgeName, v => { choice.bridgeName = v; autoName(); }, { placeholder: 'br-guest' });
-    const ports = bridgePortChoices(base, draft, choice).map(p => {
-      const mine = choice.ports.includes(p.name);
+    const grid = portList(bridgePortChoices(base, draft, choice).map(p => {
       const in_ = (owners.get(p.name) ?? []).map(b => b.name.trim()).filter(Boolean);
-      const box = h('input', { className: 'form-selectgroup-input', type: 'checkbox', checked: mine, onchange: e => { choice.ports = e.target.checked ? [...choice.ports, p.name] : choice.ports.filter(x => x !== p.name); render(); } });
-      return h('label', { className: `form-selectgroup-item flex-shrink-0 ne-port${mine ? ' on' : ''}` }, box,
-        h('span', { className: 'form-selectgroup-label d-flex flex-wrap align-items-center gap-2 p-2' }, h('span', { className: 'form-selectgroup-check flex-shrink-0' }),
-          h('span', { className: `status-dot flex-shrink-0 ${p.up ? 'status-green' : 'status-secondary'}` }), h('strong', {}, p.name), h('span', { className: 'text-secondary small' }, p.label),
-          in_.length ? badge(`in ${in_.join(', ')}`, 'info', 'Ticking it here moves it out of that bridge') : null));
-    });
-    const grid = h('div', { className: 'form-selectgroup form-selectgroup-boxes d-flex flex-column flex-nowrap' }, ports);
+      return portRow({ name: p.name, label: p.label, up: p.up, checked: choice.ports.includes(p.name),
+        onchange: e => { choice.ports = e.target.checked ? [...choice.ports, p.name] : choice.ports.filter(x => x !== p.name); render(); } },
+      in_.length ? badge(t('in {bridges}', { bridges: in_.join(', ') }), 'info', 'Ticking it here moves it out of that bridge') : null);
+    }));
     inputs['device:ports'] = grid;
     return [
-      fieldRows([field('Bridge name', nameBox, `Usually br-<something>. At most ${DEVICE_NAME_MAX} characters.`)]),
-      h('p', { className: 'small mb-0' }, h('strong', {}, 'Ports'), muted(': the network devices to join. A port can be in one bridge only; one that is in another bridge moves out of it. Wi-Fi networks join later, from the Wi-Fi radios page.')),
-      grid, h('div', { className: 'invalid-feedback' }, 'Choose the ports of the bridge.'),
+      fieldRows([field(t('Bridge name'), nameBox, t('Usually br-<something>. At most {max} characters.', { max: DEVICE_NAME_MAX }))]),
+      h('p', { className: 'small mb-0' }, h('strong', {}, t('Ports')), muted(t(': the network devices to join. A port can be in one bridge only; one that is in another bridge moves out of it. Wi-Fi networks join later, from the Wi-Fi radios page.'))),
+      grid, h('div', { className: 'invalid-feedback' }, t('Choose the ports of the bridge.')),
     ];
   }
 
@@ -116,27 +114,27 @@ export function openWizard(ctx, onDone, onOpen) {
   function detailsForm() {
     const max = interfaceNameMax(choice.proto);
     const nameHint = choice.proto === 'pppoe'
-      ? `Letters, digits and underscores. For PPPoE the session device is called pppoe-<name>, and the kernel limits a device name to ${DEVICE_NAME_MAX} characters, so use at most ${max}.`
-      : `Letters, digits and underscores. This is the name the firewall and the DHCP server use for the network.`;
-    const fields = [field('Network name', textBox('iface:name', () => choice.name, v => { choice.name = v; choice.nameChosen = true; }, { placeholder: 'guest' }), nameHint)];
+      ? t('Letters, digits and underscores. For PPPoE the session device is called pppoe-<name>, and the kernel limits a device name to {limit} characters, so use at most {max}.', { limit: DEVICE_NAME_MAX, max })
+      : t('Letters, digits and underscores. This is the name the firewall and the DHCP server use for the network.');
+    const fields = [field(t('Network name'), textBox('iface:name', () => choice.name, v => { choice.name = v; choice.nameChosen = true; }, { placeholder: 'guest' }), nameHint)];
     if (choice.proto === 'static') {
       const suggestion = suggestSubnet(cur().base, cur().draft);
       const addr = textBox('iface:ipaddr', () => choice.address, v => { choice.address = v; }, { placeholder: '192.168.10.1/24' });
-      const use = button('Use the suggestion', null, () => { choice.address = suggestion?.address ?? ''; addr.value = choice.address; refresh(); }, 'btn-outline-secondary', { disabled: !suggestion });
-      fields.push(field('Address of the router, with prefix length', addr,
-        suggestion ? `${suggestion.network} overlaps none of your networks, so ${suggestion.address} is suggested. Clients get addresses from the DHCP server you set up on the DHCP page.` : 'Every private /24 range is taken; type the address yourself.'),
-      field('Gateway (optional)', textBox('iface:gateway', () => choice.gateway, v => { choice.gateway = v; }, { placeholder: 'none' }),
-        'Leave it empty for a network the router serves. A gateway makes this interface the one the default route goes out of.'));
+      const use = button(t('Use the suggestion'), null, () => { choice.address = suggestion?.address ?? ''; addr.value = choice.address; refresh(); }, 'btn-outline-secondary', { disabled: !suggestion });
+      fields.push(field(t('Address of the router, with prefix length'), addr,
+        suggestion ? t('{network} overlaps none of your networks, so {address} is suggested. Clients get addresses from the DHCP server you set up on the DHCP page.', { network: suggestion.network, address: suggestion.address }) : t('Every private /24 range is taken; type the address yourself.')),
+      field(t('Gateway (optional)'), textBox('iface:gateway', () => choice.gateway, v => { choice.gateway = v; }, { placeholder: t('none') }),
+        t('Leave it empty for a network the router serves. A gateway makes this interface the one the default route goes out of.')));
       fields.push(h('div', {}, use));
     } else if (choice.proto === 'pppoe') {
-      const pw = h('input', { className: 'form-control form-control-sm', type: 'password', value: choice.password, placeholder: 'not set', spellcheck: false, autocomplete: 'new-password', oninput: e => { choice.password = e.target.value; refresh(); } });
+      const pw = h('input', { className: 'form-control form-control-sm', type: 'password', value: choice.password, placeholder: t('not set'), spellcheck: false, autocomplete: 'new-password', oninput: e => { choice.password = e.target.value; refresh(); } });
       const reveal = button(null, 'eye', () => { const show = pw.type === 'password'; pw.type = show ? 'text' : 'password'; reveal.replaceChildren(icon(show ? 'eye-slash' : 'eye')); },
-        'btn-outline-secondary', { title: 'Show or hide what you typed', ariaLabel: 'Show or hide what you typed' });
-      fields.push(field('PAP/CHAP username', textBox('iface:username', () => choice.username, v => { choice.username = v; }), 'The user name of the PPPoE account your provider gave you.'),
-        field('PAP/CHAP password', h('div', { className: 'set-row input-group input-group-sm' }, pw, reveal), 'Stored in the file but never shown again: the page only ever says whether one is stored.'));
+        'btn-outline-secondary', { title: t('Show or hide what you typed'), ariaLabel: t('Show or hide what you typed') });
+      fields.push(field(t('PAP/CHAP username'), textBox('iface:username', () => choice.username, v => { choice.username = v; }), t('The user name of the PPPoE account your provider gave you.')),
+        field(t('PAP/CHAP password'), h('div', { className: 'set-row input-group input-group-sm' }, pw, reveal), t('Stored in the file but never shown again: the page only ever says whether one is stored.')));
     }
-    const lead = { static: 'The address you give the router on this network.', dhcp: 'Nothing else to fill in: the address, gateway and DNS come from the DHCP server.',
-      dhcpv6: 'Nothing else to fill in: the provider hands out the address and the prefix.', pppoe: 'The login of your provider.', none: 'Nothing else to fill in: netifd leaves the interface alone.' }[choice.proto];
+    const lead = { static: t('The address you give the router on this network.'), dhcp: t('Nothing else to fill in: the address, gateway and DNS come from the DHCP server.'),
+      dhcpv6: t('Nothing else to fill in: the provider hands out the address and the prefix.'), pppoe: t('The login of your provider.'), none: t('Nothing else to fill in: netifd leaves the interface alone.') }[choice.proto];
     return [muted(lead), fieldRows(fields)];
   }
 
@@ -144,10 +142,10 @@ export function openWizard(ctx, onDone, onOpen) {
   function donePage() {
     const closeOnClick = a => { a.addEventListener('click', () => drawer.close()); return a; };
     return h('div', { className: 'vstack gap-3' },
-      note('ok', 'The network is in the draft. Nothing is saved yet.'),
-      section(null, 'Added to the draft', 'Review it in the banner at the top of the page; "Save and apply" writes it to the router with an automatic rollback if the router stops answering.',
-        h('ul', { className: 'mb-0 ps-3' }, finished.lines.map(t => h('li', { className: 'mb-1' }, t)))),
-      section(null, 'What this did not do', 'The wizard only edits the network configuration. These are separate, and each has a page:',
+      note('ok', t('The network is in the draft. Nothing is saved yet.')),
+      section(null, t('Added to the draft'), t('Review it in the banner at the top of the page; "Save and apply" writes it to the router with an automatic rollback if the router stops answering.'),
+        h('ul', { className: 'mb-0 ps-3' }, finished.lines.map(line => h('li', { className: 'mb-1' }, line)))),
+      section(null, t('What this did not do'), t('The wizard only edits the network configuration. These are separate, and each has a page:'),
         h('ul', { className: 'mb-0 ps-3' }, notDone(finished.proto).map(n => h('li', { className: 'mb-1' }, n.text, ' ', closeOnClick(h('a', { href: n.href }, n.link)))))));
   }
 
@@ -164,7 +162,7 @@ export function openWizard(ctx, onDone, onOpen) {
       problemsBox.replaceChildren(...errors.map(e => note(step === 3 ? 'bad' : 'warn', e.text)), ...(step === 1 || step === 3 ? warningNotes(preview.warnings) : []));
       problemsBox.hidden = !problemsBox.childNodes.length;
     }
-    if (summaryBox) summaryBox.replaceChildren(...summaryLines(choice).map(t => h('li', { className: 'mb-1' }, t)));
+    if (summaryBox) summaryBox.replaceChildren(...summaryLines(choice).map(line => h('li', { className: 'mb-1' }, line)));
     if (nextBtn) nextBtn.disabled = errors.length > 0;
   }
 
@@ -175,29 +173,33 @@ export function openWizard(ctx, onDone, onOpen) {
     summaryBox = null;
     nextBtn = null;
     if (finished) {
-      drawer.setTitle('New network', 'In the draft; nothing is saved yet.');
+      drawer.setTitle(t('New network'), t('In the draft; nothing is saved yet.'));
       drawer.setBody(donePage());
-      drawer.setFooter([button('Close', 'x-lg', () => drawer.close()),
-        button(`Open ${finished.name}`, 'gear', () => { if (onOpen) onOpen(finished.ids); else drawer.close(); }, 'btn-primary', { title: 'Opens the new interface in the side panel' })]);
+      drawer.setFooter([button(t('Close'), 'x-lg', () => drawer.close()),
+        button(t('Open {name}', { name: finished.name }), 'gear', () => { if (onOpen) onOpen(finished.ids); else drawer.close(); }, 'btn-primary', { title: t('Opens the new interface in the side panel') })]);
       return;
     }
     // Tabler's steps: the current step is active, the ones before it are shown as done.
-    const stepper = h('div', { className: 'np-steps steps' }, STEPS.map((t, i) => h('span', { className: `step-item${i + 1 === step ? ' active' : ''}` }, t)));
+    const stepper = h('div', { className: 'np-steps steps' }, STEPS.map((step_, i) => h('span', { className: `step-item${i + 1 === step ? ' active' : ''}` }, t(step_))));
     let page;
     if (step === 1) {
-      page = section(null, STEPS[0], 'A network is an interface (a "logical network") that sits on one device. Choose the device it will sit on: one that exists, or a new VLAN device or bridge made now.', whereCards(), ...whereForm());
+      page = section(null, t(STEPS[0]), t('A network is an interface (a "logical network") that sits on one device. Choose the device it will sit on: one that exists, or a new VLAN device or bridge made now.'), whereCards(), ...whereForm());
     } else if (step === 2) {
-      page = section(null, STEPS[1], 'The protocol is what the interface speaks on its device.',
+      page = section(null, t(STEPS[1]), t('The protocol is what the interface speaks on its device.'),
         protoCards({ current: choice.proto, cols: 'col-12', onPick: p => { choice.proto = p; autoName(); render(); } }));
     } else {
       summaryBox = h('ul', { className: 'mb-0 ps-3' });
-      page = section(null, STEPS[2], `The network ${choice.name.trim() || 'you are adding'} will sit on ${deviceNameOf(choice) || 'the device you chose'}.`,
-        ...detailsForm(), h('div', { className: 'card card-sm card-dashed' }, h('div', { className: 'card-body p-2' }, h('h4', { className: 'mb-2' }, 'What Finish adds to the draft'), summaryBox)));
+      const name = choice.name.trim(), device = deviceNameOf(choice);
+      const where = name
+        ? (device ? t('The network {name} will sit on {device}.', { name, device }) : t('The network {name} will sit on the device you chose.', { name }))
+        : (device ? t('The network you are adding will sit on {device}.', { device }) : t('The network you are adding will sit on the device you chose.'));
+      page = section(null, t(STEPS[2]), where,
+        ...detailsForm(), h('div', { className: 'card card-sm card-dashed' }, h('div', { className: 'card-body p-2' }, h('h4', { className: 'mb-2' }, t('What Finish adds to the draft')), summaryBox)));
     }
-    const back = button('Back', null, () => { step--; render(); }, 'btn-outline-secondary', { disabled: step === 1 });
-    nextBtn = step === 3 ? button('Finish', 'check2', finish, 'btn-primary') : button('Next', 'arrow-right', () => { step++; render(); }, 'btn-primary');
+    const back = button(t('Back'), null, () => { step--; render(); }, 'btn-outline-secondary', { disabled: step === 1 });
+    nextBtn = step === 3 ? button(t('Finish'), 'check2', finish, 'btn-primary') : button(t('Next'), 'arrow-right', () => { step++; render(); }, 'btn-primary');
     drawer.setBody(h('div', { className: 'vstack gap-3' }, stepper, page, problemsBox));
-    drawer.setFooter([button('Cancel', 'x-lg', () => drawer.close()), step > 1 ? back : null, nextBtn].filter(Boolean));
+    drawer.setFooter([button(t('Cancel'), 'x-lg', () => drawer.close()), step > 1 ? back : null, nextBtn].filter(Boolean));
     refresh();
   }
 

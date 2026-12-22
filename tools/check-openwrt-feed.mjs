@@ -20,6 +20,7 @@ const MAX_BODY_LINE = 100;
 const TOOL_TRAILER_RE = /^(Co-authored-by|Assisted-by|Generated-by):.*\b(copilot|claude|gpt|openai|anthropic|cursor|gemini|codex|windsurf|aider|llm|bot)\b/im;
 const SESSION_URL_RE = /https?:\/\/[^\s)]*(claude\.ai\/chat|chatgpt\.com\/share|copilot|session)/i;
 
+// Lists every file under `dir`, recursively; none when it does not exist.
 function walkFiles(dir) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
@@ -28,6 +29,7 @@ function walkFiles(dir) {
   });
 }
 
+// The value of a "NAME:=value" Makefile variable, or null unless it is set exactly once.
 function makeVar(text, name) {
   const matches = [...text.matchAll(new RegExp(`^${name}:=(.*)$`, 'gm'))];
   return matches.length === 1 ? matches[0][1].trim() : null;
@@ -479,6 +481,7 @@ export function checkCommitObjects(commits) {
   return { errors, warnings };
 }
 
+// Reads the commits of `range` in `repoDir` as the objects checkCommitObjects() takes.
 export function readGitCommits(repoDir, range) {
   const run = args => {
     const r = spawnSync('git', ['-C', repoDir, ...args], { encoding: 'utf8' });
@@ -666,11 +669,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     process.exit(1);
   }
 
-  if (formalityDir) {
-    const { baseSha, headSha } = prepareFormalityRepo({ packageDir, outDir: path.resolve(formalityDir) });
-    console.log(`PASS OpenWrt feed and formality checks (${feed.warnings.length + commits.warnings.length} warning(s))`);
-    console.log(`FORMALITY_SHAS=${baseSha} ${headSha}`);
-  } else {
-    console.log(`PASS OpenWrt feed and formality checks (${feed.warnings.length + commits.warnings.length} warning(s))`);
-  }
+  const shas = formalityDir ? prepareFormalityRepo({ packageDir, outDir: path.resolve(formalityDir) }) : null;
+  console.log(`PASS OpenWrt feed and formality checks (${feed.warnings.length + commits.warnings.length} warning(s))`);
+  if (shas) console.log(`FORMALITY_SHAS=${shas.baseSha} ${shas.headSha}`);
 }

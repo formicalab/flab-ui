@@ -1,6 +1,6 @@
 // The Ethernet ports page (route #network): the physical ports as hardware, to read and to change: stat cards, then a table with a row per port (link with its negotiation,
-// traffic graph, errors, bridge and VLAN devices, hardware, cable test) and, in a side panel from the row's Settings button, the port's own settings (MTU, MAC
-// address, link speed, flow control and the rest of the `device` section of /etc/config/network), which the row's cogwheel or a click on the row opens. The bridges, their VLAN tables and the layers built
+// traffic graph, errors, bridge and VLAN devices, hardware, cable test) and, in a side panel opened by the row's cogwheel or a click on the row, the port's own settings
+// (MTU, MAC address, link speed, flow control and the rest of the `device` section of /etc/config/network). The bridges, their VLAN tables and the layers built
 // on the ports are on the Devices and Interfaces page. Data comes from the flab.network plugin; everything is rediscovered on every poll and counters are
 // turned into rates in the browser (core/rates.js), so ports that appear, change or disappear are reflected without a reload. The port settings are edited through
 // the editor the Devices and Interfaces board shares (interfaces/editor.js); its pending edits are in the bell.
@@ -11,6 +11,7 @@ import { portsPanel, settingsFormOpen } from './ports.js';
 import { hooks } from './cable.js';
 import { traffic, portFindings, errorsOf, dropsOf, fmtSpeed } from './util.js';
 import { editor, editContext, editNotes, loadNetworkEdit } from '../interfaces/editor.js';
+import { t, tn } from '../../core/i18n.js';
 
 // The paused flag lives at module level so it survives the redraw on every poll.
 const state = { paused: false };
@@ -22,7 +23,7 @@ function summary(net) {
   const external = net.ports.filter(p => p.role !== 'conduit');
   const up = external.filter(p => p.carrier).length;
   let rx = 0, tx = 0;
-  for (const p of external) { const t = traffic(p.name); rx += t.rxNow ?? 0; tx += t.txNow ?? 0; }
+  for (const p of external) { const rate = traffic(p.name); rx += rate.rxNow ?? 0; tx += rate.txNow ?? 0; }
   const errors = net.ports.reduce((n, p) => n + errorsOf(p), 0);
   const drops = net.ports.reduce((n, p) => n + dropsOf(p), 0);
   // The speeds the linked ports negotiated, the fastest first, with how many ports run at each (a port that reports no speed is left out).
@@ -30,11 +31,11 @@ function summary(net) {
   const speeds = [...linked.reduce((m, p) => m.set(p.speed, (m.get(p.speed) ?? 0) + 1), new Map())].sort((a, b) => b[0] - a[0]);
 
   return statCards(
-    statCard('Ports linked', `${up} / ${external.length}`, `${external.filter(p => p.role === 'switch').length} switch · ${external.filter(p => p.role === 'nic').length} adapter`,
+    statCard(t('Ports linked'), `${up} / ${external.length}`, t('{switch} switch · {nic} adapter', { switch: external.filter(p => p.role === 'switch').length, nic: external.filter(p => p.role === 'nic').length }),
       { iconName: 'ethernet', tone: up ? 'success' : 'danger', valueClass: up ? 'text-success' : 'text-danger' }),
-    statCard('Live throughput', `↓ ${fmtLine(rx)}`, `↑ ${fmtLine(tx)} · external ports`, { iconName: 'speedometer2' }),
-    statCard('Errors & drops', fmtNum(errors), `${fmtNum(drops)} drops`, { iconName: 'exclamation-triangle', tone: errors ? 'warning' : 'success', valueClass: errors ? 'text-warning' : 'text-success' }),
-    statCard('Link speed', linked.length ? fmtSpeed(Math.max(...linked.map(p => p.speed))) : '–', linked.length ? speeds.map(([s, n]) => `${n} at ${fmtSpeed(s)}`).join(' · ') : 'no port has a link',
+    statCard(t('Live throughput'), `↓ ${fmtLine(rx)}`, t('↑ {rate} · external ports', { rate: fmtLine(tx) }), { iconName: 'speedometer2' }),
+    statCard(t('Errors & drops'), fmtNum(errors), tn('{n} drop', '{n} drops', drops, { n: fmtNum(drops) }), { iconName: 'exclamation-triangle', tone: errors ? 'warning' : 'success', valueClass: errors ? 'text-warning' : 'text-success' }),
+    statCard(t('Link speed'), linked.length ? fmtSpeed(Math.max(...linked.map(p => p.speed))) : '–', linked.length ? speeds.map(([s, n]) => t('{n} at {speed}', { n, speed: fmtSpeed(s) })).join(' · ') : t('no port has a link'),
       { iconName: 'arrow-left-right', tone: linked.length ? 'primary' : 'secondary' }));
 }
 

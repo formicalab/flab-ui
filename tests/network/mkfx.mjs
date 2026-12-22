@@ -126,6 +126,16 @@ function brforward(fx, bridge) {
 //#endregion
 
 //#region Scenarios
+// The mesh scenarios edit a captured peer. When the router's mesh has none (the other node is off), a synthetic one stands in.
+const DUMP = 'iw_dev_phy0_mesh0_station_dump.txt', MPATH = 'iw_dev_phy0_mesh0_mpath_dump.txt';
+if (raw[DUMP] != null && !/^Station /m.test(raw[DUMP])) {
+  const mac = '02:00:5e:00:53:01';
+  raw[DUMP] = [`Station ${mac} (on phy0-mesh0)`, '\tinactive time:\t20 ms', '\trx bytes:\t184467', '\trx packets:\t1520', '\ttx bytes:\t221003',
+    '\ttx packets:\t2411', '\ttx retries:\t12', '\ttx failed:\t0', '\tsignal:  \t-52 [-55, -58, -60, -59] dBm', '\tsignal avg:\t-52 [-55, -58, -60, -59] dBm',
+    '\ttx bitrate:\t286.7 MBit/s HE-MCS 11 40MHz HE-NSS 2 HE-GI 0 HE-DCM 0', '\trx bitrate:\t300.0 MBit/s MCS 15 40MHz short GI',
+    '\texpected throughput:\t150.0Mbps', '\tmesh plink:\tESTAB', '\tmesh airtime link metric: 52', '\tmesh connected to gate:\tno', '\tconnected time:\t3600 seconds', ''].join('\n');
+  raw[MPATH] = `${(raw[MPATH] ?? '').trimEnd()}\n${mac} ${mac} phy0-mesh0\t10\t52\t0\t850\t100\t0\t0x5\t1\t1\n`;
+}
 // A fresh copy of the captured state that a scenario edits: command output (raw), kernel files, netifd devices,
 // the wireless UCI and the learned-MAC counts. The connected WireGuard peer's handshake is pinned to "now".
 const baseFx = () => {
@@ -139,6 +149,13 @@ const meshSection = Object.values(uci).find(s => s['.type'] === 'wifi-iface' && 
 if (!meshSection) throw new Error('the router has no 802.11s mesh interface to test with');
 // The path of sysfs file `f` of network device `dev`.
 const sys = (dev, f) => `/sys/class/net/${dev}/${f}`;
+// The base scenario has a spanning-tree root elsewhere. When the captured bridge is the root itself (no other bridge is running),
+// one behind lan1 is simulated.
+if (files[sys(bridge, 'bridge/root_id')] === files[sys(bridge, 'bridge/bridge_id')] && files[sys('lan1', 'brport/port_no')] != null) {
+  files[sys(bridge, 'bridge/root_id')] = '1000.020000000001';
+  files[sys(bridge, 'bridge/root_port')] = String(parseInt(files[sys('lan1', 'brport/port_no')], 16));
+  files[sys('lan1', 'brport/designated_bridge')] = '1000.020000000001';
+}
 // The wifi-iface section of `radio` in fixture `fx`.
 const radioIf = (fx, radio) => Object.values(fx.uci).find(s => s['.type'] === 'wifi-iface' && s.device === radio);
 // The parsed wireless status of fixture `fx`.
@@ -156,7 +173,6 @@ const CABLE_CASES = [
 
 const scenarios = {
   base: fx => fx,
-
   // ── Network ──
   'n-linkdown': fx => {
     fx.devices.lan1.carrier = false; delete fx.devices.lan1.speed;

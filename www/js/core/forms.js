@@ -20,7 +20,7 @@ export const note = (kind, text, ...extra) => {
 };
 
 // The notes for a list of warnings: one note, or ONE alert with a line per warning when there are several (a stack of wide alerts with gaps between them reads badly).
-export const warningNotes = warnings => warnings.length > 1 ? [note('warn', h('div', { className: 'vstack gap-1' }, warnings.map(t => h('div', {}, t))))] : warnings.map(t => note('warn', t));
+export const warningNotes = warnings => warnings.length > 1 ? [note('warn', h('div', { className: 'vstack gap-1' }, warnings.map(w => h('div', {}, t(w)))))] : warnings.map(w => note('warn', w));
 
 // The id of the list input to focus after the next redraw (set when a row was just added).
 let focusId = null;
@@ -34,6 +34,8 @@ function listRow(f, io, list, index) {
   return { input, node: h('div', { className: 'set-row input-group input-group-sm' }, input, remove) };
 }
 
+// The labelled control of field `f` (see core/fields.js) with its hint. `io` connects it to the draft: { id, get, set, disabled, touched,
+// redraw, register(element, index?) } — register() reports the input(s) so that errors can be marked on them.
 export function fieldRow(f, io) {
   // Stores an edited value in the draft and reports the edit.
   const change = value => { io.set(value); io.touched(); };
@@ -96,8 +98,8 @@ export function fieldRow(f, io) {
 // The review of an editor's changes, in two parts. The pending edits (what changes from what to what, with Discard edits and Save and apply) are in `pending`, which
 // the shell puts in the bell of its top row; the bell shows how many there are. What has to stay beside the form is in `node` (the sticky `set-bar` slot of the page
 // header): the errors and warnings of the form and the outcome of the last save, hidden while there is nothing to report.
-// Returns { node, pending, render(view) }: put `node` among the page's command-bar controls and call render() after every edit, without redrawing the form (which
-// would lose the focus). `node.pendingBox` is `pending`, and `node.pendingState` is { count, invalid } after each render, which `node` announces with a
+// Returns { node, render(view) }: put `node` among the page's command-bar controls and call render() after every edit, without redrawing the form (which
+// would lose the focus). `node.pendingBox` holds the pending edits, and `node.pendingState` is { count, invalid } after each render, which `node` announces with a
 // `flab:pending` event. `view` is
 //   { changes: [{ key, label, from, to }], errors: [{ key, text }], warnings: [text], message: { kind, text } | null,
 //     busy, canEdit, dirty, dismiss(), jump(key) (optional: a change or an error with a key then has a button that takes the user to what it is about) }
@@ -108,8 +110,7 @@ export function reviewBanner({ onSave, onDiscard, seconds = 30 }) {
     return Number.isFinite(raw) ? raw : 30;
   };
   const summaryNode = h('div', { className: 'set-bar-summary fw-semibold' });
-  const detailsNode = h('p', { className: 'set-bar-details text-secondary small my-2' },
-    t('Save applies the change and checks that the router kept it. If the check fails, or the page is closed before it finishes, the router puts the previous settings back by itself within {seconds} seconds.', { seconds: resolveSeconds() }));
+  const detailsNode = h('p', { className: 'set-bar-details text-secondary small my-2' });
   const closeBell = node => node?.dispatchEvent?.(new CustomEvent('flab:bell-close', { bubbles: true }));
   const discard = button('Discard edits', 'arrow-counterclockwise', () => { closeBell(pending); return onDiscard(); }, 'btn-outline-secondary');
   const saveButton = button('Save and apply', 'check2', () => { closeBell(pending); return onSave(); }, 'btn-primary');
@@ -127,10 +128,10 @@ export function reviewBanner({ onSave, onDiscard, seconds = 30 }) {
   root.pendingBox = pending;
   root.pendingState = { count: 0, invalid: false };
 
+  // The last rendered view, for the dismiss button.
   let last = null;
-  const banner = {
+  return {
     node: root,
-    pending,
     render(view) {
       last = view;
       const { changes, errors, warnings, message } = view;
@@ -161,5 +162,4 @@ export function reviewBanner({ onSave, onDiscard, seconds = 30 }) {
       }
     },
   };
-  return banner;
 }

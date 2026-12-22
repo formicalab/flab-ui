@@ -9,10 +9,11 @@
 import { h } from '../../core/dom.js';
 import { createSections } from '../../core/sections.js';
 import { can, optional, ubus } from '../../core/ubus.js';
-import { badge, button, cardHead, closeButton, datagrid, mono, muted, rollbackBadge, spinner, statCard, statCards } from '../../core/ui.js';
+import { badge, button, cardHead, datagrid, dismissAlert, mono, muted, replyText, rollbackBadge, spinner, statCard, statCards } from '../../core/ui.js';
 import { pauseControl } from '../../core/controls.js';
 import { fieldRow } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
+import { t } from '../../core/i18n.js';
 import { uci } from '../../core/uci.js';
 import { FIELDS, GROUPS } from './schema.js';
 import { backupPanel, busy as backupBusy } from './backup.js';
@@ -21,12 +22,14 @@ import { uhttpdPanel } from './uhttpd.js';
 import { accessPanel, accessBusy } from './access.js';
 import { tasksPanel, tasksBusy } from './tasks.js';
 import { readUhttpd } from './uhttpd-model.js';
-import { extraChangesOf, extraCheckApplied, extraDraftFrom, extraPlan, extraProblems } from './extras-model.js';
+import { extraChangesOf, extraCheckApplied, extraDraftFrom, extraPlan, extraProblems, normLf } from './extras-model.js';
 import { CONFIG, changesOf, checkApplied, currentValue, draftFrom, fmtDate, fmtOffset, fmtTime, isDirty, plan, problems, readSettings, ruleOf, zoneGroups } from './model.js';
 
+// The page's form covers both models: the system settings of model.js and the other sections of extras-model.js.
 const fullDraftFrom = data => ({ ...draftFrom(data), ...extraDraftFrom(data) });
 const fullChangesOf = (base, draft) => [...changesOf(base, draft), ...extraChangesOf(base, draft)];
 const fullIsDirty = (base, draft) => isDirty(base, draft) || extraChangesOf(base, draft).length > 0;
+// The errors and warnings of both models.
 const fullProblems = (base, draft) => {
   const a = problems(base, draft);
   const b = extraProblems(base, draft);
@@ -34,20 +37,26 @@ const fullProblems = (base, draft) => {
 };
 const fullPlan = (base, draft) => [...plan(base, draft), ...extraPlan(base, draft)];
 
+// The configs a save touches (to discard or revert the right ones); every editable one while nothing changed.
 function activeConfigs() {
-  if (editor?.state?.base && editor?.state?.draft) {
-    const ops = fullPlan(editor.state.base, editor.state.draft);
-    const touched = [...new Set(ops.map(o => o.config))];
+  const { base, draft } = editor.state;
+  if (base && draft) {
+    const touched = [...new Set(fullPlan(base, draft).map(o => o.config))];
     if (touched.length) return touched;
   }
   return [CONFIG, 'uhttpd', 'dropbear', 'acme'];
 }
 
+// Seconds of the rollback countdown: longer when the web server that serves this page restarts.
+const rollbackSeconds = () => (activeConfigs().includes('uhttpd') ? 45 : 30);
+// The NTP client switch, which the summary and the NTP status read.
+const NTP_ENABLED = FIELDS.find(f => f.key === 'enabled');
+
 // The draft, the review banner, saving and discarding, shared with the other editing pages (core/editpage.js).
 // `afterSave`: a new hostname is shown in the navigation header, which the shell only reads when it routes.
 const editor = createEditor({
   config: activeConfigs,
-  timeoutS: () => (activeConfigs().includes('uhttpd') ? 45 : 30),
+  timeoutS: rollbackSeconds,
   // The Show button of an error or a change in the review: puts the section that holds the control on show and moves the focus there.
   jump: key => {
     const el = [shown?.inputs[key]].flat()[0];
@@ -76,16 +85,16 @@ const editor = createEditor({
     if (plan(base, draft).length) checkApplied(base, after, draft);
     extraCheckApplied(base, after, draft);
   },
+  // crontab and rc.local are files, not UCI: they are saved after the change above was confirmed.
   saveExtra: async (base, draft) => {
     if (!base?.tasks || !draft?.tasks) return;
-    const norm = v => String(v ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    if (norm(base.tasks.crontab) !== norm(draft.tasks.crontab)) {
+    if (normLf(base.tasks.crontab) !== normLf(draft.tasks.crontab)) {
       const r = await ubus('flab.system', 'cron_save', { content: draft.tasks.crontab });
-      if (!r?.ok) throw new Error(r?.error || 'Could not save crontab.');
+      if (!r?.ok) throw new Error(replyText(r, t('Could not save crontab.')));
     }
-    if (norm(base.tasks.rc_local) !== norm(draft.tasks.rc_local)) {
+    if (normLf(base.tasks.rc_local) !== normLf(draft.tasks.rc_local)) {
       const r = await ubus('flab.system', 'startup_save', { content: draft.tasks.rc_local });
-      if (!r?.ok) throw new Error(r?.error || 'Could not save /etc/rc.local.');
+      if (!r?.ok) throw new Error(replyText(r, t('Could not save /etc/rc.local.')));
     }
   },
   afterSave: (base, draft) => {
@@ -150,12 +159,12 @@ async function load() {
 function summary(data) {
   const { clock, ntpd } = data;
   const v = data.system.values;
-  const ntpOn = currentValue(FIELDS.find(f => f.key === 'enabled'), data);
+  const ntpOn = currentValue(NTP_ENABLED, data);
   return statCards(
-    statCard('Hostname', v.hostname || 'OpenWrt', v.description || 'no description', { iconName: 'router' }),
-    statCard('Router time', clock ? fmtTime(clock.localtime) : '–', clock ? `${fmtDate(clock.localtime)} · ${fmtOffset(clock.offset)}` : 'the router did not report its clock', { iconName: 'clock' }),
-    statCard('Time zone', v.zonename || 'Custom rule', v.timezone || 'no rule set', { iconName: 'globe2' }),
-    statCard('NTP client', !ntpOn ? 'Off' : ntpd ? (ntpd.running ? 'Running' : 'Not running') : 'Unknown', ntpd?.servers.length ? ntpd.servers.join(', ') : 'no server in use',
+    statCard('Hostname', v.hostname || 'OpenWrt', v.description || t('no description'), { iconName: 'router' }),
+    statCard('Router time', clock ? fmtTime(clock.localtime) : '–', clock ? `${fmtDate(clock.localtime)} · ${fmtOffset(clock.offset)}` : t('the router did not report its clock'), { iconName: 'clock' }),
+    statCard('Time zone', v.zonename || t('Custom rule'), v.timezone || t('no rule set'), { iconName: 'globe2' }),
+    statCard('NTP client', !ntpOn ? t('Off') : ntpd ? (ntpd.running ? t('Running') : t('Not running')) : t('Unknown'), ntpd?.servers.length ? ntpd.servers.join(', ') : t('no server in use'),
       { iconName: 'activity', tone: !ntpOn ? 'secondary' : ntpd?.running ? 'success' : 'warning' }));
 }
 
@@ -175,9 +184,7 @@ function control(ctx, f) {
     get: () => values[f.key],
     set: v => { values[f.key] = v; },
     disabled: !ctx.canEdit,
-    // A change made to the form: forget the outcome of the last save (it no longer describes the form) and
-    // refresh the banner.
-    touched: editor.touched(ctx),
+    touched: ctx.touched,
     redraw: () => editor.redraw(),
     register: (el, index) => { if (index == null) ctx.inputs[f.key] = el; else (ctx.inputs[f.key] ??= [])[index] = el; },
   });
@@ -186,40 +193,39 @@ function control(ctx, f) {
 // The time zone control: a drop-down of every IANA zone plus "Custom rule", with the rule input shown for the latter.
 function zoneRows(ctx) {
   const zone = state.draft.zone;
-  const touched = editor.touched(ctx);
-  const select = h('select', { className: 'form-select form-select-sm', disabled: !ctx.canEdit, title: 'Time zone',
-    onchange: e => { zone.name = e.target.value; ruleRow.hidden = Boolean(zone.name); touched(); } });
-  select.append(h('option', { value: '' }, 'Custom POSIX rule…'));
+  const select = h('select', { className: 'form-select form-select-sm', disabled: !ctx.canEdit, title: t('Time zone'),
+    onchange: e => { zone.name = e.target.value; ruleRow.hidden = Boolean(zone.name); ctx.touched(); } });
+  select.append(h('option', { value: '' }, t('Custom POSIX rule…')));
   for (const [region, names] of zoneGroups()) select.append(h('optgroup', { label: region }, names.map(n => h('option', { value: n }, n))));
   select.value = zone.name;
 
-  const rule = h('input', { className: 'form-control form-control-sm', placeholder: 'e.g. CET-1CEST,M3.5.0,M10.5.0/3', value: zone.rule, disabled: !ctx.canEdit, spellcheck: false,
-    oninput: e => { zone.rule = e.target.value; touched(); } });
+  const rule = h('input', { className: 'form-control form-control-sm', placeholder: t('e.g. CET-1CEST,M3.5.0,M10.5.0/3'), value: zone.rule, disabled: !ctx.canEdit, spellcheck: false,
+    oninput: e => { zone.rule = e.target.value; ctx.touched(); } });
   ctx.inputs.zone = rule;
   const ruleRow = h('div', { className: 'set-field', hidden: Boolean(zone.name) },
-    h('label', { className: 'form-label' }, 'POSIX rule'), rule,
-    h('div', { className: 'text-secondary small mt-1' }, 'Standard name and offset, then optionally the daylight-saving name and when it starts and ends. The offset is hours west of UTC: CET-1 is one hour east.'));
+    h('label', { className: 'form-label' }, t('POSIX rule')), rule,
+    h('div', { className: 'text-secondary small mt-1' }, t('Standard name and offset, then optionally the daylight-saving name and when it starts and ends. The offset is hours west of UTC: CET-1 is one hour east.')));
 
   ctx.ruleAfter = mono('');
   return [
-    h('div', { className: 'set-field' }, h('label', { className: 'form-label' }, 'Zone'), select), ruleRow,
+    h('div', { className: 'set-field' }, h('label', { className: 'form-label' }, t('Zone')), select), ruleRow,
     datagrid([
-      ['On the router now', mono(ctx.data.system.values.zonename || 'no zone name')],
-      ['Rule in effect', mono(ctx.data.system.values.timezone || 'none')],
+      ['On the router now', mono(ctx.data.system.values.zonename || t('no zone name'))],
+      ['Rule in effect', mono(ctx.data.system.values.timezone || t('none'))],
       ['Rule after saving', ctx.ruleAfter],
     ]),
   ];
 }
 
-// What the NTP client is doing right now, under the NTP controls.
+// Asks the router to restart sysntpd, which starts a new synchronization attempt.
 async function syncNtp(ctx) {
   ntpAction.busy = true;
   ntpAction.message = null;
   ctx.rerender();
   try {
     const reply = await ubus('flab.system', 'ntp_sync', {});
-    if (!reply?.ok) throw new Error(reply?.error || 'The NTP sync could not be requested.');
-    ntpAction.message = { kind: 'success', text: 'NTP sync requested. sysntpd was restarted with the configured sources.' };
+    if (!reply?.ok) throw new Error(replyText(reply, t('The NTP sync could not be requested.')));
+    ntpAction.message = { kind: 'success', text: t('NTP sync requested. sysntpd was restarted with the configured sources.') };
     await ctx.reload();
   } catch (err) {
     ntpAction.message = { kind: 'danger', text: err.message };
@@ -233,21 +239,19 @@ async function syncNtp(ctx) {
 function ntpStatus(ctx) {
   const { data } = ctx;
   const { ntpd } = data;
-  const enabled = currentValue(FIELDS.find(f => f.key === 'enabled'), data);
+  const enabled = currentValue(NTP_ENABLED, data);
   const allowed = can('flab.system', 'ntp_sync');
   return h('div', { className: 'vstack gap-3' },
     datagrid([
-      ['NTP client', ntpd ? badge(ntpd.running ? 'running' : 'not running', ntpd.running ? 'success' : 'warning') : muted('not available')],
-      ['Servers ntpd uses', ntpd?.servers.length ? mono(ntpd.servers.join(', ')) : muted('none')],
+      ['NTP client', ntpd ? badge(ntpd.running ? t('running') : t('not running'), ntpd.running ? 'success' : 'warning') : muted(t('not available'))],
+      ['Servers ntpd uses', ntpd?.servers.length ? mono(ntpd.servers.join(', ')) : muted(t('none'))],
     ]),
     h('div', { className: 'btn-list align-items-center' },
-      button(ntpAction.busy ? 'Syncing…' : 'Sync now', 'arrow-clockwise',
+      button(ntpAction.busy ? t('Syncing…') : t('Sync now'), 'arrow-clockwise',
         () => syncNtp(ctx), 'btn-outline-secondary', { disabled: ntpAction.busy || !enabled || !allowed,
-          title: !enabled ? 'Enable the NTP client first.' : !allowed ? 'This login cannot control the NTP service.' : 'Restart sysntpd to start a new synchronization attempt.' }),
-      ntpAction.busy ? spinner('Synchronizing the router clock') : null),
-    ntpAction.message ? h('div', { className: `alert alert-${ntpAction.message.kind} alert-dismissible mb-0`, role: 'alert' },
-      ntpAction.message.text,
-      closeButton(() => { ntpAction.message = null; ctx.rerender(); }, 'Dismiss')) : null);
+          title: !enabled ? t('Enable the NTP client first.') : !allowed ? t('This login cannot control the NTP service.') : t('Restart sysntpd to start a new synchronization attempt.') }),
+      ntpAction.busy ? spinner(t('Synchronizing the router clock')) : null),
+    ntpAction.message ? dismissAlert(ntpAction.message.kind, ntpAction.message.text, () => { ntpAction.message = null; ctx.rerender(); }) : null);
 }
 
 // One section's panel, from its schema group: a card with its legend on top, then either side-by-side columns (the time section:
@@ -259,21 +263,19 @@ function groupPanel(ctx, g) {
   const fieldsOf = col => FIELDS.filter(f => f.group === g.id && (col == null || f.col === col) && !(f.key === 'cronloglevel' && ctx.data.tasks)).map(f => control(ctx, f));
   const body = g.columns
     ? h('div', { className: 'row g-4' }, g.columns.map(c => h('section', { className: 'col-md-6 col-xxl-4 vstack gap-3 align-self-start' },
-      h('h3', { className: 'subheader mb-0' }, c.title),
+      h('h3', { className: 'subheader mb-0' }, t(c.title)),
       ...(c.id === 'zone' ? zoneRows(ctx) : fieldsOf(c.id)),
       c.id === 'client' ? ntpStatus(ctx) : null)))
     : h('div', { className: 'row g-3' }, fieldsOf().map(node => h('div', { className: node.classList.contains('wide') ? 'col-12' : 'col-md-6 col-xl-4' }, node)));
-  return ctx.layout.panel(g.id, cardHead({ iconName: g.icon, title: g.title, subtitle: BLURB[g.id], end: rollbackBadge(() => (activeConfigs().includes('uhttpd') ? 45 : 30)) }),
+  return ctx.layout.panel(g.id, cardHead({ iconName: g.icon, title: g.title, subtitle: BLURB[g.id], end: rollbackBadge(rollbackSeconds) }),
     h('div', { className: 'vstack gap-3' },
-      h('div', { className: 'text-secondary' }, g.legend.map((p, i) => h('p', { className: i === g.legend.length - 1 ? 'mb-0' : 'mb-2' }, p))),
+      h('div', { className: 'text-secondary' }, g.legend.map((p, i) => h('p', { className: i === g.legend.length - 1 ? 'mb-0' : 'mb-2' }, t(p)))),
       body));
 }
 
 //#endregion
 
 export default {
-  // Shown at the bottom of the navigation pane, next to Sign out.
-  nav: 'bottom',
   interval: 30000,
   isPaused: () => live.paused || backupBusy() || accessBusy() || certsBusy() || tasksBusy() || editor.paused('.settings-form'),
 
@@ -298,13 +300,12 @@ export default {
     const ctx = { data, get draft() { return state.draft; }, canEdit, inputs: {}, ruleAfter: null, sync: () => {}, touched: () => {}, rerender, reload: reloadPage, layout };
     ctx.touched = editor.touched(ctx);
     for (const g of GROUPS) groupPanel(ctx, g);
-    const settingsRollback = () => (activeConfigs().includes('uhttpd') ? 45 : 30);
-    if (data.certs) layout.panel('certs', cardHead({ iconName: 'shield-check', title: 'TLS certificates & ACME', subtitle: BLURB.certs, end: rollbackBadge(settingsRollback) }), certsPanel(ctx));
+    if (data.certs) layout.panel('certs', cardHead({ iconName: 'shield-check', title: 'TLS certificates & ACME', subtitle: BLURB.certs, end: rollbackBadge(rollbackSeconds) }), certsPanel(ctx));
     if (data.uhttpd) layout.panel('uhttpd', cardHead({ iconName: 'globe2', title: 'Web server', subtitle: BLURB.uhttpd, end: rollbackBadge(45) }), uhttpdPanel(ctx));
-    if (data.access) layout.panel('access', cardHead({ iconName: 'key', title: 'Remote access & SSH', subtitle: BLURB.access, end: rollbackBadge(settingsRollback) }), accessPanel(ctx));
+    if (data.access) layout.panel('access', cardHead({ iconName: 'key', title: 'Remote access & SSH', subtitle: BLURB.access, end: rollbackBadge(rollbackSeconds) }), accessPanel(ctx));
     if (data.tasks) {
-      const cronLogField = FIELDS.find(f => f.key === 'cronloglevel');
-      layout.panel('tasks', cardHead({ iconName: 'clock', title: 'Scheduled tasks (cron)', subtitle: BLURB.tasks }), tasksPanel(ctx, cronLogField ? control(ctx, cronLogField) : null));
+      const cronLog = control(ctx, FIELDS.find(f => f.key === 'cronloglevel'));
+      layout.panel('tasks', cardHead({ iconName: 'clock', title: 'Scheduled tasks (cron)', subtitle: BLURB.tasks }), tasksPanel(ctx, cronLog));
     }
     layout.panel('backup', cardHead({ iconName: 'download', title: 'Configuration backup & restore', subtitle: BLURB.backup }), backupPanel(rerender));
     const form = h('div', { className: 'settings-form' }, layout.build());

@@ -321,10 +321,7 @@ function collect() {
 // rpcd registration: ubus object flab.firewall with the single method `status` (no arguments).
 return deferred({
 	'flab.firewall': {
-		status: {
-			call: function() {
-				return collect();
-			},
-		},
+		// Configuration joined with the loaded ruleset.
+		status: { call: collect },
 	},
 });

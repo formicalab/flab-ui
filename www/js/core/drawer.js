@@ -16,14 +16,12 @@
 //   onClose          called once, however the drawer was closed (button, Escape, close(), a route change, another drawer replacing it)
 import { h, disposeWidgets } from './dom.js';
 import { dropEntry, pushEntry, retargetEntry } from './backnav.js';
-import { closeButton } from './ui.js';
+import { closeButton, tr } from './ui.js';
 import { t } from './i18n.js';
-
-const tr = v => (typeof v === 'string' ? t(v) : v);
 
 // How many drawers were opened, to give each title a unique id for aria-labelledby.
 let opened = 0;
-// The drawer that is open now, as { handle, teardown, entry } (entry: its history entry), or null.
+// The drawer that is open now, as { handle, teardown, entry, opener } (entry: its history entry; opener: what to focus on close), or null.
 let current = null;
 
 // Whether a key press should close the drawer: Escape, not already handled by a control (a menu or a dialog that took it), not part of
@@ -67,10 +65,10 @@ export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}
   const subNode = h('div', { className: 'text-secondary small fl-drawer-sub' }, tr(subtitle ?? ''));
   const bodyBox = h('div', { className: 'offcanvas-body overflow-x-hidden text-break fl-drawer-body' }, body);
   const footBox = h('div', { className: 'd-flex flex-wrap align-items-center gap-2 px-4 py-2 border-top bg-surface fl-drawer-foot' }, footerNodes(footer));
-  const closeBtn = closeButton(() => handle.close(), 'Close', { title: 'Close (Esc)' });
+  const closeBtn = closeButton(() => handle.close(), 'Close', { title: t('Close (Esc)') });
   icon?.classList.add('flex-shrink-0', 'mt-1', 'text-primary');
   const el = h('aside', { className: 'offcanvas offcanvas-end fl-drawer', tabIndex: -1 },
-    h('div', { className: 'offcanvas-header align-items-start gap-2 border-bottom fl-drawer-head' }, icon ?? null, h('div', { className: 'flex-fill min-width-0 text-break fl-drawer-titles' }, titleNode, subNode), closeBtn),
+    h('div', { className: 'offcanvas-header align-items-start gap-2 border-bottom fl-drawer-head' }, icon ?? null, h('div', { className: 'flex-fill min-w-0 text-break fl-drawer-titles' }, titleNode, subNode), closeBtn),
     bodyBox, footBox);
   el.setAttribute('aria-labelledby', titleId);
   el.setAttribute('role', 'complementary');

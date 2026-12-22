@@ -1,7 +1,6 @@
 # Routing (route `#routing`)
-The Routes view combines kernel routing state and static-route editing. BGP is a separate optional tab
-(the view drop-down sits beside the title; the BGP tab shows only when `birdc` is installed, which
-`flab.routing status` reports as `bird`). Only the open tab is polled (every 10 s), and each tab has its own filters in
+The kernel's routing state with static-route editing, and BGP: **Routes** and **BGP** tabs beside the title (BGP shows only when `birdc` is
+installed, which `flab.routing status` reports as `bird`). Only the open tab is polled (every 10 s), and each tab has its own filters in
 the command bar.
 
 ## Routes tab
@@ -25,12 +24,9 @@ Configuration, Routes) and the one picked is shown on the right. The section sta
   picks a route" (below). The lookup is part of the poll: once a query is set every refresh asks the kernel again, so the
   answer follows route changes (a failover shows up by itself), and the matched route is highlighted in the list.
   Polling pauses while a form field has focus; the form's text lives in the page state.
-- **How the kernel picks a route** (a card of the lookup section): rules are checked from
-  the lowest priority number to the highest, a priority is not a table number, every route (static ones included)
-  lives in one table and is considered only when a rule sends the lookup there, within the table the longest prefix
-  wins and then the lower metric (never compared across tables), a table without a matching route
-  sends the lookup on to the next rule, and the cases that end it (blackhole, unreachable and prohibit routes or
-  rules; `throw` and `suppress_prefixlength` continue).
+- **How the kernel picks a route** (a card of the lookup section): rule priority, table and longest-prefix order, the
+  metric, and the cases that end a lookup (blackhole, unreachable and prohibit; `throw` and `suppress_prefixlength`
+  continue).
 - **Policy rules:** every rule of both families in the order the
   kernel applies them (priority, family, what it
   matches, what it does) and an "Added by" column. The kernel does not record the author of a rule, so the page
@@ -52,27 +48,18 @@ Configuration, Routes) and the one picked is shown on the right. The section sta
   labeled as configuration rather than active kernel routes. Installed static routes are not duplicated. A long list
   draws its first 400 rows with a "Show all" button.
 
-Static routes are applied when Save and apply commits the network configuration. netifd installs enabled routes while
-their interface is up. They have no special precedence over connected, DHCP or BGP routes, and they are not applied
-before or after the policy rules: a static route is an entry in a table (the one named by its Table option, else its
-interface's table, which is `main` unless the interface sets `ip4table`/`ip6table`), and it is
-reached only through the rules that consult that table. Rule 32766 consults `main`, after every rule with a lower number,
-so a rule with a lower number that matches the packet and finds a matching route in its own table wins over all static
-routes in `main`, even more specific ones. A route in a table that no
-rule consults is never used. Within a table the longest matching destination prefix wins and lower metrics choose between
-equally specific alternatives.
-A routing daemon chooses its own best paths before exporting them into the kernel. A default route is a `/0` fallback,
-not an override for more-specific routes.
+Static routes are applied when Save and apply commits the network configuration; netifd installs enabled routes while
+their interface is up. They have no special precedence over connected, DHCP or BGP routes: a static route is an entry in a
+table (its Table option, else its interface's `ip4table`/`ip6table`, else `main`) and is reached only through the rules that
+consult that table, so a lower-numbered rule with a matching route wins even over a more specific static route, and a route
+in a table no rule consults is never used. Within a table the longest prefix wins, then the lower metric. A default route is
+a `/0` fallback, not an override for more specific routes.
 
-`flab.routing` parses the text of `ip` (iproute2; every router here has `ip-full` or `ip-tiny`): routes keep
-their table, type, prefix (normalized to `address/length`, `default` becomes the zero prefix), source prefix,
-protocol, scope, metric, preferred source, expiry, MTU, flags and next hops (the `nexthop` lines of a multipath
-route, `via inet6`, `mtu lock`); rules keep their selectors in order and the action (lookup, goto or a drop type).
-At most 4000 routes per family are returned (`truncated`). `lookup` accepts only an IPv4 or IPv6 address, an optional
-source address and an interface name, and refuses anything else (a newline included: the regular expressions match line
-by line, so they alone would pass the first line of a longer text) before a command is built, so nothing but those
-three strings can reach the shell. The plugin is read-only: the static-route editor writes through rpcd's `uci` object, not
-through the plugin, and the ACL fragment `rpcd/acl.d/flab-routing.json` grants `status` and `lookup` plus `uci` on `network`.
+`flab.routing` parses the text of `ip` (`ip-full` or `ip-tiny`): routes keep their table, type, prefix (normalized),
+protocol, scope, metric, preferred source, expiry, MTU, flags and next hops; rules keep their selectors in order and the
+action. At most 4000 routes per family are returned (`truncated`). `lookup` accepts only valid addresses and an interface
+name. The plugin is read-only: the static-route editor writes through rpcd's `uci` object, and the ACL fragment
+`rpcd/acl.d/flab-routing.json` grants `status` and `lookup` plus `uci` on `network`.
 
 ## Static-route editor
 The `route` (IPv4) and `route6` (IPv6) sections of `/etc/config/network`, as one editable table per family, with what the
@@ -121,32 +108,22 @@ prefixes announced, multipath (ECMP) share, kernel sync, BIRD version/uptime), t
 the sections listed on the left in groups: **BIRD** (Overview, Protocols, Configuration), **Peers** (one section per peer) and **Routes** (Learned routes,
 Announced routes). When BIRD is not running the page shows that and the Configuration section.
 - **Overview:** the daemon and memory cards, the topology and the health card (below).
-- **Protocols:** the protocols card opens with a **flow diagram** that follows the BIRD 3.3.3 guide (Architecture, "Protocols and channels";
-  "Channel options"): every protocol is joined to a routing table (`master4`, ...) by a channel with two filters, and the diagram
-  draws that join. Each protocol is a lane; the table is on the right; to the left is what lies outside BIRD (the Linux
-  kernel for the Kernel protocol, the network interfaces for Device and Direct, the neighbors' AS for BGP). Two splines per
-  channel: **→ import** (the protocol puts routes into the table) and **← export** (the table hands routes to the protocol),
-  as thick as the number of routes, which is written above the lane (`16 routes`, `1 each`); **a click on a count lists those
-  routes** in a drawer (what the table hands to the kernel, the paths a group of sessions imports, a protocol's own routes), and
-  a click on a prefix in the list opens the route-choice drawer. Each spline carries a tag, placed against the table,
-  with its filter: the filter's name for a named one (a click opens it in the Configuration section), `accept all` or
-  `reject all` otherwise, and **`default`** when the file has no `import` or `export` line for the channel, so BIRD's own
-  default applies (import all, except for external BGP; export none, except for external BGP and L3VPN). What the file
-  sets itself (the kernel's `import none; export all`) is not called a default. Nothing passes on a **blocked** edge: it is
-  a short dashed stub next to its protocol, in the colour of its direction, that ends in a grey ✕. A protocol that the file leaves unnamed is matched by the name BIRD
-  gives it (`kernel1`, `static1`: the type and a counter that skips names in use). Device (and BFD) have no channel, so they
-  have no spline. The diagram says, as the guide does, that BIRD's tables are not the kernel's forwarding table: the Kernel
-  protocol copies them there. BGP sessions that are alike (same channels, filters, neighbor AS and template) share one lane
-  (`azure_xfrm ×4`); a click opens the group into one lane per session, a click on one of them closes it again, and a click on a
-  single protocol's lane goes to its row in the table. Without a readable file the tags still show BIRD's own filters but
-  nothing is called a default (it cannot be known). Below the diagram: a legend and the guide's rules in a caption; then the
-  table. The protocols table lists every instance with its state, table, route counts, preference and filters. Each filter chip
-  (import first, export second) explains itself in its tooltip: what an import or export filter is for that kind of protocol,
-  and, for a named filter, its own comment from the configuration file; a filter defined in the file is a button that opens the
-  configuration at its source (the Configuration section comes on show). A legend above the table explains each protocol type the router runs (Kernel, Device, Direct,
-  Static, BGP, and any other BIRD protocol: OSPF, RIP, Babel, BFD, RPKI, Pipe, RAdv, ...; the same text is the tooltip of the
-  Type cell; the BGP entry carries, underlined, why the file writes filters for every external session: RFC 8212 requires
-  both to be explicit) and what the chips and `in · out` mean, and every column heading has a tooltip.
+- **Protocols:** the protocols card opens with a **flow diagram** following the BIRD guide ("Protocols and channels"):
+  each protocol is a lane joined to a routing table (`master4`, ...) by a channel with two filters; what lies outside BIRD
+  (kernel, interfaces, neighbor AS) is to the left, the table to the right.
+  - Two splines per channel, **→ import** and **← export**, as thick as the number of routes written above the lane;
+    **a click on a count lists those routes** in a drawer, where a prefix opens the route-choice drawer.
+  - Each spline carries its filter: the name of a named one (a click shows it in the Configuration section), `accept all`,
+    `reject all`, or **`default`** when the file sets no `import` or `export` (import all and export none, except for
+    external BGP and L3VPN). A blocked direction is a short dashed stub ending in a gray ✕. Without a readable file nothing
+    is called a default.
+  - Device and BFD have no channel. Unnamed protocols are matched by BIRD's generated name (`kernel1`, `static1`).
+  - Alike BGP sessions (same channels, filters, neighbor AS and template) share one lane (`azure_xfrm ×4`) that a click
+    expands; a click on a single protocol's lane goes to its row in the table.
+
+  Below the diagram, a legend and the table: every instance with its state, table, route counts, preference and filter
+  chips (tooltips explain them; a filter defined in the file opens the configuration at its source). A legend explains each
+  protocol type the router runs, and every column heading has a tooltip.
 - **Configuration** (a card; shown with the "BIRD is not running" message too, since the file is the first
   place to look): `/etc/bird.conf` with line numbers, comments dimmed and a **Jump to** row (every protocol, template
   and filter; a click highlights its lines and scrolls to them). The badges say the size, the modification time and
@@ -206,20 +183,13 @@ UP although the session is Established, an Established session that imported no 
 three keepalive intervals.
 
 Notes:
-- **Everything is derived from live data on every poll** (5 s): peers, channels, routes, announcements
+- **Everything is derived from live data on every poll** (10 s): peers, channels, routes, announcements
   (`show route export <peer>` per peer), findings. IPv4 and IPv6 are both handled (`master4`/`master6` tables,
   `ip -4`/`ip -6` kernel routes, prefixes sort IPv4 first, then IPv6 numerically).
-- A path counts as "in kernel" when the kernel route (`ip -4/-6 route show proto bird`) has a next hop via one
-  of that path's next-hop addresses (an IPv6 BGP next hop can list a global and a link-local address). With
-  `merge paths on` in the kernel protocol this gives ECMP across both gateways of a region; paths with a
-  longer AS path are Backup.
-- BIRD prints only the **date** in `Since` for anything older than a day, so session uptime cannot be shown
-  precisely.
-- BIRD's **kernel protocol re-exports the whole table every `scan time`**: after each scan `krt_prune()`
-  requests a full refeed, so "Export updates received" of the kernel protocol grows by the table size every
-  scan while "accepted" grows by the number of exportable prefixes. This is normal: `krt_rt_notify()` drops
-  updates for routes already in the kernel and no netlink message is sent. Do not report these counters as
-  churn.
-- Findings are computed in the backend: sessions not Established, best routes missing from the kernel,
-  prefixes learned from only one peer, import-filter drops, graceful-restart mismatch, peers receiving no
-  announcement.
+- A path counts as "in kernel" when the kernel route (`proto bird`) has a next hop via one of the path's next-hop
+  addresses. With `merge paths on` in the kernel protocol this gives ECMP; paths with a longer AS path are Backup.
+- BIRD prints only the **date** in `Since` for anything older than a day, so session uptime cannot be shown precisely.
+- BIRD's **kernel protocol re-exports the whole table every `scan time`**, so its "Export updates received" grows on every
+  scan. This is normal; do not report these counters as churn.
+- Findings are computed in the backend: sessions not Established, best routes missing from the kernel, prefixes learned
+  from only one peer, import-filter drops, graceful-restart mismatch, peers receiving no announcement.

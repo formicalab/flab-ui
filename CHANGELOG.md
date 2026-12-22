@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.23 - 2026-12-22
+
+### Complete Italian Translation, Tabler 1.8.3, Code Review & Documentation Cleanup
+
+- **Italian (`it-IT`):** every page, drawer, dialog, tooltip and validation message is now translated, including the findings and warnings the router plugins return; dates and thousands separators follow the chosen language.
+- **Tabler 1.8.3** (from 1.8.2) and Tabler Icons 3.59.0: better table-header contrast and sticky headers, visible focus rings and dimmed disabled choices; removed the local workarounds they replace.
+- **UI consistency:** Routing and BGP cards use the same header as the rest of the app, Logs switches its views with tabs, the Services outcome is dismissed with ×, and a custom menu `group` in a module manifest is no longer dropped.
+- **Fixed:**
+  - IPsec, Cloudflare Tunnel and web-server settings showed validation errors blank or as `[object Object]`.
+  - Wi-Fi neighbor scan errors were not shown; the spectrum drew your own 80/160 MHz channel around the primary channel.
+  - A failed Wi-Fi disconnect or move, and a `squid.conf` saved but not reloaded, were reported as success.
+  - Saving could truncate a `squid.conf` larger than 64 KiB; some Wi-Fi hosts with several MAC addresses had no name; the "no DNS tool" diagnostic error was empty.
+  - Asterisk "Clear filters" left the recent-calls search and kind filter in place; "Skip to main content" opened Overview.
+  - Asterisk log warnings were shown an hour off on a router without time-zone files, where Asterisk logs in GMT.
+- **Cleanup:** removed dead code, unused reply fields and duplicated helpers, commented the code, condensed `docs/` to match the code, and rewrote the README (the install steps now list all the module packages to download).
+
 ## 0.2.22 - 2026-12-14
 
 ### Compact Copyable Values, Sortable Logs & Unified Sortable Table Headers

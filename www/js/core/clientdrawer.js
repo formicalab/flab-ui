@@ -9,16 +9,31 @@ import { uci } from './uci.js';
 import { openDrawer } from './drawer.js';
 import { openDialog } from './modal.js';
 import { copyValue } from './clipboard.js';
-import { fmtBytes, fmtDur, fmtNum, fmtRate, fmtSpan } from './format.js';
-import { badge, button, datagrid, datagridItem, GRADE_KIND, muted, SECURITY_KIND } from './ui.js';
+import { fmtBytes, fmtDur, fmtLinkSpeed, fmtNum, fmtRate, fmtSpan } from './format.js';
+import { badge, button, datagrid, datagridItem, GRADE_KIND, muted, SECURITY_KIND, SIGNAL_KIND } from './ui.js';
 import { dhcpAvailable, openTool, toolboxAvailable } from '../pages/index.js';
 
+// A MAC address in the form used to compare them (lower case), or null.
 const normMac = m => (m ? String(m).trim().toLowerCase() : null);
 // Locally administered MACs (bit 1 of the first octet set) indicate Wi-Fi privacy / randomized addresses.
 export const isRandomizedMac = m => Boolean(m && /^[0-9a-f]{2}:/.test(m) && (parseInt(m.slice(0, 2), 16) & 2) !== 0);
+// One titled block of the drawer.
 const part = (title, body) => h('div', {}, h('div', { className: 'subheader mb-2' }, t(title)), body);
+// Disconnects or moves a Wi-Fi client (`method` of flab.wifi), shows why the router refused, and then calls `onDone`.
+async function actOnClient(method, args, onDone) {
+  try {
+    const r = await ubus('flab.wifi', method, args);
+    if (r?.ok === false) throw new Error(r.key ? t(r.key, r.vars) : t(r.error));
+  } catch (e) {
+    if (e instanceof AuthError) { location.reload(); return; }
+    openDialog({ title: t('Failed'), body: h('p', { className: 'mb-0 text-break' }, e.message), footer: [] });
+  }
+  onDone?.();
+}
+// The facts of a block as a datagrid; items are [label, value, note] and null ones are skipped.
 const grid = items => datagrid(items.filter(Boolean).map(([k, v, n]) => datagridItem(t(k), v, { note: n })), { width: '11rem', padding: '0.85rem' });
 
+// The radio, network and client entry of `mac` in the flab.wifi clients reply, or null.
 function findWifi(wifi, mac) {
   if (!wifi?.radios || !mac) return null;
   for (const r of wifi.radios) {
@@ -31,6 +46,7 @@ function findWifi(wifi, mac) {
   return null;
 }
 
+// The flab.network wired client entry of `mac`, or null.
 function findWired(wired, mac) {
   if (!wired?.clients || !mac) return null;
   return wired.clients.find(w => normMac(w.mac) === mac) ?? null;
@@ -54,6 +70,7 @@ export function findLeases(v4, v6, mac, ipSet) {
   return { res4, res6 };
 }
 
+// The host's nlbwmon rows of the current period summed up (it may have several addresses), or null.
 function findUsage(usage, mac, ipSet) {
   const rows = usage?.rows ?? [];
   const mine = rows.filter(r => (mac && normMac(r.mac) === mac) || (r.ip && ipSet.has(r.ip)));
@@ -68,6 +85,7 @@ function findUsage(usage, mac, ipSet) {
   }), { rx: 0, tx: 0, conns: 0, ips: [], name: null, mac: null });
 }
 
+// Badges for a conntrack entry's state and its offload and unreplied flags.
 function connBadges(e) {
   const out = [];
   if (e.state) out.push(badge(e.state, e.state === 'ESTABLISHED' ? 'success' : ''));
@@ -78,6 +96,7 @@ function connBadges(e) {
   return out;
 }
 
+// The other radios that offer the same network name, to which a client can be steered.
 function wifiTargets(radios, radio, iface) {
   if (!radios || !iface?.ssid) return [];
   const out = [];
@@ -89,6 +108,7 @@ function wifiTargets(radios, radio, iface) {
   return out;
 }
 
+// Asks before disconnecting a Wi-Fi client, optionally keeping it off for a while.
 function confirmWifiDisconnect(iface, client, mac, onDone) {
   const who = client.hostname || mac;
   const ban = h('select', { className: 'form-select' },
@@ -100,17 +120,15 @@ function confirmWifiDisconnect(iface, client, mac, onDone) {
       h('div', {}, h('label', { className: 'form-label' }, t('Reconnect')), ban)),
     footer: [
       button('Cancel', 'x-lg', () => dialog.close()),
-      button('Disconnect', 'user-x', async () => {
+      button('Disconnect', 'user-x', () => {
         dialog.close();
-        try {
-          await ubus('flab.wifi', 'disconnect', { ifname: iface.ifname, mac, ...(ban.value ? { ban: +ban.value } : {}) });
-        } catch (e) { if (e instanceof AuthError) { location.reload(); return; } }
-        onDone?.();
+        actOnClient('disconnect', { ifname: iface.ifname, mac, ...(ban.value ? { ban: +ban.value } : {}) }, onDone);
       }, 'btn-danger'),
     ],
   });
 }
 
+// Asks before steering a Wi-Fi client to another radio (802.11v), optionally forcing it off if it does not move.
 function confirmWifiMove(iface, client, mac, target, onDone) {
   const who = client.hostname || mac;
   const force = h('select', { className: 'form-select' },
@@ -122,17 +140,16 @@ function confirmWifiMove(iface, client, mac, target, onDone) {
       h('div', {}, h('label', { className: 'form-label' }, t('If it does not move')), force)),
     footer: [
       button('Cancel', 'x-lg', () => dialog.close()),
-      button('Ask to move', 'arrows-exchange', async () => {
+      button('Ask to move', 'arrows-exchange', () => {
         dialog.close();
-        try {
-          await ubus('flab.wifi', 'steer', { ifname: iface.ifname, target: target.ifname, mac, ...(force.value ? { force: +force.value } : {}) });
-        } catch (e) { if (e instanceof AuthError) { location.reload(); return; } }
-        onDone?.();
+        actOnClient('steer', { ifname: iface.ifname, target: target.ifname, mac, ...(force.value ? { force: +force.value } : {}) }, onDone);
       }, 'btn-primary'),
     ],
   });
 }
 
+// Opens the drawer for a host known by any of MAC, address(es) or name; the sections appear when every backend has answered.
+// `onChanged` runs after a disconnect or a move, so the caller can reload its list.
 export function openClientDrawer({ mac = null, ip = null, ips = [], name = null, onChanged = null } = {}) {
   let nMac = normMac(mac);
   const ipSet = new Set([ip, ...ips].filter(Boolean));
@@ -218,19 +235,18 @@ export function openClientDrawer({ mac = null, ip = null, ips = [], name = null,
       sections.push(part('Ethernet connection', grid([
         ['Through port', h('span', { className: 'text-uppercase' }, eth.port), t('Learned from the bridge forwarding table')],
         ['Bridge', eth.bridge],
-        ['Port link', eth.speed ? `${eth.speed >= 1000 ? `${eth.speed / 1000} Gbit/s` : `${eth.speed} Mbit/s`}` : t('unknown'), eth.duplex ? t('{duplex} duplex', { duplex: eth.duplex }) : null],
+        ['Port link', eth.speed ? fmtLinkSpeed(eth.speed) : t('unknown'), eth.duplex ? t('{duplex} duplex', { duplex: eth.duplex }) : null],
       ])));
     }
 
     // 2b. Wi-Fi Link & Security (if associated)
     if (w) {
       const c = w.client;
-      const sigKind = c.signal == null ? '' : c.signal >= -50 ? 'success' : c.signal >= -70 ? 'warning' : 'danger';
       const rating = c.rating ? badge(`${c.rating.grade} · ${c.rating.score}${c.rating.partial ? '*' : ''}`, GRADE_KIND[c.rating.grade]) : null;
       sections.push(part('Wi-Fi link & security', grid([
         ['Network', w.iface.ssid || w.iface.ifname, `${w.radio.name} · ch ${w.radio.channel ?? '?'}${w.radio.htmode ? ` · ${w.radio.htmode}` : ''}`],
         ['Interface', h('span', { className: 'font-monospace' }, w.iface.ifname)],
-        ['Signal', c.signal != null ? badge(`${c.signal} dBm`, sigKind) : '–'],
+        ['Signal', c.signal != null ? badge(`${c.signal} dBm`, SIGNAL_KIND(c.signal)) : '–'],
         ['Standard & width', [c.standard, c.width ? `${c.width} MHz` : null].filter(Boolean).join(' · ') || null],
         ['Bit rate', (c.tx != null || c.rx != null) ? `↑ ${fmtRate(c.tx)} / ↓ ${fmtRate(c.rx)} Mbit/s` : null],
         ['Security', c.security ? badge(c.security, SECURITY_KIND(c.security)) : null, [c.akm, c.cipher].filter(Boolean).join(' · ') || null],
@@ -290,6 +306,7 @@ export function openClientDrawer({ mac = null, ip = null, ips = [], name = null,
 
     const footer = [];
     if (toolboxAvailable()) {
+      // Opens a Toolbox tool for this host; on the Toolbox page itself the drawer must close first.
       const goTool = (tool, target, opts) => {
         if (location.hash === '#toolbox') handle.close();
         openTool(tool, target, opts);
@@ -308,7 +325,7 @@ export function openClientDrawer({ mac = null, ip = null, ips = [], name = null,
       }
     }
     if (dhcpAvailable() && dhcpCfg && can('uci', 'set') && !hasStatic && (leases.res4.length || (nMac && primaryIp))) {
-      footer.push(button(t('Make static'), 'pin-angle-fill', () => {
+      footer.push(button('Make static', 'pin-angle-fill', () => {
         try { sessionStorage.setItem('flab-dhcp-new-static', JSON.stringify({ mac: nMac, ip: primaryIp, name: resolvedName === primaryIp || resolvedName === nMac ? '' : resolvedName })); } catch {}
         if (location.hash === '#dhcp') {
           handle.close();
@@ -323,7 +340,7 @@ export function openClientDrawer({ mac = null, ip = null, ips = [], name = null,
       for (const target of wifiTargets(wifi?.radios, w.radio, w.iface)) {
         footer.push(button(t('Move to {band}', { band: target.band }), 'arrows-exchange', () => { handle.close(); confirmWifiMove(w.iface, w.client, nMac, target, onChanged); }, 'btn-outline-secondary'));
       }
-      footer.push(button(t('Disconnect'), 'user-x', () => { handle.close(); confirmWifiDisconnect(w.iface, w.client, nMac, onChanged); }, 'btn-outline-danger'));
+      footer.push(button('Disconnect', 'user-x', () => { handle.close(); confirmWifiDisconnect(w.iface, w.client, nMac, onChanged); }, 'btn-outline-danger'));
     }
     handle.setFooter(footer);
   });

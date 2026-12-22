@@ -10,8 +10,9 @@ import { healthBanner, statCard, statCards, GRADE_KIND } from '../../core/ui.js'
 import { createSections } from '../../core/sections.js';
 import { searchControl, selectControl, pauseControl } from '../../core/controls.js';
 import { fmtBps, fmtBytes, fmtSpan } from '../../core/format.js';
-import { record, series, latest } from './rates.js';
-import { connectionCards, connId, connTitle } from './connection.js';
+import { record, rateOf } from './rates.js';
+import { connectionCards, connId } from './connection.js';
+import { connTitle } from './names.js';
 import { daemonCard, scoringCard } from './daemon.js';
 import { overviewCard, STATES } from './overview.js';
 import { ipsecConfigBusy, ipsecConfigPanel, ipsecEditor } from './editor.js';
@@ -23,7 +24,7 @@ const state = { q: '', filter: 'all', section: 'daemon', paused: false, reload: 
 // Deep-link target called by pages/index.js when navigating directly to one connection from another page (such as BGP).
 export function openConnection(key) {
   if (!key) return;
-  state.section = key.startsWith('conn-') ? key : `conn-${String(key).replace(/[^A-Za-z0-9_-]/g, '_')}`;
+  state.section = key.startsWith('conn-') ? key : connId({ key: String(key) });
 }
 
 // The search box and the state selector of the overview card; they are created once per visit, the card places them.
@@ -42,12 +43,12 @@ function summary(data) {
   let nextRekey = null;
   for (const c of conns) {
     if (c.ike?.rekey_time != null && (!nextRekey || c.ike.rekey_time < nextRekey.s)) nextRekey = { s: c.ike.rekey_time, what: `${connTitle(c)} IKE SA` };
+    const r = rateOf(c);
+    if (r) { rx += r.rx; tx += r.tx; anyRate = true; }
     for (const child of c.children) {
-      const r = latest(series(c, child));
-      if (r.rx != null) { rx += r.rx; tx += r.tx; anyRate = true; }
       for (const sa of child.sas) {
         if (sa.iface) ifaces.set(sa.iface.name, sa.iface);
-        if (sa.rekey_time != null && (!nextRekey || sa.rekey_time < nextRekey.s)) nextRekey = { s: sa.rekey_time, what: `${connTitle(c)} · ${child.name} child SA` };
+        if (sa.rekey_time != null && (!nextRekey || sa.rekey_time < nextRekey.s)) nextRekey = { s: sa.rekey_time, what: t('{name} · {child} child SA', { name: connTitle(c), child: child.name }) };
       }
     }
   }
@@ -76,7 +77,7 @@ function findings(data) {
     : { level: 'bad', text: t('charon, the strongSwan daemon, is not running or its VICI socket is unreachable, so no tunnel can come up.') });
   for (const c of data.connections) {
     const name = connTitle(c);
-    if (c.state !== 'ESTABLISHED') out.push({ level: 'bad', text: t('Connection {name} is {state}: no IKE SA is established with the remote gateway.', { name, state: c.state.toLowerCase() }) });
+    if (c.state !== 'ESTABLISHED') out.push({ level: 'bad', text: t('Connection {name} is {state}: no IKE SA is established with the remote gateway.', { name, state: t(c.state.toLowerCase()) }) });
     if (c.orphan) out.push({ level: 'warn', text: t('{name} is up but its connection is not in the loaded configuration, so its authentication and lifetimes cannot be rated.', { name }) });
     const failed = c.children.flatMap(ch => ch.sas).reduce((n, sa) => n + (sa.kernel.inbound?.replay_failed ?? 0) + (sa.kernel.outbound?.replay_failed ?? 0), 0);
     if (failed) out.push({ level: 'bad', text: tn('Connection {name}: the kernel rejected {n} packet as a replay. Look at its tunnel details.', 'Connection {name}: the kernel rejected {n} packets as replays. Look at its tunnel details.', failed, { name }) });
@@ -117,7 +118,7 @@ export default {
       { id: 'score', title: 'Security score', iconName: 'shield-check', blurb: 'how the grade is worked out', group: 'Daemon' },
       ...(data.uciConfig?.available ? [{ id: 'config', title: 'Configuration', iconName: 'gear', blurb: '/etc/config/ipsec', group: 'Daemon' }] : []),
       { id: 'overview', title: 'All connections', iconName: 'list-ul', blurb: `${tn('{n} connection', '{n} connections', conns.length)} · ${t('{up} established', { up })}`, group: 'Current status: Overview' },
-      ...conns.map(c => ({ id: connId(c), title: connTitle(c), iconName: 'shield-lock', blurb: t('{state} · grade {grade}', { state: t(c.state.toLowerCase()), grade: c.rating.grade }), group: 'Current status: Connections' })),
+      ...conns.map(c => ({ id: connId(c), title: connTitle(c), raw: true, iconName: 'shield-lock', blurb: t('{state} · grade {grade}', { state: t(c.state.toLowerCase()), grade: c.rating.grade }), group: 'Current status: Connections' })),
     ];
     const layout = createSections({ prefix: 'ipsec', label: 'IPsec sections', items, current: state.section, onPick: id => { state.section = id; } });
 

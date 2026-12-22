@@ -1,11 +1,12 @@
 // The Connections tab of the Traffic page: the router's connection tracking table (flab.traffic connections), what it
 // holds by protocol, state and host, and the entries themselves with the translated address when NAT changed it.
 import { h, onActivate } from '../../core/dom.js';
-import { badge, button, cardHead, healthBanner, muted, statCard, statCards } from '../../core/ui.js';
+import { badge, button, cardHead, healthBanner, muted, replyText, statCard, statCards } from '../../core/ui.js';
 import { openClientDrawer } from '../../core/clientdrawer.js';
 import { createSections } from '../../core/sections.js';
 import { legend } from '../../core/forms.js';
 import { fmtBytes, fmtNum } from '../../core/format.js';
+import { t } from '../../core/i18n.js';
 import {
   connectionFindings, endpoint, fmtPct, fmtSize, fmtTimeout, hostName, natSummary, protoLabel, protocolSummary, stateBadges,
   stateCount, tableLoad,
@@ -27,29 +28,32 @@ function summary(data) {
   const offShare = data.parsed ? off / data.parsed * 100 : 0;
   const tone = load.level === 'bad' ? 'danger' : load.level === 'warn' ? 'warning' : 'primary';
   return statCards(
-    statCard('Connections', data.count != null ? fmtNum(data.count) : fmtNum(data.total), data.max ? `of ${fmtNum(data.max)} · ${fmtPct(load.pct)}% used` : 'no limit reported', { iconName: 'diagram-3', tone, valueClass: load.level === 'bad' ? 'text-danger' : load.level === 'warn' ? 'text-warning' : '' }),
-    statCard('By protocol', `${fmtNum(ps.tcp)} TCP`, `${fmtNum(ps.udp)} UDP · ${fmtNum(ps.icmp)} ICMP · ${fmtNum(ps.other)} other`, { iconName: 'list-ul' }),
-    statCard('Established', fmtNum(stateCount(a, 'ESTABLISHED')), `${fmtNum(stateCount(a, 'TIME_WAIT'))} waiting to close`, { iconName: 'check-circle', tone: 'success' }),
-    statCard('Offloaded', fmtNum(off), off ? `${fmtPct(offShare)}% · ${fmtNum(hwoff)} HW · ${fmtNum(off - hwoff)} SW` : 'none in flowtable', { iconName: 'speedometer2', tone: hwoff ? 'success' : off ? 'info' : 'secondary' }),
-    statCard('Unanswered', fmtNum(a.unreplied), `${fmtPct(lostShare)}% never got a reply`, { iconName: 'exclamation-triangle', tone: a.unreplied && lostShare >= 25 ? 'warning' : 'secondary', valueClass: a.unreplied && lostShare >= 25 ? 'text-warning' : '' }),
-    statCard('Translated (NAT)', fmtNum(a.nat), 'an address or port was rewritten', { iconName: 'arrow-left-right' }),
-    statCard('Busiest source', top ? hostName(data.names, top.addr) : '–', top ? `${fmtNum(top.connections)} connections` : 'nothing tracked', { iconName: 'laptop' }));
+    statCard(t('Connections'), data.count != null ? fmtNum(data.count) : fmtNum(data.total), data.max ? t('of {max} · {pct}% used', { max: fmtNum(data.max), pct: fmtPct(load.pct) }) : t('no limit reported'), { iconName: 'diagram-3', tone, valueClass: load.level === 'bad' ? 'text-danger' : load.level === 'warn' ? 'text-warning' : '' }),
+    statCard(t('By protocol'), `${fmtNum(ps.tcp)} TCP`, t('{udp} UDP · {icmp} ICMP · {other} other', { udp: fmtNum(ps.udp), icmp: fmtNum(ps.icmp), other: fmtNum(ps.other) }), { iconName: 'list-ul' }),
+    statCard(t('Established'), fmtNum(stateCount(a, 'ESTABLISHED')), t('{n} waiting to close', { n: fmtNum(stateCount(a, 'TIME_WAIT')) }), { iconName: 'check-circle', tone: 'success' }),
+    statCard(t('Offloaded'), fmtNum(off), off ? `${fmtPct(offShare)}% · ${fmtNum(hwoff)} HW · ${fmtNum(off - hwoff)} SW` : t('none in flowtable'), { iconName: 'speedometer2', tone: hwoff ? 'success' : off ? 'info' : 'secondary' }),
+    statCard(t('Unanswered'), fmtNum(a.unreplied), t('{pct}% never got a reply', { pct: fmtPct(lostShare) }), { iconName: 'exclamation-triangle', tone: a.unreplied && lostShare >= 25 ? 'warning' : 'secondary', valueClass: a.unreplied && lostShare >= 25 ? 'text-warning' : '' }),
+    statCard(t('Translated (NAT)'), fmtNum(a.nat), t('an address or port was rewritten'), { iconName: 'arrow-left-right' }),
+    statCard(t('Busiest source'), top ? hostName(data.names, top.addr) : '–', top ? t('{n} connections', { n: fmtNum(top.connections) }) : t('nothing tracked'), { iconName: 'laptop' }));
 }
 
 // One small list of hosts for a top-hosts card: the host (name above its address), its connections and, when the
 // router keeps byte counters, its traffic. A click filters the table to that host.
 function hostList(caption, list, names, acct, pick) {
-  const rows = list.map(x => h('tr', { className: 'cursor-pointer', tabIndex: 0, title: 'Show only this host', onclick: () => pick(x.addr), onkeydown: onActivate(() => pick(x.addr)) },
-    h('td', {}, h('div', { className: 'd-flex align-items-center justify-content-between gap-2' },
-      names[x.addr] ? h('div', {}, h('strong', {}, names[x.addr]), h('div', { className: 'font-monospace text-secondary' }, x.addr)) : h('span', { className: 'font-monospace' }, x.addr),
-      button('', 'laptop', e => { e.stopPropagation(); openClientDrawer({ ip: x.addr, name: names[x.addr] }); }, 'btn-icon btn-ghost-secondary btn-sm', { title: `Inspect ${names[x.addr] ?? x.addr}`, ariaLabel: `Inspect ${names[x.addr] ?? x.addr}` }))),
-    h('td', { className: 'text-end text-nowrap' }, fmtNum(x.connections), x.unreplied ? h('div', {}, badge(`${fmtNum(x.unreplied)} unanswered`, 'warning')) : null),
-    acct ? h('td', { className: 'text-end text-nowrap' }, fmtBytes(x.bytes)) : null));
+  const rows = list.map(x => {
+    const inspect = t('Inspect {name}', { name: names[x.addr] ?? x.addr });
+    return h('tr', { className: 'cursor-pointer', tabIndex: 0, title: t('Show only this host'), onclick: () => pick(x.addr), onkeydown: onActivate(() => pick(x.addr)) },
+      h('td', {}, h('div', { className: 'd-flex align-items-center justify-content-between gap-2' },
+        names[x.addr] ? h('div', {}, h('strong', {}, names[x.addr]), h('div', { className: 'font-monospace text-secondary' }, x.addr)) : h('span', { className: 'font-monospace' }, x.addr),
+        button('', 'laptop', e => { e.stopPropagation(); openClientDrawer({ ip: x.addr, name: names[x.addr] }); }, 'btn-icon btn-ghost-secondary btn-sm', { title: inspect, ariaLabel: inspect }))),
+      h('td', { className: 'text-end text-nowrap' }, fmtNum(x.connections), x.unreplied ? h('div', {}, badge(t('{n} unanswered', { n: fmtNum(x.unreplied) }), 'warning')) : null),
+      acct ? h('td', { className: 'text-end text-nowrap' }, fmtBytes(x.bytes)) : null);
+  });
   return h('div', { className: 'col-12 col-lg-6' },
     h('h3', { className: 'subheader mb-2' }, caption),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-hover tr-hosts' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Host'), h('th', { className: 'text-end' }, 'Connections'), acct ? h('th', { className: 'text-end' }, 'Traffic') : null)),
-      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: acct ? 3 : 2, className: 'text-secondary' }, 'Nothing to show'))))));
+      h('thead', {}, h('tr', {}, h('th', {}, t('Host')), h('th', { className: 'text-end' }, t('Connections')), acct ? h('th', { className: 'text-end' }, t('Traffic')) : null)),
+      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: acct ? 3 : 2, className: 'text-secondary' }, t('Nothing to show')))))));
 }
 
 // A card with the busiest hosts as sources (who opens connections) or destinations (who is contacted): by number of
@@ -57,11 +61,11 @@ function hostList(caption, list, names, acct, pick) {
 function topCard(title, lists, data, pick) {
   const acct = data.acct !== false;
   return h('div', { className: 'card' },
-    cardHead({ iconName: title === 'Busiest sources' ? 'arrow-up' : 'arrow-down', title, subtitle: `of the ${fmtNum(data.parsed)} entries analyzed` }),
+    cardHead({ iconName: title === 'Busiest sources' ? 'arrow-up' : 'arrow-down', title, subtitle: t('of the {n} entries analyzed', { n: fmtNum(data.parsed) }) }),
     h('div', { className: 'card-body' },
       h('div', { className: 'row g-4' },
-        hostList('By connections', lists.by_connections, data.names, acct, pick),
-        acct ? hostList('By traffic', lists.by_bytes, data.names, acct, pick) : null)));
+        hostList(t('By connections'), lists.by_connections, data.names, acct, pick),
+        acct ? hostList(t('By traffic'), lists.by_bytes, data.names, acct, pick) : null)));
 }
 
 // The original-direction cell of an entry: both endpoints with their ports, and below them the names the router knows.
@@ -85,7 +89,7 @@ function natCell(e) {
 function sizeCell(e) {
   const s = fmtSize(e);
   if (!s) return muted('–');
-  return h('div', {}, h('div', {}, s.bytes), h('div', { className: 'text-secondary small' }, `${s.packets} packets`));
+  return h('div', {}, h('div', {}, s.bytes), h('div', { className: 'text-secondary small' }, t('{n} packets', { n: s.packets })));
 }
 
 // The entries table card: the entries the router returned (already filtered, sorted and cut), at most ROW_LIMIT
@@ -99,24 +103,24 @@ function entriesCard(data, state, rerender) {
     h('td', {}, h('div', { className: 'badge-list' }, stateBadges(e).map(b => badge(b.text, b.kind, b.title)))),
     h('td', { className: 'text-end' }, fmtTimeout(e)),
     h('td', {}, sizeCell(e))));
-  const sorted = { bytes: 'most traffic first', packets: 'most packets first', timeout: 'longest remaining life first' }[data.request.sort];
-  return h('div', { className: 'card' }, cardHead({ iconName: 'list-ul', title: 'Connections', subtitle: `${fmtNum(data.entries.length)} shown of ${fmtNum(data.matched)} matching · ${sorted}` }),
+  const sorted = { bytes: t('most traffic first'), packets: t('most packets first'), timeout: t('longest remaining life first') }[data.request.sort];
+  return h('div', { className: 'card' }, cardHead({ iconName: 'list-ul', title: 'Connections', subtitle: t('{shown} shown of {matched} matching · {sorted}', { shown: fmtNum(data.entries.length), matched: fmtNum(data.matched), sorted }) }),
     legend([[
-      'One row per tracked connection. ', h('strong', {}, 'Original'), ' is what the sender used (↑ is the direction of the first packet, ↓ the replies); ',
-      h('strong', {}, 'Translated'), ' appears when the router rewrote an address or port: SNAT is the masquerade of the LAN behind the WAN address, DNAT a port forward from outside. ',
-      h('strong', {}, 'UNREPLIED'), ' marks connections that never got an answer. The remaining life is the kernel timeout; a flow in the flow table is offloaded and has none.']]),
+      t('One row per tracked connection. '), h('strong', {}, t('Original')), t(' is what the sender used (↑ is the direction of the first packet, ↓ the replies); '),
+      h('strong', {}, t('Translated')), t(' appears when the router rewrote an address or port: SNAT is the masquerade of the LAN behind the WAN address, DNAT a port forward from outside. '),
+      h('strong', {}, 'UNREPLIED'), t(' marks connections that never got an answer. The remaining life is the kernel timeout; a flow in the flow table is offloaded and has none.')]]),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table card-table table-hover tr-conns', style: 'min-width: 60rem' },
-      h('thead', {}, h('tr', {}, ['Protocol', 'Original', 'Translated (NAT)', 'State', 'Time left', data.acct === false ? 'Size (counters off)' : 'Size'].map((c, i) => h('th', { className: i === 4 ? 'text-end' : '' }, c)))),
-      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 6, className: 'text-secondary' }, state.q || state.proto !== 'all' || state.scope !== 'all' ? 'No connection matches the filter' : 'The table is empty'))))),
-    data.entries.length > shown.length ? moreFooter(`Showing the first ${shown.length} of ${data.entries.length} entries.`,
-      button(`Show all ${data.entries.length}`, null, () => { state.all = true; rerender(); })) : null,
-    data.matched > data.entries.length ? moreFooter(`The router returned ${fmtNum(data.entries.length)} of the ${fmtNum(data.matched)} matching entries; raise the row limit or narrow the filter to see others.`) : null);
+      h('thead', {}, h('tr', {}, ['Protocol', 'Original', 'Translated (NAT)', 'State', 'Time left', data.acct === false ? 'Size (counters off)' : 'Size'].map((c, i) => h('th', { className: i === 4 ? 'text-end' : '' }, t(c))))),
+      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 6, className: 'text-secondary' }, state.q || state.proto !== 'all' || state.scope !== 'all' ? t('No connection matches the filter') : t('The table is empty')))))),
+    data.entries.length > shown.length ? moreFooter(t('Showing the first {shown} of {total} entries.', { shown: shown.length, total: data.entries.length }),
+      button(t('Show all {n}', { n: data.entries.length }), null, () => { state.all = true; rerender(); })) : null,
+    data.matched > data.entries.length ? moreFooter(t('The router returned {returned} of the {matched} matching entries; raise the row limit or narrow the filter to see others.', { returned: fmtNum(data.entries.length), matched: fmtNum(data.matched) })) : null);
 }
 
 // The nodes of the Connections tab. `data` is the flab.traffic connections reply and `pick` filters the table to one
 // host (a click on a host in the top lists).
 export function connectionsView(data, state, rerender, pick) {
-  if (!data.ok) return [healthBanner([{ level: 'bad', text: data.error }], '')];
+  if (!data.ok) return [healthBanner([{ level: 'bad', text: replyText(data, data.error) }], '')];
   const findings = connectionFindings(data);
   if (!data.available) return [healthBanner(findings, '')];
   // A click on a host in the top lists filters the table to it, so the table is the section to show.
@@ -124,7 +128,7 @@ export function connectionsView(data, state, rerender, pick) {
   const layout = createSections({
     prefix: 'cn', label: 'Connection sections', current: state.csec, onPick: id => { state.csec = id; },
     items: [
-      { id: 'table', title: 'Connections', iconName: 'list-ul', blurb: `${fmtNum(data.matched)} matching`, group: 'Table' },
+      { id: 'table', title: 'Connections', iconName: 'list-ul', blurb: t('{n} matching', { n: fmtNum(data.matched) }), group: 'Table' },
       { id: 'sources', title: 'Busiest sources', iconName: 'arrow-up', blurb: 'Who opens connections', group: 'Hosts' },
       { id: 'destinations', title: 'Busiest destinations', iconName: 'arrow-down', blurb: 'Who is contacted', group: 'Hosts' },
     ],

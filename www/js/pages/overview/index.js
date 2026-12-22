@@ -3,7 +3,7 @@
 // jumps to the part that explains it (and Back returns to the part that was open); nothing is shown twice.
 // System data comes from the standard system board/info calls. CPU counters come from the flab.system plugin and temperatures from flab.sensors;
 // both are optional here so that a missing plugin or ACL only hides its own section.
-import { sleep } from '../../core/dom.js';
+import { onActivate, sleep } from '../../core/dom.js';
 import { ubus, optional } from '../../core/ubus.js';
 import { healthBanner, statCard, statCards } from '../../core/ui.js';
 import { pauseControl } from '../../core/controls.js';
@@ -24,11 +24,15 @@ const state = { section: 'system', paused: false };
 // The color of a share that fills up (memory, storage): green when healthy, amber from 75 %, red from 90 %.
 const fillTone = pct => pct >= 90 ? 'danger' : pct >= 75 ? 'warning' : 'success';
 
-// The stat cards, each with the id of the section that explains it (`go`), and the cards of the parts that are there.
+// Memory in use: buffers and cache are not counted, like `free`.
+const usedMemory = mem => mem.total - mem.free - mem.buffered - mem.cached;
+
+// The row of stat cards, for the parts that are there, each a link to the section that explains it (`go(id)` opens it). Also returns
+// syncActive(id), which highlights the card of the section on show.
 function stats(d, go) {
   const { info, sensors, cpu, network, storage } = d;
   const mem = info.memory;
-  const used = mem.total - mem.free - mem.buffered - mem.cached;
+  const used = usedMemory(mem);
   const memPct = Math.round(used / mem.total * 100);
   // The writable root filesystem: what is left for packages and configuration. A root that is read-only (a firmware image without a writable overlay) has no free space to speak of.
   const writable = mount => storage?.filesystems?.find(f => f.mount === mount && !f.readonly);
@@ -39,14 +43,16 @@ function stats(d, go) {
   // The card colors its value when the tone says something (a problem, a state worth noting), else it keeps the default.
   const colored = tone => ['success', 'warning', 'danger'].includes(tone) ? `text-${tone}` : '';
   const cardsBySection = [];
+  // Turns a stat card into a button that opens section `id`; `what` names that section in the tooltip.
   const jump = (card, id, what) => {
     const el = card.querySelector('.card');
     el.classList.add('card-link', 'card-link-pop');
-    Object.assign(el, { tabIndex: 0, role: 'button', title: `Show ${what}`, onclick: () => go(id), onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(id); } } });
+    Object.assign(el, { tabIndex: 0, role: 'button', title: `${t('Show')} ${what}`, onclick: () => go(id), onkeydown: onActivate(() => go(id)) });
     el.style.cursor = 'pointer';
     cardsBySection.push([id, el]);
     return card;
   };
+  // Outlines the card of section `active` and marks it as the current one.
   const syncActive = active => {
     for (const [id, el] of cardsBySection) {
       const on = id === active;
@@ -96,11 +102,10 @@ export default {
     return { board, info, sensors, cpu, network: readOverviewNetwork(network), storage, certs, ups };
   },
 
-  // Memory "used" excludes buffers and cache, like `free`.
+  // The stat cards, the certificate and UPS alerts (when there are any) and the sections.
   view(data, rerender) {
     const { board, info, sensors, cpu, network, storage } = data;
     const mem = info.memory;
-    const used = mem.total - mem.free - mem.buffered - mem.cached;
     const items = [
       { id: 'system', title: t('System'), iconName: 'router', blurb: t('Model, build, kernel and load'), group: t('Router') },
       { id: 'network', title: t('Internet'), iconName: 'globe2', blurb: t('Addresses, DNS and delegation'), group: t('Router') },
@@ -116,9 +121,10 @@ export default {
     syncActive = statRow.syncActive;
     layout.panelOf('system', systemCard(board, info));
     layout.panelOf('network', internetCards(network));
-    layout.panelOf('performance', cpu ? cpuCard(cpu) : null, memoryCard(mem, used, info.swap));
+    layout.panelOf('performance', cpu ? cpuCard(cpu) : null, memoryCard(mem, usedMemory(mem), info.swap));
     if (sensors) layout.panelOf('temperatures', temperatureCard(sensors));
     layout.panelOf('storage', storageCards(storage));
+    // Certificates that expired or expire within 30 days, and UPS units that need attention.
     const alerts = [];
     for (const c of data.certs?.certs ?? []) {
       if (c.expired) alerts.push({ level: 'bad', text: t('TLS certificate {cn} has expired.', { cn: c.cn || c.path }) });

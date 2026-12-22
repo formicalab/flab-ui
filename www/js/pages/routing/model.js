@@ -10,6 +10,7 @@
 // The lookup reply (flab.routing lookup) is described in rpcd/ucode/flab.routing.uc.
 import { prefixKey } from './bgp/util.js';
 import { parseAddress } from '../../core/ip.js';
+import { t, tn } from '../../core/i18n.js';
 
 // Re-exported because the model tests reach the address parser through this module.
 export { parseAddress };
@@ -38,10 +39,10 @@ export const DROPS = ['blackhole', 'unreachable', 'prohibit', 'throw'];
 
 // What each dropping type means, for the lookup answer and the table.
 const DROP_TEXT = {
-  blackhole: 'silently discarded (blackhole route)',
-  unreachable: 'rejected with "host unreachable" (unreachable route)',
-  prohibit: 'rejected with "administratively prohibited" (prohibit route)',
-  throw: 'skipped: the lookup continues in the next routing table (throw route)',
+  blackhole: 'The packet is silently discarded (blackhole route).',
+  unreachable: 'The packet is rejected with "host unreachable" (unreachable route).',
+  prohibit: 'The packet is rejected with "administratively prohibited" (prohibit route).',
+  throw: 'The packet is skipped: the lookup continues in the next routing table (throw route).',
 };
 
 // The identity of a route as the kernel keeps it: family, table, prefix, source prefix and metric.
@@ -114,20 +115,23 @@ export const rulesFor = (data, table) => data.rules.filter(r => r.action === 'lo
 // priority), which netifd installs; strongSwan's default (priority 220, table 220, every packet), which charon adds
 // when it starts; netifd's reject rule for a delegated IPv6 prefix (priority 4200000000). Anything else is unknown.
 export function ruleOrigin(rule, data) {
-  if (isKernelRule(rule)) return { kind: 'kernel', label: 'kernel', title: 'One of the three rules the kernel creates at boot' };
+  if (isKernelRule(rule)) return { kind: 'kernel', label: 'kernel', title: t('One of the three rules the kernel creates at boot') };
   const configured = (data.uci_rules ?? []).find(u => u.family === rule.family && u.priority === rule.priority);
   if (configured) {
-    const name = configured.anonymous ? `a "config ${configured.family === 6 ? 'rule6' : 'rule'}" section` : `"config ${configured.family === 6 ? 'rule6' : 'rule'} ${configured.section}"`;
-    return { kind: 'netifd', label: 'netifd', title: `Configured in /etc/config/network (${name}, priority ${rule.priority}); netifd installs it` };
+    const section = configured.family === 6 ? 'rule6' : 'rule';
+    const name = configured.anonymous ? t('a "config {section}" section', { section }) : `"config ${section} ${configured.section}"`;
+    return { kind: 'netifd', label: 'netifd', title: t('Configured in /etc/config/network ({name}, priority {priority}); netifd installs it', { name, priority: rule.priority }) };
   }
   const everyPacket = rule.selectors.every(([k, v]) => k === 'from' && v === 'all');
   if (rule.priority === 220 && rule.action === 'lookup' && rule.table === '220' && everyPacket) {
-    return { kind: 'strongswan', label: 'strongSwan', title: `Priority 220 and table 220 are strongSwan's defaults (charon.routing_table_prio and charon.routing_table); charon adds this rule when it starts${data.charon ? '' : '. strongSwan is not running now, so the rule may be a leftover'}` };
+    return { kind: 'strongswan', label: 'strongSwan', title: data.charon
+      ? t('Priority 220 and table 220 are strongSwan\'s defaults (charon.routing_table_prio and charon.routing_table); charon adds this rule when it starts')
+      : t('Priority 220 and table 220 are strongSwan\'s defaults (charon.routing_table_prio and charon.routing_table); charon adds this rule when it starts. strongSwan is not running now, so the rule may be a leftover') };
   }
   if (rule.family === 6 && rule.priority === 4200000000 && rule.action === 'unreachable' && rule.selectors.some(([k]) => k === 'iif')) {
-    return { kind: 'netifd', label: 'netifd', title: 'Rejects traffic from a delegated IPv6 prefix that arrives on the wrong interface (source-based routing); this is the pattern netifd uses, inferred from the priority and the rule' };
+    return { kind: 'netifd', label: 'netifd', title: t('Rejects traffic from a delegated IPv6 prefix that arrives on the wrong interface (source-based routing); this is the pattern netifd uses, inferred from the priority and the rule') };
   }
-  return { kind: 'unknown', label: 'unknown', title: 'The kernel does not say who added a rule. It is not one of the kernel\'s own, and matches neither strongSwan\'s defaults nor a rule configured in /etc/config/network; a script, a hotplug event or another service added it' };
+  return { kind: 'unknown', label: 'unknown', title: t('The kernel does not say who added a rule. It is not one of the kernel\'s own, and matches neither strongSwan\'s defaults nor a rule configured in /etc/config/network; a script, a hotplug event or another service added it') };
 }
 
 // The logical interface (netifd name) of each device, from `network.interface dump`: Map device -> name.
@@ -139,17 +143,23 @@ export function interfaceNames(dump) {
   return map;
 }
 
+// Whether the kernel reports a next hop as unusable.
+export const isDownHop = n => n.flags.includes('dead') || n.flags.includes('linkdown');
+
 // What deserves attention in the routing state, as [{ level: 'bad' | 'warn' | 'info', text }].
 export function findings(data) {
   const out = [];
-  if (!data.available) return [{ level: 'bad', text: 'The router did not report any route: the ip tool could not be run.' }];
+  if (!data.available) return [{ level: 'bad', text: t('The router did not report any route: the ip tool could not be run.') }];
   const v4 = defaultRoutes(data, 4), v6 = defaultRoutes(data, 6);
-  if (!v4.length) out.push({ level: 'warn', text: 'There is no IPv4 default route, so this router cannot reach addresses outside its directly connected networks.' });
-  if (!v6.length) out.push({ level: 'info', text: 'There is no IPv6 default route.' });
-  for (const r of [...defaultRoutes(data, 4), ...defaultRoutes(data, 6)].filter(x => DROPS.includes(x.type))) out.push({ level: 'bad', text: `The IPv${r.family} default route is a ${r.type} route: everything that matches no other route is dropped.` });
-  const down = data.routes.filter(r => r.nexthops.some(n => n.flags.includes('dead') || n.flags.includes('linkdown')));
-  if (down.length) out.push({ level: 'bad', text: `${down.length} route${down.length === 1 ? ' uses' : 's use'} a next hop that is down (${down.slice(0, 3).map(r => `${destination(r)} via ${r.nexthops.find(n => n.flags.includes('dead') || n.flags.includes('linkdown')).dev ?? '?'}`).join(', ')}${down.length > 3 ? ', ...' : ''}).` });
-  if (data.truncated) out.push({ level: 'info', text: 'The router has more routes than are listed here; only the first part of each family is shown.' });
+  if (!v4.length) out.push({ level: 'warn', text: t('There is no IPv4 default route, so this router cannot reach addresses outside its directly connected networks.') });
+  if (!v6.length) out.push({ level: 'info', text: t('There is no IPv6 default route.') });
+  for (const r of [...v4, ...v6].filter(x => DROPS.includes(x.type))) out.push({ level: 'bad', text: t('The IPv{family} default route is a {type} route: everything that matches no other route is dropped.', { family: r.family, type: r.type }) });
+  const down = data.routes.filter(r => r.nexthops.some(isDownHop));
+  if (down.length) {
+    const list = `${down.slice(0, 3).map(r => t('{destination} via {device}', { destination: destination(r), device: r.nexthops.find(isDownHop).dev ?? '?' })).join(', ')}${down.length > 3 ? ', ...' : ''}`;
+    out.push({ level: 'bad', text: tn('{n} route uses a next hop that is down ({list}).', '{n} routes use a next hop that is down ({list}).', down.length, { list }) });
+  }
+  if (data.truncated) out.push({ level: 'info', text: t('The router has more routes than are listed here; only the first part of each family is shown.') });
   return out;
 }
 
@@ -219,29 +229,29 @@ export function coveringRoutes(routes, address) {
 // reports as an error code.
 export function interpret(res, routes) {
   if (!res) return null;
-  if (!res.ok) return { verdict: 'invalid', text: res.error };
+  if (!res.ok) return { verdict: 'invalid', text: t(res.error) };
   const g = res.get;
   const route = res.match ?? null;
   if (g.ok) {
     if (['local', 'broadcast', 'multicast', 'anycast'].includes(g.type)) {
-      return { verdict: g.type, text: { local: 'This address belongs to this router.', broadcast: 'This is a broadcast address of a directly connected network.', multicast: 'This is a multicast address.', anycast: 'This is an anycast address of this router.' }[g.type], route, table: g.table, dev: route?.nexthops[0]?.dev ?? g.dev, src: g.src };
+      return { verdict: g.type, text: { local: t('This address belongs to this router.'), broadcast: t('This is a broadcast address of a directly connected network.'), multicast: t('This is a multicast address.'), anycast: t('This is an anycast address of this router.') }[g.type], route, table: g.table, dev: route?.nexthops[0]?.dev ?? g.dev, src: g.src };
     }
     return {
       verdict: 'forward', route, table: route?.table ?? g.table, nextHop: g.via, dev: g.dev, src: g.src,
       paths: route?.nexthops.length ?? 1,
-      text: g.via ? `Sent on to ${g.via} through ${g.dev}.` : `The destination is directly reachable through ${g.dev}.`,
+      text: g.via ? t('Sent on to {gateway} through {device}.', { gateway: g.via, device: g.dev }) : t('The destination is directly reachable through {device}.', { device: g.dev }),
     };
   }
   const covering = coveringRoutes(routes, res.dst).filter(r => r.table !== 'local');
   const special = covering.find(r => DROPS.includes(r.type));
-  if (special) return { verdict: 'drop', route: special, table: special.table, text: `The packet is ${DROP_TEXT[special.type]}.` };
+  if (special) return { verdict: 'drop', route: special, table: special.table, text: t(DROP_TEXT[special.type]) };
   if (covering.length && covering.every(r => r.from)) {
     // A source-specific route (IPv6 "default from <prefix>") only matches packets from that prefix, so a lookup without a
     // fitting source fails even though a default route exists.
-    return { verdict: 'none', text: `Only routes restricted to certain source addresses cover this address (${covering[0].from}). Fill in "From" with an address inside such a prefix.` };
+    return { verdict: 'none', text: t('Only routes restricted to certain source addresses cover this address ({from}). Fill in "From" with an address inside such a prefix.', { from: covering[0].from }) };
   }
-  if (/unreachable/i.test(g.error ?? '') && !covering.length) return { verdict: 'none', text: 'No route covers this address, so the packet cannot be sent.' };
-  return { verdict: 'error', text: g.error };
+  if (/unreachable/i.test(g.error ?? '') && !covering.length) return { verdict: 'none', text: t('No route covers this address, so the packet cannot be sent.') };
+  return { verdict: 'error', text: g.key ? t(g.key, g.vars) : t(g.error) };
 }
 
 //#endregion

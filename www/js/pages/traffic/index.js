@@ -1,14 +1,15 @@
-// The Traffic page (route #traffic): where the bandwidth goes. Four tabs share the page and its command bar:
+// The Traffic page (route #traffic): where the bandwidth goes. Five tabs share the page and its command bar:
 //   Live         the rate of every interface with a short history, and the totals (flab.network, the counters the
 //                Ethernet ports view uses, plus flab.traffic status for the connection count)
 //   Connections  the connection tracking table: who talks to whom, NAT, state, size (flab.traffic connections)
+//   Hardware offload
+//                PPE/WED offload state and the flows bound in hardware (flab.traffic offload), when the router has it
 //   Usage        the data each host moved in an nlbwmon accounting period (flab.traffic usage), offered only when the
 //                router has nlbw
 //   Settings     the accounting settings of nlbwmon (/etc/config/nlbwmon), editable through UCI (settings.js); offered
 //                whenever the plugin answers, and says so when nlbwmon is not installed
-// Only the open tab is polled, every 3 s. The connection table, the usage and the settings are heavier to compute, so those
-// tabs reuse their last answer until it is 10 s (connections, settings) or 30 s (usage) old, unless the request changed or
-// Refresh was pressed.
+// Only the open tab is polled, every 3 s. The other tabs' answers are heavier to compute, so they are reused until they
+// are 5 s (offload), 10 s (connections, settings) or 30 s (usage) old, unless the request changed or Refresh was pressed.
 //
 // The view state lives here so it survives the redraw on every poll: the open tab and each tab's filters and sorts.
 import { optional, ubus } from '../../core/ubus.js';
@@ -21,6 +22,7 @@ import { usageView } from './usage.js';
 import { loadSettings, settingsEditor, settingsView } from './settings.js';
 import { filterError, periodOptions, protocolOptions } from './model.js';
 
+// The tabs' view state.
 const state = {
   tab: 'live', paused: false,
   // Live tab: whether every interface row is drawn.

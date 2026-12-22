@@ -7,6 +7,7 @@
 // the private and pre-shared keys are never in the data, only whether they are set (`secrets`). A key field of the draft is
 // therefore empty until the user types or generates a value; empty means "keep what is stored".
 import { differs, errorsOf, flag, normalize, show, uciBool, valueOf } from '../../core/fields.js';
+import { t, tn } from '../../core/i18n.js';
 import { parseAddress } from '../../core/ip.js';
 import { addressText, endpointProblems, holds, isHostname, networkText, nextFreeHost, overlaps, parseCidr } from './addr.js';
 import { isKey } from './keys.js';
@@ -23,7 +24,6 @@ const DEFAULT_PORT = 51820;
 // configuration has no values, no names and no sessions).
 export function readWireguard(s) {
   return {
-    generated: s?.generated ?? 0,
     protoInstalled: s?.proto_installed !== false,
     names: s?.names ?? [],
     sessions: s?.sessions ?? [],
@@ -79,7 +79,12 @@ export function peerList(item, draft) {
 }
 
 // The name of a peer for messages: its description, else its shortened public key.
-export const peerLabel = (values, key) => values.description.trim() || shortKey(values.public_key.trim() || key) || 'unnamed peer';
+export const peerLabel = (values, key) => values.description.trim() || shortKey(values.public_key.trim() || key) || t('unnamed peer');
+
+// "wg0 peer Office": how a peer of an interface is named in messages and in the review.
+export const peerTitle = (title, label) => t('{title} peer {label}', { title, label });
+// The start of the warning about two peers whose allowed IPs overlap.
+export const overlapStart = (title, x, y) => t('{title}: the peers {x} and {y} overlap', { title, x, y });
 
 // The names a new interface may not take: every named section of the network config, the interfaces the kernel has, the names of the
 // other interfaces added in the form.
@@ -90,10 +95,10 @@ function takenNames(data, draft, exceptId) {
 // The error for a new interface's name, or null. The name is the UCI section name and the kernel's device name.
 export function nameError(data, draft, id) {
   const name = draft.added.find(a => a.id === id)?.name.trim() ?? '';
-  if (!name) return 'Give the interface a name.';
-  if (!/^[A-Za-z0-9_]+$/.test(name)) return 'The name may only contain letters, digits and underscores (a section name of the network config has no dash or dot).';
-  if (name.length > 15) return 'The name may be at most 15 characters (the kernel\'s limit for an interface name).';
-  if (takenNames(data, draft, id).has(name)) return `There is already an interface or section called "${name}".`;
+  if (!name) return t('Give the interface a name.');
+  if (!/^[A-Za-z0-9_]+$/.test(name)) return t('The name may only contain letters, digits and underscores (a section name of the network config has no dash or dot).');
+  if (name.length > 15) return t('The name may be at most 15 characters (the kernel\'s limit for an interface name).');
+  if (takenNames(data, draft, id).has(name)) return t('There is already an interface or section called "{name}".', { name });
   return null;
 }
 
@@ -183,7 +188,9 @@ export function adminSentence(links, ifName, peer = null) {
   const mine = links.filter(l => l.iface === ifName && (!peer || l.peer === peer));
   if (!mine.length) return null;
   const from = [...new Set(mine.map(l => l.remote))].join(', ');
-  return `This looks like your own connection: the router's web interface or SSH is in use from ${from}, an address of ${peer ? 'this peer' : `peer ${[...new Set(mine.map(l => l.peer.name ?? shortKey(l.peer.public_key)))].join(', ')}`} on ${ifName}.`;
+  const vars = { from, iface: ifName };
+  if (peer) return t('This looks like your own connection: the router\'s web interface or SSH is in use from {from}, an address of this peer on {iface}.', vars);
+  return t('This looks like your own connection: the router\'s web interface or SSH is in use from {from}, an address of peer {peers} on {iface}.', { ...vars, peers: [...new Set(mine.map(l => l.peer.name ?? shortKey(l.peer.public_key)))].join(', ') });
 }
 
 //#endregion
@@ -191,21 +198,24 @@ export function adminSentence(links, ifName, peer = null) {
 //#region Review
 
 // A short description of an interface's settings for the review list.
-const ifaceLine = v => [`UDP ${v.listen_port.trim() || 'random port'}`, v.addresses.map(a => a.trim()).filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+const ifaceLine = v => [`UDP ${v.listen_port.trim() || t('random port')}`, v.addresses.map(a => a.trim()).filter(Boolean).join(', ')].filter(Boolean).join(' · ');
 // A short description of a peer for the review list.
 const peerLine = v => [peerLabel(v, ''), v.allowed_ips.map(a => a.trim()).filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+
+// A value for the review list, translating only the fixed words core/fields.js shows, never a value from the configuration.
+const shown = (f, v) => (f.type === 'bool' || (f.type === 'list' ? !v.length : v === '') ? t(show(f, v)) : show(f, v));
 
 // Records one review entry for every field whose draft value differs from the router's value. A key is never shown: the list says
 // only that it is set or will be replaced.
 function diffFields(out, fields, raw, values, key, label, secrets) {
   for (const f of fields) {
     if (f.secret) {
-      if (normalize(f, values[f.key]) !== '') out.push({ key: `${key}:${f.key}`, label: `${label}: ${f.label}`, from: secrets[f.key] ? 'set (hidden)' : 'not set', to: 'new value (hidden)' });
+      if (normalize(f, values[f.key]) !== '') out.push({ key: `${key}:${f.key}`, label: `${label}: ${t(f.label)}`, from: secrets[f.key] ? t('set (hidden)') : t('not set'), to: t('new value (hidden)') });
       continue;
     }
     const from = normalize(f, valueOf(f, raw[f.key]));
     const to = normalize(f, values[f.key]);
-    if (differs(f, from, to)) out.push({ key: `${key}:${f.key}`, label: `${label}: ${f.label}`, from: show(f, from), to: show(f, to) });
+    if (differs(f, from, to)) out.push({ key: `${key}:${f.key}`, label: `${label}: ${t(f.label)}`, from: shown(f, from), to: shown(f, to) });
   }
 }
 
@@ -215,17 +225,17 @@ export function changesOf(data, draft) {
   for (const item of ifaceList(data, draft)) {
     if (!item.editable) continue;
     const d = draft.interfaces[item.id];
-    if (item.isNew) out.push({ key: `if:${item.id}`, label: `New interface ${item.name.trim() || '(unnamed)'}`, from: 'none', to: ifaceLine(d.values) });
+    if (item.isNew) out.push({ key: `if:${item.id}`, label: t('New interface {name}', { name: item.name.trim() || t('(unnamed)') }), from: t('none'), to: ifaceLine(d.values) });
     else if (item.removed) {
       const n = item.data.peers.filter(p => p.section).length;
-      out.push({ key: `if:${item.id}`, label: `Remove interface ${item.name}`, from: `${ifaceLine(valuesOf(IFACE_FIELDS, item.data.values))}, ${n} peer${n === 1 ? '' : 's'}`, to: 'removed' });
+      out.push({ key: `if:${item.id}`, label: t('Remove interface {name}', { name: item.name }), from: `${ifaceLine(valuesOf(IFACE_FIELDS, item.data.values))}, ${tn('{n} peer', '{n} peers', n)}`, to: t('removed') });
       continue;
     } else diffFields(out, IFACE_FIELDS, item.data.values, d.values, `if:${item.id}`, item.name, item.data.secrets);
     for (const pe of peerList(item, draft).filter(x => x.editable)) {
       const v = d.peers[pe.id];
-      const who = `${item.name} peer ${peerLabel(v, pe.p?.public_key ?? '')}`;
-      if (pe.isNew) out.push({ key: `peer:${item.id}:${pe.id}`, label: `New peer on ${item.name} (${peerLabel(v, '')})`, from: 'none', to: peerLine(v) });
-      else if (pe.removed) out.push({ key: `peer:${item.id}:${pe.id}`, label: `Remove peer ${peerLabel(valuesOf(PEER_FIELDS, pe.p.values), pe.p.public_key)} from ${item.name}`, from: peerLine(valuesOf(PEER_FIELDS, pe.p.values)), to: 'removed' });
+      const who = peerTitle(item.name, peerLabel(v, pe.p?.public_key ?? ''));
+      if (pe.isNew) out.push({ key: `peer:${item.id}:${pe.id}`, label: t('New peer on {name} ({peer})', { name: item.name, peer: peerLabel(v, '') }), from: t('none'), to: peerLine(v) });
+      else if (pe.removed) out.push({ key: `peer:${item.id}:${pe.id}`, label: t('Remove peer {peer} from {name}', { peer: peerLabel(valuesOf(PEER_FIELDS, pe.p.values), pe.p.public_key), name: item.name }), from: peerLine(valuesOf(PEER_FIELDS, pe.p.values)), to: t('removed') });
       else diffFields(out, PEER_FIELDS, pe.p.values, v, `peer:${item.id}:${pe.id}`, who, pe.p.secrets);
     }
   }
@@ -243,7 +253,7 @@ export const isDirty = (data, draft) => changesOf(data, draft).length > 0;
 // and worded `<titlePrefix>: <label> ...`.
 const fieldErrors = (fields, values, keyPrefix, titlePrefix) => fields
   .filter(f => !f.secret)
-  .flatMap(f => errorsOf(f, values[f.key], `${titlePrefix}: ${f.label}`).map(e => ({ ...e, key: `${keyPrefix}:${f.key}` })));
+  .flatMap(f => errorsOf(f, values[f.key], `${titlePrefix}: ${t(f.label)}`).map(e => ({ ...e, key: `${keyPrefix}:${f.key}` })));
 
 // Whether a firewall mark is a decimal or hexadecimal number.
 const validMark = v => /^(0x[0-9A-Fa-f]{1,8}|\d{1,10})$/.test(v);
@@ -270,15 +280,15 @@ export function problems(data, draft) {
   for (const item of items) {
     const d = draft.interfaces[item.id];
     const base = item.data;
-    const title = item.name.trim() || 'New interface';
+    const title = item.name.trim() || t('New interface');
 
     // Removing or disabling an interface that carries sessions.
     if (item.removed) {
       const you = adminSentence(links, item.name);
       const connected = base.peers.filter(p => p.state === 'connected').length;
-      if (you) warnings.push(`Removing ${item.name} cuts your own connection. ${you} If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.`);
-      else if (base.up && connected) warnings.push(`Removing ${item.name} disconnects its ${connected} connected peer${connected === 1 ? '' : 's'}. If you are working through this tunnel from somewhere else, you lose access.`);
-      if (base.zone) warnings.push(`${item.name} is listed in the firewall zone ${base.zone}; after removing the interface the zone still names it. Edit the zone on the Firewall page.`);
+      if (you) warnings.push(t('Removing {name} cuts your own connection. {you} If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.', { name: item.name, you }));
+      else if (base.up && connected) warnings.push(tn('Removing {name} disconnects its {n} connected peer. If you are working through this tunnel from somewhere else, you lose access.', 'Removing {name} disconnects its {n} connected peers. If you are working through this tunnel from somewhere else, you lose access.', connected, { name: item.name }));
+      if (base.zone) warnings.push(t('{name} is listed in the firewall zone {zone}; after removing the interface the zone still names it. Edit the zone on the Firewall page.', { name: item.name, zone: base.zone }));
       continue;
     }
 
@@ -291,47 +301,47 @@ export function problems(data, draft) {
     errors.push(...fieldErrors(IFACE_FIELDS, d.values, `if:${item.id}`, title));
     d.values.addresses.forEach((raw, index) => {
       const a = raw.trim();
-      if (a && !parseCidr(a, { bare: true, mask: true })) err('addresses', `"${a}" is not an address with a prefix length such as 10.8.0.1/24 or fd00:8::1/64.`, { index });
+      if (a && !parseCidr(a, { bare: true, mask: true })) err('addresses', t('"{address}" is not an address with a prefix length such as 10.8.0.1/24 or fd00:8::1/64.', { address: a }), { index });
     });
     const mark = d.values.fwmark.trim();
-    if (mark && !validMark(mark)) err('fwmark', `the firewall mark "${mark}" must be a number, decimal or hexadecimal (0x51820).`);
+    if (mark && !validMark(mark)) err('fwmark', t('the firewall mark "{mark}" must be a number, decimal or hexadecimal (0x51820).', { mark }));
     const typedKey = d.values.private_key.trim();
-    if (typedKey && !isKey(typedKey)) err('private_key', 'the private key must be a WireGuard key: 44 characters of base64 ending in "=". Generate one, or paste the output of wg genkey.');
+    if (typedKey && !isKey(typedKey)) err('private_key', t('the private key must be a WireGuard key: 44 characters of base64 ending in "=". Generate one, or paste the output of wg genkey.'));
     if (typedKey && !item.isNew && item.data.secrets.private_key) {
       const you = adminSentence(links, item.name);
-      warnings.push(`${title}: a new private key means a new public key, so every peer stops working until it has been given the new one.${you ? ` ${you} Your connection through it would break.` : ''}`);
+      warnings.push(`${t('{title}: a new private key means a new public key, so every peer stops working until it has been given the new one.', { title })}${you ? ` ${you} ${t('Your connection through it would break.')}` : ''}`);
     }
     if (!d.values.disabled && !hasPrivateKey(item, d)) {
-      if (item.isNew) err('private_key', 'an interface needs a private key. Generate one or paste one.');
-      else warnings.push(`${title} has no private key, so it cannot start. Generate one.`);
+      if (item.isNew) err('private_key', t('an interface needs a private key. Generate one or paste one.'));
+      else warnings.push(t('{title} has no private key, so it cannot start. Generate one.', { title }));
     }
 
     // Listen port: one interface per UDP port.
     const port = d.values.listen_port.trim();
     if (port && !d.values.disabled) {
-      if (ports.has(port)) errors.push({ key: `if:${item.id}:listen_port`, also: `if:${ports.get(port).id}:listen_port`, text: `${title}: UDP port ${port} is also the listen port of ${ports.get(port).title}; each interface needs its own port.` });
+      if (ports.has(port)) errors.push({ key: `if:${item.id}:listen_port`, also: `if:${ports.get(port).id}:listen_port`, text: `${title}: ${t('UDP port {port} is also the listen port of {other}; each interface needs its own port.', { port, other: ports.get(port).title })}` });
       else ports.set(port, { id: item.id, title });
-      if (kernel.has(port)) err('listen_port', `UDP port ${port} is in use by ${kernel.get(port)}, an interface that is not in the configuration.`);
+      if (kernel.has(port)) err('listen_port', t('UDP port {port} is in use by {name}, an interface that is not in the configuration.', { port, name: kernel.get(port) }));
     }
 
     // Addresses, MTU and the like.
     const addresses = d.values.addresses.map(a => a.trim()).filter(Boolean);
     const nets = parsedList(addresses, { bare: true, mask: true });
-    if (!addresses.length) warnings.push(`${title} has no address, so the router has no address of its own in the tunnel and routes nothing into it.`);
+    if (!addresses.length) warnings.push(t('{title} has no address, so the router has no address of its own in the tunnel and routes nothing into it.', { title }));
     for (const a of addresses) {
       const c = parseCidr(a, { bare: true, mask: true });
-      if (c && !a.includes('/')) warnings.push(`${title}: the address ${a} has no prefix length, so it is a single host (/${c.bits}) and the rest of the tunnel network is not reachable. Write it as ${a}/${c.family === 4 ? 24 : 64}, for example.`);
+      if (c && !a.includes('/')) warnings.push(t('{title}: the address {address} has no prefix length, so it is a single host (/{bits}) and the rest of the tunnel network is not reachable. Write it as {address}/{prefix}, for example.', { title, address: a, bits: c.bits, prefix: c.family === 4 ? 24 : 64 }));
     }
     for (const other of active.slice(0, active.indexOf(item))) {
       const od = draft.interfaces[other.id];
       if (od.values.disabled) continue;
       const clash = parsedList(od.values.addresses, { bare: true, mask: true }).find(oc => oc.prefix < oc.bits && nets.some(n => n.prefix < n.bits && overlaps(n, oc)));
-      if (clash) warnings.push(`${title}: its address range overlaps the one of ${other.name.trim() || 'another new interface'} (${networkText(clash)}), so the router cannot tell the two tunnels apart.`);
+      if (clash) warnings.push(t('{title}: its address range overlaps the one of {other} ({network}), so the router cannot tell the two tunnels apart.', { title, other: other.name.trim() || t('another new interface'), network: networkText(clash) }));
     }
     const mtu = Number(d.values.mtu.trim());
     if (d.values.mtu.trim() && mtu >= 68) {
-      if (mtu < 1280 && nets.some(n => n.family === 6)) warnings.push(`${title}: an MTU below 1280 is too small for IPv6; IPv6 needs at least 1280.`);
-      if (mtu > 1420) warnings.push(`${title}: an MTU above 1420 may fragment packets when the tunnel runs over IPv6 or PPPoE.`);
+      if (mtu < 1280 && nets.some(n => n.family === 6)) warnings.push(t('{title}: an MTU below 1280 is too small for IPv6; IPv6 needs at least 1280.', { title }));
+      if (mtu > 1420) warnings.push(t('{title}: an MTU above 1420 may fragment packets when the tunnel runs over IPv6 or PPPoE.', { title }));
     }
 
     // Peers.
@@ -339,11 +349,11 @@ export function problems(data, draft) {
     const live = peers.filter(p => !p.removed && !d.peers[p.id].disabled);
     const keys = new Map();
     const claims = [];
-    if (!d.values.listen_port.trim() && live.some(p => !d.peers[p.id].endpoint_host.trim())) warnings.push(`${title}: without a listen port WireGuard picks a random one every time it starts, so peers that connect to this router cannot know where to send, and a firewall rule cannot allow it.`);
+    if (!d.values.listen_port.trim() && live.some(p => !d.peers[p.id].endpoint_host.trim())) warnings.push(t('{title}: without a listen port WireGuard picks a random one every time it starts, so peers that connect to this router cannot know where to send, and a firewall rule cannot allow it.', { title }));
     for (const pe of peers) {
       const v = d.peers[pe.id];
       const label = peerLabel(v, pe.p?.public_key ?? '');
-      const ptitle = `${title} peer ${label}`;
+      const ptitle = peerTitle(title, label);
       const key = `peer:${item.id}:${pe.id}`;
       // Records an error against the control `field` of this peer.
       const perr = (field, text, extra = {}) => errors.push({ key: `${key}:${field}`, text: `${ptitle}: ${text}`, ...extra });
@@ -353,44 +363,45 @@ export function problems(data, draft) {
       if (pe.removed) {
         if (pe.p.state === 'connected') {
           const you = adminSentence(links, item.name, pe.p);
-          if (you) warnings.push(`Removing peer ${label} from ${item.name} cuts your own connection. ${you} If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.`);
-          else warnings.push(`Peer ${label} is connected right now; removing it from ${item.name} disconnects it.`);
+          if (you) warnings.push(t('Removing peer {peer} from {name} cuts your own connection. {you} If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.', { peer: label, name: item.name, you }));
+          else warnings.push(t('Peer {peer} is connected right now; removing it from {name} disconnects it.', { peer: label, name: item.name }));
         }
         continue;
       }
       errors.push(...fieldErrors(PEER_FIELDS, v, key, ptitle));
       const pub = v.public_key.trim();
-      if (!pub) perr('public_key', 'enter the peer\'s public key.');
-      else if (!isKey(pub)) perr('public_key', 'the public key must be 44 characters of base64 ending in "=".');
-      else if (item.data?.public_key === pub) perr('public_key', 'this is the public key of the interface itself, not of a peer.');
-      else if (keys.has(pub)) perr('public_key', 'another peer of this interface has the same public key.', { also: `${keys.get(pub)}:public_key` });
+      if (!pub) perr('public_key', t('enter the peer\'s public key.'));
+      else if (!isKey(pub)) perr('public_key', t('the public key must be 44 characters of base64 ending in "=".'));
+      else if (item.data?.public_key === pub) perr('public_key', t('this is the public key of the interface itself, not of a peer.'));
+      else if (keys.has(pub)) perr('public_key', t('another peer of this interface has the same public key.'), { also: `${keys.get(pub)}:public_key` });
       else keys.set(pub, key);
       const psk = v.preshared_key.trim();
-      if (psk && !isKey(psk)) perr('preshared_key', 'the pre-shared key must be 44 characters of base64 ending in "=". Generate one, or paste the output of wg genpsk.');
+      if (psk && !isKey(psk)) perr('preshared_key', t('the pre-shared key must be 44 characters of base64 ending in "=". Generate one, or paste the output of wg genpsk.'));
       if (pe.p?.state === 'connected' && v.disabled && !uciBool(pe.p.values.disabled, false)) {
         const you = adminSentence(links, item.name, pe.p);
-        warnings.push(you ? `Disabling peer ${label} on ${item.name} cuts your own connection. ${you}` : `Peer ${label} is connected right now; disabling it disconnects it.`);
+        warnings.push(you ? t('Disabling peer {peer} on {name} cuts your own connection. {you}', { peer: label, name: item.name, you }) : t('Peer {peer} is connected right now; disabling it disconnects it.', { peer: label }));
       }
 
       // Endpoint.
       const host = v.endpoint_host.trim();
-      if (host.startsWith('[')) perr('endpoint_host', 'write an IPv6 address without square brackets.');
-      else if (host && !parseAddress(host) && !isHostname(host)) perr('endpoint_host', `"${host}" is not a host name or an IP address.`);
-      else for (const why of endpointProblems(host, nets.filter(n => n.prefix < n.bits))) pwarn(`the endpoint ${host} ${why}.`);
-      if (!host && v.endpoint_port.trim()) pwarn('an endpoint port is set but no endpoint host, so the port is not used.');
+      if (host.startsWith('[')) perr('endpoint_host', t('write an IPv6 address without square brackets.'));
+      else if (host && !parseAddress(host) && !isHostname(host)) perr('endpoint_host', t('"{host}" is not a host name or an IP address.', { host }));
+      else for (const why of endpointProblems(host, nets.filter(n => n.prefix < n.bits))) pwarn(t('the endpoint {host} {why}.', { host, why }));
+      if (!host && v.endpoint_port.trim()) pwarn(t('an endpoint port is set but no endpoint host, so the port is not used.'));
 
       // Allowed IPs.
       const allowed = v.allowed_ips.map(a => a.trim());
-      allowed.forEach((a, index) => { if (a && !parseCidr(a)) perr('allowed_ips', `"${a}" is not an address with a prefix length such as 10.8.0.2/32 or fd00:8::2/128.`, { index }); });
+      allowed.forEach((a, index) => { if (a && !parseCidr(a)) perr('allowed_ips', t('"{address}" is not an address with a prefix length such as 10.8.0.2/32 or fd00:8::2/128.', { address: a }), { index }); });
       const cidrs = parsedList(allowed.filter(Boolean));
-      if (!cidrs.length) pwarn('no allowed IPs, so nothing is accepted from this peer and nothing is sent to it.');
+      if (!cidrs.length) pwarn(t('no allowed IPs, so nothing is accepted from this peer and nothing is sent to it.'));
       const zero = cidrs.filter(c => c.prefix === 0);
       if (zero.length) {
-        if (v.route_allowed_ips) pwarn(`${zero.map(c => c.text).join(' and ')} makes this peer the default route of the router: all the traffic that no other route claims goes through this tunnel.`);
-        else pwarn(`${zero.map(c => c.text).join(' and ')} lets this peer carry any address, but no route is created for it ("Create routes for the allowed IPs" is off), so nothing is sent through it unless you add routes yourself.`);
+        const list = zero.map(c => c.text).join(` ${t('and')} `);
+        if (v.route_allowed_ips) pwarn(t('{list} makes this peer the default route of the router: all the traffic that no other route claims goes through this tunnel.', { list }));
+        else pwarn(t('{list} lets this peer carry any address, but no route is created for it ("Create routes for the allowed IPs" is off), so nothing is sent through it unless you add routes yourself.', { list }));
       }
       const nets2 = cidrs.filter(c => c.prefix > 0 && c.prefix < c.bits);
-      if (nets2.length && !v.route_allowed_ips) pwarn(`it may carry ${nets2.map(c => c.text).join(', ')} but no routes are created for these networks ("Create routes for the allowed IPs" is off).`);
+      if (nets2.length && !v.route_allowed_ips) pwarn(t('it may carry {list} but no routes are created for these networks ("Create routes for the allowed IPs" is off).', { list: nets2.map(c => c.text).join(', ') }));
       if (!d.values.disabled) claims.push(...cidrs.map(c => ({ c, label, id: pe.id, disabled: v.disabled })));
     }
 
@@ -404,22 +415,22 @@ export function problems(data, draft) {
         if (seen.has(pair)) continue;
         seen.add(pair);
         const same = x.c.first === y.c.first && x.c.last === y.c.last;
-        warnings.push(`${title}: the peers ${x.label} and ${y.label} overlap (${x.c.text} and ${y.c.text}). ${same ? 'An address can belong to one peer only: WireGuard gives it to the one configured last.' : 'WireGuard sends a packet to the peer with the most specific match, so the broader one only gets what the other does not.'}`);
+        warnings.push(`${overlapStart(title, x.label, y.label)} (${x.c.text} ${t('and')} ${y.c.text}). ${same ? t('An address can belong to one peer only: WireGuard gives it to the one configured last.') : t('WireGuard sends a packet to the peer with the most specific match, so the broader one only gets what the other does not.')}`);
       }
     }
 
     // Changes to a tunnel that carries your own session.
     if (!item.isNew && changes().some(c => c.key.startsWith(`if:${item.id}:`) || c.key.startsWith(`peer:${item.id}:`))) {
       const you = adminSentence(links, item.name);
-      if (you) warnings.push(`Applying a change to ${item.name} restarts the tunnel, which briefly interrupts everything that goes through it, including your own connection. ${you}`);
+      if (you) warnings.push(t('Applying a change to {name} restarts the tunnel, which briefly interrupts everything that goes through it, including your own connection. {you}', { name: item.name, you }));
     }
-    if (item.isNew) warnings.push(`${title} is in no firewall zone yet, so its peers cannot reach the router or the other networks. Put it in a zone on the Firewall page after saving.`);
+    if (item.isNew) warnings.push(t('{title} is in no firewall zone yet, so its peers cannot reach the router or the other networks. Put it in a zone on the Firewall page after saving.', { title }));
     // Disabling a running interface.
     if (!item.isNew && d.values.disabled && !uciBool(base.values.disabled, false) && base.up) {
       const you = adminSentence(links, item.name);
       const connected = base.peers.filter(p => p.state === 'connected').length;
-      if (you) warnings.push(`Disabling ${item.name} cuts your own connection. ${you} If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.`);
-      else if (connected) warnings.push(`Disabling ${item.name} disconnects its ${connected} connected peer${connected === 1 ? '' : 's'}.`);
+      if (you) warnings.push(t('Disabling {name} cuts your own connection. {you} If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.', { name: item.name, you }));
+      else if (connected) warnings.push(tn('Disabling {name} disconnects its {n} connected peer.', 'Disabling {name} disconnects its {n} connected peers.', connected, { name: item.name }));
     }
   }
   return { errors, warnings };
@@ -505,13 +516,13 @@ export function notRunning(base, draft, after) {
   const left = [];
   for (const name of want.up) {
     const i = after.interfaces.find(x => x.name === name);
-    if (!i?.up) left.push(`${name} did not come up`);
+    if (!i?.up) left.push(t('{name} did not come up', { name }));
   }
   for (const { iface, key } of want.loaded) {
     const i = after.interfaces.find(x => x.name === iface);
     if (!i?.up) continue;
     const p = i.peers.find(x => x.public_key === key);
-    if (!p || p.state === 'down') left.push(`the peer ${shortKey(key)} was not loaded into ${iface}`);
+    if (!p || p.state === 'down') left.push(t('the peer {key} was not loaded into {iface}', { key: shortKey(key), iface }));
   }
   return left;
 }
@@ -524,37 +535,38 @@ export function checkApplied(after, draft, base) {
   // Records every field whose applied value differs from the draft as "label: field".
   const compare = (fields, raw, values, label, secrets) => {
     for (const f of fields) {
-      if (f.secret) { if (normalize(f, values[f.key]) !== '' && !secrets[f.key]) left.push(`${label}: ${f.label}`); continue; }
-      if (differs(f, normalize(f, valueOf(f, raw[f.key])), normalize(f, values[f.key]))) left.push(`${label}: ${f.label}`);
+      if (f.secret) { if (normalize(f, values[f.key]) !== '' && !secrets[f.key]) left.push(`${label}: ${t(f.label)}`); continue; }
+      if (differs(f, normalize(f, valueOf(f, raw[f.key])), normalize(f, values[f.key]))) left.push(`${label}: ${t(f.label)}`);
     }
   };
   const items = ifaceList(base, draft).filter(i => i.editable);
   for (const item of items) {
     const found = after.interfaces.find(i => i.name === item.name.trim() && i.configured);
-    if (item.removed) { if (found) left.push(`Interface ${item.name}`); continue; }
-    if (!found) { left.push(`Interface ${item.name}`); continue; }
+    const what = t('Interface {name}', { name: item.name });
+    if (item.removed) { if (found) left.push(what); continue; }
+    if (!found) { left.push(what); continue; }
     const d = draft.interfaces[item.id];
     compare(IFACE_FIELDS, found.values, d.values, item.name, found.secrets);
     for (const pe of peerList(item, draft).filter(x => x.editable)) {
       const v = d.peers[pe.id];
       const key = v.public_key.trim();
       const peer = pe.isNew ? found.peers.find(p => p.configured && p.values.public_key === key) : found.peers.find(p => p.section === pe.id);
-      const label = `${item.name} peer ${peerLabel(v, key)}`;
+      const label = peerTitle(item.name, peerLabel(v, key));
       if (pe.removed) { if (peer) left.push(label); continue; }
       if (!peer) left.push(label);
       else compare(PEER_FIELDS, peer.values, v, label, peer.secrets);
     }
   }
-  if (left.length) throw new Error(`the router did not keep ${[...new Set(left)].join(', ')}.`);
+  if (left.length) throw new Error(t('the router did not keep {list}.', { list: [...new Set(left)].join(', ') }));
   const down = notRunning(base, draft, after);
-  if (down.length) throw new Error(`${down.join('; ')}. A tunnel that does not start usually has a wrong key, or WireGuard (the wireguard-tools package) is not installed.`);
+  if (down.length) throw new Error(t('{problems}. A tunnel that does not start usually has a wrong key, or WireGuard (the wireguard-tools package) is not installed.', { problems: down.join('; ') }));
 }
 
 //#endregion
 
 //#region Adding a client
 
-// The plan for adding a client (a client) to an interface: { error } when it cannot be done, else { addresses, tunnels, serverKey, port }.
+// The plan for adding a client to an interface: { error } when it cannot be done, else { addresses, tunnels, serverKey, port }.
 // `addresses` holds the next free tunnel address of each family the interface has (host addresses: "10.8.0.2/32"), `tunnels` the
 // tunnel networks ("10.8.0.0/24") the client should reach, `serverKey` the interface's public key, which the router reports once
 // the interface runs, and `port` its listen port. The addresses skip everything the interface's peers (also the ones added in the form)
@@ -562,13 +574,13 @@ export function checkApplied(after, draft, base) {
 export function clientPlan(data, draft, ifId) {
   const item = ifaceList(data, draft).find(i => i.id === ifId);
   const d = draft.interfaces[ifId];
-  if (!item || !d) return { error: 'This interface cannot be edited.' };
-  if (item.isNew || !item.data.up || !item.data.public_key) return { error: `${item.name} is not running yet, so the router cannot tell the client its public key. Save the interface (and wait until it runs) before adding a client.` };
-  if (normalize({ type: 'string' }, d.values.private_key) !== '') return { error: `You have typed or generated a new private key for ${item.name}. Save it first: the client must be given the public key the router really uses.` };
+  if (!item || !d) return { error: t('This interface cannot be edited.') };
+  if (item.isNew || !item.data.up || !item.data.public_key) return { error: t('{name} is not running yet, so the router cannot tell the client its public key. Save the interface (and wait until it runs) before adding a client.', { name: item.name }) };
+  if (normalize({ type: 'string' }, d.values.private_key) !== '') return { error: t('You have typed or generated a new private key for {name}. Save it first: the client must be given the public key the router really uses.', { name: item.name }) };
   const port = d.values.listen_port.trim() || (item.data.listen_port != null ? String(item.data.listen_port) : '');
-  if (!port) return { error: `${item.name} has no listen port. Set one, save, and then add the client.` };
+  if (!port) return { error: t('{name} has no listen port. Set one, save, and then add the client.', { name: item.name }) };
   const nets = parsedList(d.values.addresses, { bare: true, mask: true }).filter(n => n.prefix < n.bits);
-  if (!nets.length) return { error: `${item.name} has no address with a prefix length (for example 10.8.0.1/24), so there is no tunnel network to give the client an address from.` };
+  if (!nets.length) return { error: t('{name} has no address with a prefix length (for example 10.8.0.1/24), so there is no tunnel network to give the client an address from.', { name: item.name }) };
   const taken = Object.values(d.peers).filter(v => !v.disabled).flatMap(v => parsedList(v.allowed_ips)).filter(c => c.prefix > 0);
   const addresses = [], tunnels = [], families = new Set();
   for (const n of nets) {
@@ -579,7 +591,7 @@ export function clientPlan(data, draft, ifId) {
     const host = nextFreeHost(n, taken);
     if (host) { addresses.push(host); taken.push(parseCidr(host)); }
   }
-  if (!addresses.length) return { error: `The tunnel network of ${item.name} has no free address left for a client.` };
+  if (!addresses.length) return { error: t('The tunnel network of {name} has no free address left for a client.', { name: item.name }) };
   return { addresses, tunnels, serverKey: item.data.public_key, port };
 }
 
@@ -590,8 +602,8 @@ export function clientAllowedIps(mode, tunnels, custom) {
   if (mode === 'tunnel') return { list: [...tunnels] };
   const list = custom.split(/[\s,]+/).filter(Boolean);
   const bad = list.find(a => !parseCidr(a));
-  if (!list.length) return { error: 'Enter at least one network.' };
-  return bad ? { error: `"${bad}" is not an address with a prefix length such as 192.168.1.0/24.` } : { list };
+  if (!list.length) return { error: t('Enter at least one network.') };
+  return bad ? { error: t('"{address}" is not an address with a prefix length such as 192.168.1.0/24.', { address: bad }) } : { list };
 }
 
 // Where the client connects: the host and port as WireGuard's `Endpoint` line writes them (an IPv6 address in square brackets).

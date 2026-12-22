@@ -10,12 +10,14 @@ import { acard, dot, facts } from './parts.js';
 import { go, rerender, state, visit } from './state.js';
 
 const NS = 'http://www.w3.org/2000/svg';
+// An SVG element with attributes and children (strings become text nodes).
 const el = (tag, attrs = {}, ...kids) => {
   const n = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
   n.append(...kids.flat(Infinity).filter(k => k != null && k !== false));
   return n;
 };
+// Cuts a label that would not fit its box.
 const clip = (text, n) => text.length > n ? `${text.slice(0, n - 1)}…` : text;
 
 // The text color of a dot for a badge kind (see endpointKind).
@@ -39,7 +41,7 @@ function boxStyle(kind, { unused, sel, bad }) {
 }
 
 // The routing map of `map` (dialplanmodel.buildMap) with the live endpoint data `endpoints` (Map name -> endpoint) for the side panel.
-export function mapView(dp, map, endpoints) {
+export function mapView(map, endpoints) {
   if (!map.contexts.length) return acard('signpost-split', 'Routing map', h('div', { className: 'card-body text-secondary' }, t('The dialplan has no context to draw.')));
   // Order: contexts that endpoints enter first, then the ones only reached from other contexts, then the unused ones.
   const rank = c => c.entries.length ? 0 : c.reached ? 1 : 2;
@@ -82,6 +84,7 @@ export function mapView(dp, map, endpoints) {
     path.append(el('title', {}, e.kind === 'dial' ? t('{ctx} dials {target} from: {patterns}', { ctx: e.from.slice(4), target: b.name, patterns: e.patterns.join(', ') }) : t('{ep} enters {ctx}', { ep: a.name, ctx: e.to.slice(4) })));
     svg.append(path);
   }
+  // One node's group: the box, its texts and, for an endpoint, the dot of its state; clicks highlight a context or open an endpoint.
   const node = (n, kind) => {
     const dim = !touches(n.id);
     const unused = kind === 'ctx' && !n.reached && map.entries.length > 0, bad = n.known === false;
@@ -95,8 +98,8 @@ export function mapView(dp, map, endpoints) {
       g.addEventListener('click', () => { state.mapSel = state.mapSel === n.name ? null : n.name; rerender(); });
     } else {
       const ep = endpoints.get(n.name);
-      const kind2 = ep ? endpointKind(ep) : (n.state ? endpointKind({ state: n.state, role: n.role }) : '');
-      g.append(el('circle', { cx: 16, cy: n.h / 2, r: 5, class: `ast-dot-svg ${kind2 || 'neutral'} ${DOT_CLASS[kind2] ?? 'text-secondary'}`, fill: 'currentColor' }),
+      const dotKind = ep ? endpointKind(ep) : (n.state ? endpointKind({ state: n.state, role: n.role }) : '');
+      g.append(el('circle', { cx: 16, cy: n.h / 2, r: 5, class: DOT_CLASS[dotKind] ?? 'text-secondary', fill: 'currentColor' }),
         text(30, 20, 'nm text-body', clip(n.name, 28), 600),
         text(30, 36, 'sub text-secondary', kind === 'entry' ? (n.context ? t('{role} · context {ctx}', { role: t(n.role), ctx: clip(n.context, 16) }) : t('context unknown')) : (n.known === false ? t('no such endpoint') : (n.state ? t(n.state) : (n.kind === 'dynamic' ? t('resolved when the call is placed') : ' ')))));
       if (ep) g.addEventListener('click', () => openEndpointDrawer(ep));

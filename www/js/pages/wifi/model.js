@@ -6,6 +6,7 @@
 // out every secret (Wi-Fi keys, RADIUS secrets, EAP passwords, key-holder lists): the browser never receives one, only whether
 // it is set (`secrets`). A secret field of the draft is therefore empty until the user types a value; empty keeps what is stored.
 import { asList, differs, errorsOf, flag, normalize, show, valueOf } from '../../core/fields.js';
+import { t, tn } from '../../core/i18n.js';
 import { channelCheck, channelOf, widthOf } from './channels.js';
 import { CONFIG, ENCRYPTIONS, IFACE_FIELDS, RADIO_FIELDS, encryptionInfo, encryptionLabel } from './schema.js';
 
@@ -59,6 +60,9 @@ export function readWifi(hw, cfg, mesh = null) {
 // The form values of a list of fields from a section's raw options: a boolean, a list or a string ('' = not set).
 const valuesOf = (fields, raw) => Object.fromEntries(fields.map(f => [f.key, valueOf(f, raw[f.key])]));
 
+// The form values of a radio: its channel (chosen with the picker) and its fields.
+const radioValues = r => ({ channel: channelOf(r), ...valuesOf(RADIO_FIELDS, r.values) });
+
 // A wireless network's form values: `encryption` 'none' is the same as no encryption option, and is kept as '' (the drop-down's
 // "Open" choice) so the two are not told apart.
 function ifaceValues(raw) {
@@ -78,7 +82,7 @@ export const isShown = (field, values, ctx) => (field.modes ? field.modes.includ
 // The form's starting values: the router's current ones. Added networks get an id of their own (`new1`, ...) because they have no
 // section yet.
 export const draftFrom = w => ({
-  radios: Object.fromEntries(w.radios.map(r => [r.name, { channel: channelOf(r), ...valuesOf(RADIO_FIELDS, r.values) }])),
+  radios: Object.fromEntries(w.radios.map(r => [r.name, radioValues(r)])),
   ifaces: Object.fromEntries(w.ifaces.filter(i => i.editable).map(i => [i.section, ifaceValues(i.values)])),
   added: [],
   removed: {},
@@ -96,10 +100,13 @@ export function ifaceList(w, draft) {
 
 // The name a network goes by in messages: its SSID or Mesh ID (the saved one for a network that exists, so the name does not change
 // while it is being edited), else its section name, else "New network".
-export const ifaceTitle = (i, values) => (i.isNew ? values[nameKey(i.mode)].trim() || `New ${i.mode === 'mesh' ? 'mesh point' : 'network'}` : i.values[nameKey(i.mode)] || i.name);
+export const ifaceTitle = (i, values) => (i.isNew ? values[nameKey(i.mode)].trim() || (i.mode === 'mesh' ? t('New mesh point') : t('New network')) : i.values[nameKey(i.mode)] || i.name);
 
-// The words for a network of this mode in the review list and in warnings.
-const modeWords = mode => (mode === 'sta' ? 'client network' : mode === 'mesh' ? 'mesh point' : 'network');
+// The review-list line for a network added in the form.
+const newLabel = (mode, title, device) => {
+  const vars = { title, device };
+  return mode === 'sta' ? t('New client network "{title}" on {device}', vars) : mode === 'mesh' ? t('New mesh point "{title}" on {device}', vars) : t('New network "{title}" on {device}', vars);
+};
 
 // Adds a wireless network on radio `device` to the draft and returns its id. An access point starts protected (WPA3/WPA2 mixed
 // when hostapd can do SAE, else WPA2) and attached to lan; a client network starts as WPA2 on wwan, when the router has them; a
@@ -139,9 +146,11 @@ export function restoreIface(draft, id) {
 
 // A value for the review list: the encryption and enum values in words, else as core/fields.js shows it.
 function describe(f, v) {
-  if (f.key === 'encryption') return encryptionLabel(v || 'none');
-  if (f.type === 'enum' && v !== '' && f.labels?.[v]) return f.labels[v];
-  return show(f, v);
+  if (f.key === 'encryption') return t(encryptionLabel(v || 'none'));
+  if (f.type === 'enum' && v !== '' && f.labels?.[v]) return t(f.labels[v]);
+  const shown = show(f, v);
+  // Only the fixed words are translated, never a value from the configuration.
+  return f.type === 'bool' || (f.type === 'list' ? !v.length : v === '') ? t(shown) : shown;
 }
 
 // Adds to `out` one review entry per shown field of a section whose draft value `to` differs from `from` (both form values). A
@@ -149,9 +158,9 @@ function describe(f, v) {
 function diffFields(fields, from, to, ctx, keyPrefix, labelPrefix, secrets, out) {
   for (const f of fields) {
     if (!isShown(f, to, ctx)) continue;
-    const key = `${keyPrefix}:${f.key}`, label = `${labelPrefix}: ${f.label}`;
+    const key = `${keyPrefix}:${f.key}`, label = `${labelPrefix}: ${t(f.label)}`;
     if (f.secret) {
-      if (to[f.key] !== '') out.push({ key, label, from: secrets[f.key] ? 'set (hidden)' : 'not set', to: 'new value (hidden)' });
+      if (to[f.key] !== '') out.push({ key, label, from: secrets[f.key] ? t('set (hidden)') : t('not set'), to: t('new value (hidden)') });
       continue;
     }
     const a = normalize(f, from[f.key]), b = normalize(f, to[f.key]);
@@ -165,14 +174,14 @@ export function changesOf(w, draft) {
   for (const r of w.radios) {
     const d = draft.radios[r.name];
     if (!d) continue;
-    if (d.channel !== channelOf(r)) out.push({ key: `${r.name}:channel`, label: `${r.name}: channel`, from: channelOf(r), to: d.channel });
+    if (d.channel !== channelOf(r)) out.push({ key: `${r.name}:channel`, label: t('{name}: channel', { name: r.name }), from: channelOf(r), to: d.channel });
     diffFields(RADIO_FIELDS, valuesOf(RADIO_FIELDS, r.values), d, radioCtx(r), r.name, r.name, {}, out);
   }
   for (const i of ifaceList(w, draft)) {
     const v = draft.ifaces[i.id];
     const title = ifaceTitle(i, v);
-    if (i.isNew) out.push({ key: `if:${i.id}`, label: `New ${modeWords(i.mode)} "${title}" on ${i.device}`, from: 'none', to: encryptionLabel(v.encryption || 'none') });
-    else if (i.removed) out.push({ key: `if:${i.id}`, label: `Remove ${i.mode === 'mesh' ? 'mesh point' : 'network'} "${title}"`, from: `${i.device} · ${encryptionLabel(i.values.encryption || 'none')}`, to: 'removed' });
+    if (i.isNew) out.push({ key: `if:${i.id}`, label: newLabel(i.mode, title, i.device), from: t('none'), to: t(encryptionLabel(v.encryption || 'none')) });
+    else if (i.removed) out.push({ key: `if:${i.id}`, label: i.mode === 'mesh' ? t('Remove mesh point "{title}"', { title }) : t('Remove network "{title}"', { title }), from: `${i.device} · ${t(encryptionLabel(i.values.encryption || 'none'))}`, to: t('removed') });
     else diffFields(IFACE_FIELDS, ifaceValues(i.values), v, ifaceCtx(w, i, v), `if:${i.id}`, title, i.secrets, out);
   }
   return out;
@@ -205,7 +214,7 @@ function fieldIssues(f, value, label) {
 }
 
 // "2 clients" / "1 client".
-const clients = n => `${n} client${n === 1 ? '' : 's'}`;
+const clients = n => tn('{n} client', '{n} clients', n);
 
 // Errors and warnings for the radios whose settings changed.
 function radioProblems(w, draft, errors, warnings) {
@@ -213,7 +222,7 @@ function radioProblems(w, draft, errors, warnings) {
     const d = draft.radios[r.name];
     if (!d) continue;
     const name = r.name;
-    const base = { channel: channelOf(r), ...valuesOf(RADIO_FIELDS, r.values) };
+    const base = radioValues(r);
     const ctx = radioCtx(r);
     // Whether the draft changes option `k` of a shown field (the channel has no field and is always shown).
     const was = k => base[k] !== d[k] && isShown(RADIO_FIELDS.find(f => f.key === k) ?? {}, d, ctx);
@@ -224,10 +233,10 @@ function radioProblems(w, draft, errors, warnings) {
 
     for (const f of RADIO_FIELDS) {
       if (f.dynamic || !isShown(f, d, ctx) || !was(f.key)) continue;
-      for (const e of fieldIssues(f, d[f.key], `${name}: ${f.label}`)) errors.push({ ...e, key: `${name}:${f.key}` });
+      for (const e of fieldIssues(f, d[f.key], `${name}: ${t(f.label)}`)) errors.push({ ...e, key: `${name}:${f.key}` });
       // The router hides the value of a secret entry of a raw option list; writing the list back would store the marker as the secret.
       if (f.type === 'list' && differs(f, normalize(f, base[f.key]), normalize(f, d[f.key])) && d[f.key].some(s => HIDDEN_ENTRY.test(s))) {
-        err(f.key, `${f.label} holds a secret that the router does not show, so this list cannot be saved as it is. Delete that entry (which removes the secret) or change the list in /etc/config/wireless.`);
+        err(f.key, t('{label} holds a secret that the router does not show, so this list cannot be saved as it is. Delete that entry (which removes the secret) or change the list in /etc/config/wireless.', { label: t(f.label) }));
       }
     }
 
@@ -236,12 +245,12 @@ function radioProblems(w, draft, errors, warnings) {
     const modes = r.htmodes.modes;
     if (was('htmode') && d.htmode) {
       const ok = modes.includes(d.htmode) || d.htmode === 'NOHT' || (r.band === '2g' && /^HT40[+-]$/.test(d.htmode) && modes.includes('HT40'));
-      if (!modes.length) for (const e of fieldIssues(RADIO_FIELDS.find(f => f.key === 'htmode'), d.htmode, `${name}: Mode and channel width`)) errors.push({ ...e, key: `${name}:htmode` });
-      else if (!ok) err('htmode', `this radio does not report support for ${d.htmode}. It supports ${modes.join(', ')}.`);
+      if (!modes.length) for (const e of fieldIssues(RADIO_FIELDS.find(f => f.key === 'htmode'), d.htmode, `${name}: ${t('Mode and channel width')}`)) errors.push({ ...e, key: `${name}:htmode` });
+      else if (!ok) err('htmode', t('this radio does not report support for {mode}. It supports {list}.', { mode: d.htmode, list: modes.join(', ') }));
     }
     if (was('country') && d.country) {
-      if (!w.countries.length) for (const e of fieldIssues(RADIO_FIELDS.find(f => f.key === 'country'), d.country, `${name}: Country`)) errors.push({ ...e, key: `${name}:country` });
-      else if (!w.countries.some(c => c.code === d.country)) err('country', `the driver does not know the country code ${d.country}.`);
+      if (!w.countries.length) for (const e of fieldIssues(RADIO_FIELDS.find(f => f.key === 'country'), d.country, `${name}: ${t('Country')}`)) errors.push({ ...e, key: `${name}:country` });
+      else if (!w.countries.some(c => c.code === d.country)) err('country', t('the driver does not know the country code {code}.', { code: d.country }));
     }
 
     // The channel must be allowed and fit the width the (new) mode needs.
@@ -249,30 +258,40 @@ function radioProblems(w, draft, errors, warnings) {
     if (channelChanged || modeChanged) {
       const res = channelCheck(r, d.channel, d.htmode);
       if (res.error) errors.push({ key: channelChanged ? `${name}:channel` : `${name}:htmode`, also: channelChanged ? undefined : `${name}:channel`, text: res.error });
-      else for (const t of res.warnings) if (channelChanged || d.channel !== 'auto') warnings.push(t);
+      else for (const warning of res.warnings) if (channelChanged || d.channel !== 'auto') warnings.push(warning);
       const mesh = r.interfaces.find(i => i.mode === 'mesh');
       if (mesh) {
+        const vars = { name, mesh: mesh.ssid ?? mesh.section };
         warnings.push(channelChanged
-          ? `${name} carries the mesh interface ${mesh.ssid ?? mesh.section}: the other mesh nodes must be moved to the same channel by hand, or they lose this node.`
-          : `${name} carries the mesh interface ${mesh.ssid ?? mesh.section}: the other mesh nodes must use the same channel width, or they lose this node.`);
+          ? t('{name} carries the mesh interface {mesh}: the other mesh nodes must be moved to the same channel by hand, or they lose this node.', vars)
+          : t('{name} carries the mesh interface {mesh}: the other mesh nodes must use the same channel width, or they lose this node.', vars));
       }
     }
-    if (modeChanged && r.band === '2g' && widthOf(d.htmode) >= 40) warn('a 40 MHz channel on 2.4 GHz covers most of the band and collides with every neighbor; 20 MHz is usually faster in a crowded place.');
+    if (modeChanged && r.band === '2g' && widthOf(d.htmode) >= 40) warn(t('a 40 MHz channel on 2.4 GHz covers most of the band and collides with every neighbor; 20 MHz is usually faster in a crowded place.'));
 
     if (was('disabled') && d.disabled) {
       const nets = r.interfaces.filter(i => i.enabled && i.mode !== 'mesh');
       const connected = nets.reduce((n, i) => n + (i.clients ?? 0), 0);
-      warn(`this radio will be switched off: ${nets.length ? `its ${nets.length} network${nets.length === 1 ? '' : 's'} (${nets.map(i => i.ssid ?? i.section).join(', ')}) stop${nets.length === 1 ? 's' : ''} and ${clients(connected)} lose${connected === 1 ? 's' : ''} the connection` : 'nothing runs on it'}. If you manage the router over Wi-Fi on this radio you lose access, and the router undoes the change by itself 30 seconds after the apply.`);
+      if (nets.length) {
+        const list = nets.map(i => i.ssid ?? i.section).join(', ');
+        warn(t('this radio will be switched off: {networks} and {clients}. If you manage the router over Wi-Fi on this radio you lose access, and the router undoes the change by itself 30 seconds after the apply.', {
+          networks: tn('its {n} network ({list}) stops', 'its {n} networks ({list}) stop', nets.length, { list }),
+          clients: tn('{n} client loses the connection', '{n} clients lose the connection', connected),
+        }));
+      } else warn(t('this radio will be switched off: nothing runs on it. If you manage the router over Wi-Fi on this radio you lose access, and the router undoes the change by itself 30 seconds after the apply.'));
     }
-    if (was('country') && !errors.some(e => e.key === `${name}:country`)) warn('changing the country changes which channels and how much power are allowed. Check the channel and the power after saving; the radio moves if its channel is no longer allowed.');
+    if (was('country') && !errors.some(e => e.key === `${name}:country`)) warn(t('changing the country changes which channels and how much power are allowed. Check the channel and the power after saving; the radio moves if its channel is no longer allowed.'));
     if (was('txpower') && d.txpower && /^\d+$/.test(d.txpower)) {
       const channel = /^\d+$/.test(d.channel) ? r.channels?.find(c => c.channel === +d.channel) : null;
       const limits = channel ? [channel.max_power] : (r.channels ?? []).filter(c => !c.disabled).map(c => c.max_power);
       const max = limits.length ? Math.max(...limits.filter(x => x != null)) : null;
-      if (max != null && +d.txpower > max) warn(`${d.txpower} dBm is above the regulatory limit of ${max} dBm ${channel ? `on channel ${channel.channel}` : 'in this regulatory domain'}; the radio transmits at most that.`);
+      if (max != null && +d.txpower > max) {
+        const vars = { power: d.txpower, max, channel: channel?.channel };
+        warn(channel ? t('{power} dBm is above the regulatory limit of {max} dBm on channel {channel}; the radio transmits at most that.', vars) : t('{power} dBm is above the regulatory limit of {max} dBm in this regulatory domain; the radio transmits at most that.', vars));
+      }
     }
-    if (was('legacy_rates') && d.legacy_rates) warn('allowing the legacy 802.11b rates lets old devices connect, but every beacon and broadcast then goes out at a very low rate and uses a lot of airtime.');
-    if (was('require_mode') && d.require_mode === 'ac') warn('requiring 802.11ac or newer makes some Apple devices unreliable even though they support it, and keeps out every 2.4 GHz and 802.11n-only client.');
+    if (was('legacy_rates') && d.legacy_rates) warn(t('allowing the legacy 802.11b rates lets old devices connect, but every beacon and broadcast then goes out at a very low rate and uses a lot of airtime.'));
+    if (was('require_mode') && d.require_mode === 'ac') warn(t('requiring 802.11ac or newer makes some Apple devices unreliable even though they support it, and keeps out every 2.4 GHz and 802.11n-only client.'));
   }
 }
 
@@ -284,21 +303,21 @@ const DISRUPTIVE = { ssid: 'the name', mesh_id: 'the Mesh ID', network: 'the net
 function whoLoses(w, i) {
   if (i.mode === 'mesh') {
     const n = (w.mesh ?? []).find(x => x.section === i.section)?.peers?.filter(p => p.plink === 'ESTAB').length;
-    return n ? `${n} mesh peer${n === 1 ? '' : 's'}` : 'its mesh peers';
+    return n ? tn('{n} mesh peer', '{n} mesh peers', n) : t('its mesh peers');
   }
   const n = i.live?.clients;
-  return n ? clients(n) : 'the clients';
+  return n ? clients(n) : t('the clients');
 }
 
 // "client network", "mesh" or "Wi-Fi network", for the sentence about managing the router over the network that changes.
-const overWhat = mode => (mode === 'sta' ? 'client network' : mode === 'mesh' ? 'mesh' : 'Wi-Fi network');
+const overWhat = mode => (mode === 'sta' ? t('client network') : mode === 'mesh' ? t('mesh') : t('Wi-Fi network'));
 
 // What is weak about an encryption value that `encryptionInfo` calls weak, in words.
 function weakness(enc) {
   const info = encryptionInfo(enc);
-  if (info.kind === 'wep') return 'WEP can be broken within minutes';
-  if (/\+tkip/.test(enc)) return 'TKIP is deprecated and weak';
-  return 'WPA version 1 is outdated';
+  if (info.kind === 'wep') return t('WEP can be broken within minutes');
+  if (/\+tkip/.test(enc)) return t('TKIP is deprecated and weak');
+  return t('WPA version 1 is outdated');
 }
 
 // Errors and warnings for the wireless networks that were added or changed, and for the networks that share an SSID.
@@ -315,7 +334,12 @@ function ifaceProblems(w, draft, errors, warnings) {
 
     if (i.removed) {
       const who = i.mode === 'mesh' || i.live?.clients ? whoLoses(w, i) : null;
-      if (!(i.values.disabled === '1')) warn(`this ${i.mode === 'mesh' ? 'mesh point' : 'network'} is removed${who ? `, which disconnects ${who}` : ''}. If you manage the router over this ${overWhat(i.mode)} you lose access, and the router undoes the change by itself 30 seconds after the apply.`);
+      const vars = { who, over: overWhat(i.mode) };
+      if (i.values.disabled !== '1') {
+        if (i.mode === 'mesh') warn(t('this mesh point is removed, which disconnects {who}. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars));
+        else if (who) warn(t('this network is removed, which disconnects {who}. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars));
+        else warn(t('this network is removed. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars));
+      }
       continue;
     }
 
@@ -330,73 +354,77 @@ function ifaceProblems(w, draft, errors, warnings) {
 
     for (const f of IFACE_FIELDS) {
       if (!isShown(f, v, ctx) || !keys.includes(f.key) || f.key === 'network') continue;
-      for (const e of fieldIssues(f, v[f.key], `${title}: ${f.label}`)) errors.push({ ...e, key: `if:${i.id}:${f.key}` });
+      for (const e of fieldIssues(f, v[f.key], `${title}: ${t(f.label)}`)) errors.push({ ...e, key: `if:${i.id}:${f.key}` });
     }
 
-    if (!radio) err(nameKey(i.mode), `the radio ${i.device} does not exist.`);
+    if (!radio) err(nameKey(i.mode), t('the radio {device} does not exist.', { device: i.device }));
     if (enabled) {
-      if (mesh) { if (!v.mesh_id.trim()) err('mesh_id', 'enter the Mesh ID, the name every node of the mesh shares.'); }
-      else if (!v.ssid.trim()) err('ssid', 'enter the network name (SSID).');
-      if (!v.network.length) err('network', mesh ? 'choose a network to attach the mesh to, or it carries no traffic for any network.' : 'choose a network to attach it to, or its clients get no connection.');
-      for (const n of v.network) if (!w.networks.includes(n)) warn(`the network "${n}" is not in /etc/config/network.`);
+      if (mesh) { if (!v.mesh_id.trim()) err('mesh_id', t('enter the Mesh ID, the name every node of the mesh shares.')); }
+      else if (!v.ssid.trim()) err('ssid', t('enter the network name (SSID).'));
+      if (!v.network.length) err('network', mesh ? t('choose a network to attach the mesh to, or it carries no traffic for any network.') : t('choose a network to attach it to, or its clients get no connection.'));
+      for (const n of v.network) if (!w.networks.includes(n)) warn(t('the network "{name}" is not in /etc/config/network.', { name: n }));
     }
     if (info.needs && w.features[info.needs] === false && (i.isNew || keys.includes('encryption'))) {
       err('encryption', mesh
-        ? 'this router\'s wpad was built without WPA3 (SAE) support, so an encrypted mesh is not possible. Install a wpad with mesh support (wpad-mesh-* or the full wpad), or leave the mesh open.'
-        : `this router's hostapd was built without ${{ eap: 'WPA-Enterprise', sae: 'WPA3 (SAE)', owe: 'Enhanced Open (OWE)' }[info.needs]} support, so it cannot be used. Install the full wpad package, or choose another encryption.`);
+        ? t('this router\'s wpad was built without WPA3 (SAE) support, so an encrypted mesh is not possible. Install a wpad with mesh support (wpad-mesh-* or the full wpad), or leave the mesh open.')
+        : t('this router\'s hostapd was built without {feature} support, so it cannot be used. Install the full wpad package, or choose another encryption.', { feature: { eap: 'WPA-Enterprise', sae: 'WPA3 (SAE)', owe: 'Enhanced Open (OWE)' }[info.needs] }));
     }
     if (enabled && info.key) {
       const stored = i.secrets.key || (info.sae && i.secrets.sae_password) || i.values.wpa_psk_file;
-      if (!v.key && !stored) err('key', 'this encryption needs a password. Enter one.');
+      if (!v.key && !stored) err('key', t('this encryption needs a password. Enter one.'));
     }
     if (enabled && info.kind === 'eap' && i.mode === 'ap') {
-      if (!v.auth_server.trim()) err('auth_server', 'enter the RADIUS server that authenticates the clients.');
-      if (!v.auth_secret && !i.secrets.auth_secret) err('auth_secret', 'enter the secret shared with the RADIUS server.');
+      if (!v.auth_server.trim()) err('auth_server', t('enter the RADIUS server that authenticates the clients.'));
+      if (!v.auth_secret && !i.secrets.auth_secret) err('auth_secret', t('enter the secret shared with the RADIUS server.'));
     }
     if (enabled && info.kind === 'eap' && i.mode === 'sta') {
-      if (!v.eap_type) err('eap_type', 'choose the EAP method.');
+      if (!v.eap_type) err('eap_type', t('choose the EAP method.'));
       else if (v.eap_type === 'tls') {
-        if (!v.client_cert.trim()) err('client_cert', 'enter the path of the client certificate.');
-        if (!v.priv_key.trim()) err('priv_key', 'enter the path of the private key.');
+        if (!v.client_cert.trim()) err('client_cert', t('enter the path of the client certificate.'));
+        if (!v.priv_key.trim()) err('priv_key', t('enter the path of the private key.'));
       } else {
-        if (!v.identity && !i.secrets.identity) err('identity', 'enter the identity (user name).');
-        if (!v.password && !i.secrets.password) err('password', 'enter the EAP password.');
+        if (!v.identity && !i.secrets.identity) err('identity', t('enter the identity (user name).'));
+        if (!v.password && !i.secrets.password) err('password', t('enter the EAP password.'));
       }
     }
     if (!mesh && v.ieee80211w === '0' && (info.pmf || info.sae) && (i.isNew || keys.includes('ieee80211w') || keys.includes('encryption'))) {
-      err('ieee80211w', 'WPA3 and Enhanced Open need protected management frames, so they cannot be disabled. Choose optional or required, or leave the default.');
+      err('ieee80211w', t('WPA3 and Enhanced Open need protected management frames, so they cannot be disabled. Choose optional or required, or leave the default.'));
     }
     if (enabled && v.macfilter === 'allow' && !v.maclist.some(x => x.trim()) && keys.some(k => k === 'macfilter' || k === 'maclist')) {
-      warn('the filter only allows the listed devices and the list is empty, so no client can connect.');
+      warn(t('the filter only allows the listed devices and the list is empty, so no client can connect.'));
     }
-    if (v.ieee80211r && info.sae && v.pmk_r1_push && (i.isNew || keys.includes('pmk_r1_push') || keys.includes('ieee80211r') || keys.includes('encryption'))) warn('PMK-R1 push breaks fast transition (802.11r) with WPA3 (SAE).');
-    if (v.ieee80211r && info.sae && v.ft_psk_generate_local === '1') warn('generating the PSK keys locally breaks fast transition (802.11r) with WPA3 and WPA2/WPA3 mixed mode.');
+    if (v.ieee80211r && info.sae && v.pmk_r1_push && (i.isNew || keys.includes('pmk_r1_push') || keys.includes('ieee80211r') || keys.includes('encryption'))) warn(t('PMK-R1 push breaks fast transition (802.11r) with WPA3 (SAE).'));
+    if (v.ieee80211r && info.sae && v.ft_psk_generate_local === '1') warn(t('generating the PSK keys locally breaks fast transition (802.11r) with WPA3 and WPA2/WPA3 mixed mode.'));
 
     // The dangerous settings: open and weak protection, and changes that cut off the clients connected now.
     if (enabled && info.kind === 'none') {
+      const reach = v.network.length ? v.network.join(', ') : t('the network');
       warn(i.mode === 'sta'
-        ? 'this client network is open: everything the router sends over it is unencrypted.'
+        ? t('this client network is open: everything the router sends over it is unencrypted.')
         : mesh
-          ? `this mesh is open: any device in range that uses the Mesh ID "${v.mesh_id.trim()}" and the same channel joins it and reaches ${v.network.length ? v.network.join(', ') : 'the network'}. Use SAE with a password.`
-          : `this network is open: anyone in range can join it and reach ${v.network.length ? v.network.join(', ') : 'the network'}. Use WPA2 or WPA3 with a password, or Enhanced Open (OWE) if no password is wanted.`);
+          ? t('this mesh is open: any device in range that uses the Mesh ID "{id}" and the same channel joins it and reaches {networks}. Use SAE with a password.', { id: v.mesh_id.trim(), networks: reach })
+          : t('this network is open: anyone in range can join it and reach {networks}. Use WPA2 or WPA3 with a password, or Enhanced Open (OWE) if no password is wanted.', { networks: reach }));
     }
-    if (enabled && info.weak && (i.isNew || keys.includes('encryption'))) warn(`${weakness(v.encryption)}. Use WPA2 or WPA3.`);
-    if (keys.includes('hidden') && v.hidden) warn('a hidden SSID is not a protection, and clients may fail to roam and waste airtime asking for it.');
-    if (i.mode === 'sta' && enabled && i.isNew) warn('a client network makes this router join that network as a client; it needs the network\'s password and a signal strong enough to reach it.');
+    if (enabled && info.weak && (i.isNew || keys.includes('encryption'))) warn(t('{weakness}. Use WPA2 or WPA3.', { weakness: weakness(v.encryption) }));
+    if (keys.includes('hidden') && v.hidden) warn(t('a hidden SSID is not a protection, and clients may fail to roam and waste airtime asking for it.'));
+    if (i.mode === 'sta' && enabled && i.isNew) warn(t('a client network makes this router join that network as a client; it needs the network\'s password and a signal strong enough to reach it.'));
     if (radio && i.mode === 'sta' && enabled && keys.length && list.some(o => o.id !== i.id && !o.removed && o.device === i.device && o.mode === 'ap' && !draft.ifaces[o.id].disabled)) {
-      warn('an access point and a client network on the same radio share its channel: the access point moves to the channel of the network that the client joins.');
+      warn(t('an access point and a client network on the same radio share its channel: the access point moves to the channel of the network that the client joins.'));
     }
     // A mesh does not take part in spanning tree (the OpenWrt 802.11s page): frames enter the mesh after the bridge's STP, so a second path between the same nodes loops.
     if (mesh && enabled && (i.isNew || keys.some(k => k === 'network' || k === 'disabled'))) {
       const twin = list.find(o => o.id !== i.id && o.mode === 'mesh' && !o.removed && !draft.ifaces[o.id].disabled && draft.ifaces[o.id].network.some(n => v.network.includes(n)));
       warn(twin
-        ? `it shares a network with the mesh point on ${twin.device}. Two mesh backhauls (2.4 and 5 GHz) on one bridge form a layer 2 loop: spanning tree does not see the mesh. Attach them to different networks, or use mesh11sd or an nftables rule that drops the looping frames.`
-        : 'spanning tree has no effect on a mesh, so a cable between mesh nodes that is also in the same bridge forms a layer 2 loop. Keep a mesh node off the wired backhaul, or use mesh11sd or an nftables rule that drops the looping frames.');
+        ? t('it shares a network with the mesh point on {device}. Two mesh backhauls (2.4 and 5 GHz) on one bridge form a layer 2 loop: spanning tree does not see the mesh. Attach them to different networks, or use mesh11sd or an nftables rule that drops the looping frames.', { device: twin.device })
+        : t('spanning tree has no effect on a mesh, so a cable between mesh nodes that is also in the same bridge forms a layer 2 loop. Keep a mesh node off the wired backhaul, or use mesh11sd or an nftables rule that drops the looping frames.'));
     }
     if (!i.isNew && !ifaceValues(i.values).disabled) {
       const hit = keys.filter(k => DISRUPTIVE[k] && !(k === 'disabled' && !v.disabled) && !(k === 'hidden' && !v.hidden));
       if (hit.length) {
-        warn(`this change (${hit.map(k => DISRUPTIVE[k]).join(', ')}) disconnects ${whoLoses(w, i)} connected now, and ${mesh ? 'the other nodes must use the same settings to rejoin' : `they must reconnect${hit.includes('key') ? ' with the new password' : ''}`}. If you manage the router over this ${overWhat(i.mode)} you lose access, and the router undoes the change by itself 30 seconds after the apply.`);
+        const vars = { changes: hit.map(k => t(DISRUPTIVE[k])).join(', '), who: whoLoses(w, i), over: overWhat(i.mode) };
+        warn(mesh ? t('this change ({changes}) disconnects {who} connected now, and the other nodes must use the same settings to rejoin. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars)
+          : hit.includes('key') ? t('this change ({changes}) disconnects {who} connected now, and they must reconnect with the new password. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars)
+            : t('this change ({changes}) disconnects {who} connected now, and they must reconnect. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars));
       }
     }
   }
@@ -411,7 +439,8 @@ function ifaceProblems(w, draft, errors, warnings) {
   }
   for (const members of groups.values()) {
     if (members.length > 1 && members.some(i => touchedIds.has(i.id))) {
-      warnings.push(`${members[0].device}: ${members.map(i => (i.isNew ? 'a new network' : i.name)).join(' and ')} broadcast the same SSID "${draft.ifaces[members[0].id].ssid.trim()}" on the same radio. Clients cannot tell them apart and may join the wrong one. Give them different names.`);
+      warnings.push(t('{device}: {networks} broadcast the same SSID "{ssid}" on the same radio. Clients cannot tell them apart and may join the wrong one. Give them different names.',
+        { device: members[0].device, networks: members.map(i => (i.isNew ? t('a new network') : i.name)).join(` ${t('and')} `), ssid: draft.ifaces[members[0].id].ssid.trim() }));
     }
   }
 }
@@ -509,10 +538,10 @@ function compareFields(fields, got, want, ctx, label, secrets, left) {
   for (const f of fields) {
     if (!isShown(f, want, ctx)) continue;
     if (f.secret) {
-      if (want[f.key] !== '' && !secrets[f.key]) left.push(`${label}: ${f.label}`);
+      if (want[f.key] !== '' && !secrets[f.key]) left.push(`${label}: ${t(f.label)}`);
       continue;
     }
-    if (differs(f, normalize(f, got[f.key]), normalize(f, want[f.key]))) left.push(`${label}: ${f.label}`);
+    if (differs(f, normalize(f, got[f.key]), normalize(f, want[f.key]))) left.push(`${label}: ${t(f.label)}`);
   }
 }
 
@@ -525,22 +554,25 @@ export function checkApplied(w, draft, after) {
     const d = draft.radios[r.name];
     const a = after.radios?.find(x => x.section === r.name);
     if (!d) continue;
-    if (!a) { left.push(`Radio ${r.name}`); continue; }
-    if (String(a.values.channel ?? 'auto') !== d.channel) left.push(`${r.name}: channel`);
+    if (!a) { left.push(t('Radio {name}', { name: r.name })); continue; }
+    if (String(a.values.channel ?? 'auto') !== d.channel) left.push(t('{name}: channel', { name: r.name }));
     compareFields(RADIO_FIELDS, valuesOf(RADIO_FIELDS, a.values), d, radioCtx(r), r.name, a.secrets, left);
   }
 
   const expected = expectedIfaces(w, draft), got = after.interfaces ?? [];
-  if (got.length !== expected.length) left.push(`The list of wireless networks (${expected.length} expected, ${got.length} found)`);
+  if (got.length !== expected.length) left.push(t('The list of wireless networks ({expected} expected, {found} found)', { expected: expected.length, found: got.length }));
   else {
     expected.forEach(({ i, d }, k) => {
       const a = got[k];
       const title = d ? ifaceTitle(i, d) : i.section;
-      if (asList(a.values.device)[0] !== i.device || (a.values.mode ?? 'ap') !== i.mode) left.push(`${title}: radio or mode`);
+      if (asList(a.values.device)[0] !== i.device || (a.values.mode ?? 'ap') !== i.mode) left.push(t('{title}: radio or mode', { title }));
       else if (d) compareFields(IFACE_FIELDS, ifaceValues(a.values), d, ifaceCtx(w, i, d), title, a.secrets, left);
     });
   }
-  if (left.length) throw new Error(`${left.slice(0, 4).join(', ')}${left.length > 4 ? ` and ${left.length - 4} more` : ''} ${left.length > 1 ? 'were' : 'was'} not saved`);
+  if (left.length) {
+    const list = left.slice(0, 4).join(', ');
+    throw new Error(left.length > 4 ? t('{list} and {n} more were not saved', { list, n: left.length - 4 }) : left.length > 1 ? t('{list} were not saved', { list }) : t('{list} was not saved', { list }));
+  }
 }
 
 // What to wait for once the change is applied: the radios that must come up again, as [{ radio, sections }], where `sections` are
@@ -555,7 +587,7 @@ export function upTargets(w, draft, after) {
     const mine = expected.map((e, k) => ({ ...e, k })).filter(e => e.i.device === r.name);
     const enabled = e => (e.d ? !e.d.disabled : e.i.values.disabled !== '1');
     if (!mine.some(enabled)) continue;
-    const base = { channel: channelOf(r), ...valuesOf(RADIO_FIELDS, r.values) };
+    const base = radioValues(r);
     const radioChanged = d.channel !== base.channel || RADIO_FIELDS.some(f => isShown(f, d, radioCtx(r)) && differs(f, base[f.key], d[f.key]));
     const changedNets = mine.filter(e => enabled(e) && e.d && (e.i.isNew || changedKeys(w, e.i, e.d).length));
     const removed = w.ifaces.some(i => i.device === r.name && draft.removed[i.section]);

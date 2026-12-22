@@ -3,6 +3,7 @@
 //
 // An entry is what flab.logs returns: { t (epoch seconds or null), facility, severity (name or null),
 // level (0 emerg … 7 debug, or null), program, pid, message, uptime? (kernel entries) }.
+import { getLocale } from '../../core/i18n.js';
 
 // Level filter choices: the highest level number that is still shown (lower numbers are more severe).
 // `null` shows everything, including lines without a parsable severity.
@@ -54,11 +55,12 @@ export function summarize(entries) {
 // Two-digit zero-padded number, for clock fields.
 const pad = n => String(n).padStart(2, '0');
 
-// "12 Nov 09:05:03" in the browser's time zone, or an en dash for an entry with no time.
+// "12 Nov 09:05:03" in the browser's time zone (the month in the page's language), or an en dash for an entry with no time.
 export function fmtClock(t) {
   if (t == null) return '–';
   const d = new Date(t * 1000);
-  return `${pad(d.getDate())} ${d.toLocaleString('en-GB', { month: 'short' })} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const locale = getLocale() === 'en-US' ? 'en-GB' : getLocale();
+  return `${pad(d.getDate())} ${d.toLocaleString(locale, { month: 'short' })} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 // "2026-11-12 09:05:03" (sortable, for the downloaded text).

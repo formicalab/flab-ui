@@ -7,7 +7,9 @@ const state = { tab: 'resolver' };
 // One user-toggled Pause button shared across both views, combined in isPaused() with the active view's own editor/action pause check.
 const live = { paused: false };
 const pages = { resolver, dynamic };
+// The view on show.
 const page = () => pages[state.tab];
+// The route that opens a view.
 export const routeForTab = tab => tab === 'dynamic' ? '#ddns' : '#dns';
 
 // The old #ddns route opens this tab before the shell creates the controls.
@@ -15,6 +17,7 @@ export function openTab(tab) {
   if (pages[tab]) state.tab = tab;
 }
 
+// Page object registered in pages/index.js (contract documented there): it hands each call to the view on show.
 export default {
   interval: 10000,
   isPaused: () => live.paused || (page().isPaused?.() ?? false),

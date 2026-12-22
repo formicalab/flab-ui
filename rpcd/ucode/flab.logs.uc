@@ -161,13 +161,10 @@ function collect(request) {
 	return out;
 }
 
+// rpcd registration: ubus object flab.logs.
 return deferred({
 	'flab.logs': {
-		read: {
-			args: { lines: 0, source: '' },
-			call: function(request) {
-				return collect(request);
-			},
-		},
+		// The newest entries of one or both logs.
+		read: { args: { lines: 0, source: '' }, call: collect },
 	},
 });

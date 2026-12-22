@@ -1,13 +1,13 @@
 // The kernel-routing cards of the Routing page: the routing tables overview, the policy rules, and the route list
 // (every route of the selected table, with its next hops, interface, protocol and metric). Tabler's card tables and badges.
 import { h, onActivate } from '../../core/dom.js';
-import { icon } from '../../core/icons.js';
-import { badge, card, mono, muted } from '../../core/ui.js';
+import { badge, cardHead, mono, muted } from '../../core/ui.js';
 import { legend } from '../../core/forms.js';
 import { fmtSpan } from '../../core/format.js';
 import { deviceText } from './lookup.js';
-import { moreFooter, sortHead, subtitle, tag } from './parts.js';
-import { DROPS, destination, filterRoutes, routeKey, ruleOrigin, sortRoutes, tableLabel, tablesOf } from './model.js';
+import { moreFooter, rich, sortHead, tag } from './parts.js';
+import { DROPS, destination, filterRoutes, isDownHop, routeKey, ruleOrigin, sortRoutes, tableLabel, tablesOf } from './model.js';
+import { t, tn } from '../../core/i18n.js';
 
 // Rows of the route list shown before "Show all": a router with a large routing table would otherwise draw thousands.
 const ROW_LIMIT = 400;
@@ -23,18 +23,19 @@ const TYPE_KIND = { local: 'info', broadcast: 'info', multicast: 'info', anycast
 export function howCard() {
   // One numbered step of the explanation.
   const item = (...kids) => h('li', { className: 'mb-2' }, ...kids);
-  return card([icon('info-circle', 20), 'How the kernel picks a route'],
+  return h('div', { className: 'card' },
+    cardHead({ iconName: 'info-circle', title: t('How the kernel picks a route') }),
     h('div', { className: 'rt-how card-body' },
       h('ol', { className: 'ps-4 mb-3' },
-        item(h('strong', {}, 'Rules first. '), 'The policy rules are checked from the lowest priority number to the highest. The first rule whose conditions match names a routing table to consult. A priority is only an order; it is not a table number (rule 0 looks up table 255, ', mono('local'), ').'),
-        item(h('strong', {}, 'Routes live in tables. '), 'Every route, whatever its origin (static, connected, DHCP, BGP), sits in exactly one table, and it is considered only when a rule sends the lookup to that table.'),
-        item(h('strong', {}, 'Then the longest prefix. '), 'Within the table the most specific matching destination wins, whatever its metric. A daemon such as BIRD first chooses its own best paths before exporting them to the kernel.'),
-        item(h('strong', {}, 'Then the metric. '), 'Only between routes to the same destination in the same table, the lower metric wins; a higher metric makes a backup route that is used when the better one is gone (for example because its interface went down). A metric is never compared across tables: the table a rule selects is searched first, whatever the metrics elsewhere. A blank metric on a static route inherits the interface\'s.'),
-        item(h('strong', {}, 'No route in that table? '), 'The kernel goes on to the next rule. If no rule produces a route, the destination is unreachable.'),
-        item(h('strong', {}, 'Exceptions. '), 'A matching blackhole, unreachable or prohibit route, or a rule with such an action, ends the lookup at once. A throw route means "not in this table, keep going". ', mono('suppress_prefixlength'), ' counts a too-short match, such as a default route, as a miss.')),
+        item(h('strong', {}, t('Rules first.')), ' ', rich(t('The policy rules are checked from the lowest priority number to the highest. The first rule whose conditions match names a routing table to consult. A priority is only an order; it is not a table number (rule 0 looks up table 255, {local}).'), { local: mono('local') })),
+        item(h('strong', {}, t('Routes live in tables.')), ' ', t('Every route, whatever its origin (static, connected, DHCP, BGP), sits in exactly one table, and it is considered only when a rule sends the lookup to that table.')),
+        item(h('strong', {}, t('Then the longest prefix.')), ' ', t('Within the table the most specific matching destination wins, whatever its metric. A daemon such as BIRD first chooses its own best paths before exporting them to the kernel.')),
+        item(h('strong', {}, t('Then the metric.')), ' ', t('Only between routes to the same destination in the same table, the lower metric wins; a higher metric makes a backup route that is used when the better one is gone (for example because its interface went down). A metric is never compared across tables: the table a rule selects is searched first, whatever the metrics elsewhere. A blank metric on a static route inherits the interface\'s.')),
+        item(h('strong', {}, t('No route in that table?')), ' ', t('The kernel goes on to the next rule. If no rule produces a route, the destination is unreachable.')),
+        item(h('strong', {}, t('Exceptions.')), ' ', rich(t('A matching blackhole, unreachable or prohibit route, or a rule with such an action, ends the lookup at once. A throw route means "not in this table, keep going". {suppress} counts a too-short match, such as a default route, as a miss.'), { suppress: mono('suppress_prefixlength') }))),
       h('p', { className: 'mb-0' },
-        h('strong', {}, 'Where static routes fit. '),
-        'Static routes are not a stage before or after the rules: each is an entry in one table, shown in the Consulted by column with the rules that look that table up. Its table is the Table option or, when blank, its interface\'s table: ', mono('main'), ' unless the interface sets ', mono('ip4table'), ' or ', mono('ip6table'), '. Rule 32766 consults ', mono('main'), ' after every lower-numbered rule, so a lower-numbered rule that matches and whose table has a matching route wins over all static routes in ', mono('main'), ', even more specific ones, and a table no rule consults is never used. Once applied, netifd installs enabled routes while their interface is up; they compete with the other routes of the same table by longest prefix, then metric (give a backup route a higher metric). Disabled or not-installed entries are labeled and carry no traffic.')));
+        h('strong', {}, t('Where static routes fit.')), ' ',
+        rich(t('Static routes are not a stage before or after the rules: each is an entry in one table, shown in the Consulted by column with the rules that look that table up. Its table is the Table option or, when blank, its interface\'s table: {main} unless the interface sets {ip4table} or {ip6table}. Rule 32766 consults {main} after every lower-numbered rule, so a lower-numbered rule that matches and whose table has a matching route wins over all static routes in {main}, even more specific ones, and a table no rule consults is never used. Once applied, netifd installs enabled routes while their interface is up; they compete with the other routes of the same table by longest prefix, then metric (give a backup route a higher metric). Disabled or not-installed entries are labeled and carry no traffic.'), { main: mono('main'), ip4table: mono('ip4table'), ip6table: mono('ip6table') }))));
 }
 
 //#endregion
@@ -44,22 +45,23 @@ export function howCard() {
 // The routing tables as a list: how many routes each holds and which rules consult it. A click selects the table
 // in the route list below (the selector in the command bar changes with it).
 export function tablesCard(data, state, rerender) {
-  const rows = tablesOf(data).map(t => {
-    const active = state.table === t.name;
-    const pick = () => { state.table = t.name; rerender(); };
+  const rows = tablesOf(data).map(entry => {
+    const active = state.table === entry.name;
+    const pick = () => { state.table = entry.name; rerender(); };
     return h('tr', {
-      className: `rt-pick cursor-pointer${active ? ' active table-active' : ''}`, tabIndex: 0, title: 'Show the routes of this table',
+      className: `rt-pick cursor-pointer${active ? ' active table-active' : ''}`, tabIndex: 0, title: t('Show the routes of this table'),
       onclick: pick, onkeydown: onActivate(pick),
     },
-    h('td', {}, h('strong', {}, t.name), t.id != null && String(t.id) !== t.name ? h('span', { className: 'text-secondary' }, ` (${t.id})`) : null),
-    h('td', { className: 'text-secondary' }, t.role || '–'),
-    h('td', {}, t.rules.length ? h('span', { className: 'badge-list' }, t.rules.map(p => tag(`rule ${p}`, 'A policy rule that consults this table'))) : muted('none')),
-    h('td', { className: 'num text-end' }, String(t.v4)),
-    h('td', { className: 'num text-end' }, String(t.v6)));
+    h('td', {}, h('strong', {}, entry.name), entry.id != null && String(entry.id) !== entry.name ? h('span', { className: 'text-secondary' }, ` (${entry.id})`) : null),
+    h('td', { className: 'text-secondary' }, entry.role ? t(entry.role) : '–'),
+    h('td', {}, entry.rules.length ? h('span', { className: 'badge-list' }, entry.rules.map(p => tag(t('rule {priority}', { priority: p }), t('A policy rule that consults this table')))) : muted(t('none'))),
+    h('td', { className: 'num text-end' }, String(entry.v4)),
+    h('td', { className: 'num text-end' }, String(entry.v6)));
   });
-  return card([icon('list-ul', 20), 'Routing tables', subtitle(`${rows.length} table${rows.length === 1 ? '' : 's'} · installed + configured entries · click to list`)],
+  return h('div', { className: 'card' },
+    cardHead({ iconName: 'list-ul', title: t('Routing tables'), subtitle: tn('{n} table · installed + configured entries · click to list', '{n} tables · installed + configured entries · click to list', rows.length) }),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover rt-tables' },
-      h('thead', {}, h('tr', {}, ['Table', 'Used for', 'Consulted by', 'IPv4', 'IPv6'].map((c, i) => h('th', { className: i > 2 ? 'text-end' : '' }, c)))),
+      h('thead', {}, h('tr', {}, [t('Table'), t('Used for'), t('Consulted by'), 'IPv4', 'IPv6'].map((c, i) => h('th', { className: i > 2 ? 'text-end' : '' }, c)))),
       h('tbody', {}, rows))));
 }
 
@@ -70,17 +72,17 @@ export function tablesCard(data, state, rerender) {
 // One rule's matching conditions as outline badges ("from 192.168.1.0/24", "iif br-lan"); a rule matching every packet says so.
 function conditions(rule) {
   const sel = rule.selectors.filter(([k, v]) => !(k === 'from' && v === 'all') && !(k === 'to' && v === 'all'));
-  if (!sel.length) return muted('every packet');
+  if (!sel.length) return muted(t('every packet'));
   return h('span', { className: 'badge-list' }, sel.map(([k, v]) => tag(`${k} ${v}`)));
 }
 
 // What a rule does: consult a table, jump to another rule, or drop the packet.
 function action(rule, ids) {
   if (rule.action === 'lookup') {
-    return h('span', { className: 'd-inline-flex flex-wrap align-items-center gap-2' }, 'look up ', mono(tableLabel(rule.table, ids)),
-      rule.suppress_prefixlength != null ? tag(`ignore prefixes /${rule.suppress_prefixlength} or shorter`, 'Routes with a prefix this short or shorter are ignored') : null);
+    return h('span', { className: 'd-inline-flex flex-wrap align-items-center gap-2' }, t('look up'), ' ', mono(tableLabel(rule.table, ids)),
+      rule.suppress_prefixlength != null ? tag(t('ignore prefixes /{length} or shorter', { length: rule.suppress_prefixlength }), t('Routes with a prefix this short or shorter are ignored')) : null);
   }
-  if (rule.action === 'goto') return h('span', {}, 'continue at rule ', mono(String(rule.goto)));
+  if (rule.action === 'goto') return h('span', {}, t('continue at rule'), ' ', mono(String(rule.goto)));
   return badge(rule.action, rule.action === 'l3mdev' ? 'info' : 'danger', 'Matching packets are not routed');
 }
 
@@ -91,7 +93,7 @@ export function rulesCard(data) {
   // The "Added by" cell: muted text for the kernel's own rules, otherwise a badge with the inferred author.
   const origin = rule => {
     const o = ruleOrigin(rule, data);
-    return o.kind === 'kernel' ? h('span', { className: 'text-secondary', title: o.title }, 'kernel default') : badge(o.label, o.kind === 'unknown' ? 'warning' : 'info', o.title);
+    return o.kind === 'kernel' ? h('span', { className: 'text-secondary', title: o.title }, t('kernel default')) : badge(o.label === 'unknown' ? t('unknown') : o.label, o.kind === 'unknown' ? 'warning' : 'info', o.title);
   };
   const rows = rules.map(r => h('tr', {},
     h('td', { className: 'num font-monospace' }, String(r.priority)),
@@ -99,11 +101,12 @@ export function rulesCard(data) {
     h('td', {}, conditions(r)),
     h('td', {}, action(r, data.table_ids)),
     h('td', {}, origin(r))));
-  return card([icon('signpost-split', 20), 'Policy rules', subtitle('Checked in this order; the first rule that matches decides which table is consulted')],
-    [legend(['Static routes are not listed here: they are routes inside the tables named in the Then column, edited in the static routes below.']),
-      h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover rt-rules' },
-        h('thead', {}, h('tr', {}, ['Priority', 'Family', 'Matches', 'Then', 'Added by'].map(c => h('th', {}, c)))),
-        h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 5, className: 'text-secondary' }, 'No policy rules')))))]);
+  return h('div', { className: 'card' },
+    cardHead({ iconName: 'signpost-split', title: t('Policy rules'), subtitle: t('Checked in this order; the first rule that matches decides which table is consulted') }),
+    legend([t('Static routes are not listed here: they are routes inside the tables named in the Then column, edited in the static routes below.')]),
+    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover rt-rules' },
+      h('thead', {}, h('tr', {}, [t('Priority'), t('Family'), t('Matches'), t('Then'), t('Added by')].map(c => h('th', {}, c)))),
+      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 5, className: 'text-secondary' }, t('No policy rules')))))));
 }
 
 //#endregion
@@ -126,7 +129,7 @@ const COLS = [
 // A flag of a next hop that means trouble is red, the rest are neutral.
 const flagChip = flag => {
   const bad = flag === 'dead' || flag === 'linkdown';
-  return tag(flag, flag === 'linkdown' ? 'The link of this next hop is down' : flag === 'dead' ? 'The kernel considers this next hop dead' : '', bad ? 'text-danger' : '');
+  return tag(flag, flag === 'linkdown' ? t('The link of this next hop is down') : flag === 'dead' ? t('The kernel considers this next hop dead') : '', bad ? 'text-danger' : '');
 };
 
 // One line of a multi-line cell (a next hop, a device). The lines of the next hop and interface columns stay level with each other.
@@ -137,14 +140,14 @@ function cell(col, r, data, names) {
   switch (col.key) {
     case 'prefix':
       return h('span', {}, h('span', { className: `font-monospace ${r.len === 0 ? 'fw-semibold' : ''}` }, destination(r)),
-        r.from ? h('div', { className: 'text-secondary small' }, `from ${r.from}`) : null);
+        r.from ? h('div', { className: 'text-secondary small' }, t('from {source}', { source: r.from })) : null);
     case 'type': return r.type === 'unicast' ? muted('unicast') : badge(r.type, TYPE_KIND[r.type] ?? '');
     case 'next_hop':
-      if (DROPS.includes(r.type)) return muted('dropped');
-      if (r.type === 'local') return muted('this router');
+      if (DROPS.includes(r.type)) return muted(t('dropped'));
+      if (r.type === 'local') return muted(t('this router'));
       if (['broadcast', 'multicast', 'anycast'].includes(r.type)) return muted('–');
       return r.nexthops.length
-        ? h('div', {}, r.nexthops.map(n => hopLine(n.via ? mono(n.via) : muted('directly connected'),
+        ? h('div', {}, r.nexthops.map(n => hopLine(n.via ? mono(n.via) : muted(t('directly connected')),
           r.nexthops.length > 1 && n.weight != null ? muted(` ×${n.weight}`) : null)))
         : muted('–');
     case 'dev': return r.nexthops.length ? h('div', {}, r.nexthops.map(n => hopLine(deviceText(n.dev, names)))) : muted('–');
@@ -155,10 +158,10 @@ function cell(col, r, data, names) {
     default: {
       const bits = [
         r.scope && r.scope !== 'universe' ? tag(`scope ${r.scope}`) : null,
-        r.expires != null ? tag(`expires in ${fmtSpan(r.expires)}`) : null,
+        r.expires != null ? tag(t('expires in {time}', { time: fmtSpan(r.expires) })) : null,
         r.pref ? tag(`pref ${r.pref}`) : null,
         r.mtu != null ? tag(`mtu ${r.mtu}`) : null,
-        ...(r.configured ? [tag('configured static', r.configured.join(', ')), badge(r.configState ?? 'installed', r.configState === 'disabled' ? '' : r.configState ? 'warning' : 'success')] : []),
+        ...(r.configured ? [tag(t('configured static'), r.configured.join(', ')), badge(t(r.configState ?? 'installed'), r.configState === 'disabled' ? '' : r.configState ? 'warning' : 'success')] : []),
         ...[...new Set(r.nexthops.flatMap(n => n.flags))].map(flagChip),
       ].filter(Boolean);
       return bits.length ? h('span', { className: 'badge-list' }, bits) : muted('–');
@@ -186,24 +189,25 @@ export function routesCard(data, state, rerender, names, hitKey) {
   const shown = state.all ? filtered : filtered.slice(0, ROW_LIMIT);
   const total = COLS.reduce((n, c) => n + c.w, 0);
 
-  const head = COLS.map(col => (col.sort ? sortHead(col.label, col.sort, state.rsort, sort => { state.rsort = sort; rerender(); }) : h('th', {}, col.label)));
+  const head = COLS.map(col => (col.sort ? sortHead(t(col.label), col.sort, state.rsort, sort => { state.rsort = sort; rerender(); }) : h('th', {}, t(col.label))));
   const rows = shown.map(r => {
     const hit = !r.configState && hitKey === routeKey(r);
-    const down = r.nexthops.some(n => n.flags.includes('dead') || n.flags.includes('linkdown'));
+    const down = r.nexthops.some(isDownHop);
     return h('tr', { className: `${hit ? 'rt-hit table-success' : ''} ${down ? 'rt-down table-danger' : ''}`.trim() },
       COLS.map(c => h('td', { className: c.key === 'details' ? '' : 'text-truncate' }, cell(c, r, data, names))));
   });
 
-  const scope = state.table === 'all' ? 'all tables' : `table ${tableLabel(state.table, data.table_ids)}`;
-  return card([icon('signpost-split', 20), 'Routes', subtitle(`${filtered.length} of ${data.routes.length} routes · ${scope}`)],
-    [legend(['Installed routes of every origin, plus configured static routes. Entries labeled disabled, not installed or state unknown are configuration only, not active forwarding entries. The table and family filters also apply to static routes.']),
-      h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover rt-routes', style: 'table-layout: fixed; min-width: 1100px' },
-        h('colgroup', {}, COLS.map(c => h('col', { style: `width:${(c.w / total * 100).toFixed(2)}%` }))),
-        h('thead', {}, h('tr', {}, head)),
-        h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: COLS.length, className: 'text-secondary' }, 'No routes match the filter'))))),
-      filtered.length > shown.length
-        ? moreFooter(`Showing the first ${shown.length} of ${filtered.length} routes.`, `Show all ${filtered.length}`, () => { state.all = true; rerender(); })
-        : null]);
+  const scope = state.table === 'all' ? t('all tables') : t('table {name}', { name: tableLabel(state.table, data.table_ids) });
+  return h('div', { className: 'card' },
+    cardHead({ iconName: 'signpost-split', title: t('Routes'), subtitle: t('{shown} of {total} routes · {scope}', { shown: filtered.length, total: data.routes.length, scope }) }),
+    legend([t('Installed routes of every origin, plus configured static routes. Entries labeled disabled, not installed or state unknown are configuration only, not active forwarding entries. The table and family filters also apply to static routes.')]),
+    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover rt-routes', style: 'table-layout: fixed; min-width: 1100px' },
+      h('colgroup', {}, COLS.map(c => h('col', { style: `width:${(c.w / total * 100).toFixed(2)}%` }))),
+      h('thead', {}, h('tr', {}, head)),
+      h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: COLS.length, className: 'text-secondary' }, t('No routes match the filter')))))),
+    filtered.length > shown.length
+      ? moreFooter(t('Showing the first {shown} of {total} routes.', { shown: shown.length, total: filtered.length }), t('Show all {total}', { total: filtered.length }), () => { state.all = true; rerender(); })
+      : null);
 }
 
 //#endregion

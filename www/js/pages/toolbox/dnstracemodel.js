@@ -8,6 +8,7 @@
 // kdig answer; `lookup <name> <zone>` is the address of a name server that came without one (asked of the router's
 // resolver); `cname <target>` marks an alias the trace starts over for; `resolver <name>` is the router's own answer.
 import { parseBlocks } from './diagmodel.js';
+import { t } from '../../core/i18n.js';
 
 // DNSSEC algorithm numbers and DS digest types, for the labels.
 const ALGORITHMS = { 5: 'RSASHA1', 7: 'RSASHA1-NSEC3', 8: 'RSASHA256', 10: 'RSASHA512', 13: 'ECDSAP256SHA256', 14: 'ECDSAP384SHA384', 15: 'ED25519', 16: 'ED448' };
@@ -55,7 +56,7 @@ export function parseKdig(output) {
 function dsOf(records) {
   return records.filter(r => r.type === 'DS').map(r => {
     const [tag, alg, dig] = r.data.split(/\s+/);
-    return { tag: +tag, algorithm: ALGORITHMS[alg] ?? `algorithm ${alg}`, digest: DIGESTS[dig] ?? `digest ${dig}` };
+    return { tag: +tag, algorithm: ALGORITHMS[alg] ?? t('algorithm {n}', { n: alg }), digest: DIGESTS[dig] ?? `digest ${dig}` };
   });
 }
 
@@ -63,7 +64,7 @@ function dsOf(records) {
 function sigsOf(records, type) {
   return records.filter(r => r.type === 'RRSIG' && r.data.split(/\s+/)[0] === type).map(r => {
     const p = r.data.split(/\s+/);
-    return { signer: p[7] ?? '', tag: +p[6], algorithm: ALGORITHMS[p[1]] ?? `algorithm ${p[1]}`, expires: sigTime(p[4]) };
+    return { signer: p[7] ?? '', tag: +p[6], algorithm: ALGORITHMS[p[1]] ?? t('algorithm {n}', { n: p[1] }), expires: sigTime(p[4]) };
   });
 }
 
@@ -99,9 +100,9 @@ function stepOf(block, type, lookups) {
   const looked = lookups.find(l => l.name === name);
   const delegation = k.authority.find(r => r.type === 'NS');
   const signatures = sigsOf(k.answer, type);
-  const negativeSigs = ['SOA', 'NSEC', 'NSEC3'].some(t => sigsOf(k.authority, t).length > 0);
+  const negativeSigs = ['SOA', 'NSEC', 'NSEC3'].some(type_ => sigsOf(k.authority, type_).length > 0);
   return {
-    n: +n, address, server: name, zone, kind, running: block.running, rcode: k.rcode, flags: k.flags, authoritative: k.flags.includes('aa'),
+    n: +n, address, server: name, zone, kind, running: block.running, authoritative: k.flags.includes('aa'),
     rttMs: k.rttMs, proto: k.from?.proto ?? 'UDP', bytes: k.bytes, problem: k.problem,
     delegatedTo: kind === 'referral' ? delegation?.name : null, nameServers: kind === 'referral' ? nameServersOf(k) : [],
     ds: dsOf(k.authority), signedDelegation: dsOf(k.authority).length > 0,
@@ -119,10 +120,9 @@ function resolverOf(block, final) {
   const mine = new Set(records.map(r => `${r.type} ${r.data}`));
   const theirs = final?.answer?.length ? new Set(final.answer.map(r => `${r.type} ${r.data}`)) : null;
   return {
-    running: block.running, rcode: k.rcode, flags: k.flags, ad: k.flags.includes('ad'), rttMs: k.rttMs, records, problem: k.problem,
+    running: block.running, rcode: k.rcode, ad: k.flags.includes('ad'), rttMs: k.rttMs, records, problem: k.problem,
     ttl: records.length ? Math.min(...records.map(r => r.ttl)) : null,
     sameAnswer: theirs && records.length ? [...theirs].every(x => mine.has(x)) && [...mine].every(x => theirs.has(x)) : null,
-    signed: k.answer.some(r => r.type === 'RRSIG'),
   };
 }
 
@@ -175,16 +175,16 @@ export function parseDnsTrace(text, ctx = {}) {
 // The words for a step's outcome, for its heading and its badge: [kind of badge, text].
 export function stepVerdict(step) {
   switch (step.kind) {
-    case 'running': return ['info', 'Asking…'];
-    case 'referral': return ['info', 'Referral'];
-    case 'answer': return ['success', step.authoritative ? 'Authoritative answer' : 'Answer'];
-    case 'cname': return ['info', 'Alias (CNAME)'];
-    case 'nxdomain': return ['danger', 'Name does not exist'];
-    case 'nodata': return ['warning', 'No such record'];
-    case 'refused': return ['danger', 'Refused'];
-    case 'servfail': return ['danger', 'Server failure'];
-    case 'timeout': return ['danger', 'No reply'];
-    default: return ['danger', 'Failed'];
+    case 'running': return ['info', t('Asking…')];
+    case 'referral': return ['info', t('Referral')];
+    case 'answer': return ['success', step.authoritative ? t('Authoritative answer') : t('Answer')];
+    case 'cname': return ['info', t('Alias (CNAME)')];
+    case 'nxdomain': return ['danger', t('Name does not exist')];
+    case 'nodata': return ['warning', t('No such record')];
+    case 'refused': return ['danger', t('Refused')];
+    case 'servfail': return ['danger', t('Server failure')];
+    case 'timeout': return ['danger', t('No reply')];
+    default: return ['danger', t('Failed')];
   }
 }
 
@@ -193,14 +193,18 @@ export const zoneLabel = zone => (!zone || zone === '.' ? '. (root)' : zone.repl
 
 // Plain-text summary of a DNS delegation trace from the root servers.
 export function dnsTraceReport({ host, type, command, when, trace }) {
-  const out = [`DNS trace for ${host} ${type ?? 'A'}`, command, when].filter(Boolean);
+  const out = [t('DNS trace for {host} {type}', { host, type: type ?? 'A' }), command, when].filter(Boolean);
   const parts = [];
-  if (trace.outcome) parts.push(`Outcome: ${trace.outcome.toUpperCase()}`);
-  if (trace.networkMs) parts.push(`Authoritative time: ${Math.round(trace.networkMs)} ms`);
-  if (trace.dnssec?.level) parts.push(`DNSSEC: ${trace.dnssec.level} (${trace.dnssec.signed}/${trace.dnssec.total} signed delegations${trace.dnssec.answerSigned ? ', signed answer' : ''})`);
+  if (trace.outcome) parts.push(t('Outcome: {outcome}', { outcome: trace.outcome.toUpperCase() }));
+  if (trace.networkMs) parts.push(t('Authoritative time: {ms} ms', { ms: Math.round(trace.networkMs) }));
+  if (trace.dnssec?.level) {
+    const level = { signed: t('signed'), partial: t('partial'), unsigned: t('unsigned') }[trace.dnssec.level];
+    const delegations = t('{signed}/{total} signed delegations', { signed: trace.dnssec.signed, total: trace.dnssec.total });
+    parts.push(`DNSSEC: ${level} (${delegations}${trace.dnssec.answerSigned ? `, ${t('signed answer')}` : ''})`);
+  }
   if (parts.length) out.push('', parts.join(' · '));
   for (const seg of trace.segments) {
-    out.push('', seg.aliasOf ? `Alias ${seg.name} (CNAME from ${seg.aliasOf}):` : `Query ${seg.name}:`);
+    out.push('', seg.aliasOf ? t('Alias {name} (CNAME from {from}):', { name: seg.name, from: seg.aliasOf }) : t('Query {name}:', { name: seg.name }));
     for (const s of seg.steps) {
       const [, label] = stepVerdict(s);
       const time = s.rttMs != null ? `, ${Math.round(s.rttMs)} ms` : '';
@@ -212,10 +216,10 @@ export function dnsTraceReport({ host, type, command, when, trace }) {
   }
   if (trace.resolver && !trace.resolver.running) {
     const r = trace.resolver;
-    const recs = r.records.length ? r.records.map(x => `${x.type} ${x.data}`).join(', ') : (r.rcode ?? 'no answer');
-    const ad = r.ad ? ', AD validated' : '';
-    const match = r.sameAnswer === true ? ', matches authoritative' : r.sameAnswer === false ? ', differs from authoritative' : '';
-    out.push('', `Router resolver: ${recs}${r.rttMs != null ? ` (${Math.round(r.rttMs)} ms)` : ''}${ad}${match}`);
+    const recs = r.records.length ? r.records.map(x => `${x.type} ${x.data}`).join(', ') : (r.rcode ?? t('no answer'));
+    const ad = r.ad ? `, ${t('AD validated')}` : '';
+    const match = r.sameAnswer === true ? `, ${t('matches authoritative')}` : r.sameAnswer === false ? `, ${t('differs from authoritative')}` : '';
+    out.push('', t('Router resolver: {result}', { result: `${recs}${r.rttMs != null ? ` (${Math.round(r.rttMs)} ms)` : ''}${ad}${match}` }));
   }
   return out.join('\n');
 }

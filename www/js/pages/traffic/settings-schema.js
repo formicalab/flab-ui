@@ -1,14 +1,14 @@
 // What the Settings tab of the Traffic page edits: every option nlbwmon's init script (/etc/init.d/nlbwmon) reads from
 // /etc/config/nlbwmon, described as data. The meaning, the units and the defaults come from nlbwmon's README and source
 // (https://github.com/jow-/nlbwmon) and from the init script, which turns each option into a command line flag of the daemon
-// (`arg`). model.js turns this table into the form's draft, validation, effects and UCI operations, and settings.js into the
+// (`arg`). settings-model.js turns this table into the form's draft, validation, effects and UCI operations, and settings.js into the
 // controls, so supporting another option is one entry here.
 //
 // A field is { key, group, type, label, hint, ... } (the shape core/fields.js and core/forms.js use):
 //   key       the UCI option name
 //   group     the card it is shown in (see GROUPS)
 //   type      string | int | bool | list
-//   kind      how a string or list item is validated (the checks in model.js): duration | bytes | interval | path | file | network
+//   kind      how a string or list item is validated (the checks in settings-model.js): duration | bytes | interval | path | file | network
 //   arg       the daemon flag the init script gives the value to ('-i'); a bool is passed as the bare flag when on
 //   default   what the init script uses when the option is absent: shown in the empty control as "default: ...", and the
 //             state of a switch. An empty option counts as absent: the init script skips it
@@ -44,6 +44,7 @@ export const GROUPS = [
   },
 ];
 
+// The fields of the Settings form, in the order of each card.
 export const FIELDS = [
   // What is counted
   { key: 'local_network', group: 'networks', type: 'list', kind: 'network', label: 'Local networks', placeholder: 'lan, or 192.168.1.0/24',

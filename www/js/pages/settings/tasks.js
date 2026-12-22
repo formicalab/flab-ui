@@ -8,6 +8,7 @@ import { badge, button, mono } from '../../core/ui.js';
 import { openDrawer } from '../../core/drawer.js';
 import { CRON_PRESETS, describeCron, formatCrontab, parseCrontab, validateCronSchedule } from './cron-model.js';
 
+// `rawMode` shows the crontab text instead of the table; `drawer` and `activeId` are the open task editor and its job.
 const taskState = {
   rawMode: false,
   drawer: null,
@@ -16,6 +17,7 @@ const taskState = {
 
 export const tasksBusy = () => Boolean(taskState.drawer?.isOpen());
 
+// The side editor of one cron job (`existing` null adds one); accepting rewrites the crontab of the draft.
 function openTaskDrawer(ctx, entries, existing) {
   const isNew = !existing;
   const enCheck = h('input', { type: 'checkbox', className: 'form-check-input', checked: existing ? existing.enabled : true });
@@ -103,6 +105,7 @@ function openTaskDrawer(ctx, entries, existing) {
   ctx.rerender();
 }
 
+// The section: the cron jobs (table or raw text), the cron log level control and the /etc/rc.local editor.
 export function tasksPanel(ctx, cronLogControl) {
   const info = ctx.data.tasks;
   const dv = ctx.draft.tasks;
@@ -121,8 +124,8 @@ export function tasksPanel(ctx, cronLogControl) {
       button(taskState.rawMode ? t('Table view') : t('Raw crontab'), 'journal-text', () => {
         taskState.rawMode = !taskState.rawMode;
         ctx.rerender();
-      }, 'btn-outline-secondary btn-sm'),
-      canCron && !taskState.rawMode ? button('Add task', 'plus-lg', () => openTaskDrawer(ctx, entries, null), 'btn-outline-primary btn-sm') : null));
+      }, 'btn-outline-secondary'),
+      canCron && !taskState.rawMode ? button('Add task', 'plus-lg', () => openTaskDrawer(ctx, entries, null), 'btn-outline-primary') : null));
 
   let cronBody;
   if (taskState.rawMode) {
@@ -170,7 +173,7 @@ export function tasksPanel(ctx, cronLogControl) {
           h('td', { className: 'font-monospace small text-break' }, job.command),
           h('td', {}, badge(job.enabled ? t('Enabled') : t('Disabled'), job.enabled ? 'success' : '')),
           canCron ? h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' },
-            button(job.enabled ? t('Disable') : t('Enable'), null, toggle, 'btn-outline-secondary btn-sm'),
+            button(job.enabled ? t('Disable') : t('Enable'), null, toggle),
             button('', 'gear', e => { e.stopPropagation(); openEdit(); }, 'btn-icon btn-ghost-secondary', { title: t('Edit scheduled task'), ariaLabel: t('Edit scheduled task') }),
             button('', 'trash', remove, 'btn-icon btn-ghost-danger', { title: t('Remove scheduled task'), ariaLabel: t('Remove scheduled task') }))) : null);
         }))))

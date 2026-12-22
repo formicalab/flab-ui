@@ -8,6 +8,7 @@
 //   touched()  called after every edit              redraw()  redraws the page (after a change that adds or removes controls)
 import { h } from '../../core/dom.js';
 import { badge, button, muted } from '../../core/ui.js';
+import { t } from '../../core/i18n.js';
 import { fieldRow } from '../../core/forms.js';
 import { ENCRYPTIONS, IFACE_FIELDS, IFACE_GROUPS, RADIO_FIELDS, RADIO_GROUPS } from './schema.js';
 import { encryptionOffered, ifaceCtx, ifaceTitle, isShown, radioCtx, removeIface, restoreIface } from './model.js';
@@ -35,8 +36,8 @@ const GENERATION = { HT: '802.11n', VHT: '802.11ac', HE: '802.11ax', EHT: '802.1
 // An htmode in words: "HE80 · 802.11ax, 80 MHz".
 function htmodeWords(mode) {
   const m = /^(HT|VHT|HE|EHT)(\d+)([+-]?)$/.exec(mode);
-  if (m) return `${mode} · ${GENERATION[m[1]]}, ${m[2]} MHz${m[3] === '+' ? ', second channel above' : m[3] === '-' ? ', second channel below' : ''}`;
-  return mode === 'NOHT' ? 'NOHT · no 802.11n or later' : mode;
+  if (m) return `${mode} · ${GENERATION[m[1]]}, ${m[2]} MHz${m[3] === '+' ? t(', second channel above') : m[3] === '-' ? t(', second channel below') : ''}`;
+  return mode === 'NOHT' ? t('NOHT · no 802.11n or later') : mode;
 }
 
 // The field `f` of a radio with its drop-down options filled in from what the radio and the router reported: the modes the hardware
@@ -105,11 +106,11 @@ function networkControl(edit, f, id, values, off) {
   // The list sits in a box like a control, which turns red when the draft has an error on it.
   const row = h('div', { className: 'wf-nets form-control h-auto d-flex flex-wrap gap-2 gap-md-3' }, boxes.length ? boxes : muted('The router has no network interfaces.'));
   edit.inputs[id] = row;
-  return h('div', { className: 'set-field wide' }, h('label', { className: 'form-label' }, f.label), row, f.hint ? h('div', { className: 'text-secondary small set-hint' }, f.hint) : null);
+  return h('div', { className: 'set-field wide' }, h('label', { className: 'form-label' }, t(f.label)), row, f.hint ? h('div', { className: 'text-secondary small set-hint' }, t(f.hint)) : null);
 }
 
 // The pane of one group of options: its legend and the controls; `extra` is a node shown full width under the controls.
-const groupPane = (g, controls, extra) => h('div', { className: 'vstack gap-3' }, h('p', { className: 'text-secondary mb-0' }, g.legend), columns(controls, extra));
+const groupPane = (g, controls, extra) => h('div', { className: 'vstack gap-3' }, h('p', { className: 'text-secondary mb-0' }, t(g.legend)), columns(controls, extra));
 
 // Tabs (Tabler nav-tabs) over panes [{ key, title, node }], the open one remembered under `id` so a redraw keeps it. A pane that holds a control with an error is opened
 // by revealTab().
@@ -122,7 +123,7 @@ function tabbed(id, panes) {
     for (const [k, link] of links) { link.classList.toggle('active', k === key); link.setAttribute('aria-selected', String(k === key)); nodes.get(k).hidden = k !== key; }
   };
   const nav = h('ul', { className: 'nav nav-tabs', role: 'tablist' }, panes.map(p => {
-    const link = h('button', { type: 'button', className: 'nav-link', role: 'tab', onclick: () => show(p.key) }, p.title);
+    const link = h('button', { type: 'button', className: 'nav-link', role: 'tab', onclick: () => show(p.key) }, t(p.title));
     links.set(p.key, link);
     return h('li', { className: 'nav-item', role: 'presentation' }, link);
   }));
@@ -165,7 +166,7 @@ export function radioForm(name, edit, channels) {
 // by themselves and should not be changed), or nothing when the file holds none of them.
 function identity(r) {
   const rows = ['type', 'phy', 'radio', 'macaddr', 'path', 'band'].filter(k => r.values?.[k] != null && r.values[k] !== '').map(k => `${k} ${r.values[k]}`);
-  return rows.length ? h('p', { className: 'text-secondary font-monospace mb-0' }, `Identified by: ${rows.join(' · ')}. These are detected by themselves and are not edited here.`) : null;
+  return rows.length ? h('p', { className: 'text-secondary font-monospace mb-0' }, t('Identified by: {list}. These are detected by themselves and are not edited here.', { list: rows.join(' · ') })) : null;
 }
 
 //#endregion
@@ -197,13 +198,17 @@ export function ifacePanel(i, edit, live) {
     panes.push({ key: g.id, title: IFACE_TABS[g.id] ?? g.title, node: groupPane(g, controls) });
   }
   if (live?.body && !off) panes.push({ key: 'status', title: 'Status', node: live.body });
-  const what = i.mode === 'mesh' ? 'mesh point' : 'network';
+  const mesh = i.mode === 'mesh';
+  const removedText = t('"{title}" is removed when you save.', { title });
+  const sectionText = i.isNew ? t('Not saved yet. It is added as the section "{name}".', { name: i.name })
+    : i.anonymous ? t('The wifi-iface section "{section}" (unnamed).', { section: i.section }) : t('The wifi-iface section "{section}".', { section: i.section });
+  const removeLabel = i.isNew ? (mesh ? 'Discard mesh point' : 'Discard network') : (mesh ? 'Remove mesh point' : 'Remove network');
   const footer = off
-    ? [muted(`"${title}" is removed when you save.`), button('Undo', 'arrow-counterclockwise', () => { restoreIface(edit.draft, i.id); edit.touched(); edit.redraw(); })]
-    : [muted(i.isNew ? `Not saved yet. It is added as the section "${i.name}".` : `The wifi-iface section "${i.section}"${i.anonymous ? ' (unnamed)' : ''}.`),
-      button(i.isNew ? `Discard ${what}` : `Remove ${what}`, 'trash', () => { removeIface(edit.draft, i.id); edit.touched(); edit.redraw(); }, 'btn-outline-secondary',
-        { disabled: !edit.canEdit, title: `Remove the ${what} ${title}` })];
-  const form = h('div', { className: 'vstack gap-3 wf-panel' }, off ? muted(`"${title}" is removed when you save.`) : tabbed(`if:${i.id}`, panes));
+    ? [muted(removedText), button('Undo', 'arrow-counterclockwise', () => { restoreIface(edit.draft, i.id); edit.touched(); edit.redraw(); })]
+    : [muted(sectionText),
+      button(removeLabel, 'trash', () => { removeIface(edit.draft, i.id); edit.touched(); edit.redraw(); }, 'btn-outline-secondary',
+        { disabled: !edit.canEdit, title: mesh ? t('Remove the mesh point {title}', { title }) : t('Remove the network {title}', { title }) })];
+  const form = h('div', { className: 'vstack gap-3 wf-panel' }, off ? muted(removedText) : tabbed(`if:${i.id}`, panes));
   if (off) form.classList.add('opacity-50');
   return { body: form, footer };
 }

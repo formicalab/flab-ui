@@ -1,24 +1,29 @@
 // PJSIP Logger section of the Overview tab: live SIP packet capture via Asterisk's in-memory ring buffer (`res_pjsip_history.so`).
 import { h, onActivate } from '../../core/dom.js';
 import { searchControl } from '../../core/controls.js';
+import { saveFile } from '../../core/download.js';
 import { icon } from '../../core/icons.js';
 import { can, ubus } from '../../core/ubus.js';
 import { badge, button, emptyState, mono, muted, spinner } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
 import { acard, dataTable } from './parts.js';
 import { historyEntries, historyExpanded, reload, rerender, state } from './state.js';
+import { appLocale } from '../../core/format.js';
 
+// A packet's capture time, as the browser's local time.
 function fmtTime(epoch) {
   if (!epoch) return '—';
-  return new Date(epoch * 1000).toLocaleTimeString();
+  return new Date(epoch * 1000).toLocaleTimeString(appLocale());
 }
 
+// The direction of a packet: received (RX) or sent (TX).
 function dirTag(dir) {
   const rx = dir === 'rx';
   return h('span', { className: `text-nowrap ${rx ? 'text-success' : 'text-azure'}` },
     icon(rx ? 'arrow-down' : 'arrow-up'), ' ', rx ? 'RX' : 'TX');
 }
 
+// Starts, stops or clears the capture on the router, then reads the page again.
 async function runControl(action) {
   state.historyBusy = true;
   rerender();
@@ -37,6 +42,7 @@ async function runControl(action) {
   }
 }
 
+// Expands or collapses one packet row; the full SIP message is fetched the first time it is opened.
 async function toggleCompactEntry(e) {
   if (historyExpanded.has(e.num)) {
     historyExpanded.delete(e.num);
@@ -52,10 +58,11 @@ async function toggleCompactEntry(e) {
         historyEntries.set(e.num, { ...e, addr: res.addr, raw: res.raw });
         rerender();
       }
-    } catch { /* keep expanded row; user can still open drawer or retry */ }
+    } catch { /* keep expanded row; collapsing and expanding it again retries */ }
   }
 }
 
+// The packet list: one row per packet, followed by its full message when expanded.
 function packetTable(filtered) {
   const rows = [];
   for (const e of filtered) {
@@ -85,6 +92,7 @@ function packetTable(filtered) {
     dataTable(['#', 'Time', 'Dir', 'Address', 'SIP Message'], h('tbody', {}, rows)));
 }
 
+// Saves the visible packets, oldest first, as a text file in the style of the Asterisk CLI.
 function exportTxt(entries) {
   const ordered = [...entries].sort((a, b) => a.num - b.num);
   const text = ordered.map(e => {
@@ -93,15 +101,10 @@ function exportTxt(entries) {
     const head = `<--- #${e.num} ${dir} ${e.addr}${stamp ? ` at ${stamp}` : ''} --->`;
     return `${head}\n${e.raw || e.message || ''}`;
   }).join('\n\n');
-  const blob = new Blob([text + '\n'], { type: 'text/plain;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `pjsip-log-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.txt`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  saveFile(`pjsip-log-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.txt`, text + '\n', 'text/plain;charset=utf-8');
 }
 
+// The PJSIP Logger card: the capture state and its buttons, the direction and text filters, and the packets newest first.
 export function pjsipLoggerCard(hist, running) {
   if (!running || !hist?.available) {
     return acard('list-ul', 'PJSIP Logger', emptyState('Asterisk is not running or PJSIP history is not available.'));
@@ -122,9 +125,9 @@ export function pjsipLoggerCard(hist, running) {
 
   const controls = [
     badge(enabled ? 'Capturing' : 'Stopped', enabled ? 'success' : ''),
-    button('Export', 'download', () => exportTxt(filtered), 'btn-outline-secondary btn-sm', { disabled: !filtered.length, title: 'Export visible packets as a text file' }),
-    canControl ? button(enabled ? 'Stop' : 'Start', enabled ? 'x-circle' : 'play-fill', () => runControl(enabled ? 'off' : 'on'), enabled ? 'btn-outline-danger btn-sm' : 'btn-primary btn-sm', { disabled: busy }) : null,
-    canControl ? button('Clear', 'trash', () => runControl('clear'), 'btn-outline-secondary btn-sm', { disabled: busy || !entries.length }) : null,
+    button('Export', 'download', () => exportTxt(filtered), 'btn-outline-secondary', { disabled: !filtered.length, title: 'Export visible packets as a text file' }),
+    canControl ? button(enabled ? 'Stop' : 'Start', enabled ? 'x-circle' : 'play-fill', () => runControl(enabled ? 'off' : 'on'), enabled ? 'btn-outline-danger' : 'btn-primary', { disabled: busy }) : null,
+    canControl ? button('Clear', 'trash', () => runControl('clear'), 'btn-outline-secondary', { disabled: busy || !entries.length }) : null,
   ].filter(Boolean);
 
   const allExpanded = filtered.length > 0 && filtered.every(e => historyExpanded.has(e.num));
@@ -134,7 +137,6 @@ export function pjsipLoggerCard(hist, running) {
     h('select', {
       className: 'form-select form-select-sm w-auto ast-pjsip-filter',
       ariaLabel: t('Direction'),
-      value: dir,
       onchange: e => { state.hdir = e.target.value; rerender(); },
     },
       h('option', { value: 'all', selected: dir === 'all' }, t('All directions')),
@@ -143,8 +145,8 @@ export function pjsipLoggerCard(hist, running) {
     ),
     searchControl(state, 'hfilter', rerender, 'Filter by address, header or SIP message…',
       { small: true, inputCls: 'ast-pjsip-filter', style: 'flex: 1 1 14rem; max-width: 22rem' }),
-    button('Expand all', 'chevron-down', () => { for (const e of filtered) historyExpanded.add(e.num); rerender(); }, 'btn-outline-secondary btn-sm', { disabled: !filtered.length || allExpanded }),
-    button('Collapse all', 'chevron-up', () => { for (const e of filtered) historyExpanded.delete(e.num); rerender(); }, 'btn-outline-secondary btn-sm', { disabled: !anyExpanded }),
+    button('Expand all', 'chevron-down', () => { for (const e of filtered) historyExpanded.add(e.num); rerender(); }, 'btn-outline-secondary', { disabled: !filtered.length || allExpanded }),
+    button('Collapse all', 'chevron-up', () => { for (const e of filtered) historyExpanded.delete(e.num); rerender(); }, 'btn-outline-secondary', { disabled: !anyExpanded }),
     h('span', { className: 'ms-auto small text-secondary' },
       q || dir !== 'all'
         ? t('{shown} of {total}', { shown: filtered.length, total: entries.length })

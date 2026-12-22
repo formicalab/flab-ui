@@ -155,8 +155,7 @@ function globalsCard(dp) {
 // and of the tester, see tester.testerView).
 export function browseView(dp, map, panels) {
   const ctx = dp.contexts.find(c => c.name === state.ctx);
-  if (ctx) state.ctx = ctx.name;
-  else if (![MAP, GLOBALS, TESTER].includes(state.ctx) || (state.ctx === GLOBALS && !dp.globals.length)) state.ctx = ALL;
+  if (!ctx && (![MAP, GLOBALS, TESTER].includes(state.ctx) || (state.ctx === GLOBALS && !dp.globals.length))) state.ctx = ALL;
   if (!dp.contexts.length && !dp.globals.length) return emptyState('The dialplan has no context.');
   const found = dp.contexts.map(c => [c, c.extensions.filter(e => matches(e, state.dq))]).filter(([, es]) => es.length);
   const items = [

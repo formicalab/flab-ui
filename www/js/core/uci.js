@@ -16,6 +16,7 @@
 // method below. Pages do not call the steps one by one: applyChange() at the bottom runs stage, apply, verify
 // and confirm with rollback protection and explicit recovery errors.
 import { AuthError, REQUEST_TIMEOUT_MS, ubus } from './ubus.js';
+import { t } from './i18n.js';
 
 // Seconds the router waits for `confirm` after an apply before it rolls the change back.
 export const APPLY_TIMEOUT_S = 30;
@@ -59,7 +60,7 @@ export function createUci(call) {
       const r = (await call('uci', 'changes', config ? { config } : {}))?.changes;
       if (!r || typeof r !== 'object' || (Array.isArray(r) && !config && r.length)
         || (!Array.isArray(r) && Object.values(r).some(list => !Array.isArray(list)))) {
-        throw new Error('The router sent an unreadable reply to uci.changes; staged changes could not be checked.');
+        throw new Error(t('The router sent an unreadable reply to uci.changes; staged changes could not be checked.'));
       }
       return Array.isArray(r) ? (r.length ? { [config]: r } : {}) : r;
     },
@@ -110,7 +111,7 @@ let applying = false;
 export async function applyChange(ed, configs, stage, verify, {
   timeoutS = APPLY_TIMEOUT_S, settleMs = SETTLE_MS, sleep = ms => new Promise(r => setTimeout(r, ms)), now = () => performance.now(),
 } = {}) {
-  if (applying) throw new Error('Another configuration change is already in progress; wait for it to finish.');
+  if (applying) throw new Error(t('Another configuration change is already in progress; wait for it to finish.'));
   applying = true;
   // An AuthError among the causes stays an AuthError, so that the shell still sends the user to the sign-in screen.
   const failure = (message, errors) => new (errors.some(e => e instanceof AuthError) ? AuthError : Error)(message, { cause: errors[0] });
@@ -127,7 +128,7 @@ export async function applyChange(ed, configs, stage, verify, {
   const fail = async (e, outcome) => {
     const cleanup = await discard();
     const detail = cleanup.length
-      ? ` Staged changes could not be discarded: ${cleanup.map(({ config, error }) => `"${config}": ${error.message}`).join('; ')}. Staged changes may remain; discard them before saving again.`
+      ? ` ${t('Staged changes could not be discarded: {list}. Staged changes may remain; discard them before saving again.', { list: cleanup.map(({ config, error }) => `"${config}": ${error.message}`).join('; ') })}`
       : '';
     throw failure(`${outcome}${e.message}${detail}`, [e, ...cleanup.map(c => c.error)]);
   };
@@ -136,24 +137,29 @@ export async function applyChange(ed, configs, stage, verify, {
     try { await ed.rollback(); }
     catch (rollbackError) {
       const uncertainty = phase === 'Confirmation'
-        ? 'Confirmation may have succeeded despite a lost reply; automatic rollback is not guaranteed. '
-        : 'The change may still be applied; automatic rollback may still be pending. ';
-      const outcome = `${phase} failed; the outcome is uncertain. Rollback could not be confirmed: ${rollbackError.message}. `
-        + `${uncertainty}Check the router before saving again. Original error: `;
-      const combined = failure(`${outcome}${e.message}`, [e, rollbackError]);
+        ? t('Confirmation may have succeeded despite a lost reply; automatic rollback is not guaranteed.')
+        : t('The change may still be applied; automatic rollback may still be pending.');
+      const failed = { Apply: t('Apply failed'), Verification: t('Verification failed'), Confirmation: t('Confirmation failed') }[phase];
+      const combined = failure(t('{failed}; the outcome is uncertain. Rollback could not be confirmed: {rollback}. {uncertainty} Check the router before saving again. Original error: {error}',
+        { failed, rollback: rollbackError.message, uncertainty, error: e.message }), [e, rollbackError]);
       return fail(combined, '');
     }
-    return fail(e, `The change was rolled back (confirmed by the router) after ${phase.toLowerCase()} failed: `);
+    const rolledBack = {
+      Apply: t('The change was rolled back (confirmed by the router) after apply failed:'),
+      Verification: t('The change was rolled back (confirmed by the router) after verification failed:'),
+      Confirmation: t('The change was rolled back (confirmed by the router) after confirmation failed:'),
+    }[phase];
+    return fail(e, `${rolledBack} `);
   };
   try {
     let changes;
     try { changes = await ed.changes(); }
     catch (e) {
-      throw failure(`Staged changes could not be checked for the entire session; no changes were staged or applied. ${e.message}`, [e]);
+      throw failure(t('Staged changes could not be checked for the entire session; no changes were staged or applied. {message}', { message: e.message }), [e]);
     }
     const staged = Object.entries(changes).filter(([, list]) => list.length);
     const n = staged.reduce((sum, [, list]) => sum + list.length, 0);
-    if (n) throw new Error(`${n} change(s) are already staged in this session (${staged.map(([name]) => `"${name}"`).join(', ')}); saving would apply them too. Discard or resolve them first.`);
+    if (n) throw new Error(t('{n} change(s) are already staged in this session ({configs}); saving would apply them too. Discard or resolve them first.', { n, configs: staged.map(([name]) => `"${name}"`).join(', ') }));
     try { await stage(ed); }
     catch (e) { await fail(e, ''); }
     // Start conservatively before the apply request, and reserve one whole request deadline for confirm: past this moment the countdown may
@@ -164,7 +170,7 @@ export async function applyChange(ed, configs, stage, verify, {
     try {
       await sleep(settleMs);
       await verify();
-      if (now() >= confirmBy) throw new Error('The rollback confirmation window is too short to safely confirm the change.');
+      if (now() >= confirmBy) throw new Error(t('The rollback confirmation window is too short to safely confirm the change.'));
     } catch (e) { await recover(e, 'Verification'); }
     try { await ed.confirm(); }
     catch (e) {

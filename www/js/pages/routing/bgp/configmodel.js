@@ -3,6 +3,8 @@
 // the file. The scanner understands BIRD's comments (`#` to the end of the line and `/* ... */`) and double-quoted strings, so a brace or
 // a keyword inside either never counts. The file that reaches the browser already has its secrets redacted (flab.bgp config).
 
+import { t, tn } from '../../../core/i18n.js';
+
 //#region Scanning
 
 // The text with comments and the insides of strings replaced by spaces (newlines kept, so offsets and lines stay the same), and for each
@@ -246,9 +248,7 @@ export function channelPolicy(config, name, channel) {
 //#region Review
 
 // "a", "a and b", "a, b and c".
-const listOf = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-// "session" or "sessions" for a count.
-const sessions = n => n === 1 ? 'session' : 'sessions';
+const listOf = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${t('and')} ${names.at(-1)}`;
 
 // Findings about the configuration file itself, as [{ level, text }] in the shape of the backend's findings: whether BIRD has read the
 // file since it was changed, whether every configured BGP protocol is running, and, for the external sessions, authentication, route
@@ -261,11 +261,11 @@ export function reviewConfig(data) {
   const out = [];
   const modified = reply.mtime, loaded = data.daemon?.reconfigured;
   if (modified != null && loaded != null && modified > loaded) {
-    out.push({ level: 'warn', text: `${reply.path} was changed after BIRD last read its configuration, so the running state may differ from the file. Run "birdc configure" (or restart BIRD) to apply it.` });
+    out.push({ level: 'warn', text: t('{path} was changed after BIRD last read its configuration, so the running state may differ from the file. Run "birdc configure" (or restart BIRD) to apply it.', { path: reply.path }) });
   }
   const running = new Set(data.peers.map(p => p.name));
   const absent = config.blocks.filter(b => b.kind === 'protocol' && b.type === 'bgp' && nameOf(b) && !running.has(nameOf(b))).map(nameOf);
-  if (absent.length) out.push({ level: 'warn', text: `${listOf(absent)} ${absent.length === 1 ? 'is' : 'are'} in ${reply.path} but not running in BIRD.` });
+  if (absent.length) out.push({ level: 'warn', text: tn('{list} is in {path} but not running in BIRD.', '{list} are in {path} but not running in BIRD.', absent.length, { list: listOf(absent), path: reply.path }) });
 
   const external = data.peers.filter(p => /\bexternal\b/.test(p.session ?? ''));
   const bad = { auth: [], limit: [], importAll: [], exportAll: [] };
@@ -277,10 +277,10 @@ export function reviewConfig(data) {
     if (o.importAll) bad.importAll.push(p.name);
     if (o.exportAll) bad.exportAll.push(p.name);
   }
-  if (bad.importAll.length) out.push({ level: 'warn', text: `${listOf(bad.importAll)} import every route a peer sends (import all), so only the peer's own discipline protects the routing table.` });
-  if (bad.exportAll.length) out.push({ level: 'warn', text: `${listOf(bad.exportAll)} announce every route to the peer (export all) instead of an allow-list.` });
-  if (bad.limit.length) out.push({ level: 'info', text: `No route limit (import limit or receive limit) on the external ${sessions(bad.limit.length)} ${listOf(bad.limit)}: a peer that sends far too many routes would not be stopped.` });
-  if (bad.auth.length) out.push({ level: 'info', text: `No TCP authentication (MD5 or AO) on the external ${sessions(bad.auth.length)} ${listOf(bad.auth)}.` });
+  if (bad.importAll.length) out.push({ level: 'warn', text: t('{list} import every route a peer sends (import all), so only the peer\'s own discipline protects the routing table.', { list: listOf(bad.importAll) }) });
+  if (bad.exportAll.length) out.push({ level: 'warn', text: t('{list} announce every route to the peer (export all) instead of an allow-list.', { list: listOf(bad.exportAll) }) });
+  if (bad.limit.length) out.push({ level: 'info', text: tn('No route limit (import limit or receive limit) on the external session {list}: a peer that sends far too many routes would not be stopped.', 'No route limit (import limit or receive limit) on the external sessions {list}: a peer that sends far too many routes would not be stopped.', bad.limit.length, { list: listOf(bad.limit) }) });
+  if (bad.auth.length) out.push({ level: 'info', text: tn('No TCP authentication (MD5 or AO) on the external session {list}.', 'No TCP authentication (MD5 or AO) on the external sessions {list}.', bad.auth.length, { list: listOf(bad.auth) }) });
   return out;
 }
 

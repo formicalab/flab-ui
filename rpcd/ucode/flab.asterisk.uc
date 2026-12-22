@@ -18,7 +18,8 @@
 
 import { deferred } from 'flab.worker';
 import { readfile, writefile, stat, open, lsdir, unlink } from 'fs';
-import { command_result, fixture_time, one_line, process_age, sysfs, uci_all, record_file } from 'flab.util';
+import { command_result, fixture_time, one_line, process_age, sysfs, uci_all, record_file, key_of } from 'flab.util';
+import { stem } from 'flab.exec';
 
 const BINARY = '/usr/sbin/asterisk';
 const CONF_DIR = '/etc/asterisk';
@@ -41,7 +42,6 @@ const MAX_TRANSPORT_DETAIL = 8;
 // names the files), and the plugin's own file reads come from <dir>/file_*.txt. With FLAB_RECORD=<dir> the real files are saved too.
 const FIXTURES = getenv('FLAB_FIXTURES');
 const RECORD = getenv('FLAB_RECORD');
-const slug = (s) => replace(s, /[^A-Za-z0-9]+/g, '_');
 
 //#region commands and files
 
@@ -64,7 +64,7 @@ function installed() {
 
 // Text and size/mtime of a file, or null when it cannot be read. `tail` reads only the last MAX_LOG_TAIL bytes.
 function read_file(path, limit, tail) {
-	let name = slug(path);
+	let name = stem(path);
 	if (FIXTURES) {
 		let text = readfile(`${FIXTURES}/file_${name}.txt`);
 		if (text == null)
@@ -97,11 +97,6 @@ function read_file(path, limit, tail) {
 		record_file(`file_${name}.meta.json`, sprintf('%J', { size: st.size, mtime: st.mtime }));
 	}
 	return { text, size: st.size, mtime: st.mtime };
-}
-
-// Normalized object key for a label: lower case, runs of non-alphanumerics become "_" ("Maximum calls" -> "maximum_calls").
-function key_of(text) {
-	return lc(replace(trim(text), /[^A-Za-z0-9]+/g, '_'));
 }
 
 // Numeric value, or null for anything else.
@@ -215,14 +210,14 @@ function parse_settings(text) {
 	return v;
 }
 
-// `module show` -> [{ name, desc, use, status, support }]. The description column overflows for long names, so each line is read from the
-// right: use count, status and support level are single words.
+// `module show` -> [{ name, desc, use, status }]. The description column overflows for long names, so each line is read from the
+// right: use count, status and support level (not returned) are single words.
 function parse_modules(text) {
 	let out = [];
 	for (let line in split(text ?? '', '\n')) {
-		let m = match(line, /^([A-Za-z0-9_.-]+\.so)[ ]+(.*[^ ])[ ]+([0-9]+)[ ]+(Running|Not Running|Failed)[ ]+([A-Za-z]+)[ ]*$/);
+		let m = match(line, /^([A-Za-z0-9_.-]+\.so)[ ]+(.*[^ ])[ ]+([0-9]+)[ ]+(Running|Not Running|Failed)[ ]+[A-Za-z]+[ ]*$/);
 		if (m)
-			push(out, { name: m[1], desc: m[2], use: +m[3], status: m[4], support: m[5] });
+			push(out, { name: m[1], desc: m[2], use: +m[3], status: m[4] });
 	}
 	return out;
 }
@@ -259,24 +254,25 @@ function parse_cdr(text) {
 	return { enabled: en ? en[1] == 'Enabled' : null, backends };
 }
 
-// `pjsip show registrations` or `pjsip list registrations` -> [{ name, server_uri, auth, status, expires }].
+// `pjsip show registrations` or `pjsip list registrations` -> [{ name, auth, status, expires }] (the server URI after the name
+// is returned in the settings instead).
 function parse_registrations(text) {
 	let out = [];
 	for (let line in table_lines(text)) {
-		let m = match(line, /^[ ]+([^ \/]+)\/([^ ]+)[ ]+([^ ]+)[ ]+([A-Za-z]+)([ ]+\(exp\. ([0-9]+)s\))?[ ]*$/);
+		let m = match(line, /^[ ]+([^ \/]+)\/[^ ]+[ ]+([^ ]+)[ ]+([A-Za-z]+)([ ]+\(exp\. ([0-9]+)s\))?[ ]*$/);
 		if (m)
-			push(out, { name: m[1], server_uri: m[2], auth: m[3], status: m[4], expires: number_or_null(m[6]) });
+			push(out, { name: m[1], auth: m[2], status: m[3], expires: number_or_null(m[5]) });
 	}
 	return out;
 }
 
-// `pjsip show transports` -> [{ name, type, cos, tos, bind }].
+// `pjsip show transports` -> [{ name, type, bind }] (the COS and TOS columns are skipped).
 function parse_transports(text) {
 	let out = [];
 	for (let line in table_lines(text)) {
-		let m = match(line, /^Transport:[ ]+([^ ]+)[ ]+([a-z0-9]+)[ ]+([0-9]+)[ ]+([0-9]+)[ ]+(.*[^ ])[ ]*$/);
+		let m = match(line, /^Transport:[ ]+([^ ]+)[ ]+([a-z0-9]+)[ ]+[0-9]+[ ]+[0-9]+[ ]+(.*[^ ])[ ]*$/);
 		if (m)
-			push(out, { name: m[1], type: m[2], cos: +m[3], tos: +m[4], bind: m[5] });
+			push(out, { name: m[1], type: m[2], bind: m[3] });
 	}
 	return out;
 }
@@ -310,7 +306,7 @@ function param_all(params, name) {
 // Each endpoint is a block: the "Endpoint:" line, then its auths, AORs (with their contacts), transport, identifies (with their match
 // criteria) and active channels. The pattern for each line is the one in the table header of the same output.
 function parse_endpoints(text) {
-	let out = [], ep = null, aor = null, ident = null, call = null;
+	let out = [], ep = null, ident = null, call = null;
 	for (let line in table_lines(text)) {
 		let m;
 		if ((m = match(line, /^ Endpoint:[ ]+(.*[^ ])[ ]+(Unavailable|Not in use|In use|Busy|Ringing|Ring\+Inuse|On Hold|Invalid|Unknown)[ ]+([0-9]+) of ([0-9]+|inf)[ ]*$/))) {
@@ -321,7 +317,7 @@ function parse_endpoints(text) {
 				auths: [], aors: [], contacts: [], transport: null, identifies: [], calls: [],
 			};
 			push(out, ep);
-			aor = ident = call = null;
+			ident = call = null;
 		}
 		else if (!ep) {
 			continue;
@@ -330,14 +326,13 @@ function parse_endpoints(text) {
 			push(ep.auths, { dir: m[1] == 'InAuth' ? 'in' : 'out', id: m[2], username: m[3] });
 		}
 		else if ((m = match(line, /^[ ]+Aor:[ ]+([^ ]+)[ ]+([0-9]+)[ ]*$/))) {
-			aor = { name: m[1], max_contacts: +m[2] };
-			push(ep.aors, aor);
+			push(ep.aors, { name: m[1], max_contacts: +m[2] });
 		}
 		else if ((m = match(line, /^[ ]+Contact:[ ]+([^\/ ]+)\/([^ ]+)[ ]+([0-9a-fA-F]+)[ ]+([A-Za-z]+)[ ]+([0-9A-Za-z.]+)[ ]*$/))) {
 			push(ep.contacts, { aor: m[1], uri: m[2], hash: m[3], status: m[4], rtt: number_or_null(m[5]) });
 		}
-		else if ((m = match(line, /^[ ]+Transport:[ ]+([^ ]+)[ ]+([a-z0-9]+)[ ]+([0-9]+)[ ]+([0-9]+)[ ]+(.*[^ ])[ ]*$/))) {
-			ep.transport = { name: m[1], type: m[2], bind: m[5] };
+		else if ((m = match(line, /^[ ]+Transport:[ ]+([^ ]+)[ ]+[a-z0-9]+[ ]+[0-9]+[ ]+[0-9]+[ ]+.*[^ ][ ]*$/))) {
+			ep.transport = { name: m[1] };
 		}
 		else if ((m = match(line, /^[ ]+Identify:[ ]+([^\/ ]+)\/([^ ]+)[ ]*$/))) {
 			ident = { name: m[2], matches: [] };
@@ -357,8 +352,9 @@ function parse_endpoints(text) {
 	return out;
 }
 
-// `core show channels concise` -> [{ channel, context, exten, priority, state, app, data, callerid, duration, bridge, uniqueid }].
-// Concise lines have 14 fields separated by "!" (Asterisk's CONCISE_FORMAT_STRING).
+// `core show channels concise` -> [{ channel, context, exten, priority, state, app, callerid, duration, bridge, uniqueid }].
+// Concise lines have 14 fields separated by "!" (Asterisk's CONCISE_FORMAT_STRING). Field 7, the arguments of the application, can
+// hold dialed digits or a PIN being compared and is never passed on.
 function parse_channels(text) {
 	let out = [];
 	for (let line in split(text ?? '', '\n')) {
@@ -366,7 +362,7 @@ function parse_channels(text) {
 		if (length(f) < 12 || !match(f[0], /^[A-Za-z]+\//))
 			continue;
 		push(out, {
-			channel: f[0], context: f[1], exten: f[2], priority: number_or_null(f[3]), state: f[4], app: f[5], data: f[6], callerid: f[7],
+			channel: f[0], context: f[1], exten: f[2], priority: number_or_null(f[3]), state: f[4], app: f[5], callerid: f[7],
 			duration: number_or_null(f[11]), bridge: f[12] ?? '', uniqueid: f[13] ?? '',
 		});
 	}
@@ -444,13 +440,15 @@ function parse_globals(text, counter) {
 const MONTHS = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
 
 // "Nov 20 07:07:02" (no year in Asterisk's log) -> epoch seconds, taking the latest year that is not in the future; null when unreadable.
-function log_time(text, now) {
+// `gmt` reads the time as GMT instead of local time.
+function log_time(text, now, gmt) {
 	let m = match(text ?? '', /^([A-Z][a-z]{2})[ ]+([0-9]{1,2}) ([0-9]{2}):([0-9]{2}):([0-9]{2})$/);
 	if (!m || !MONTHS[m[1]])
 		return null;
+	let to_epoch = gmt ? timegm : timelocal;
 	let year = localtime(now).year;
-	let at = timelocal({ year, mon: MONTHS[m[1]], mday: +m[2], hour: +m[3], min: +m[4], sec: +m[5], isdst: -1 });
-	return at > now + 86400 ? timelocal({ year: year - 1, mon: MONTHS[m[1]], mday: +m[2], hour: +m[3], min: +m[4], sec: +m[5], isdst: -1 }) : at;
+	let at = to_epoch({ year, mon: MONTHS[m[1]], mday: +m[2], hour: +m[3], min: +m[4], sec: +m[5], isdst: -1 });
+	return at > now + 86400 ? to_epoch({ year: year - 1, mon: MONTHS[m[1]], mday: +m[2], hour: +m[3], min: +m[4], sec: +m[5], isdst: -1 }) : at;
 }
 
 // Log lines that are not a fault. On musl (OpenWrt) the resolver API cannot list the nameservers, so res_pjsip always logs this at start and
@@ -467,11 +465,13 @@ function recent_problems(now) {
 	if (!file)
 		return { available: false, entries: [] };
 	let entries = [];
+	// Asterisk converts log times with /etc/localtime, not /etc/TZ: with no zone file behind it (no zoneinfo package) it writes GMT.
+	let gmt = stat('/etc/localtime') == null;
 	for (let line in split(file.text, '\n')) {
 		let m = match(line, /^\[([^\]]+)\] (NOTICE|WARNING|ERROR|FATAL)\[[0-9]+\](\[[^\]]*\])? ([^ :]+): (.*)$/);
 		if (!m)
 			continue;
-		let e = { at: log_time(m[1], now), time: m[1], level: lc(m[2]), source: m[4], text: m[5] };
+		let e = { at: log_time(m[1], now, gmt), time: m[1], level: lc(m[2]), source: m[4], text: m[5] };
 		for (let b in BENIGN)
 			if (e.source == b.source && match(e.text, b.text))
 				e.benign = b.why;
@@ -553,8 +553,8 @@ function cdr_call(line) {
 		did: cdr_did(f[0]),
 		id: f[16], linked: f[19] || f[16], start, answer: cdr_time(f[10]), end: cdr_time(f[11]),
 		duration: number_or_null(f[12]), billsec: number_or_null(f[13]), disposition: f[14],
-		src: f[1], dst: f[2], clid: f[4], context: f[3], app: f[7],
-		channel: f[5], dstchannel: f[6], from_endpoint: channel_endpoint(f[5]), to_endpoint: channel_endpoint(f[6]),
+		src: f[1], dst: f[2], clid: f[4],
+		dstchannel: f[6], from_endpoint: channel_endpoint(f[5]), to_endpoint: channel_endpoint(f[6]),
 	};
 }
 
@@ -563,11 +563,10 @@ function cdr_call(line) {
 function calls() {
 	let up = installed();
 	let cdr = parse_cdr(up ? cli('cdr show status') : null);
-	let out = { installed: up, enabled: cdr.enabled, backends: cdr.backends, csv: index(cdr.backends, 'csv') >= 0, file: CDR_FILE, entries: [], truncated: false, size: null };
+	let out = { installed: up, enabled: cdr.enabled, backends: cdr.backends, csv: index(cdr.backends, 'csv') >= 0, file: CDR_FILE, entries: [], truncated: false };
 	let file = read_file(CDR_FILE, MAX_CDR_TAIL, true);
 	if (!file)
 		return out;
-	out.size = file.size;
 	out.truncated = file.size > MAX_CDR_TAIL;
 	let lines = split(file.text, '\n');
 	for (let i = length(lines) - 1; i >= 0 && length(out.entries) < MAX_CALLS; i--) {
@@ -602,7 +601,7 @@ function active_lines(text) {
 	return n;
 }
 
-// The configuration files: [{ name, key, path, size, mtime, active }] (active = lines that are not comments, null when only stat'ed).
+// The configuration files: [{ name, key, path, mtime, active }] (active = lines that are not comments, null when only stat'ed).
 function conf_index(with_active) {
 	if (FIXTURES)
 		return json(readfile(`${FIXTURES}/conf_index.json`) ?? '[]');
@@ -616,11 +615,11 @@ function conf_index(with_active) {
 		let active = null;
 		if (with_active)
 			active = active_lines(readfile(`${CONF_DIR}/${name}`, MAX_CONFIG) ?? '');
-		push(out, { name, key: name, path: `${CONF_DIR}/${name}`, size: st.size, mtime: st.mtime, active });
+		push(out, { name, key: name, path: `${CONF_DIR}/${name}`, mtime: st.mtime, active });
 	}
 	let uci = stat(UCI_FILE);
 	if (uci)
-		push(out, { name: 'asterisk (UCI)', key: 'uci', path: UCI_FILE, size: uci.size, mtime: uci.mtime,
+		push(out, { name: 'asterisk (UCI)', key: 'uci', path: UCI_FILE, mtime: uci.mtime,
 			active: with_active ? active_lines(readfile(UCI_FILE, MAX_CONFIG) ?? '') : null });
 	if (RECORD)
 		record_file('conf_index.json', sprintf('%J', out));
@@ -691,18 +690,24 @@ function findings(s) {
 	let sum = s.summary;
 	for (let r in sum.registrations_list)
 		if (r.status != 'Registered')
-			push(out, { level: 'bad', text: `The registration ${r.name} is ${r.status}: calls through that trunk will fail.` });
+			push(out, { level: 'bad', text: `The registration ${r.name} is ${r.status}: calls through that trunk will fail.`,
+				key: 'The registration {name} is {status}: calls through that trunk will fail.', vars: { name: r.name, status: r.status } });
 	for (let e in sum.endpoints_list)
 		if (e.state == 'Unavailable')
-			push(out, { level: 'warn', text: `Endpoint ${e.name} is unavailable: it has no reachable contact, so calls to it fail.` });
+			push(out, { level: 'warn', text: `Endpoint ${e.name} is unavailable: it has no reachable contact, so calls to it fail.`,
+				key: 'Endpoint {name} is unavailable: it has no reachable contact, so calls to it fail.', vars: { name: e.name } });
 	for (let f in s.changed_files)
-		push(out, { level: 'warn', text: `${f} was changed after Asterisk last loaded its configuration: use Reload on this page (or asterisk -rx "core reload") to apply the change.` });
+		push(out, { level: 'warn', text: `${f} was changed after Asterisk last loaded its configuration: use Reload on this page (or asterisk -rx "core reload") to apply the change.`,
+			key: '{file} was changed after Asterisk last loaded its configuration: use Reload on this page (or asterisk -rx "core reload") to apply the change.', vars: { file: f } });
 	let day = s.now - 86400, errors = filter(s.problems.entries, (p) => p.level == 'error' && p.at != null && p.at >= day && !p.benign);
 	if (length(errors))
-		push(out, { level: 'warn', text: `${length(errors)} error${length(errors) == 1 ? '' : 's'} in the Asterisk log in the last 24 hours; the latest: ${errors[length(errors) - 1].text}` });
+		push(out, { level: 'warn', text: `${length(errors)} error${length(errors) == 1 ? '' : 's'} in the Asterisk log in the last 24 hours; the latest: ${errors[length(errors) - 1].text}`,
+			key: length(errors) == 1 ? '{n} error in the Asterisk log in the last 24 hours; the latest: {text}' : '{n} errors in the Asterisk log in the last 24 hours; the latest: {text}',
+			vars: { n: length(errors), text: errors[length(errors) - 1].text } });
 	if (index(s.cdr?.backends ?? [], 'csv') < 0)
 		push(out, { level: 'warn', text: 'No CDR backend writes the call history: install asterisk-cdr-csv (the recent calls stay empty without it) and restart Asterisk.' });
-	if (!s.pjsip_loaded) 		push(out, { level: 'info', text: 'The PJSIP channel driver is not loaded, so there is nothing to show about SIP.' });
+	if (!s.pjsip_loaded)
+		push(out, { level: 'info', text: 'The PJSIP channel driver is not loaded, so there is nothing to show about SIP.' });
 	else if (!length(sum.registrations_list) && !length(sum.endpoints_list))
 		push(out, { level: 'info', text: 'PJSIP is loaded but no endpoint or registration is configured.' });
 	return out;
@@ -728,7 +733,6 @@ function status() {
 	let rss = match(proc ?? '', /VmRSS:[ \t]+([0-9]+) kB/);
 	s.rss_kb = rss ? +rss[1] : null;
 
-	let index_ = conf_index(false);
 	if (!s.running) {
 		s.summary = { registrations_list: [], endpoints_list: [] };
 		s.problems = recent_problems(now);
@@ -754,15 +758,15 @@ function status() {
 	let settings = parse_settings(cli('core show settings'));
 	s.settings = {
 		max_calls: number_or_null(settings.maximum_calls), max_open_files: number_or_null(settings.maximum_open_file_handles),
-		entity_id: settings.entity_id ?? null, language: settings.default_language ?? null, system_name: settings.system_name || null,
+		entity_id: settings.entity_id ?? null,
 	};
 	s.subsystems = {
 		ami: settings.manager_ami == 'Enabled', ami_http: settings.web_manager_ami_http == 'Enabled',
 		cdr: settings.call_data_records == 'Enabled', realtime: settings.realtime_architecture_ara == 'Enabled',
 	};
 	s.directories = {
-		config: settings.configuration_directory ?? null, modules: settings.module_directory ?? null, spool: settings.spool_directory ?? null,
-		log: settings.log_directory ?? null, run: settings.run_sockets_directory ?? null, data: settings.data_directory ?? null,
+		config: settings.configuration_directory ?? null, spool: settings.spool_directory ?? null,
+		log: settings.log_directory ?? null, run: settings.run_sockets_directory ?? null,
 	};
 
 	s.calls = parse_calls(cli('core show calls'));
@@ -782,7 +786,7 @@ function status() {
 		registrations: length(regs), registered: length(filter(regs, (r) => r.status == 'Registered')),
 		endpoints: length(eps), available: length(filter(eps, (e) => e.state != 'Unavailable' && e.state != 'Invalid')),
 	};
-	s.changed_files = map(filter(index_, (f) => f.mtime > loaded_at(f.name, s.reloaded ?? now) + 2 && f.key != 'uci'), (f) => f.name);
+	s.changed_files = map(filter(conf_index(false), (f) => f.mtime > loaded_at(f.name, s.reloaded ?? now) + 2 && f.key != 'uci'), (f) => f.name);
 	s.problems = recent_problems(now);
 	s.findings = findings(s);
 	return s;
@@ -795,18 +799,15 @@ function status() {
 const ENDPOINT_KEYS = [
 	'context', 'allow', 'disallow', 'transport', 'aors', 'auth', 'outbound_auth', 'acl', 'contact_acl', 'direct_media', 'dtmf_mode',
 	'from_user', 'from_domain', 'identify_by', 'media_encryption', 'outbound_proxy', 'callerid', 'rtp_symmetric', 'force_rport',
-	'ice_support', 'rewrite_contact', 'rtp_timeout', 'max_audio_streams', 'timers', 'contact_user',
+	'ice_support', 'rewrite_contact', 'rtp_timeout', 'timers', 'contact_user',
 ];
 // The settings of an outbound registration.
 const REGISTRATION_KEYS = [
 	'client_uri', 'server_uri', 'endpoint', 'expiration', 'retry_interval', 'fatal_retry_interval', 'forbidden_retry_interval', 'max_retries',
-	'outbound_auth', 'outbound_proxy', 'transport', 'line', 'contact_user', 'auth_rejection_permanent',
+	'outbound_proxy',
 ];
 // The settings of a transport.
-const TRANSPORT_KEYS = [
-	'bind', 'protocol', 'external_media_address', 'external_signaling_address', 'external_signaling_port', 'local_net', 'tos', 'cos',
-	'symmetric_transport', 'websocket_write_timeout',
-];
+const TRANSPORT_KEYS = [ 'external_media_address', 'external_signaling_address', 'local_net' ];
 
 // The named parameters of `params`, as { key: value } (a repeated one as a list).
 function pick(params, keys) {
@@ -844,10 +845,12 @@ function pjsip() {
 	// Settings that only the per-object commands print.
 	let n = 0;
 	for (let e in endpoints) {
-		if (!safe_name(e.name) || n >= MAX_DETAIL) {
-			truncated = truncated || n >= MAX_DETAIL;
-			continue;
+		if (n >= MAX_DETAIL) {
+			truncated = true;
+			break;
 		}
+		if (!safe_name(e.name))
+			continue;
 		n++;
 		let params = parse_params(cli(`pjsip show endpoint ${e.name}`, 65536));
 		e.settings = pick(params, ENDPOINT_KEYS);
@@ -1011,7 +1014,7 @@ function parse_bridges(text) {
 // The reply of `active`: the calls in progress as channels, each with its details (codecs: native, in use for reading and writing, transcoding; the number
 // dialed, caller name, ids, streams, automatic hangup time), for a PJSIP channel the codecs its endpoint allows and the RTP statistics, and the bridges
 // that join them. Channels that share a bridge id are the two sides of one call (the page joins them). `now` is the router's clock, from which the page
-// derives start times and the time left. The channel variables (which can hold a PIN) and the arguments of the application are never passed on.
+// derives start times and the time left. The channel variables (which can hold a PIN) are never read.
 function active() {
 	let text = cli('core show channels concise');
 	if (text == null)
@@ -1022,8 +1025,6 @@ function active() {
 	let allowed = {};
 	let n = 0;
 	for (let c in channels) {
-		// The arguments of the application (dialed digits, a PIN being compared) are not passed on.
-		delete c.data;
 		c.type = split(c.channel, '/')[0];
 		c.endpoint = channel_endpoint(c.channel);
 		// What our endpoint is configured to allow (its `allow` list, the order is our preference): one query per endpoint.
@@ -1038,7 +1039,7 @@ function active() {
 		}
 		let local = substr(c.channel, index(c.channel, '/') + 1);
 		let hit = c.type != 'PJSIP' ? [] : filter(stats, (s) => index(local, s.channel) == 0 && (s.bridge == '' || index(c.bridge, s.bridge) == 0));
-		c.rtp = length(hit) ? { bridge: hit[0].bridge, uptime: hit[0].uptime, codec: hit[0].codec, rx: hit[0].rx, tx: hit[0].tx, rtt: hit[0].rtt } : null;
+		c.rtp = length(hit) ? { uptime: hit[0].uptime, codec: hit[0].codec, rx: hit[0].rx, tx: hit[0].tx, rtt: hit[0].rtt } : null;
 	}
 	return { available: true, now: fixture_time(), truncated: n >= MAX_ACTIVE && length(channels) > MAX_ACTIVE, channels, bridges };
 }
@@ -1077,8 +1078,7 @@ function resolve(request) {
 		return { found: false, error: 'Asterisk did not answer.' };
 	let parsed = parse_dialplan(out);
 	let hit = filter(parsed.contexts, (c) => length(c.extensions) > 0)[0];
-	return { found: hit != null, context: ctx, exten: ext, in_context: hit?.name ?? null, via_include: hit?.included ?? false,
-		pattern: hit?.extensions[0]?.pattern ?? null, steps: hit?.extensions[0]?.steps ?? [] };
+	return { found: hit != null, in_context: hit?.name ?? null, via_include: hit?.included ?? false, pattern: hit?.extensions[0]?.pattern ?? null };
 }
 // The reply of `reload`: asks Asterisk to re-read its configuration. `what` is core (every module: `core reload`), dialplan (extensions.conf
 // only) or pjsip (pjsip.conf: endpoints and registrations). Only these fixed commands run; nothing of the request reaches the command line.
@@ -1088,6 +1088,7 @@ const RELOADS = {
 	pjsip: 'module reload res_pjsip.so',
 };
 
+// The `reload` method: validates { what }, runs the matching RELOADS command and returns { ok, what, command, output, error }.
 function reload(request) {
 	let what = request?.args?.what;
 	if (!one_line(what) || !match(what, /^[a-z]{1,16}$/) || !RELOADS[what])
@@ -1157,6 +1158,8 @@ function parse_pjsip_history_entry(text) {
 	};
 }
 
+// Whether PJSIP history recording is on. The CLI does not report it, so `pjsip_history_control` leaves a marker file, which is
+// stale (and removed) when `up` (parse_uptime()) shows Asterisk restarted after it was written.
 function history_enabled(up) {
 	if (FIXTURES) return trim(readfile(HISTORY_MARK) ?? '') != '';
 	let st = stat(HISTORY_MARK);
@@ -1169,6 +1172,8 @@ function history_enabled(up) {
 	return true;
 }
 
+// The `pjsip_history` method: all entry numbers in the ring buffer, and the rows newer than { since } (the newest
+// MAX_HISTORY_DETAIL of them) with their full packet (one CLI call each).
 function pjsip_history(request) {
 	let up = parse_uptime(cli('core show uptime seconds'));
 	let r = cli_result('pjsip show history');
@@ -1190,6 +1195,7 @@ function pjsip_history(request) {
 	return { available: true, enabled, nums, entries: wanted };
 }
 
+// The `pjsip_history_entry` method: one entry { num } with its full SIP packet (Digest responses redacted).
 function pjsip_history_entry(request) {
 	let raw_num = request?.args?.num;
 	let num = (type(raw_num) == 'int' && raw_num >= 0) ? `${raw_num}`
@@ -1200,17 +1206,18 @@ function pjsip_history_entry(request) {
 	return parse_pjsip_history_entry(r.output);
 }
 
+// The `pjsip_history_control` method: turns history on or off or clears it ({ action }), and returns { ok, enabled, error }.
 function pjsip_history_control(request) {
 	let action = request?.args?.action;
 	if (type(action) != 'string' || !HISTORY_CMDS[action])
-		return { ok: false, action, enabled: false, output: '', error: 'Action must be on, off or clear.' };
+		return { ok: false, enabled: false, error: 'Action must be on, off or clear.' };
 	let r = cli_result(HISTORY_CMDS[action]);
 	if (r.ok && !FIXTURES) {
 		if (action == 'on') writefile(HISTORY_MARK, `${time()}`);
 		else if (action == 'off') unlink(HISTORY_MARK);
 	}
 	let up = r.ok ? parse_uptime(cli('core show uptime seconds')) : null;
-	return { ok: r.ok, action, enabled: r.ok ? history_enabled(up) : false, output: trim(r.output), error: r.ok ? null : 'Asterisk did not answer.' };
+	return { ok: r.ok, enabled: r.ok ? history_enabled(up) : false, error: r.ok ? null : 'Asterisk did not answer.' };
 }
 //#endregion
 
@@ -1221,49 +1228,23 @@ function pjsip_history_control(request) {
 // SIP logger, and `reload` takes { what }.
 return deferred({
 	'flab.asterisk': {
-		reload: {
-			args: { what: '' },
-			call: function(request) {
-				return reload(request);
-			},
-		},
-		status: {
-			call: function(request) {
-				return status();
-			},
-		},
-		pjsip: {
-			call: function(request) {
-				return pjsip();
-			},
-		},
-		endpoint: {
-			args: { name: '' },
-			call: function(request) {
-				return endpoint(request);
-			},
-		},
-		dialplan: {
-			call: function(request) {
-				return dialplan();
-			},
-		},
-		resolve: {
-			args: { context: '', exten: '' },
-			call: function(request) {
-				return resolve(request);
-			},
-		},
-		calls: {
-			call: function(request) {
-				return calls();
-			},
-		},
-		active: {
-			call: function(request) {
-				return active();
-			},
-		},
+		// Reload core, dialplan or PJSIP configuration.
+		reload: { args: { what: '' }, call: reload },
+		// Daemon state, counts and findings for the Overview.
+		status: { call: status },
+		// Transports, registrations, endpoints and channels.
+		pjsip: { call: pjsip },
+		// Every parameter of one endpoint.
+		endpoint: { args: { name: '' }, call: endpoint },
+		// The loaded dialplan and its globals.
+		dialplan: { call: dialplan },
+		// What Asterisk matches for a number in a context.
+		resolve: { args: { context: '', exten: '' }, call: resolve },
+		// Call history from the CDR file.
+		calls: { call: calls },
+		// Calls in progress with codecs, RTP statistics and bridges.
+		active: { call: active },
+		// Configuration files, or one of them redacted; the last reload time flags files changed since.
 		config: {
 			args: { file: '' },
 			call: function(request) {
@@ -1271,23 +1252,9 @@ return deferred({
 				return config(request, reload_epoch(fixture_time(), up));
 			},
 		},
-		pjsip_history: {
-			args: { since: 0 },
-			call: function(request) {
-				return pjsip_history(request);
-			},
-		},
-		pjsip_history_entry: {
-			args: { num: '' },
-			call: function(request) {
-				return pjsip_history_entry(request);
-			},
-		},
-		pjsip_history_control: {
-			args: { action: '' },
-			call: function(request) {
-				return pjsip_history_control(request);
-			},
-		},
+		// In-memory SIP message history: list, one entry, and on/off/clear.
+		pjsip_history: { args: { since: 0 }, call: pjsip_history },
+		pjsip_history_entry: { args: { num: '' }, call: pjsip_history_entry },
+		pjsip_history_control: { args: { action: '' }, call: pjsip_history_control },
 	},
 });

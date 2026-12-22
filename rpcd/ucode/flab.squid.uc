@@ -11,19 +11,16 @@
 'use strict';
 
 import { deferred } from 'flab.worker';
-import { command_result, uci_all } from 'flab.util';
+import { command_result, uci_all, procd_instance, proc_rss_kb } from 'flab.util';
 import { chmod, readfile, realpath, rename, stat, unlink, writefile } from 'fs';
 import { connect } from 'ubus';
 
 const DEFAULT_CONF = '/etc/squid/squid.conf';
+// The most bytes of squid.conf that `status` returns and `config_save` accepts.
+const MAX_CONF = 65536;
 
-function proc_rss_kb(pid) {
-	if (!pid) return null;
-	let txt = readfile(`/proc/${pid}/status`, 4096) ?? '';
-	let m = match(txt, /VmRSS:[ \t]+([0-9]+)[ \t]+kB/);
-	return m ? +m[1] : null;
-}
-
+// The configuration file to use: the resolved path when it is below /etc/squid/, the default path when unset or not yet
+// existing, otherwise null (the uci option is not trusted to name an arbitrary file).
 function safe_conf_path(path) {
 	let p = path && path != '' ? path : DEFAULT_CONF;
 	let real = realpath(p);
@@ -34,6 +31,7 @@ function safe_conf_path(path) {
 	return null;
 }
 
+// Summary of squid.conf: { acls: [{ name, type, value }], http_access: [{ action, rule }], access_log, cache_log }.
 function parse_squid_conf(text) {
 	let acls = [];
 	let access = [];
@@ -60,8 +58,9 @@ function parse_squid_conf(text) {
 	return { acls, http_access: access, access_log, cache_log };
 }
 
+// Established TCP connections to the proxy port, per client address: { total, clients: [{ ip, connections }] }.
 function active_clients(port) {
-	let p = `${port ?? '3128'}`;
+	let p = `${port}`;
 	if (!match(p, /^[0-9]{1,5}$/)) return { total: 0, clients: [] };
 	let r = command_result('netstat -ant 2>/dev/null', { timeout: 3 });
 	let by_ip = {};
@@ -86,6 +85,7 @@ function active_clients(port) {
 	return { total, clients };
 }
 
+// The reply of `status`: installation, procd instance, uci settings, squid.conf with its summary and active clients.
 function status() {
 	let installed = trim(command_result('command -v squid 2>/dev/null', { timeout: 3 }).output ?? '') != '';
 	let version = null;
@@ -95,22 +95,9 @@ function status() {
 		if (vm) version = vm[1];
 	}
 
-	let running = false;
-	let pid = null;
-	let respawn_count = 0;
 	let bus = connect();
-	if (bus) {
-		let svc = bus.call('service', 'list', { name: 'squid' });
-		for (let _, inst in (svc?.squid?.instances ?? {})) {
-			if (inst.running) {
-				running = true;
-				pid = inst.pid ?? null;
-				respawn_count = inst.respawn_count ?? 0;
-				break;
-			}
-		}
-		bus.disconnect();
-	}
+	let inst = procd_instance(bus, 'squid');
+	bus?.disconnect();
 
 	let cfg_all = uci_all('squid');
 	let sec_name = null;
@@ -136,7 +123,7 @@ function status() {
 	} : null;
 
 	let conf_path = safe_conf_path(config?.config_file);
-	let squid_conf = conf_path ? (readfile(conf_path, 65536) ?? '') : '';
+	let squid_conf = conf_path ? (readfile(conf_path, MAX_CONF) ?? '') : '';
 	let parsed = parse_squid_conf(squid_conf);
 	let active = active_clients(config?.http_port ?? '3128');
 
@@ -145,10 +132,9 @@ function status() {
 		installed,
 		version,
 		service: {
-			running,
-			pid,
-			rss_kb: proc_rss_kb(pid),
-			respawn_count,
+			running: inst != null,
+			pid: inst?.pid ?? null,
+			rss_kb: proc_rss_kb(inst?.pid),
 		},
 		config,
 		conf_path,
@@ -158,11 +144,13 @@ function status() {
 	};
 }
 
+// The `config_save` method: validates { content } with `squid -k parse`, then atomically replaces squid.conf and reloads.
+// Returns { ok, error } or { ok: true, warning } when the file was saved but the reload failed.
 function config_save(request) {
 	let content = request?.args?.content;
 	if (type(content) != 'string')
 		return { ok: false, error: 'content must be a string.' };
-	if (length(content) > 65536)
+	if (length(content) > MAX_CONF)
 		return { ok: false, error: 'squid.conf exceeds 64 KiB limit.' };
 	if (index(content, '\0') >= 0)
 		return { ok: false, error: 'squid.conf contains invalid NUL bytes.' };
@@ -174,6 +162,9 @@ function config_save(request) {
 	let conf_path = safe_conf_path(target_raw);
 	if (!conf_path)
 		return { ok: false, error: 'Configured squid.conf path is outside /etc/squid/.' };
+	// `status` returned only the first MAX_CONF bytes of a larger file, so saving that text would cut it off.
+	if ((stat(conf_path)?.size ?? 0) > MAX_CONF)
+		return { ok: false, error: 'squid.conf on the router is larger than 64 KiB; edit it there.' };
 
 	let norm = replace(content, /\r\n/g, '\n');
 	norm = replace(norm, /\r/g, '\n');
@@ -208,16 +199,9 @@ function config_save(request) {
 
 return deferred({
 	'flab.squid': {
-		status: {
-			call: function() {
-				return status();
-			},
-		},
-		config_save: {
-			args: { content: '' },
-			call: function(request) {
-				return config_save(request);
-			},
-		},
+		// Service, settings, configuration summary and clients.
+		status: { call: status },
+		// Validate and replace squid.conf.
+		config_save: { args: { content: '' }, call: config_save },
 	},
 });

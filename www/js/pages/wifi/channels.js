@@ -8,6 +8,8 @@
 // would occupy, for the hover preview, and `channelCheck()` what is wrong with a choice. The draft, the review list and
 // the operations are in model.js.
 
+import { t } from '../../core/i18n.js';
+
 // Channel width in MHz of a `htmode` such as HT20, VHT80, HE160 or HT40+ (20 when it names none).
 export function widthOf(htmode) {
   const m = /(\d+)[+-]?$/.exec(htmode ?? '');
@@ -101,16 +103,16 @@ export const channelOf = radio => String(radio.config?.channel ?? 'auto');
 // connect, and about `auto`.
 export function channelCheck(radio, channel, htmode) {
   const name = radio.name;
-  if (channel === 'auto') return { warnings: [`${name}: with channel auto the radio picks its own channel when it starts, so it may land on a different one than its neighbors.`] };
+  if (channel === 'auto') return { warnings: [t('{name}: with channel auto the radio picks its own channel when it starts, so it may land on a different one than its neighbors.', { name })] };
   if (!/^\d+$/.test(channel) || !radio.channels?.some(x => x.channel === +channel && !x.disabled)) {
-    return { error: `${name}: channel ${channel} is not allowed on this radio in the current regulatory domain.`, warnings: [] };
+    return { error: t('{name}: channel {channel} is not allowed on this radio in the current regulatory domain.', { name, channel }), warnings: [] };
   }
   // The radio as it would run: its geometry depends on the htmode (the width, and on 2.4 GHz the side of a 40 MHz block).
   const span = spanOf({ ...radio, config: { ...radio.config, htmode } }, +channel);
   const width = widthOf(htmode);
   if (!span.fits) {
-    return { error: `${name}: channel ${channel} cannot carry ${htmode || 'the driver default mode'} (${width} MHz): the whole ${width} MHz block around it must be allowed. Choose another channel or a narrower mode.`, warnings: [] };
+    return { error: t('{name}: channel {channel} cannot carry {mode} ({width} MHz): the whole {width} MHz block around it must be allowed. Choose another channel or a narrower mode.', { name, channel, mode: htmode || t('the driver default mode'), width }), warnings: [] };
   }
   const dfs = span.channels.some(n => radio.channels.find(x => x.channel === n)?.dfs);
-  return { warnings: dfs ? [`${name}: channel ${channel} is a radar (DFS) channel. The radio listens for radar for 1 to 10 minutes before clients can connect, and it moves away if radar is detected.`] : [] };
+  return { warnings: dfs ? [t('{name}: channel {channel} is a radar (DFS) channel. The radio listens for radar for 1 to 10 minutes before clients can connect, and it moves away if radar is detected.', { name, channel })] : [] };
 }

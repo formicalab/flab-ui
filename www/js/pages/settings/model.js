@@ -10,6 +10,8 @@
 //   { values: { <option>: string | boolean | string[] }, zone: { name, rule } }
 //   An empty string or list means "not set". `zone.name` '' means "custom rule".
 import { differs, errorsOf, flag, hasBlankRows, normalize, sectionsOf, show, valueOf } from '../../core/fields.js';
+import { t } from '../../core/i18n.js';
+import { sectionOps } from '../../core/ops.js';
 import { FIELDS } from './schema.js';
 import { ZONES } from './zones.js';
 
@@ -87,10 +89,10 @@ export function changesOf(data, draft) {
   for (const f of FIELDS) {
     const from = normalize(f, currentValue(f, data));
     const to = normalize(f, draft.values[f.key]);
-    if (differs(f, from, to)) out.push({ key: f.key, label: f.label, from: show(f, from), to: show(f, to) });
+    if (differs(f, from, to)) out.push({ key: f.key, label: t(f.label), from: show(f, from), to: show(f, to) });
   }
   const zone = zoneChange(data, draft);
-  if (zone) out.unshift({ key: 'zone', label: 'Time zone', from: data.system.values.zonename || data.system.values.timezone || 'not set', to: zone.name || zone.rule });
+  if (zone) out.unshift({ key: 'zone', label: t('Time zone'), from: data.system.values.zonename || data.system.values.timezone || t('not set'), to: zone.name || zone.rule });
   return out;
 }
 
@@ -125,14 +127,14 @@ export function problems(data, draft) {
 
   if (zoneChange(data, draft) && !draft.zone.name) {
     const rule = draft.zone.rule.trim();
-    if (!rule) errors.push({ key: 'zone', text: 'Enter a POSIX time zone rule, or pick a zone.' });
-    else if (!validRule(rule)) errors.push({ key: 'zone', text: `"${rule}" is not a POSIX time zone rule such as CET-1CEST,M3.5.0,M10.5.0/3.` });
+    if (!rule) errors.push({ key: 'zone', text: t('Enter a POSIX time zone rule, or pick a zone.') });
+    else if (!validRule(rule)) errors.push({ key: 'zone', text: t('"{rule}" is not a POSIX time zone rule such as CET-1CEST,M3.5.0,M10.5.0/3.', { rule }) });
   }
 
-  if (draft.values.enabled && !value('server').length && !draft.values.use_dhcp) warnings.push('NTP is on but no server is set and DHCP servers are not used, so the router will not synchronize its clock.');
-  if (draft.values.enabled && !value('server').length && draft.values.use_dhcp) warnings.push('No server is set: the clock will only follow servers offered by DHCP, and the NTP client does not start when DHCP offers none.');
-  if (value('log_type') === 'file' && !value('log_file')) warnings.push('The log storage is "file" but no log file is set.');
-  if (draft.values.log_remote && !value('log_ip') && changesOf(data, draft).some(c => c.key === 'log_remote')) warnings.push('Remote logging is switched on but no remote syslog server is set, so nothing is sent.');
+  if (draft.values.enabled && !value('server').length && !draft.values.use_dhcp) warnings.push(t('NTP is on but no server is set and DHCP servers are not used, so the router will not synchronize its clock.'));
+  if (draft.values.enabled && !value('server').length && draft.values.use_dhcp) warnings.push(t('No server is set: the clock will only follow servers offered by DHCP, and the NTP client does not start when DHCP offers none.'));
+  if (value('log_type') === 'file' && !value('log_file')) warnings.push(t('The log storage is "file" but no log file is set.'));
+  if (draft.values.log_remote && !value('log_ip') && changesOf(data, draft).some(c => c.key === 'log_remote')) warnings.push(t('Remote logging is switched on but no remote syslog server is set, so nothing is sent.'));
   return { errors, warnings };
 }
 
@@ -173,9 +175,7 @@ export function plan(data, draft) {
       if (Object.keys(set).length) ops.push({ op: 'add', config: CONFIG, type, ...(name ? { name } : {}), values: set });
       return;
     }
-    if (Object.keys(set).length) ops.push({ op: 'set', config: CONFIG, section, values: set });
-    const existing = del.filter(o => data[key].values[o] !== undefined);
-    if (existing.length) ops.push({ op: 'delete', config: CONFIG, section, options: existing });
+    ops.push(...sectionOps(CONFIG, section, set, del.filter(o => data[key].values[o] !== undefined)));
   };
   emit('system', 'system');
   emit('ntp', 'timeserver', NTP_SECTION);
@@ -186,9 +186,12 @@ export function plan(data, draft) {
 // `before` is what the draft was made from: the zone rule is only checked when the draft changed the zone.
 export function checkApplied(before, after, draft) {
   const left = changesOf(after, draft);
-  if (left.length) throw new Error(`${left.map(c => c.label).join(', ')} ${left.length > 1 ? 'were' : 'was'} not saved`);
+  if (left.length) {
+    const labels = left.map(c => c.label).join(', ');
+    throw new Error(left.length > 1 ? t('{labels} were not saved', { labels }) : t('{labels} was not saved', { labels }));
+  }
   const zone = zoneChange(before, draft);
-  if (zone?.name && after.system.values.timezone !== zone.rule) throw new Error('the time zone rule was not saved');
+  if (zone?.name && after.system.values.timezone !== zone.rule) throw new Error(t('the time zone rule was not saved'));
 }
 
 //#endregion

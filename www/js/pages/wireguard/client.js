@@ -11,13 +11,14 @@ import { openDrawer } from '../../core/drawer.js';
 import { button, muted } from '../../core/ui.js';
 import { qrBox } from '../../core/qr.js';
 import { note } from '../../core/forms.js';
+import { t } from '../../core/i18n.js';
 import { addPeer, clientAllowedIps, clientConfig, clientFileName, clientPlan, endpointText, ownAddress } from './model.js';
 import { generateKeyPair, generatePresharedKey } from './keys.js';
 import { isHostname } from './addr.js';
 import { parseAddress } from '../../core/ip.js';
 
 // A row of the form: a label, a control and an optional hint.
-const row = (label, control, hint) => h('div', { className: 'set-field' }, h('label', { className: 'form-label' }, label), control, hint ? h('div', { className: 'text-secondary set-hint' }, hint) : null);
+const row = (label, control, hint) => h('div', { className: 'set-field' }, h('label', { className: 'form-label' }, t(label)), control, hint ? h('div', { className: 'text-secondary set-hint' }, t(hint)) : null);
 
 // The QR code of `text` in a bordered box (Tabler utilities). The square is as large as the panel allows, up to 340 px; the box keeps its size while the
 // encoder loads, so the panel does not jump.
@@ -33,7 +34,7 @@ function qr(text, label) {
 // called when the panel closes, however it was closed. Returns the drawer.
 export function openClientDrawer(ctx, item, onClosed) {
   const plan = clientPlan(ctx.data, ctx.draft, item.id);
-  const drawer = openDrawer({ title: `Add a client to ${item.name}`, subtitle: 'A phone, a laptop or any other WireGuard client', icon: icon('gear', 20), body: h('div', {}), footer: [], onClose: () => onClosed?.() });
+  const drawer = openDrawer({ title: t('Add a client to {name}', { name: item.name }), subtitle: 'A phone, a laptop or any other WireGuard client', icon: icon('gear', 20), body: h('div', {}), footer: [], onClose: () => onClosed?.() });
   // Closes the panel.
   const close = () => drawer.close();
 
@@ -44,13 +45,13 @@ export function openClientDrawer(ctx, item, onClosed) {
   }
 
   const d = ctx.draft.interfaces[item.id];
-  const name = h('input', { className: 'form-control form-control-sm', placeholder: 'My phone', spellcheck: false, autocomplete: 'off' });
+  const name = h('input', { className: 'form-control form-control-sm', placeholder: t('My phone'), spellcheck: false, autocomplete: 'off' });
   const host = h('input', { className: 'form-control form-control-sm', value: location.hostname, spellcheck: false, autocomplete: 'off' });
   const port = h('input', { className: 'form-control form-control-sm', value: plan.port, inputMode: 'numeric', autocomplete: 'off' });
   const routes = h('select', { className: 'form-select form-select-sm' },
-    h('option', { value: 'tunnel' }, `Only the tunnel network (${plan.tunnels.join(', ')})`),
-    h('option', { value: 'all' }, 'All its traffic (0.0.0.0/0, ::/0)'),
-    h('option', { value: 'custom' }, 'These networks…'));
+    h('option', { value: 'tunnel' }, t('Only the tunnel network ({networks})', { networks: plan.tunnels.join(', ') })),
+    h('option', { value: 'all' }, t('All its traffic (0.0.0.0/0, ::/0)')),
+    h('option', { value: 'custom' }, t('These networks…')));
   const custom = h('input', { className: 'form-control form-control-sm', placeholder: '192.168.1.0/24, 10.8.0.0/24', spellcheck: false, autocomplete: 'off' });
   const customRow = row('Networks', custom);
   customRow.hidden = true;
@@ -61,7 +62,7 @@ export function openClientDrawer(ctx, item, onClosed) {
   const error = h('div', {});
 
   const form = h('div', { className: 'vstack gap-3' },
-    h('p', { className: 'text-secondary mb-0' }, `The client gets the address ${plan.addresses.join(' and ')} in the tunnel. Its keys are made now, in your browser; only its public key goes to the router.`),
+    h('p', { className: 'text-secondary mb-0' }, t('The client gets the address {addresses} in the tunnel. Its keys are made now, in your browser; only its public key goes to the router.', { addresses: plan.addresses.join(` ${t('and')} `) })),
     row('Client name', name, 'A label for the client. It becomes the description of the peer.'),
     row('Router address the client connects to', host, 'The public name or address of this router as the client sees it, not necessarily the one you use now (a dynamic DNS name is a good choice).'),
     row('Router UDP port', port, 'The listen port of the interface; the firewall must allow it from where the client connects.'),
@@ -69,24 +70,25 @@ export function openClientDrawer(ctx, item, onClosed) {
     customRow,
     row('DNS server for the client (optional)', dns, 'An address the client asks for names while connected, for example the router\'s tunnel address when it runs a DNS server the tunnel may reach.'),
     row('Keepalive (seconds)', keepalive, 'Keeps the path open through the client\'s NAT. 25 is the usual value; empty turns it off.'),
-    h('label', { className: 'form-check set-check' }, usePsk, h('span', {}, 'Use a pre-shared key', h('div', { className: 'text-secondary set-hint' }, 'An extra shared secret for this client (made now, stored on the router, never shown again here).'))),
+    h('label', { className: 'form-check set-check' }, usePsk, h('span', {}, t('Use a pre-shared key'), h('div', { className: 'text-secondary set-hint' }, t('An extra shared secret for this client (made now, stored on the router, never shown again here).')))),
     error);
 
   // Checks the form and returns the settings, or shows the first problem and returns null.
   const read = () => {
     // Shows `text` as the problem and gives up (null).
     const fail = text => { error.replaceChildren(note('bad', text)); return null; };
-    if (!name.value.trim()) return fail('Give the client a name.');
-    if (/[\r\n]/.test(name.value)) return fail('The name must be a single line.');
-    const h2 = host.value.trim();
-    if (!h2 || (!parseAddress(h2.replace(/^\[(.*)\]$/, '$1')) && !isHostname(h2))) return fail('Enter the router\'s host name or IP address, without a port.');
-    if (!/^\d+$/.test(port.value.trim()) || +port.value < 1 || +port.value > 65535) return fail('The port must be a number from 1 to 65535.');
+    if (!name.value.trim()) return fail(t('Give the client a name.'));
+    if (/[\r\n]/.test(name.value)) return fail(t('The name must be a single line.'));
+    // An IPv6 address may be typed in square brackets.
+    const typed = host.value.trim(), address = typed.replace(/^\[(.*)\]$/, '$1');
+    if (!typed || (!parseAddress(address) && !isHostname(typed))) return fail(t('Enter the router\'s host name or IP address, without a port.'));
+    if (!/^\d+$/.test(port.value.trim()) || +port.value < 1 || +port.value > 65535) return fail(t('The port must be a number from 1 to 65535.'));
     const ka = keepalive.value.trim();
-    if (ka && (!/^\d+$/.test(ka) || +ka > 65535)) return fail('The keepalive must be a number of seconds, or empty.');
+    if (ka && (!/^\d+$/.test(ka) || +ka > 65535)) return fail(t('The keepalive must be a number of seconds, or empty.'));
     const allowed = clientAllowedIps(routes.value, plan.tunnels, custom.value);
     if (allowed.error) return fail(allowed.error);
-    if (dns.value.trim() && !/^[A-Za-z0-9.:, _-]+$/.test(dns.value)) return fail('The DNS server must be an address or a list of addresses.');
-    return { name: name.value.trim(), host: h2.replace(/^\[(.*)\]$/, '$1'), port: port.value.trim(), allowed: allowed.list, dns: dns.value.trim(), keepalive: ka, psk: usePsk.checked };
+    if (dns.value.trim() && !/^[A-Za-z0-9.:, _-]+$/.test(dns.value)) return fail(t('The DNS server must be an address or a list of addresses.'));
+    return { name: name.value.trim(), host: address, port: port.value.trim(), allowed: allowed.list, dns: dns.value.trim(), keepalive: ka, psk: usePsk.checked };
   };
 
   // Makes the keys, adds the peer to the draft and shows the configuration for the client.
@@ -106,15 +108,15 @@ export function openClientDrawer(ctx, item, onClosed) {
     ctx.redraw();
     const text = clientConfig({ privateKey: pair.privateKey, addresses: plan.addresses, dns: s.dns, serverKey: plan.serverKey, presharedKey: psk, endpoint: endpointText(s.host, s.port), allowedIps: s.allowed, keepalive: s.keepalive });
     const file = clientFileName(item.name, s.name);
-    drawer.setTitle(`Client ${s.name}`, `Added to ${item.name} in the form`);
+    drawer.setTitle(t('Client {name}', { name: s.name }), t('Added to {name} in the form', { name: item.name }));
     drawer.setBody(h('div', { className: 'vstack gap-3' },
-      note('warn', 'This is the only time the client\'s configuration is shown: its private key exists only here and is not stored on the router. Scan the QR code, or copy or download the configuration, now.'),
-      note('info', `The client was added to ${item.name} in the form. It works only after you press "Save and apply".`),
+      note('warn', t('This is the only time the client\'s configuration is shown: its private key exists only here and is not stored on the router. Scan the QR code, or copy or download the configuration, now.')),
+      note('info', t('The client was added to {name} in the form. It works only after you press "Save and apply".', { name: item.name })),
       h('div', { className: 'd-flex flex-column align-items-center gap-2 text-center' },
-        qr(text, `QR code of the configuration of ${s.name}`),
-        h('div', { className: 'text-secondary' }, 'In the WireGuard app, add a tunnel and scan this QR code.')),
+        qr(text, t('QR code of the configuration of {name}', { name: s.name })),
+        h('div', { className: 'text-secondary' }, t('In the WireGuard app, add a tunnel and scan this QR code.'))),
       h('pre', { className: 'wg-conf font-monospace text-body user-select-all border rounded bg-surface-secondary p-3 mb-0', style: 'white-space: pre-wrap; word-break: break-all' }, text)));
-    drawer.setFooter([copyButton(text, 'Copy'), button('Download', 'download', () => saveFile(file, text)), button('Close', 'x-lg', close, 'btn-primary')]);
+    drawer.setFooter([copyButton(text), button('Download', 'download', () => saveFile(file, text)), button('Close', 'x-lg', close, 'btn-primary')]);
   };
 
   drawer.setBody(form);

@@ -32,11 +32,11 @@ import { openlog, syslog, LOG_PID, LOG_AUTHPRIV, LOG_NOTICE, LOG_WARNING } from 
 // Order of the columns on a "cpu" line in /proc/stat (guest times are already part of user/nice).
 const FIELDS = ['user', 'nice', 'system', 'idle', 'iowait', 'irq', 'softirq', 'steal'];
 
-// Parses the text of /proc/stat into { cpus: [{ id, user, nice, ... }], ctxt, procs_running,
-// procs_blocked }. The "cpu" line is the all-core total; "cpuN" lines are the individual cores. Values are
-// cumulative jiffies (USER_HZ ticks), left unconverted; missing columns on old kernels count as 0.
+// Parses the text of /proc/stat into { cpus: [{ id, user, nice, ... }], procs_blocked }. The "cpu" line is the
+// all-core total; "cpuN" lines are the individual cores. Values are cumulative jiffies (USER_HZ ticks), left
+// unconverted; missing columns on old kernels count as 0.
 function parse_stat(text) {
-	let out = { cpus: [], ctxt: null, procs_running: null, procs_blocked: null };
+	let out = { cpus: [], procs_blocked: null };
 
 	for (let line in split(text ?? '', '\n')) {
 		let m = match(line, /^(cpu[0-9]*)[ ]+(.*)$/);
@@ -50,9 +50,9 @@ function parse_stat(text) {
 			continue;
 		}
 
-		m = match(line, /^(ctxt|procs_running|procs_blocked) ([0-9]+)/);
+		m = match(line, /^procs_blocked ([0-9]+)/);
 		if (m)
-			out[m[1]] = +m[2];
+			out.procs_blocked = +m[1];
 	}
 	return out;
 }
@@ -72,8 +72,6 @@ function collect() {
 		uptime: up ? +up[1] : null,
 		cores: length(filter(parsed.cpus, (c) => c.id != 'cpu')),
 		cpus: parsed.cpus,
-		ctxt: parsed.ctxt,
-		procs_running: parsed.procs_running,
 		procs_blocked: parsed.procs_blocked,
 		load: la ? [+la[1], +la[2], +la[3]] : null,
 		runnable: la ? +la[4] : null,
@@ -156,11 +154,12 @@ function modules() {
 	return { modules: out, languages };
 }
 
+// The `ntp_sync` method: restarts sysntpd, which asks the configured servers for the time at once.
 function ntp_sync() {
 	let result = command_result('/etc/init.d/sysntpd restart', { timeout: 15 });
 	if (!result.ok)
 		return { ok: false, error: trim(result.output) || 'The NTP service could not be restarted.' };
-	return { ok: true, restarted: true };
+	return { ok: true };
 }
 
 // JEDEC manufacturer ids seen on eMMC parts.
@@ -279,6 +278,7 @@ function nandChip() {
 	return chip;
 }
 
+// The non-negative integer in a sysfs file, or null.
 function numberAt(path) {
 	let value = trim(readfile(path) ?? '');
 	return match(value, /^[0-9]+$/) ? +value : null;
@@ -353,6 +353,8 @@ function mtdHardware(number, chip) {
 		partition: `mtd${number}`, volumeSize: numberAt(`/sys/class/mtd/mtd${number}/size`) };
 }
 
+// The `storage` method: the mounted filesystems (df, /proc/mounts), each with the hardware it sits on, and the disks
+// and flash chips of the router.
 function storage() {
 	let mounts = [];
 	let result = command_result("df -kP 2>/dev/null | awk 'NR > 1 { print $1 \"\\t\" $2 \"\\t\" $3 \"\\t\" $4 \"\\t\" $5 \"\\t\" $6 }'",
@@ -475,8 +477,6 @@ function storage() {
 	}) };
 }
 
-
-
 // Configuration backups live in per-id directories below BACKUP_ROOT (tmpfs). They hold every secret of the router, so the
 // directories are private to root. BACKUP_CHUNK is the bytes of a download piece and the size the page uploads in (bytes),
 // BACKUP_MAX the largest restore archive (bytes), BACKUP_FILES the most entries an archive may list, BACKUP_KEEP_SECONDS how long
@@ -513,10 +513,12 @@ function sensitive_path(path) {
 	return false;
 }
 
+// `id` when it is a well-formed backup id, else null.
 function backup_id(id) {
 	return type(id) == 'string' && match(id, BACKUP_ID) ? id : null;
 }
 
+// The directory of backup `id`, or null for an invalid id.
 function backup_dir(id) {
 	let valid = backup_id(id);
 	return valid ? `${BACKUP_ROOT}/${valid}` : null;
@@ -547,6 +549,7 @@ function new_backup_dir() {
 	return { id, dir };
 }
 
+// The `backup_create` method: writes a `sysupgrade -b` archive into a new private directory; { ok, id, size, name }.
 function backup_create() {
 	let job = new_backup_dir();
 	if (job.dir == null)
@@ -561,6 +564,7 @@ function backup_create() {
 	return { ok: true, id: job.id, size: st.size, name: `flab-backup-${host}-${time()}.tar.gz` };
 }
 
+// The `backup_download` method: one base64 chunk of the archive of { id } from byte { from }.
 function backup_download(request) {
 	let dir = backup_dir(request?.args?.id), archive = dir ? `${dir}/backup.tar.gz` : null;
 	let st = archive ? stat(archive) : null;
@@ -578,10 +582,19 @@ function backup_download(request) {
 	return { ok: true, from, size: st.size, length: length(data), data: b64enc(data), done: from + length(data) >= st.size };
 }
 
+// A failed reply whose sentence holds values: the English `error`, plus the template and the values the page translates it from.
+function invalid(key, vars) {
+	let error = key;
+	for (let name, value in vars)
+		error = replace(error, `{${name}}`, `${value}`);
+	return { ok: false, error, key, vars };
+}
+
+// The `backup_begin` method: reserves an upload of { size } bytes; { ok, id }.
 function backup_begin(request) {
 	let size = +request?.args?.size;
 	if (!(size > 0) || size > BACKUP_MAX)
-		return { ok: false, error: `The backup must be between 1 byte and ${BACKUP_MAX} bytes.` };
+		return invalid('The backup must be between 1 byte and {max} bytes.', { max: BACKUP_MAX });
 	let job = new_backup_dir();
 	if (job.dir == null)
 		return { ok: false, error: 'Could not reserve temporary upload storage.' };
@@ -590,9 +603,11 @@ function backup_begin(request) {
 		return { ok: false, error: 'Could not create the temporary upload file.' };
 	file.close();
 	writefile(`${job.dir}/size`, '' + size);
-	return { ok: true, id: job.id, size };
+	return { ok: true, id: job.id };
 }
 
+// The `backup_upload` method: appends one chunk at offset { from }, which must be the size received so far; returns
+// the new offset.
 function backup_upload(request) {
 	let args = request?.args ?? {}, dir = backup_dir(args.id);
 	let st = dir ? stat(`${dir}/restore.tar.gz`) : null, from = +args.from, total = +args.total;
@@ -608,9 +623,11 @@ function backup_upload(request) {
 		return { ok: false, error: 'The router could not write the uploaded backup.' };
 	}
 	file.close();
-	return { ok: true, from: from + length(data), done: from + length(data) == total };
+	return { ok: true, from: from + length(data) };
 }
 
+// Checks an uploaded archive without extracting it (complete, valid gzip, only regular files and directories in the
+// expected places, holds etc/config/system); { ok, files, sensitive } or { ok: false, error }.
 function inspect_backup(id) {
 	let dir = backup_dir(id), archive = dir ? `${dir}/restore.tar.gz` : null;
 	let st = archive ? stat(archive) : null;
@@ -644,12 +661,12 @@ function inspect_backup(id) {
 			return { ok: false, error: 'The backup contains an unsafe file path.' };
 		// BusyBox lists a hard link as a regular file with " -> target" after its name.
 		if ((kind != '-' && kind != 'd') || index(name, ' -> ') >= 0)
-			return { ok: false, error: `The backup contains a link, device or other special file (${substr(name, 0, 80)}); restore it by hand if you trust it.` };
+			return invalid('The backup contains a link, device or other special file ({name}); restore it by hand if you trust it.', { name: substr(name, 0, 80) });
 		let path = join('/', filter(split(name, '/'), (part) => part != '' && part != '.'));
 		if (path == '')
 			continue;
 		if (!match(path, BACKUP_TOP))
-			return { ok: false, error: `The backup contains a file outside the directories a configuration backup uses (${substr(name, 0, 80)}).` };
+			return invalid('The backup contains a file outside the directories a configuration backup uses ({name}).', { name: substr(name, 0, 80) });
 		push(files, name);
 		if (kind == '-') {
 			config ||= path == 'etc/config/system';
@@ -659,13 +676,15 @@ function inspect_backup(id) {
 	}
 	if (!config)
 		return { ok: false, error: 'The backup does not contain /etc/config/system.' };
-	return { ok: true, id, size: st.size, files, sensitive };
+	return { ok: true, files, sensitive };
 }
 
+// The `backup_inspect` method.
 function backup_inspect(request) {
 	return inspect_backup(request?.args?.id);
 }
 
+// The `backup_restore` method: inspects the upload again, then schedules `sysupgrade -r` and a reboot.
 function backup_restore(request) {
 	let id = backup_id(request?.args?.id), checked = id ? inspect_backup(id) : null;
 	if (!checked?.ok)
@@ -680,6 +699,7 @@ function backup_restore(request) {
 	return { ok: true, reboot: true };
 }
 
+// The `backup_cancel` method: removes the directory of { id }.
 function backup_cancel(request) {
 	let id = backup_id(request?.args?.id);
 	if (id == null)
@@ -709,7 +729,7 @@ function web_sessions() {
 		let s = json(line);
 		if (type(s) != 'object' || match(s.ubus_rpc_session ?? '', NULL_SESSION))
 			continue;
-		push(out, { user: s.data?.username ?? null, idle_timeout: s.timeout ?? null, expires_in: s.expires ?? null });
+		push(out, { user: s.data?.username ?? null, expires_in: s.expires ?? null });
 	}
 	return sort(out, (a, b) => (b.expires_in ?? 0) - (a.expires_in ?? 0));
 }
@@ -813,6 +833,7 @@ function signin_name(request) {
 	return type(name) == 'string' && match(name, SIGNIN_NAME) ? name : 'invalid';
 }
 
+// Writes a line to the system log under the "flab-ui" tag (authpriv).
 function note(priority, text) {
 	openlog('flab-ui', LOG_PID, LOG_AUTHPRIV);
 	syslog(priority, text);
@@ -910,7 +931,6 @@ function inspect_cert(path, used_by) {
 		cn: trim(cn),
 		subject: trim(subj),
 		issuer: trim(issuer_cn),
-		issuer_full: trim(iss),
 		self_signed: trim(subj) != '' && trim(subj) == trim(iss),
 		not_before: nb_t,
 		not_after: na_t,
@@ -922,7 +942,8 @@ function inspect_cert(path, used_by) {
 	};
 }
 
-// Discovers TLS certificates from uhttpd, /etc/ssl/acme, and /etc/acme, plus whitelisted ACME config (no secrets).
+// The display name and option variable names of an acme.sh DNS API script, from the `*_info` text at its head:
+// { id, name, options }.
 function read_dns_provider(path, id) {
 	let fd = open(path, 'r');
 	if (!fd) return { id, name: id, options: [] };
@@ -955,6 +976,8 @@ function read_dns_provider(path, id) {
 	return { id, name, options };
 }
 
+// The `certs` method: TLS certificates from uhttpd, /etc/ssl/acme and /etc/acme, the cert/key pairs uhttpd can use and
+// the acme configuration (credential variable names only, never their values).
 function certs() {
 	let by_real = {};
 	let add = (path, label) => {
@@ -1015,7 +1038,6 @@ function certs() {
 				calias: s.calias ?? null,
 				dalias: s.dalias ?? null,
 				acme_server: s.acme_server ?? null,
-				cert_profile: s.cert_profile ?? null,
 				dns_wait: s.dns_wait ?? null,
 				listen_port: s.listen_port ?? null,
 				credential_names: cred_names,
@@ -1086,6 +1108,7 @@ function certs() {
 	};
 }
 
+// The `acme_renew` method: runs `/etc/init.d/acme renew`.
 function acme_renew() {
 	if (!stat('/etc/init.d/acme'))
 		return { ok: false, output: '', error: 'ACME service is not installed.' };
@@ -1093,6 +1116,7 @@ function acme_renew() {
 	return { ok: r.ok, output: trim(r.output ?? ''), error: r.ok ? null : (trim(r.output ?? '') || 'ACME renewal failed.') };
 }
 
+// The `acme_abort` method: stops a renewal in progress.
 function acme_abort() {
 	if (!stat('/etc/init.d/acme'))
 		return { ok: false, output: '', error: 'ACME service is not installed.' };
@@ -1107,6 +1131,7 @@ function acme_abort() {
 const AUTH_KEYS_PATH = '/etc/dropbear/authorized_keys';
 const SSH_KEY_RE = /^(ssh-ed25519|sk-ssh-ed25519@openssh\.com|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa|ssh-mldsa44-ed25519) ([A-Za-z0-9+\/=]+)( (.*))?$/;
 
+// How strong an SSH key type is: good, fair or weak.
 function key_strength(ktype) {
 	if (ktype == 'ssh-mldsa44-ed25519' || match(ktype, /^sk-/) || ktype == 'ecdsa-sha2-nistp384' || ktype == 'ecdsa-sha2-nistp521')
 		return 'good';
@@ -1115,6 +1140,7 @@ function key_strength(ktype) {
 	return 'weak';
 }
 
+// The keys of dropbear's authorized_keys as [{ index, type, key, comment, strength, raw }].
 function parse_authorized_keys() {
 	let raw = readfile(AUTH_KEYS_PATH, 65536) ?? '';
 	let out = [];
@@ -1140,6 +1166,7 @@ function parse_authorized_keys() {
 	return out;
 }
 
+// The `access_config` method: dropbear and uhttpd settings that matter for remote access, and the authorized keys.
 function access_config() {
 	let db_all = uci_all('dropbear');
 	let dropbear = [];
@@ -1152,7 +1179,6 @@ function access_config() {
 			interface: s.Interface ?? '',
 			password_auth: s.PasswordAuth != 'off' && s.PasswordAuth != '0',
 			root_password_auth: s.RootPasswordAuth != 'off' && s.RootPasswordAuth != '0',
-			direct_interface: s.DirectInterface ?? '',
 		});
 	}
 	let uh_all = uci_all('uhttpd');
@@ -1177,6 +1203,7 @@ function access_config() {
 	};
 }
 
+// The `ssh_keys_save` method: validates { keys } and atomically replaces authorized_keys; { ok, count }.
 function ssh_keys_save(request) {
 	let raw_keys = request?.args?.keys;
 	if (type(raw_keys) != 'array')
@@ -1187,15 +1214,15 @@ function ssh_keys_save(request) {
 	for (let i = 0; i < length(raw_keys); i++) {
 		let line = raw_keys[i];
 		if (!one_line(line))
-			return { ok: false, error: `Key #${i + 1} must be a single line.` };
+			return invalid('Key #{n} must be a single line.', { n: i + 1 });
 		line = trim(line);
 		if (line == '')
 			continue;
 		let km = match(line, SSH_KEY_RE);
 		if (length(line) > 4096 || !km || length(km[2]) < 32 || length(km[2]) > 2048)
-			return { ok: false, error: `Key #${i + 1} is not a supported OpenSSH public key.` };
+			return invalid('Key #{n} is not a supported OpenSSH public key.', { n: i + 1 });
 		if (match(line, /[[:cntrl:]]/))
-			return { ok: false, error: `Key #${i + 1} contains invalid control characters.` };
+			return invalid('Key #{n} contains invalid control characters.', { n: i + 1 });
 		push(clean, line);
 	}
 	let body = length(clean) ? join('\n', clean) + '\n' : '';
@@ -1207,7 +1234,7 @@ function ssh_keys_save(request) {
 		unlink(tmp);
 		return { ok: false, error: 'Could not replace authorized_keys.' };
 	}
-	return { ok: true, count: length(clean), authorized_keys: parse_authorized_keys() };
+	return { ok: true, count: length(clean) };
 }
 
 //#endregion
@@ -1219,6 +1246,7 @@ const RCLOCAL_PATH = '/etc/rc.local';
 const CRON_FIELD_RE = /^(\*|[0-9]+(-[0-9]+)?)(\/[1-9][0-9]*)?(,(\*|[0-9]+(-[0-9]+)?)(\/[1-9][0-9]*)?)*$/;
 const CRON_SPECIAL_RE = /^@(reboot|yearly|annually|monthly|weekly|daily|midnight|hourly)$/;
 
+// Whether a crontab line has a valid schedule (five fields or an @keyword) followed by a command.
 function valid_cron_line(line) {
 	let parts = split(line, /[ \t]+/);
 	if (length(parts) >= 2 && match(parts[0], CRON_SPECIAL_RE))
@@ -1231,6 +1259,7 @@ function valid_cron_line(line) {
 	return true;
 }
 
+// The `tasks` method: root's crontab, /etc/rc.local and whether crond runs.
 function tasks() {
 	let cron_running = trim(command_result('pidof crond 2>/dev/null', { timeout: 3 }).output ?? '') != '';
 	return {
@@ -1241,6 +1270,7 @@ function tasks() {
 	};
 }
 
+// The `cron_save` method: validates and atomically replaces root's crontab, then reloads cron.
 function cron_save(request) {
 	let content = request?.args?.content;
 	if (type(content) != 'string')
@@ -1257,7 +1287,7 @@ function cron_save(request) {
 		if (t == '' || substr(t, 0, 1) == '#')
 			continue;
 		if (!valid_cron_line(t))
-			return { ok: false, error: `Invalid cron expression on line ${i + 1}.` };
+			return invalid('Invalid cron expression on line {n}.', { n: i + 1 });
 	}
 	if (length(norm) > 0 && substr(norm, length(norm) - 1, 1) != '\n')
 		norm += '\n';
@@ -1273,11 +1303,12 @@ function cron_save(request) {
 	if (stat('/etc/init.d/cron')) {
 		let r = command_result('/etc/init.d/cron reload 2>&1 || /etc/init.d/cron restart 2>&1', { timeout: 10 });
 		if (!r.ok)
-			return { ok: true, warning: trim(r.output ?? '') || 'Saved crontab, but cron reload returned an error.', crontab: norm };
+			return { ok: true, warning: trim(r.output ?? '') || 'Saved crontab, but cron reload returned an error.' };
 	}
-	return { ok: true, crontab: norm };
+	return { ok: true };
 }
 
+// The `startup_save` method: atomically replaces /etc/rc.local.
 function startup_save(request) {
 	let content = request?.args?.content;
 	if (type(content) != 'string')
@@ -1298,9 +1329,10 @@ function startup_save(request) {
 		unlink(tmp);
 		return { ok: false, error: 'Could not replace /etc/rc.local.' };
 	}
-	return { ok: true, rc_local: norm };
+	return { ok: true };
 }
 
+// The `password_set` method: sets the root password through /bin/passwd's standard input.
 function password_set(request) {
 	let pw = request?.args?.password;
 	if (type(pw) != 'string')
@@ -1316,16 +1348,15 @@ function password_set(request) {
 	let rc = p.close();
 	if (rc != 0)
 		return { ok: false, error: 'passwd failed to update the root password.' };
-	openlog('flab-ui', LOG_PID, LOG_AUTHPRIV);
-	syslog(LOG_NOTICE, 'root password changed via flab-ui');
+	note(LOG_NOTICE, 'root password changed via flab-ui');
 	return { ok: true };
 }
 
+// The `reboot` method: reboots two seconds later, so the reply leaves first.
 function do_reboot() {
-	openlog('flab-ui', LOG_PID, LOG_AUTHPRIV);
-	syslog(LOG_NOTICE, 'router reboot requested via flab-ui');
+	note(LOG_NOTICE, 'router reboot requested via flab-ui');
 	command_result('(sleep 2 && reboot) >/dev/null 2>&1 </dev/null &', { timeout: 5 });
-	return { ok: true, delay_s: 2 };
+	return { ok: true };
 }
 
 //#endregion
@@ -1333,142 +1364,41 @@ function do_reboot() {
 // rpcd registration: ubus object flab.system.
 return deferred({
 	'flab.system': {
-		cpu: {
-			call: function() {
-				return collect();
-			},
-		},
-		build: {
-			call: function() {
-				return build();
-			},
-		},
-		modules: {
-			call: function() {
-				return modules();
-			},
-		},
-		certs: {
-			call: function() {
-				return certs();
-			},
-		},
-		acme_renew: {
-			call: function() {
-				return acme_renew();
-			},
-		},
-		acme_abort: {
-			call: function() {
-				return acme_abort();
-			},
-		},
-		access_config: {
-			call: function() {
-				return access_config();
-			},
-		},
-		ssh_keys_save: {
-			args: { keys: [] },
-			call: function(request) {
-				return ssh_keys_save(request);
-			},
-		},
-		tasks: {
-			call: function() {
-				return tasks();
-			},
-		},
-		cron_save: {
-			args: { content: '' },
-			call: function(request) {
-				return cron_save(request);
-			},
-		},
-		startup_save: {
-			args: { content: '' },
-			call: function(request) {
-				return startup_save(request);
-			},
-		},
-		password_set: {
-			args: { password: '' },
-			call: function(request) {
-				return password_set(request);
-			},
-		},
-		reboot: {
-			call: function() {
-				return do_reboot();
-			},
-		},
-		ntp_sync: {
-			call: function() {
-				return ntp_sync();
-			},
-		},
-		storage: {
-			call: function() {
-				return storage();
-			},
-		},
-		access: {
-			call: function() {
-				return access();
-			},
-		},
-		signin: {
-			args: { user: '' },
-			call: function(request) {
-				return signin(request);
-			},
-		},
-		signin_failed: {
-			args: { user: '' },
-			call: function(request) {
-				return signin_failed(request);
-			},
-		},
-		backup_create: {
-			call: function() {
-				return backup_create();
-			},
-		},
-		backup_download: {
-			args: { id: '', from: 0 },
-			call: function(request) {
-				return backup_download(request);
-			},
-		},
-		backup_begin: {
-			args: { size: 0 },
-			call: function(request) {
-				return backup_begin(request);
-			},
-		},
-		backup_upload: {
-			args: { id: '', from: 0, total: 0, data: '' },
-			call: function(request) {
-				return backup_upload(request);
-			},
-		},
-		backup_inspect: {
-			args: { id: '' },
-			call: function(request) {
-				return backup_inspect(request);
-			},
-		},
-		backup_restore: {
-			args: { id: '' },
-			call: function(request) {
-				return backup_restore(request);
-			},
-		},
-		backup_cancel: {
-			args: { id: '' },
-			call: function(request) {
-				return backup_cancel(request);
-			},
-		},
+		// CPU counters and load.
+		cpu: { call: collect },
+		// Identifier and list of the installed web files.
+		build: { call: build },
+		// Optional module manifests and language packs.
+		modules: { call: modules },
+		// TLS certificates and the acme configuration.
+		certs: { call: certs },
+		acme_renew: { call: acme_renew },
+		acme_abort: { call: acme_abort },
+		// Remote-access settings and authorized SSH keys.
+		access_config: { call: access_config },
+		ssh_keys_save: { args: { keys: [] }, call: ssh_keys_save },
+		// Crontab and rc.local.
+		tasks: { call: tasks },
+		cron_save: { args: { content: '' }, call: cron_save },
+		startup_save: { args: { content: '' }, call: startup_save },
+		password_set: { args: { password: '' }, call: password_set },
+		reboot: { call: do_reboot },
+		// Restart the NTP client.
+		ntp_sync: { call: ntp_sync },
+		// Disks, flash and mounted filesystems.
+		storage: { call: storage },
+		// Web sessions and recent web and SSH sign-ins.
+		access: { call: access },
+		// Sign-in reports written to the system log.
+		signin: { args: { user: '' }, call: signin },
+		signin_failed: { args: { user: '' }, call: signin_failed },
+		// Configuration backup download, and upload, check and restore.
+		backup_create: { call: backup_create },
+		backup_download: { args: { id: '', from: 0 }, call: backup_download },
+		backup_begin: { args: { size: 0 }, call: backup_begin },
+		backup_upload: { args: { id: '', from: 0, total: 0, data: '' }, call: backup_upload },
+		backup_inspect: { args: { id: '' }, call: backup_inspect },
+		backup_restore: { args: { id: '' }, call: backup_restore },
+		backup_cancel: { args: { id: '' }, call: backup_cancel },
 	},
 });

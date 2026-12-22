@@ -66,14 +66,6 @@ function natural_less(a, b) {
 		return sa < sb ? -1 : 1;
 	return (+pa[2] || 0) - (+pb[2] || 0);
 }
-
-// Every counter netifd reports (the page picks what it needs; the error breakdown shows the non-zero ones).
-function stats_view(d) {
-	let out = {};
-	for (let k, v in d.statistics ?? {})
-		out[k] = v;
-	return out;
-}
 //#endregion
 
 //#region Bridge forwarding table
@@ -99,6 +91,7 @@ function fdb_entries(bridge) {
 	return out;
 }
 
+// The number of learned and local MACs per bridge port number: { "<port>": { macs, local } }.
 function fdb_counts(bridge) {
 	let out = {};
 	for (let entry in fdb_entries(bridge)) {
@@ -130,7 +123,6 @@ function device_view(name, d) {
 		type: d.devtype,
 		up: d.up ?? false,
 		carrier,
-		operstate: sys(name, 'operstate'),
 		mac: d.macaddr,
 		mtu: d.mtu,
 		speed,
@@ -142,9 +134,8 @@ function device_view(name, d) {
 		downshifted: carrier && speed != null && max_speed != null && partner_max != null && speed < (partner_max < max_speed ? partner_max : max_speed),
 		flow: d['flow-control']?.negotiated ?? [],
 		carrier_changes: num(sys(name, 'carrier_changes')),
-		link_ups: num(sys(name, 'carrier_up_count')),
-		link_downs: num(sys(name, 'carrier_down_count')),
-		stats: stats_view(d),
+		// Every counter netifd reports: the page picks what it needs, and the error breakdown shows the non-zero ones.
+		stats: d.statistics ?? {},
 	};
 }
 
@@ -163,11 +154,6 @@ function brport_view(name, bridge) {
 		port_no,
 		path_cost: num(sys(name, base + 'path_cost')),
 		priority: num(sys(name, base + 'priority')),
-		designated_bridge: sys(name, base + 'designated_bridge'),
-		designated_cost: num(sys(name, base + 'designated_cost')),
-		hairpin: sys(name, base + 'hairpin_mode') == '1',
-		learning: sys(name, base + 'learning') == '1',
-		isolated: sys(name, base + 'isolated') == '1',
 	};
 
 	if (bridge.stp) {
@@ -175,7 +161,7 @@ function brport_view(name, bridge) {
 		bp.role = bp.state == 0 ? 'disabled'
 			: bridge.root_port == port_no ? 'root'
 			: bp.state == 4 ? 'alternate'
-			: bp.designated_bridge == bridge.bridge_id ? 'designated'
+			: sys(name, base + 'designated_bridge') == bridge.bridge_id ? 'designated'
 			: 'backup';
 	}
 	return bp;
@@ -282,6 +268,8 @@ function ethernet_names(leases) {
 	return names;
 }
 
+// IPv4 and IPv6 addresses per client MAC: { ipv4: { mac: address }, ipv6: { mac: [addresses] } }, from the leases, ARP,
+// the NDP neighbor table and what DHCPv6 assigned (`assigned`, dhcpv6_by_mac()).
 function ethernet_addresses(leases, assigned) {
 	let ipv4 = {}, ipv6 = {};
 	for (let mac, lease in leases)
@@ -492,16 +480,10 @@ function mdio_phys() {
 	return out;
 }
 
-// Chipset information of a port that does not change while the router runs: driver, switch or SoC MAC,
-// and the PHY. Cached per device within this worker; null when ethtool reports no driver.
-let hardware_cache = {};
-
-// Gathers the hardware facts of netdev `name` (netifd entry `d`) from `ethtool -i`, `ethtool`, the
-// device-tree node named in the interface's uevent, and the MDIO PHY list.
+// Chipset information of a port that does not change while the router runs: driver, switch or SoC MAC, and the PHY. Gathers
+// the facts of netdev `name` (netifd entry `d`) from `ethtool -i`, `ethtool`, the device-tree node named in the interface's
+// uevent, and the MDIO PHY list; null when no driver can be told.
 function hardware(name, d) {
-	if (hardware_cache[name])
-		return hardware_cache[name];
-
 	let hw = {};
 	for (let line in split(run(`ethtool -i ${name} 2>/dev/null`), '\n')) {
 		let m = match(line, /^driver: (.+)$/);
@@ -551,7 +533,6 @@ function hardware(name, d) {
 			hw.switch_port = pn ? +pn[1] : null;
 			// A port with a phy-handle uses a PHY outside the switch; otherwise the switch's own PHY.
 			hw.external_phy = dt_exists(node[1] + '/phy-handle');
-			hw.phy_mode = dt_text(node[1] + '/phy-mode');
 		}
 		else
 			hw.soc = dt(replace(node[1], /\/[^\/]+$/, ''));
@@ -565,7 +546,6 @@ function hardware(name, d) {
 	if (phy)
 		hw.phy = { name: phy.name, id: phy.id, address: phy.address, bus: phy.bus };
 
-	hardware_cache[name] = hw;
 	return hw;
 }
 
@@ -604,20 +584,11 @@ function diagnostics(name, stats) {
 
 //#region EEE, optical modules, cable test
 
-// Energy-Efficient Ethernet state of a port from `ethtool --show-eee`: { enabled, active }, or null when the PHY or driver has
-// no EEE (an unsupported port is not asked again within the same worker).
-let eee_unsupported = {};
-
-// Reads the EEE state of port `name`.
+// Energy-Efficient Ethernet state of port `name` from `ethtool --show-eee`: { enabled, active }, or null when the PHY or
+// driver has no EEE.
 function eee_view(name) {
-	if (eee_unsupported[name])
-		return null;
 	let m = match(run(`ethtool --show-eee ${name} 2>/dev/null`) ?? '', /EEE status: ([a-z]+)( - ([a-z]+))?/);
-	if (!m) {
-		eee_unsupported[name] = true;
-		return null;
-	}
-	return { enabled: m[1] == 'enabled', active: m[3] == 'active' };
+	return m ? { enabled: m[1] == 'enabled', active: m[3] == 'active' } : null;
 }
 
 // The number at the start of a text like "38.80 degrees C / 101.84 degrees F", or null.
@@ -695,10 +666,11 @@ let cable_unsupported = {};
 // pairs. A PHY that supports it drops the link for a few seconds, so this is only called on request. Anything that is not a
 // physical Ethernet port (a bridge, a VLAN device, the SoC MAC that feeds a switch) is refused before a command is built. The
 // exec helper stops the command after its own 20-second limit, whatever the `timeout` in the command line says.
-//   { ok, port, pairs: [{ pair, code, length_m }] } or { ok: false, port, supported, error }
+//   { ok, port, pairs: [{ pair, code, length_m }] } or { ok: false, port, supported, error, key?, vars? }
 function cable_test(request) {
 	let port = request?.args?.port;
-	let fail = (error, supported) => ({ ok: false, port: type(port) == 'string' && safe_ifname(port) ? port : null, supported, error });
+	// `key` and `vars` let the page translate a message that embeds a value.
+	let fail = (error, supported, key, vars) => ({ ok: false, port: type(port) == 'string' && safe_ifname(port) ? port : null, supported, error, ...(key ? { key, vars } : {}) });
 	if (type(port) != 'string' || !safe_ifname(port))
 		return fail('The port name is not valid.', null);
 	let conn = connect();
@@ -718,8 +690,13 @@ function cable_test(request) {
 		cable_unsupported[port] = true;
 		return fail('The PHY driver of this port does not support cable testing.', false);
 	}
-	if (!result.ok)
-		return fail(result.timed_out ? 'The cable test timed out.' : (result.truncated ? 'The cable test exceeded its output budget.' : `The cable test failed (exit ${result.code ?? 'unknown'}).`), null);
+	if (!result.ok) {
+		if (result.timed_out)
+			return fail('The cable test timed out.', null);
+		if (result.truncated)
+			return fail('The cable test exceeded its output budget.', null);
+		return fail(`The cable test failed (exit ${result.code ?? 'unknown'}).`, null, 'The cable test failed (exit {code}).', { code: result.code ?? '?' });
+	}
 	let pairs = {};
 	for (let line in split(out, '\n')) {
 		let code = match(line, /Pair ([A-D]) code (.+)$/);
@@ -733,7 +710,10 @@ function cable_test(request) {
 	}
 	if (!length(keys(pairs))) {
 		let text = trim(replace(out, /[^ -~\n]+/g, ' '));
-		return fail(text == '' ? 'The test returned nothing.' : `The test did not complete: ${substr(text, 0, 200)}`, null);
+		if (text == '')
+			return fail('The test returned nothing.', null);
+		let detail = substr(text, 0, 200);
+		return fail(`The test did not complete: ${detail}`, null, 'The test did not complete: {detail}', { detail });
 	}
 	return { ok: true, port, supported: true, pairs: map(sort(keys(pairs)), (k) => pairs[k]) };
 }
@@ -873,9 +853,9 @@ function swconfig_switches(board_switch) {
 			let port = `port${num}`;
 			push(sw.ports, port);
 			push(ports, {
-				name: port, type: 'swconfig', up: true, carrier: link.carrier, operstate: link.carrier ? 'up' : 'down',
+				name: port, type: 'swconfig', up: true, carrier: link.carrier,
 				mac: null, mtu: null, speed: link.speed, duplex: link.duplex, autoneg: null, max_speed: null, partner_max: null,
-				downshifted: false, flow: link.flow, carrier_changes: null, link_ups: null, link_downs: null, stats: {},
+				downshifted: false, flow: link.flow, carrier_changes: null, stats: {},
 				role: 'switch', conduit, pvid: attrs.pvid != null ? +attrs.pvid : null,
 				board: role?.role ? { role: role.role, index: 500 + position } : { index: 500 + position },
 				hardware: { driver: 'swconfig', switch: label, switch_node: node, switch_port: num, external_phy: false },
@@ -955,17 +935,12 @@ function collect() {
 	let ports = [], bridges = [], vlans = [];
 	// Bridge each port name belongs to.
 	let in_bridge = {};
-	// Names of the SoC MAC devices that DSA switch ports use as their CPU conduit.
+	// Names of the SoC MAC devices that DSA switch ports use as their CPU conduit, found first so each port's role can
+	// be labelled regardless of sort order.
 	let conduits = {};
-
-	// A first pass finds the conduits so the second can label each port's role regardless of sort order.
-	for (let name in sort(keys(devices))) {
-		let d = devices[name];
-		if (!safe_ifname(name) || !d.present)
-			continue;
-		if (d.conduit)
+	for (let name, d in devices)
+		if (safe_ifname(name) && d.present && d.conduit)
 			conduits[d.conduit] = true;
-	}
 
 	for (let name in sort(keys(devices), natural_less)) {
 		let d = devices[name];
@@ -979,7 +954,7 @@ function collect() {
 			push(bridges, b);
 		}
 		else if (d.devtype == 'vlan')
-			push(vlans, { name, parent: d.parent, vid: d.vid, up: d.up ?? false, carrier: d.carrier ?? false, mac: d.macaddr, stats: stats_view(d) });
+			push(vlans, { name, parent: d.parent, vid: d.vid, up: d.up ?? false, carrier: d.carrier ?? false, mac: d.macaddr, stats: d.statistics ?? {} });
 		else if (d.devtype == 'dsa' || d.devtype == 'ethernet') {
 			let p = device_view(name, d);
 			p.role = d.devtype == 'dsa' ? 'switch' : conduits[name] ? 'conduit' : 'nic';
@@ -1137,6 +1112,7 @@ const RDNS_CACHE = CACHE_DIR + '/rdns.json';
 // Maximum wall-clock seconds spent resolving a reverse-DNS batch before returning partial results.
 const RDNS_BUDGET_S = 5;
 
+// The cached object in `path`; {} when it is missing or unreadable.
 function read_cache(path) {
 	let raw = readfile(path);
 	if (!raw)
@@ -1155,6 +1131,8 @@ function write_cache(path, obj) {
 	}
 }
 
+// The `oui` method: the hardware vendor of { mac }'s prefix from a public lookup service, cached in OUI_CACHE. Randomized
+// (locally administered) addresses are answered without a query.
 function oui_lookup(request) {
 	let mac = normalize_mac(request?.args?.mac ?? '');
 	if (mac == null)
@@ -1181,6 +1159,8 @@ function oui_lookup(request) {
 	return { ok: true, mac, oui: prefix, randomized: false, vendor: vendor || null, cached: false };
 }
 
+// The `rdns` method: host names of up to 10 addresses in { ips } through reverse DNS, within RDNS_BUDGET_S seconds, cached
+// in RDNS_CACHE. Returns { ok, names: { ip: name } }.
 function rdns_lookup(request) {
 	let raw_ips = request?.args?.ips;
 	if (type(raw_ips) != 'array')
@@ -1221,38 +1201,17 @@ function rdns_lookup(request) {
 // `rdns` resolves up to 10 peer IP hostnames on demand; `cable_test` runs one cable test on request.
 return deferred({
 	'flab.network': {
-		status: {
-			call: function(request) {
-				return collect();
-			},
-		},
-		clients: {
-			call: function(request) {
-				return ethernet_clients();
-			},
-		},
-		config: {
-			call: function(request) {
-				return network_config();
-			},
-		},
-		oui: {
-			args: { mac: '' },
-			call: function(request) {
-				return oui_lookup(request);
-			},
-		},
-		rdns: {
-			args: { ips: [] },
-			call: function(request) {
-				return rdns_lookup(request);
-			},
-		},
-		cable_test: {
-			args: { port: '' },
-			call: function(request) {
-				return cable_test(request);
-			},
-		},
+		// Ports, bridges, VLANs and switch wiring.
+		status: { call: collect },
+		// Ethernet clients per port.
+		clients: { call: ethernet_clients },
+		// The editable network config without secrets.
+		config: { call: network_config },
+		// Hardware vendor of one MAC.
+		oui: { args: { mac: '' }, call: oui_lookup },
+		// Reverse DNS names of a few addresses.
+		rdns: { args: { ips: [] }, call: rdns_lookup },
+		// Cable test of one physical port.
+		cable_test: { args: { port: '' }, call: cable_test },
 	},
 });

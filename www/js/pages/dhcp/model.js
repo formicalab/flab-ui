@@ -22,6 +22,7 @@
 import { MAC, asList, differs, errorsOf, flag, hasBlankRows, normalize, sectionsOf, show, uciBool, valueOf } from '../../core/fields.js';
 import { parseAddress } from '../../core/ip.js';
 import { BOOT6_FIELDS, CONFIG, DAEMON_FIELDS, GLOBAL_CONFIG, GLOBAL_FIELDS, GLOBAL_SECTION, HOST_FIELDS, POOL_FIELDS } from './schema.js';
+import { t, tn } from '../../core/i18n.js';
 
 export { CONFIG };
 
@@ -235,8 +236,11 @@ export function freeInterfaces(data, draft) {
   return data.interfaces.map(i => i.name).filter(n => n !== 'loopback' && !used.has(n));
 }
 
-// Adds a pool for an interface to the draft and returns its section name. The pool starts as odhcpd's usual home
-// network: DHCPv4, DHCPv6 and router advertisements as server, every other option at its default. The section is named
+// The options of a pool added in the form: odhcpd's usual home network, a server for DHCPv4, DHCPv6 and router advertisements, every
+// other option at its default.
+export const newPoolValues = () => ({ ...valuesOf(POOL_FIELDS, {}), dhcpv4: 'server', dhcpv6: 'server', ra: 'server' });
+
+// Adds a pool for an interface to the draft and returns its section name. The pool starts with newPoolValues(); the section is named
 // after the interface unless that name is taken.
 export function addPool(data, draft, iface) {
   const taken = new Set([...data.sectionNames, ...draft.added.map(a => a.section)]);
@@ -244,7 +248,7 @@ export function addPool(data, draft, iface) {
   let section = base;
   for (let n = 2; taken.has(section); n++) section = `${base}_pool${n > 2 ? n : ''}`;
   draft.added.push({ section, iface });
-  draft.pools[section] = { ...valuesOf(POOL_FIELDS, {}), dhcpv4: 'server', dhcpv6: 'server', ra: 'server' };
+  draft.pools[section] = newPoolValues();
   return section;
 }
 
@@ -279,7 +283,7 @@ export function newBoot(draft) {
 export function hostNorm(v) {
   return {
     name: v.name.trim(), ip: v.ip.trim().toLowerCase(), mac: tokens(v.mac).map(macOf).join(' '),
-    duid: tokens(v.duid).map(t => t.toLowerCase()).join(' '), hostid: v.hostid.trim().toLowerCase(), leasetime: v.leasetime.trim(),
+    duid: tokens(v.duid).map(d => d.toLowerCase()).join(' '), hostid: v.hostid.trim().toLowerCase(), leasetime: v.leasetime.trim(),
   };
 }
 
@@ -287,24 +291,24 @@ export function hostNorm(v) {
 export const isBlankHost = row => row.section == null && HOST_FIELDS.every(f => row.values[f.key].trim() === '');
 
 // What to call a static lease in messages: its name, else its address, else its MAC.
-export const hostTitle = v => v.name.trim() || v.ip.trim() || tokens(v.mac)[0] || 'unnamed';
+export const hostTitle = v => v.name.trim() || v.ip.trim() || tokens(v.mac)[0] || t('unnamed');
 
 // A static lease in one line for the review list.
-const hostLine = v => [v.name.trim(), v.ip.trim(), tokens(v.mac).join(' '), tokens(v.duid).join(' '), v.hostid.trim() && `id ${v.hostid.trim()}`, v.leasetime.trim() && `lease ${v.leasetime.trim()}`].filter(Boolean).join(' · ') || 'empty';
+const hostLine = v => [v.name.trim(), v.ip.trim(), tokens(v.mac).join(' '), tokens(v.duid).join(' '), v.hostid.trim() && `id ${v.hostid.trim()}`, v.leasetime.trim() && t('lease {time}', { time: v.leasetime.trim() })].filter(Boolean).join(' · ') || t('empty');
 
 // Whether a new boot row is still empty.
 export const isBlankBoot = row => row.section == null && BOOT6_FIELDS.every(f => row.values[f.key].trim() === '');
 
 // What to call a boot entry in messages, and its one-line form for the review list.
-export const bootTitle = v => v.url.trim() || 'entry without an address';
+export const bootTitle = v => v.url.trim() || t('entry without an address');
 // The one-line form of a boot entry: its URL and architecture.
-const bootLine = v => [v.url.trim(), v.arch.trim() && `architecture ${v.arch.trim()}`].filter(Boolean).join(' · ') || 'empty';
+const bootLine = v => [v.url.trim(), v.arch.trim() && t('architecture {arch}', { arch: v.arch.trim() })].filter(Boolean).join(' · ') || t('empty');
 
 // A new pool in one line for the review list: the options that differ from the defaults.
 function poolLine(values) {
   const parts = POOL_FIELDS.filter(f => differs(f, normalize(f, valueOf(f, undefined)), normalize(f, values[f.key])))
-    .map(f => `${f.label} ${show(f, normalize(f, values[f.key]))}`);
-  return parts.join(', ') || 'default options';
+    .map(f => `${t(f.label)} ${show(f, normalize(f, values[f.key]))}`);
+  return parts.join(', ') || t('default options');
 }
 
 // The differences between the router's values and the draft for the review list: [{ key, label, from, to }].
@@ -315,14 +319,14 @@ export function changesOf(data, draft) {
     for (const f of fields) {
       const from = normalize(f, valueOf(f, raw[f.key]));
       const to = normalize(f, values[f.key]);
-      if (differs(f, from, to)) out.push({ key: `${keyPrefix}:${f.key}`, label: `${labelPrefix}: ${f.label}`, from: show(f, from), to: show(f, to) });
+      if (differs(f, from, to)) out.push({ key: `${keyPrefix}:${f.key}`, label: t('{name}: {field}', { name: labelPrefix, field: t(f.label) }), from: show(f, from), to: show(f, to) });
     }
   };
   diffFields(DAEMON_FIELDS, data.daemon.values, draft.daemon, 'daemon', 'odhcpd');
   diffFields(GLOBAL_FIELDS, data.globals.values, draft.globals, 'globals', 'odhcpd');
   for (const p of poolList(data, draft)) {
-    if (p.isNew) out.push({ key: `pool:${p.section}`, label: `New pool ${p.iface}`, from: 'none', to: poolLine(draft.pools[p.section]) });
-    else if (p.removed) out.push({ key: `pool:${p.section}`, label: `Remove pool ${p.iface}`, from: poolLine(Object.fromEntries(POOL_FIELDS.map(f => [f.key, valueOf(f, p.values[f.key])]))), to: 'removed' });
+    if (p.isNew) out.push({ key: `pool:${p.section}`, label: t('New pool {name}', { name: p.iface }), from: t('none'), to: poolLine(draft.pools[p.section]) });
+    else if (p.removed) out.push({ key: `pool:${p.section}`, label: t('Remove pool {name}', { name: p.iface }), from: poolLine(valuesOf(POOL_FIELDS, p.values)), to: t('removed') });
     else diffFields(POOL_FIELDS, p.values, draft.pools[p.section], `pool:${p.section}`, p.iface);
   }
 
@@ -330,17 +334,17 @@ export function changesOf(data, draft) {
   for (const row of draft.hosts) {
     if (isBlankHost(row)) continue;
     if (row.section == null) {
-      if (!row.removed) out.push({ key: `host:${row.key}`, label: `New static lease ${hostTitle(row.values)}`, from: 'none', to: hostLine(hostNorm(row.values)) });
+      if (!row.removed) out.push({ key: `host:${row.key}`, label: t('New static lease {name}', { name: hostTitle(row.values) }), from: t('none'), to: hostLine(hostNorm(row.values)) });
       continue;
     }
     const base = hostValues(baseHosts.get(row.section) ?? {});
     if (row.removed) {
-      out.push({ key: `host:${row.key}`, label: `Remove static lease ${hostTitle(base)}`, from: hostLine(hostNorm(base)), to: 'removed' });
+      out.push({ key: `host:${row.key}`, label: t('Remove static lease {name}', { name: hostTitle(base) }), from: hostLine(hostNorm(base)), to: t('removed') });
       continue;
     }
     const a = hostNorm(base), b = hostNorm(row.values);
     for (const f of HOST_FIELDS) {
-      if (a[f.key] !== b[f.key]) out.push({ key: `host:${row.key}:${f.key}`, label: `Static lease ${hostTitle(base)}: ${f.label}`, from: a[f.key] || 'not set', to: b[f.key] || 'not set' });
+      if (a[f.key] !== b[f.key]) out.push({ key: `host:${row.key}:${f.key}`, label: t('Static lease {name}: {field}', { name: hostTitle(base), field: t(f.label) }), from: a[f.key] || t('not set'), to: b[f.key] || t('not set') });
     }
   }
 
@@ -348,17 +352,17 @@ export function changesOf(data, draft) {
   for (const row of draft.boot6) {
     if (isBlankBoot(row)) continue;
     if (row.section == null) {
-      if (!row.removed) out.push({ key: `boot6:${row.key}`, label: `New network boot entry ${bootTitle(row.values)}`, from: 'none', to: bootLine(row.values) });
+      if (!row.removed) out.push({ key: `boot6:${row.key}`, label: t('New network boot entry {name}', { name: bootTitle(row.values) }), from: t('none'), to: bootLine(row.values) });
       continue;
     }
     const base = bootValues(baseBoot.get(row.section) ?? {});
     if (row.removed) {
-      out.push({ key: `boot6:${row.key}`, label: `Remove network boot entry ${bootTitle(base)}`, from: bootLine(base), to: 'removed' });
+      out.push({ key: `boot6:${row.key}`, label: t('Remove network boot entry {name}', { name: bootTitle(base) }), from: bootLine(base), to: t('removed') });
       continue;
     }
     for (const f of BOOT6_FIELDS) {
       const a = base[f.key].trim(), b = row.values[f.key].trim();
-      if (a !== b) out.push({ key: `boot6:${row.key}:${f.key}`, label: `Network boot ${bootTitle(base)}: ${f.label}`, from: a || 'not set', to: b || 'not set' });
+      if (a !== b) out.push({ key: `boot6:${row.key}:${f.key}`, label: t('Network boot {name}: {field}', { name: bootTitle(base), field: t(f.label) }), from: a || t('not set'), to: b || t('not set') });
     }
   }
   return out;
@@ -389,34 +393,34 @@ export function problems(data, draft) {
   const errors = [];
   const warnings = [];
 
-  for (const f of DAEMON_FIELDS) for (const e of errorsOf(f, draft.daemon[f.key], `odhcpd: ${f.label}`)) errors.push({ key: `daemon:${f.key}`, ...e });
-  for (const f of GLOBAL_FIELDS) for (const e of errorsOf(f, draft.globals[f.key], `odhcpd: ${f.label}`)) errors.push({ key: `globals:${f.key}`, ...e });
+  for (const f of DAEMON_FIELDS) for (const e of errorsOf(f, draft.daemon[f.key], `odhcpd: ${t(f.label)}`)) errors.push({ key: `daemon:${f.key}`, ...e });
+  for (const f of GLOBAL_FIELDS) for (const e of errorsOf(f, draft.globals[f.key], `odhcpd: ${t(f.label)}`)) errors.push({ key: `globals:${f.key}`, ...e });
   const maindhcpField = DAEMON_FIELDS.find(f => f.key === 'maindhcp');
-  if (!draft.daemon.maindhcp && valueOf(maindhcpField, data.daemon.values.maindhcp)) warnings.push('odhcpd is no longer the main DHCPv4 server: DHCPv4 stops unless another DHCP server (such as dnsmasq) is installed and serving.');
+  if (!draft.daemon.maindhcp && valueOf(maindhcpField, data.daemon.values.maindhcp)) warnings.push(t('odhcpd is no longer the main DHCPv4 server: DHCPv4 stops unless another DHCP server (such as dnsmasq) is installed and serving.'));
 
   const pools = poolList(data, draft);
   for (const p of pools) {
     const label = p.iface;
     if (p.removed) {
-      warnings.push(`Pool ${label} is removed: DHCP and router advertisements stop on that interface.`);
+      warnings.push(t('Pool {name} is removed: DHCP and router advertisements stop on that interface.', { name: label }));
       continue;
     }
-    for (const f of POOL_FIELDS) for (const e of errorsOf(f, draft.pools[p.section][f.key], `${label}: ${f.label}`)) errors.push({ key: `pool:${p.section}:${f.key}`, ...e });
+    for (const f of POOL_FIELDS) for (const e of errorsOf(f, draft.pools[p.section][f.key], `${label}: ${t(f.label)}`)) errors.push({ key: `pool:${p.section}:${f.key}`, ...e });
     // The draft value of one option of this pool.
     const val = key => poolValue(draft, p.section, key);
 
     if (val('dhcpv4') === 'server') {
-      if (!p.info?.v4) warnings.push(`${label}: DHCPv4 is on but the interface has no IPv4 address to serve from.`);
+      if (!p.info?.v4) warnings.push(t('{name}: DHCPv4 is on but the interface has no IPv4 address to serve from.', { name: label }));
       else {
         const range = poolRange(p.info.v4.address, p.info.v4.mask, +val('start'), +val('limit'));
-        if (range?.outside) errors.push({ key: `pool:${p.section}:start`, text: `${label}: the pool starts beyond the end of the subnet ${p.info.v4.address}/${p.info.v4.mask}.` });
-        else if (range?.clamped) warnings.push(`${label}: the pool is longer than the subnet and ends at ${range.last}.`);
+        if (range?.outside) errors.push({ key: `pool:${p.section}:start`, text: t('{name}: the pool starts beyond the end of the subnet {subnet}.', { name: label, subnet: `${p.info.v4.address}/${p.info.v4.mask}` }) });
+        else if (range?.clamped) warnings.push(t('{name}: the pool is longer than the subnet and ends at {last}.', { name: label, last: range.last }));
       }
     }
-    if (+val('ra_mininterval') > 0.75 * +val('ra_maxinterval')) warnings.push(`${label}: the shortest advertisement interval should be at most three quarters of the longest (RFC 4861).`);
+    if (+val('ra_mininterval') > 0.75 * +val('ra_maxinterval')) warnings.push(t('{name}: the shortest advertisement interval should be at most three quarters of the longest (RFC 4861).', { name: label }));
     const flags = val('ra_flags');
-    if (Array.isArray(flags) && flags.includes('none') && flags.length > 1) warnings.push(`${label}: the RA flag "none" is combined with other flags.`);
-    if (val('ra') !== 'disabled' && Array.isArray(flags) && flags.includes('managed-config') && val('dhcpv6') === 'disabled') warnings.push(`${label}: clients are told to get addresses from DHCPv6, which is disabled on this interface.`);
+    if (Array.isArray(flags) && flags.includes('none') && flags.length > 1) warnings.push(t('{name}: the RA flag "none" is combined with other flags.', { name: label }));
+    if (val('ra') !== 'disabled' && Array.isArray(flags) && flags.includes('managed-config') && val('dhcpv6') === 'disabled') warnings.push(t('{name}: clients are told to get addresses from DHCPv6, which is disabled on this interface.', { name: label }));
   }
 
   // Static leases: every field, an identity, an address, and no repeats.
@@ -426,24 +430,24 @@ export function problems(data, draft) {
   const routers = new Set(data.interfaces.filter(i => i.v4).map(i => i.v4.address));
   for (const row of active) {
     const v = row.values;
-    const title = `Static lease ${hostTitle(v)}`;
+    const title = t('Static lease {name}', { name: hostTitle(v) });
     for (const f of HOST_FIELDS) {
       if (f.key === 'mac' || f.key === 'duid') continue;
       for (const e of errorsOf(f, v[f.key], title)) errors.push({ key: `host:${row.key}:${f.key}`, text: e.text });
     }
-    for (const t of tokens(v.mac)) if (!MAC.test(t)) errors.push({ key: `host:${row.key}:mac`, text: `${title}: "${t}" is not a MAC address such as 00:11:22:33:44:55.` });
-    for (const t of tokens(v.duid)) if (!/^([0-9A-Fa-f]{2})+(%[0-9A-Fa-f]+)?$/.test(t)) errors.push({ key: `host:${row.key}:duid`, text: `${title}: "${t}" is not a DUID (hexadecimal digits in pairs, optionally followed by %IAID).` });
-    if (!tokens(v.mac).length && !tokens(v.duid).length) errors.push({ key: `host:${row.key}:mac`, text: `${title} needs a MAC address or a DUID.` });
+    for (const m of tokens(v.mac)) if (!MAC.test(m)) errors.push({ key: `host:${row.key}:mac`, text: t('{title}: "{value}" is not a MAC address such as 00:11:22:33:44:55.', { title, value: m }) });
+    for (const d of tokens(v.duid)) if (!/^([0-9A-Fa-f]{2})+(%[0-9A-Fa-f]+)?$/.test(d)) errors.push({ key: `host:${row.key}:duid`, text: t('{title}: "{value}" is not a DUID (hexadecimal digits in pairs, optionally followed by %IAID).', { title, value: d }) });
+    if (!tokens(v.mac).length && !tokens(v.duid).length) errors.push({ key: `host:${row.key}:mac`, text: t('{title} needs a MAC address or a DUID.', { title }) });
 
     const ip = v.ip.trim().toLowerCase();
     if (ip && ip !== 'ignore' && ipToInt(ip) != null) {
-      if (ips.has(ip)) errors.push({ key: `host:${row.key}:ip`, also: `host:${ips.get(ip).key}:ip`, text: `${title}: ${ip} is also reserved for ${hostTitle(ips.get(ip).values)}.` });
+      if (ips.has(ip)) errors.push({ key: `host:${row.key}:ip`, also: `host:${ips.get(ip).key}:ip`, text: t('{title}: {ip} is also reserved for {other}.', { title, ip, other: hostTitle(ips.get(ip).values) }) });
       else ips.set(ip, row);
-      if (routers.has(ip)) errors.push({ key: `host:${row.key}:ip`, text: `${title}: ${ip} is the router's own address.` });
-      else if (served.length && !served.some(p => inSubnet(ip, p.info.v4.address, p.info.v4.mask))) warnings.push(`${title}: ${ip} is outside every subnet this router serves with DHCPv4.`);
+      if (routers.has(ip)) errors.push({ key: `host:${row.key}:ip`, text: t('{title}: {ip} is the router\'s own address.', { title, ip }) });
+      else if (served.length && !served.some(p => inSubnet(ip, p.info.v4.address, p.info.v4.mask))) warnings.push(t('{title}: {ip} is outside every subnet this router serves with DHCPv4.', { title, ip }));
     }
     for (const m of tokens(v.mac).map(macOf)) {
-      if (macs.has(m) && macs.get(m) !== row) errors.push({ key: `host:${row.key}:mac`, also: `host:${macs.get(m).key}:mac`, text: `${title}: ${m} is also used by ${hostTitle(macs.get(m).values)}.` });
+      if (macs.has(m) && macs.get(m) !== row) errors.push({ key: `host:${row.key}:mac`, also: `host:${macs.get(m).key}:mac`, text: t('{title}: {mac} is also used by {other}.', { title, mac: m, other: hostTitle(macs.get(m).values) }) });
       else macs.set(m, row);
     }
   }
@@ -452,11 +456,11 @@ export function problems(data, draft) {
   const archs = new Map();
   for (const row of draft.boot6.filter(r => !r.removed && !isBlankBoot(r))) {
     const v = row.values;
-    const title = `Network boot ${bootTitle(v)}`;
-    if (!v.url.trim()) errors.push({ key: `boot6:${row.key}:url`, text: `${title} needs an address.` });
-    for (const f of BOOT6_FIELDS) for (const e of errorsOf(f, v[f.key], `${title}: ${f.label}`)) errors.push({ key: `boot6:${row.key}:${f.key}`, text: e.text });
-    const arch = v.arch.trim() === '' ? 'every client' : `architecture ${+v.arch}`;
-    if (archs.has(arch)) warnings.push(`${title}: another network boot entry already serves ${arch}, so odhcpd uses only one of them.`);
+    const title = t('Network boot {name}', { name: bootTitle(v) });
+    if (!v.url.trim()) errors.push({ key: `boot6:${row.key}:url`, text: t('{title} needs an address.', { title }) });
+    for (const f of BOOT6_FIELDS) for (const e of errorsOf(f, v[f.key], `${title}: ${t(f.label)}`)) errors.push({ key: `boot6:${row.key}:${f.key}`, text: e.text });
+    const arch = v.arch.trim() === '' ? t('every client') : t('architecture {arch}', { arch: +v.arch });
+    if (archs.has(arch)) warnings.push(t('{title}: another network boot entry already serves {arch}, so odhcpd uses only one of them.', { title, arch }));
     else archs.set(arch, row);
   }
   return { errors, warnings };
@@ -474,6 +478,7 @@ export function problems(data, draft) {
 // DHCPv4 and a DHCPv6 lease is one entry. New static leases come first, the rest by interface, address and name.
 export function clientList(data, draft) {
   const claimed = new Set();
+  // The interface whose subnet holds an address, and the first hostname among a client's leases.
   const ifaceOf = ip => data.interfaces.find(i => i.v4 && inSubnet(ip, i.v4.address, i.v4.mask))?.name ?? '';
   const nameOf = (v4, v6) => [...v4, ...v6].find(l => l.hostname)?.hostname ?? '';
 
@@ -488,6 +493,7 @@ export function clientList(data, draft) {
     return { key: row.key, row, name: norm.name || nameOf(v4, v6), iface: (v4[0] ?? v6[0])?.iface || (ip ? ifaceOf(ip) : ''), macs, duids, ip: norm.ip, v4, v6 };
   });
 
+  // Leases without a static lease, grouped by client (MAC address, else the address or DUID).
   const groups = new Map();
   const groupOf = id => {
     if (!groups.has(id)) groups.set(id, { key: `dynamic:${id}`, row: null, name: '', iface: '', macs: [], duids: [], ip: '', v4: [], v6: [] });
@@ -502,6 +508,7 @@ export function clientList(data, draft) {
     g.duids = [...new Set(g.v6.map(l => l.duid).filter(Boolean))];
   }
 
+  // The order of the list: new static leases, then by interface (none last), IPv4 address and name.
   const address = c => ipToInt(c.v4[0]?.address ?? c.ip) ?? Infinity;
   const isNew = c => (c.row && c.row.section == null ? 0 : 1);
   const byIface = (a, b) => (a.iface === '') - (b.iface === '') || a.iface.localeCompare(b.iface);
@@ -624,7 +631,10 @@ export function plan(data, draft) {
 }
 
 // A static lease as a comparable text, ignoring its section name.
-const hostSignature = v => HOST_FIELDS.map(f => hostNorm(v)[f.key]).join('|');
+const hostSignature = v => {
+  const n = hostNorm(v);
+  return HOST_FIELDS.map(f => n[f.key]).join('|');
+};
 
 // A network boot entry as a comparable text, ignoring its section name.
 const bootSignature = v => BOOT6_FIELDS.map(f => v[f.key].trim()).join('|');
@@ -637,7 +647,7 @@ export function checkApplied(after, draft) {
   const left = [];
   // Records every field whose applied value differs from the draft as "label: field".
   const compare = (fields, raw, values, label) => {
-    for (const f of fields) if (differs(f, normalize(f, valueOf(f, raw[f.key])), normalize(f, values[f.key]))) left.push(`${label}: ${f.label}`);
+    for (const f of fields) if (differs(f, normalize(f, valueOf(f, raw[f.key])), normalize(f, values[f.key]))) left.push(t('{name}: {field}', { name: label, field: t(f.label) }));
   };
   compare(DAEMON_FIELDS, after.daemon.values, draft.daemon, 'odhcpd');
   compare(GLOBAL_FIELDS, after.globals.values, draft.globals, 'odhcpd');
@@ -645,18 +655,21 @@ export function checkApplied(after, draft) {
   for (const [section, values] of Object.entries(draft.pools)) {
     const found = have.get(section);
     const iface = found?.iface ?? draft.added.find(a => a.section === section)?.iface ?? section;
-    if (draft.removed[section]) { if (found) left.push(`Pool ${iface}`); continue; }
-    if (!found) left.push(`Pool ${iface}`);
+    if (draft.removed[section]) { if (found) left.push(t('Pool {name}', { name: iface })); continue; }
+    if (!found) left.push(t('Pool {name}', { name: iface }));
     else compare(POOL_FIELDS, found.values, values, iface);
   }
 
   const wantHosts = draft.hosts.filter(r => !r.removed && !isBlankHost(r)).map(r => hostSignature(r.values)).sort();
   const haveHosts = after.hosts.map(h => hostSignature(hostValues(h.values))).sort();
-  if (wantHosts.join('\n') !== haveHosts.join('\n')) left.push('Static leases');
+  if (wantHosts.join('\n') !== haveHosts.join('\n')) left.push(t('Static leases'));
   const wantBoot = draft.boot6.filter(r => !r.removed && !isBlankBoot(r)).map(r => bootSignature(r.values)).sort();
   const haveBoot = after.boot6.map(b => bootSignature(bootValues(b.values))).sort();
-  if (wantBoot.join('\n') !== haveBoot.join('\n')) left.push('Network boot entries');
-  if (left.length) throw new Error(`${left.slice(0, 4).join(', ')}${left.length > 4 ? ` and ${left.length - 4} more` : ''} ${left.length > 1 ? 'were' : 'was'} not saved`);
+  if (wantBoot.join('\n') !== haveBoot.join('\n')) left.push(t('Network boot entries'));
+  if (left.length) {
+    const list = `${left.slice(0, 4).join(', ')}${left.length > 4 ? ` ${t('and {n} more', { n: left.length - 4 })}` : ''}`;
+    throw new Error(tn('{list} was not saved', '{list} were not saved', left.length, { list }));
+  }
 }
 
 //#endregion

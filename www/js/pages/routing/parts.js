@@ -1,13 +1,13 @@
-// Small pieces the Routing page's cards share, in Tabler's components: the subtitle of a card header, the outline badge that tags a value,
-// the narrow label/value list, the sortable column heading and the footer that offers the rest of a long list.
+// Small pieces the Routing page's cards share, in Tabler's components: the outline badge that tags a value, the badge that is a button,
+// the narrow label/value list, the titled block, the progress bar, the sortable column heading and the footer that offers the rest of a long list.
 import { h } from '../../core/dom.js';
 import { button, sortHead as uiSortHead } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
 
 const tr = v => (typeof v === 'string' ? t(v) : v);
 
-// The grey line after a card's title (counts, what the card shows); hidden on a narrow screen, where the header has no room for it.
-export const subtitle = text => h('span', { className: 'card-subtitle mb-0 ms-2 d-none d-lg-inline' }, tr(text));
+// A translated sentence with nodes in place of its {name} placeholders.
+export const rich = (text, parts) => text.split(/\{(\w+)\}/).map((part, i) => (i % 2 ? parts[part] ?? `{${part}}` : part));
 
 // A small outline badge for a value that is a detail of its row (a rule, a flag, a community). `kind` adds a text color (text-danger).
 export const tag = (text, title = '', kind = '') => h('span', { className: `badge badge-outline user-select-text ${kind}`.trim(), title: title ? t(title) : '' }, tr(text));

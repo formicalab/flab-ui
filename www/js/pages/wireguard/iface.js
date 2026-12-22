@@ -6,7 +6,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, button, cardHead, datagrid, muted, mono, rollbackBadge, sortHead } from '../../core/ui.js';
-import { t } from '../../core/i18n.js';
+import { t, tn } from '../../core/i18n.js';
 import { copyValue } from '../../core/clipboard.js';
 import { legend, note } from '../../core/forms.js';
 import { createTracker, latest } from '../../core/rates.js';
@@ -51,16 +51,16 @@ export const rateNow = (i, p, dir) => latest(tracker.rates(peerKey(i, p), dir));
 // Disabled peers are skipped.
 export function findings(i) {
   const out = [];
-  if (!i.enabled) return [{ level: 'info', text: `WireGuard interface ${i.name} is disabled in the configuration.` }];
-  if (!i.up) return [{ level: 'bad', text: `WireGuard interface ${i.name} is configured but not running.` }];
-  if (!i.zone) out.push({ level: 'warn', text: `${i.name} is in no firewall zone, so the default policies apply and its peers cannot reach the router or other networks.` });
+  if (!i.enabled) return [{ level: 'info', text: t('WireGuard interface {name} is disabled in the configuration.', { name: i.name }) }];
+  if (!i.up) return [{ level: 'bad', text: t('WireGuard interface {name} is configured but not running.', { name: i.name }) }];
+  if (!i.zone) out.push({ level: 'warn', text: t('{name} is in no firewall zone, so the default policies apply and its peers cannot reach the router or other networks.', { name: i.name }) });
   for (const p of i.peers) {
     const who = p.name ?? shortKey(p.public_key);
     if (!p.enabled) continue;
-    if (p.state === 'down') out.push({ level: 'warn', text: `Peer ${who} is configured but not loaded in the kernel.` });
-    else if (p.state === 'stale') out.push({ level: 'info', text: `Peer ${who}: last handshake ${fmtSpan(p.handshake_age)} ago, so it is not connected right now.` });
-    else if (p.state === 'never') out.push({ level: 'info', text: `Peer ${who} has not connected since ${i.name} came up.` });
-    if (roleOf(p) === 'site' && !p.route_allowed_ips) out.push({ level: 'warn', text: `Peer ${who} may carry ${p.allowed_ips.filter(isNetwork).join(', ')} but routes for them are not installed (route_allowed_ips is off).` });
+    if (p.state === 'down') out.push({ level: 'warn', text: t('Peer {who} is configured but not loaded in the kernel.', { who }) });
+    else if (p.state === 'stale') out.push({ level: 'info', text: t('Peer {who}: last handshake {span} ago, so it is not connected right now.', { who, span: fmtSpan(p.handshake_age) }) });
+    else if (p.state === 'never') out.push({ level: 'info', text: t('Peer {who} has not connected since {name} came up.', { who, name: i.name }) });
+    if (roleOf(p) === 'site' && !p.route_allowed_ips) out.push({ level: 'warn', text: t('Peer {who} may carry {networks} but routes for them are not installed (route_allowed_ips is off).', { who, networks: p.allowed_ips.filter(isNetwork).join(', ') }) });
   }
   return out;
 }
@@ -76,11 +76,11 @@ const stateBadge = p => ({
 
 // The words under an interface's name in the list on the left.
 export function interfaceBlurb(item) {
-  if (item.removed) return 'removed when saved';
-  if (item.isNew) return 'new, not saved yet';
+  if (item.removed) return t('removed when saved');
+  if (item.isNew) return t('new, not saved yet');
   const i = item.data;
-  const state = !i.enabled ? 'disabled' : i.up ? 'up' : 'down';
-  return `${state} · ${i.peers.length} peer${i.peers.length === 1 ? '' : 's'}`;
+  const state = !i.enabled ? t('disabled') : i.up ? t('up') : t('down');
+  return `${state} · ${tn('{n} peer', '{n} peers', i.peers.length)}`;
 }
 
 //#region The interface card
@@ -90,28 +90,28 @@ export function interfaceBlurb(item) {
 function ifaceHead(ctx, item) {
   const i = item.data;
   const key = `if:${item.id}`;
-  const name = item.name.trim() || 'New interface';
+  const name = item.name.trim() || t('New interface');
   if (item.removed) {
-    return cardHead({ iconName: 'trash', tone: 'danger', title: name, subtitle: `${name} and its peers are removed when you save`,
+    return cardHead({ iconName: 'trash', tone: 'danger', title: name, subtitle: t('{name} and its peers are removed when you save', { name }),
       end: [badge('to be removed', 'danger'), button('Undo', 'arrow-counterclockwise', () => { restoreInterface(ctx.draft, item.id); ctx.touched(); ctx.redraw(); })] });
   }
-  const settings = item.editable ? button('Settings', 'gear', () => ctx.openInterface(item.id), 'btn-outline-secondary', { title: `Every option of the interface ${name}` }) : null;
+  const settings = item.editable ? button('Settings', 'gear', () => ctx.openInterface(item.id), 'btn-outline-secondary', { title: t('Every option of the interface {name}', { name }) }) : null;
   const remove = item.editable ? button(item.isNew ? 'Discard' : 'Remove', 'trash', async () => {
     const you = item.data ? adminSentence(adminLinks(ctx.data), item.name) : null;
-    if (you && !(await ctx.hold(() => confirmDanger({ title: `Remove ${item.name}?`, paragraphs: [you, `Removing ${item.name} and its peers ends that connection once you save. If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.`], confirmLabel: 'Remove interface' })))) return;
+    if (you && !(await ctx.hold(() => confirmDanger({ title: t('Remove {name}?', { name: item.name }), paragraphs: [you, t('Removing {name} and its peers ends that connection once you save. If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.', { name: item.name })], confirmLabel: 'Remove interface' })))) return;
     removeInterface(ctx.draft, item.id);
     ctx.touched();
     ctx.redraw();
-  }, 'btn-outline-secondary', { disabled: !ctx.canEdit, title: item.isNew ? 'Throw this interface away' : `Remove ${name} and its peers` }) : null;
+  }, 'btn-outline-secondary', { disabled: !ctx.canEdit, title: item.isNew ? 'Throw this interface away' : t('Remove {name} and its peers', { name }) }) : null;
   if (!i) return cardHead({ iconName: 'key', tone: 'info', title: name, subtitle: 'Not saved yet', end: [item.editable ? rollbackBadge(30) : null, badge('new', 'info', 'Not saved yet'), settings, remove] });
   const state = !i.enabled ? ['disabled', ''] : i.up ? ['up', 'success'] : ['down', 'danger'];
   const tone = !i.enabled ? 'secondary' : i.up ? 'success' : 'danger';
   const checkTunnel = i.up && toolboxAvailable() && i.peers.some(p => p.allowed_ips.some(a => /\/0$/.test(a)))
-    ? button('Check tunnel', 'check-circle', () => openTool('check', '', { source: i.name }), 'btn-outline-secondary', { title: `Run a connectivity check through ${i.name} in the Toolbox` })
+    ? button('Check tunnel', 'check-circle', () => openTool('check', '', { source: i.name }), 'btn-outline-secondary', { title: t('Run a connectivity check through {name} in the Toolbox', { name: i.name }) })
     : null;
   return cardHead({
-    iconName: 'key', tone, title: i.name, subtitle: `${i.peers.length} peer${i.peers.length === 1 ? '' : 's'} · ${i.peers.filter(p => p.state === 'connected').length} connected`,
-    end: [item.editable ? rollbackBadge(30) : null, badge(state[0], state[1]), i.zone ? badge(`zone ${i.zone}`, 'info', 'Firewall zone of this interface') : badge('no firewall zone', 'warning'), checkTunnel, settings, remove],
+    iconName: 'key', tone, title: i.name, subtitle: tn('{n} peer · {connected} connected', '{n} peers · {connected} connected', i.peers.length, { connected: i.peers.filter(p => p.state === 'connected').length }),
+    end: [item.editable ? rollbackBadge(30) : null, badge(state[0], state[1]), i.zone ? badge(t('zone {zone}', { zone: i.zone }), 'info', 'Firewall zone of this interface') : badge('no firewall zone', 'warning'), checkTunnel, settings, remove],
   });
 }
 
@@ -124,15 +124,15 @@ function interfaceCard(ctx, item) {
   const editable = item.editable;
   const d = ctx.draft.interfaces[item.id];
   const notes = [
-    !editable ? note('info', `${item.name} is not in /etc/config/network (it was created at run time, for example with wg-quick), so it cannot be edited here.`) : null,
-    editable && i && i.enabled && !i.zone ? note('warn', `${item.name} is in no firewall zone, so the default policies apply and its peers cannot reach the router or other networks. Assign it to a zone on the Firewall page. `, h('a', { href: '#firewall' }, 'Open the Firewall page')) : null,
+    !editable ? note('info', t('{name} is not in /etc/config/network (it was created at run time, for example with wg-quick), so it cannot be edited here.', { name: item.name })) : null,
+    editable && i && i.enabled && !i.zone ? note('warn', t('{name} is in no firewall zone, so the default policies apply and its peers cannot reach the router or other networks. Assign it to a zone on the Firewall page. ', { name: item.name }), h('a', { href: '#firewall' }, t('Open the Firewall page'))) : null,
     item.isNew ? note('info', 'This interface is not saved yet. Review the changes in the bell at the top and save, and the router brings it up; then you can add clients. Put it in a firewall zone on the Firewall page afterwards.') : null,
   ].filter(Boolean);
   const body = i
     ? datagrid([
       ['Addresses', i.addresses.length ? h('div', {}, i.addresses.map(a => h('div', {}, copyValue(a)))) : muted('none')],
       ['Listen port', i.listen_port != null ? `UDP ${i.listen_port}` : muted('random')],
-      ['Public key', i.public_key ? h('span', { className: 'wg-key', title: 'Share this with peers; it is not secret' }, copyValue(i.public_key)) : muted('not running')],
+      ['Public key', i.public_key ? h('span', { className: 'wg-key', title: t('Share this with peers; it is not secret') }, copyValue(i.public_key)) : muted('not running')],
       ['MTU', i.mtu ?? '–'],
       i.fwmark && i.fwmark !== 'off' ? ['Firewall mark', mono(i.fwmark)] : null,
       i.rx_bytes != null ? ['Traffic since it came up', `↓ ${fmtBytes(i.rx_bytes)} · ↑ ${fmtBytes(i.tx_bytes)}`] : null,
@@ -175,19 +175,22 @@ function endpointHost(ep) {
 // options), remove (asks first when this is probably the administrator's own tunnel) and undo.
 function peerActions(ctx, item, pe, p) {
   const epHost = !pe.removed && toolboxAvailable() ? endpointHost(p.endpoint) : null;
-  const ping = epHost ? button('', 'activity', () => openTool('ping', epHost), 'btn-icon btn-ghost-secondary', { title: `Ping endpoint ${epHost} in the Toolbox`, ariaLabel: `Ping endpoint ${epHost}` }) : null;
+  const pingLabel = epHost ? t('Ping endpoint {host}', { host: epHost }) : '';
+  const ping = epHost ? button('', 'activity', () => openTool('ping', epHost), 'btn-icon btn-ghost-secondary', { title: t('Ping endpoint {host} in the Toolbox', { host: epHost }), ariaLabel: pingLabel }) : null;
   if (!pe.editable) return h('td', { className: 'text-end' }, ping ? h('div', { className: 'btn-list flex-nowrap justify-content-end' }, ping) : null);
-  const label = p.name ?? (shortKey(p.public_key) || 'this peer');
+  const label = p.name ?? (shortKey(p.public_key) || t('this peer'));
   if (pe.removed) return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' },
     button('Undo', 'arrow-counterclockwise', () => { restorePeer(ctx.draft, item.id, pe.id); ctx.touched(); ctx.redraw(); })));
-  const settings = button('', 'gear', () => ctx.openPeer(item.id, pe.id), 'btn-icon btn-ghost-secondary', { title: `Settings of peer ${label}`, ariaLabel: `Settings of peer ${label}` });
+  const settingsLabel = t('Settings of peer {peer}', { peer: label });
+  const settings = button('', 'gear', () => ctx.openPeer(item.id, pe.id), 'btn-icon btn-ghost-secondary', { title: settingsLabel, ariaLabel: settingsLabel });
+  const removeLabel = t('Remove peer {peer}', { peer: label });
   const remove = button('', 'x-lg', async () => {
     const you = pe.p ? adminSentence(adminLinks(ctx.data), item.name, pe.p) : null;
-    if (you && !(await ctx.hold(() => confirmDanger({ title: `Remove peer ${label}?`, paragraphs: [you, 'Removing this peer ends that connection once you save. If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.'], confirmLabel: 'Remove peer' })))) return;
+    if (you && !(await ctx.hold(() => confirmDanger({ title: t('Remove peer {peer}?', { peer: label }), paragraphs: [you, t('Removing this peer ends that connection once you save. If this page cannot reach the router afterwards, the router puts the old settings back by itself within 30 seconds.')], confirmLabel: 'Remove peer' })))) return;
     removePeer(ctx.draft, item.id, pe.id);
     ctx.touched();
     ctx.redraw();
-  }, 'btn-icon btn-ghost-danger', { disabled: !ctx.canEdit, title: `Remove peer ${label}`, ariaLabel: `Remove peer ${label}` });
+  }, 'btn-icon btn-ghost-danger', { disabled: !ctx.canEdit, title: removeLabel, ariaLabel: removeLabel });
   return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, ping, settings, remove));
 }
 
@@ -198,22 +201,21 @@ function peerRow(ctx, item, pe) {
   const p = viewOf(ctx, item, pe);
   const [roleText, roleTitle] = ROLE[roleOf(p)];
   const rx = i && pe.p ? rateNow(i, p, 'rx') : null, tx = i && pe.p ? rateNow(i, p, 'tx') : null;
-  const dot = { connected: 'status-green', stale: 'status-secondary' }[p.state] ?? 'status-red';
   const mark = `peer:${item.id}:${pe.id}`;
   const tint = pe.removed ? 'table-danger' : pe.isNew ? 'table-info' : '';
   const open = e => { if (!e.target.closest('button, a')) ctx.openPeer(item.id, pe.id); };
-  const click = pe.editable && !pe.removed ? { onclick: open, title: 'Open the settings of this peer' } : {};
+  const click = pe.editable && !pe.removed ? { onclick: open, title: t('Open the settings of this peer') } : {};
   return h('tr', { id: `wg-${mark.replace(/[^A-Za-z0-9_-]/g, '-')}`, className: [p.enabled && !pe.removed ? '' : 'wg-off opacity-50', tint, ctx.active === mark ? 'table-active' : '', click.onclick ? 'cursor-pointer' : ''].filter(Boolean).join(' '), ...click },
     h('td', { style: 'min-width: 13rem' }, p.name ? h('strong', {}, p.name) : muted('unnamed'), ' ', badge(roleText, 'info', roleTitle),
       pe.isNew ? [' ', badge('new', 'info', 'Not saved yet')] : null, pe.removed ? [' ', badge('to be removed', 'danger')] : null,
-      h('div', {}, p.public_key ? h('span', { className: 'small text-secondary', title: p.public_key }, copyValue(shortKey(p.public_key), p.public_key)) : h('span', { className: 'small text-secondary' }, 'no valid public key')),
-      pe.isNew || p.configured ? null : h('div', { className: 'text-secondary small' }, 'not in the configuration (added at run time)')),
+      h('div', {}, p.public_key ? h('span', { className: 'small text-secondary', title: p.public_key }, copyValue(shortKey(p.public_key), p.public_key)) : h('span', { className: 'small text-secondary' }, t('no valid public key'))),
+      pe.isNew || p.configured ? null : h('div', { className: 'text-secondary small' }, t('not in the configuration (added at run time)'))),
     h('td', { className: 'text-nowrap' }, p.endpoint ? copyValue(p.endpoint) : muted('none yet (roaming peer)'),
-      p.keepalive ? h('div', { className: 'text-secondary small' }, `keepalive ${p.keepalive}s`) : null),
+      p.keepalive ? h('div', { className: 'text-secondary small' }, t('keepalive {n}s', { n: p.keepalive })) : null),
     h('td', {}, h('div', { className: 'd-flex flex-wrap gap-2 align-items-center' }, p.allowed_ips.map(a => h('span', { className: isNetwork(a) ? 'fw-medium text-primary' : '' }, copyValue(a)))),
-      p.allowed_ips.some(isNetwork) ? h('div', { className: 'text-secondary small mt-1' }, p.route_allowed_ips ? 'routes installed' : 'routes not installed') : null),
+      p.allowed_ips.some(isNetwork) ? h('div', { className: 'text-secondary small mt-1' }, p.route_allowed_ips ? t('routes installed') : t('routes not installed')) : null),
     h('td', {}, pe.isNew ? muted('not saved yet') : [stateBadge(p),
-      p.handshake_age != null ? h('div', { className: 'text-secondary small num' }, `${fmtSpan(p.handshake_age)} ago`) : null]),
+      p.handshake_age != null ? h('div', { className: 'text-secondary small num' }, t('{span} ago', { span: fmtSpan(p.handshake_age) })) : null]),
     h('td', { className: 'text-end num text-nowrap' }, pe.isNew ? null : [h('div', {}, icon('arrow-down', 12), fmtLine(rx)), h('div', {}, icon('arrow-up', 12), fmtLine(tx))]),
     h('td', { className: 'text-end num text-nowrap' }, pe.isNew ? null : [h('div', {}, icon('arrow-down', 12), fmtBytes(p.rx_bytes ?? 0)), h('div', {}, icon('arrow-up', 12), fmtBytes(p.tx_bytes ?? 0))]),
     peerActions(ctx, item, pe, p));
@@ -255,12 +257,12 @@ function peersCard(ctx, item) {
     return sortHead(label, active ? peerSort.dir : 0, () => { peerSort.dir = active ? -peerSort.dir : (key === 'rate' || key === 'total' ? -1 : 1); peerSort.key = key; ctx.redraw(); }, { cls });
   });
   return h('div', { className: 'card wg-peers' },
-    cardHead({ iconName: 'people', title: 'Peers', subtitle: `${live} peer${live === 1 ? '' : 's'} on ${item.name.trim() || 'this interface'}`, end: item.editable ? [client, site] : null }),
+    cardHead({ iconName: 'people', title: 'Peers', subtitle: tn('{n} peer on {name}', '{n} peers on {name}', live, { name: item.name.trim() || t('this interface') }), end: item.editable ? [client, site] : null }),
     peers.length ? legend(['The badge after a peer\'s name says what it is. client: a single host, such as a phone or a laptop. site-to-site: a whole network behind another router (make one with Add site-to-site peer). all traffic: a gateway that carries every address. A click on a row, or its cogwheel, opens the peer\'s settings.']) : null,
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover wg-table', style: 'min-width: 52rem' },
       h('thead', {}, h('tr', {}, head)),
       h('tbody', {}, peers.length ? peers.map(pe => peerRow(ctx, item, pe)) : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' },
-        item.isNew ? 'No peers yet. Save the interface, then add a client; a site-to-site peer can be added now.' : 'No peers are configured on this interface. Add a client for a phone or a laptop, or a site-to-site peer for another router.'))))));
+        item.isNew ? t('No peers yet. Save the interface, then add a client; a site-to-site peer can be added now.') : t('No peers are configured on this interface. Add a client for a phone or a laptop, or a site-to-site peer for another router.')))))));
 }
 
 //#endregion

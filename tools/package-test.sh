@@ -1,12 +1,17 @@
 #!/bin/sh
+# Smoke test of each built flab-ui package, run by the hosted release in an OpenWrt rootfs container and by openwrt/packages CI (as
+# admin/flab-ui/test.sh, copied by tools/check-openwrt-feed.mjs --stage). $1 is the installed package: its files must be present, its
+# rpcd plugins must compile and have an ACL file.
 
 # shellcheck shell=busybox
 
+# Compiles a ucode plugin to catch syntax errors.
 compile() {
 	ucode -c -o /dev/null "$1" || exit 1
 	echo "compiled $1"
 }
 
+# Every plugin flab.<name>.uc needs its ACL file flab-<name>.json.
 acl_pair() {
 	acl="/usr/share/rpcd/acl.d/$(basename "$1" .uc | tr . -).json"
 	[ -s "$acl" ] || { echo "missing $acl for $1" >&2; exit 1; }

@@ -1,9 +1,37 @@
-// Small pieces the Firewall page shares: the icon buttons of a table row, the clickable row, the badge that says an item has unsaved changes, the
-// enable switch and the heading of a group of fields. Tabler's components only: buttons, badges, the form switch and the subheader.
+// Small pieces the Firewall page shares: the verdict colors and the ACCEPT / REJECT / DROP selector, the name of a matrix end, the icon buttons of a
+// table row, the clickable row, the badge that says an item has unsaved changes, the enable switch and the heading of a group of fields. Tabler's
+// components only: buttons, badges, the form switch and the subheader.
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, button } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
+import { ROUTER } from './model.js';
+
+// The verdicts a policy can take, in the order they are offered.
+const VERDICTS = ['ACCEPT', 'REJECT', 'DROP'];
+// Button variant of each verdict in a selector, matching the matrix: green ACCEPT, red REJECT, dark DROP.
+const VERDICT_BTN = { ACCEPT: 'btn-success', REJECT: 'btn-danger', DROP: 'btn-dark' };
+// Badge kind of each verdict or rule target (other targets such as SNAT or MARK are 'info').
+export const VERDICT_BADGE = { ACCEPT: 'success', REJECT: 'danger', DROP: '', DNAT: 'info' };
+
+// Name of a matrix end: the router pseudo-zone reads "Router", a zone by its name.
+export const endLabel = end => (end === ROUTER ? t('Router') : end);
+
+// A segmented ACCEPT / REJECT / DROP selector (verdicts are never translated) for a policy whose chosen verdict is `value`. With `defaultTitle`
+// there is also a "Default" button for '' (inherit the global default) with that tooltip; `titles` are tooltips of the verdict buttons.
+// `onPick(verdict)` runs when a button other than the chosen one is clicked.
+export function verdictPicker({ label, value, defaultTitle = null, titles = {}, disabled = false, onPick }) {
+  // One button of the group: highlighted and pressed when it is the chosen one.
+  const choice = (val, text, variant, title) => {
+    const on = value === val;
+    const btn = h('button', { type: 'button', className: `btn btn-sm ${on ? variant : 'btn-outline-secondary'}${val || on ? ' fw-bold' : ''}`, title, disabled, onclick: () => { if (!on) onPick(val); } }, text);
+    btn.setAttribute('aria-pressed', String(on));
+    return btn;
+  };
+  return h('div', { className: 'btn-group w-100', role: 'group', ariaLabel: label },
+    defaultTitle != null ? choice('', t('Default'), 'btn-secondary', defaultTitle) : null,
+    VERDICTS.map(v => choice(v, v, VERDICT_BTN[v], titles[v] ?? '')));
+}
 
 // A small icon-only button (Tabler's `btn-icon`) with its name as the tooltip and accessible label.
 export const iconButton = (name, label, onclick, disabled = false, variant = 'btn-ghost-secondary') => {

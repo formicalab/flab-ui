@@ -5,6 +5,7 @@
 //   const id = pushEntry(restore)   adds the entry; `restore()` runs when the user presses Back and must show the view as it was, adding no entry
 //   dropEntry(id)                   the page closed the view itself: the entry goes (the browser steps back), unless Back did it already
 //   retargetEntry(id, restore)      the view was replaced by another one that takes over the entry (a drawer opened while another is open)
+//   stepBack(fallback)              an in-page Back button: like the browser's Back when this route has an entry, else runs `fallback`
 //
 // An entry belongs to the route it was made on: once the route changes the entries are forgotten.
 const entries = [];
@@ -20,6 +21,7 @@ let deadDepth = 0;
 const flush = () => { while (!pending && queue.length) queue.shift()(); };
 const later = fn => { if (pending) queue.push(fn); else fn(); };
 
+// Adds a history entry whose Back runs `restore`, and returns its id (the push itself may wait for a pending step back).
 export function pushEntry(restore) {
   const id = ++next;
   later(() => {
@@ -32,10 +34,12 @@ export function pushEntry(restore) {
   return id;
 }
 
+// Makes Back run another `restore` for the entry `id` (the view that replaced the one it was made for).
 export function retargetEntry(id, restore) {
   later(() => { const entry = entries.find(e => e.id === id); if (entry) entry.restore = restore; });
 }
 
+// Forgets the entry `id` because the page closed that view itself, stepping back over it when it is the newest one.
 export function dropEntry(id) {
   later(() => {
     const at = entries.findIndex(e => e.id === id);

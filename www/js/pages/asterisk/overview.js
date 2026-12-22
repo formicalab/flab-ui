@@ -2,8 +2,8 @@
 // daemon with its modules, the registrations and endpoints, the calls (in progress, and the recent ones) and the recent warnings and errors of the log.
 import { h } from '../../core/dom.js';
 import { badge, emptyState, healthBanner, muted, mono, statCard, statCards, table } from '../../core/ui.js';
-import { fmtSpan } from '../../core/format.js';
-import { t, tn } from '../../core/i18n.js';
+import { appLocale, fmtSpan } from '../../core/format.js';
+import { getLocale, t, tn } from '../../core/i18n.js';
 import { aorsCard, contactsCard, flowDiagram, registrationCards, endpointsCard, endpointsNote, pjsipDown, transportsCard } from './pjsip.js';
 import { acard, chip, chips, facts, sectioned } from './parts.js';
 import { activeNodes } from './activecalls.js';
@@ -32,7 +32,7 @@ function stateBadge(s) {
 // "4d 20h" style uptime with the start date.
 function uptimeText(s) {
   if (s.uptime == null) return '–';
-  return t('{dur} (since {when})', { dur: fmtSpan(s.uptime), when: new Date(s.started * 1000).toLocaleString() });
+  return t('{dur} (since {when})', { dur: fmtSpan(s.uptime), when: new Date(s.started * 1000).toLocaleString(appLocale()) });
 }
 
 // The stat cards every tab starts with (the Dialplan and Configuration files tabs add them in index.js).
@@ -78,7 +78,7 @@ function daemonCard(s) {
       ['Entity ID', settings.entity_id ? mono(settings.entity_id) : '–'],
     ], '10rem')),
     h('div', { className: 'col-lg-6' }, facts([
-      ['Management', chips([exposed(s.subsystems.ami, 'AMI'), exposed(s.subsystems.ami_http, 'AMI over HTTP'), exposed(s.subsystems.realtime, 'Realtime')])],
+      ['Management', chips([exposed(s.subsystems.ami, 'AMI'), exposed(s.subsystems.ami_http, t('AMI over HTTP')), exposed(s.subsystems.realtime, 'Realtime')])],
       ['Call records (CDR)', s.cdr.enabled ? badge(s.cdr.backends.length ? tn('{n} backend', '{n} backends', s.cdr.backends.length) : 'no backend: nothing is stored', s.cdr.backends.length ? 'success' : '') : badge('off', '')],
       ['Logging', s.logger.length ? h('div', {}, s.logger.map(l => h('div', {}, mono(l.channel), ' ', muted(`${l.type} · ${l.status === 'Enabled' ? l.levels.join(' ').toLowerCase() : t('disabled')}`)))) : muted('no channel')],
       ['Configuration', mono(dir.config ?? '–')],
@@ -100,17 +100,21 @@ function problemsCard(s) {
   const p = s.problems;
   if (!p.available) return acard('journal-text', 'Recent warnings and errors', h('div', { className: 'card-body text-secondary' }, t('Asterisk writes no messages.log, so there is nothing to show. Enable a "messages" file channel in logger.conf to see warnings and errors here.')));
   const levelKind = { error: 'danger', fatal: 'danger', warning: 'warning', notice: 'info' };
-  const rows = [...p.entries].reverse().map(e => [muted(e.time), badge(e.level, e.benign ? '' : levelKind[e.level] ?? ''), mono(e.source),
-    h('span', { className: 'text-break', title: e.benign ?? '' }, e.text, e.benign ? [' ', badge('harmless', 'info')] : null)]);
+  // The log's own time may be GMT (see flab.asterisk), so the parsed time is shown in the browser's zone.
+  const rows = [...p.entries].reverse().map(e => [muted(e.at != null ? new Date(e.at * 1000).toLocaleString(getLocale()) : e.time), badge(e.level, e.benign ? '' : levelKind[e.level] ?? ''), mono(e.source),
+    h('span', { className: 'text-break', title: e.benign ? t(e.benign) : '' }, e.text, e.benign ? [' ', badge('harmless', 'info')] : null)]);
   return acard('journal-text', 'Recent warnings and errors',
     rows.length ? h('div', { className: 'ast-log overflow-auto', style: 'max-height: 36rem' }, table(['Time', 'Level', 'Source', 'Message'], rows)) : h('div', { className: 'card-body text-secondary' }, t('The log holds no warning or error.')),
-    { subtitle: p.available ? tn('{n} entry, newest first', '{n} entries, newest first', p.entries.length) : null });
+    { subtitle: tn('{n} entry, newest first', '{n} entries, newest first', p.entries.length) });
 }
 
 // The sections that need more than the status, and what each reads (see index.js): the page reads that data only while the section is on show.
 export const CALL_SECTIONS = ['live', 'history'];
 export const SIP_SECTIONS = ['transports', 'registrations', 'signalling', 'endpoints', 'aors', 'contacts'];
 export const LOG_SECTIONS = ['pjsip-logger'];
+
+// A finding of `flab.asterisk status` translated: a sentence with values carries its template (`key`) and values (`vars`).
+const findingText = f => ({ ...f, text: f.key ? t(f.key, f.vars?.status ? { ...f.vars, status: t(f.vars.status) } : f.vars) : t(f.text) });
 
 // The Overview tab's nodes for a reply of `flab.asterisk status` and, for the section on show, the data it needs: `extra` is { section, c, pjsip, active }
 // (`calls`, `pjsip` and `active` for the calls, `pjsip` for the SIP sections).
@@ -137,7 +141,7 @@ export function overviewView(s, extra = {}) {
   const on = id => extra.section === id;
   return [
     summaryTiles(s),
-    healthBanner(s.findings, 'Asterisk is healthy.'),
+    healthBanner(s.findings.map(findingText), 'Asterisk is healthy.'),
     sectioned('overview', t('Asterisk overview sections'), items, layout => {
       layout.panelOf('daemon', daemonCard(s), running ? modulesCard(s) : null);
       if (on('transports') && extra.pjsip) layout.panelOf('transports', pjsipDown(extra.pjsip) ?? transportsCard(extra.pjsip) ?? emptyState('No transport is configured.'));

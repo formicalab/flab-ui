@@ -30,6 +30,7 @@ import { CLIENT_TYPES, clientsCard } from './clients.js';
 import { openBootDrawer, openHostDrawer, openPoolDrawer } from './drawers.js';
 import { CONFIG, addPool, changesOf, checkApplied, clientList, dhcpv4Server, dnsmasqLeaseFile, draftFrom, freeInterfaces, isDirty, newBoot, newHost, plan, poolList, problems, readDhcp } from './model.js';
 import { GLOBAL_CONFIG } from './schema.js';
+import { t, tn } from '../../core/i18n.js';
 
 // The draft, the review in the bell, saving and discarding, shared with the other editing pages (core/editpage.js). The
 // page writes two configs: the pools and static leases in dhcp, the server DUID in network. Only that one section of
@@ -38,7 +39,6 @@ import { GLOBAL_CONFIG } from './schema.js';
 const readGlobals = async () => globalsSection(await ubus('flab.network', 'config'));
 const editor = createEditor({
   config: [CONFIG, GLOBAL_CONFIG],
-  readBack: cfg => readDhcp(cfg),
   readAfter: async () => readDhcp(await uci.get(CONFIG), null, null, null, null, null, {}, await optional(readGlobals())),
   model: { draftFrom, changesOf, isDirty, problems, plan },
   verify: (base, draft, after) => checkApplied(after, draft),
@@ -92,18 +92,19 @@ function summary(data) {
   const static6 = data.leases6.filter(l => l.static).length;
   const prefixClients = data.leases6.filter(l => l.prefixes.length).length;
   const active = clientList(data, draftFrom(data)).filter(c => c.row && c.v4.length + c.v6.length > 0).length;
-  const by = data.server === 'dnsmasq' ? ' · from dnsmasq' : '';
+  const by = data.server === 'dnsmasq' ? ` · ${t('from dnsmasq')}` : '';
   return statCards(
-    statCard('odhcpd', running == null ? 'Unknown' : running ? 'Running' : 'Stopped',
-      data.server === 'odhcpd' ? 'the main DHCPv4 server' : data.server === 'dnsmasq' ? 'DHCPv6 and router advertisements; dnsmasq serves DHCPv4' : 'DHCPv4 is left to another server',
+    statCard('odhcpd', running == null ? t('Unknown') : running ? t('Running') : t('Stopped'),
+      data.server === 'odhcpd' ? t('the main DHCPv4 server') : data.server === 'dnsmasq' ? t('DHCPv6 and router advertisements; dnsmasq serves DHCPv4') : t('DHCPv4 is left to another server'),
       { iconName: 'cpu', tone: running === false ? 'danger' : running ? 'success' : 'secondary', valueClass: running === false ? 'text-danger' : '' }),
-    statCard('DHCPv4 leases', String(data.leases4.length), `${static4} static · ${data.leases4.length - static4} dynamic${by}`, { iconName: 'laptop' }),
-    statCard('DHCPv6 leases', String(data.leases6.length), `${static6} static · ${data.leases6.length - static6} dynamic · ${prefixClients} with IA_PD`, { iconName: 'globe2' }),
-    statCard('Static leases', String(data.hosts.length), `${active} with a lease now`, { iconName: 'pin-angle-fill' }));
+    statCard(t('DHCPv4 leases'), String(data.leases4.length), `${t('{static} static · {dynamic} dynamic', { static: static4, dynamic: data.leases4.length - static4 })}${by}`, { iconName: 'laptop' }),
+    statCard(t('DHCPv6 leases'), String(data.leases6.length), t('{static} static · {dynamic} dynamic · {pd} with IA_PD', { static: static6, dynamic: data.leases6.length - static6, pd: prefixClients }), { iconName: 'globe2' }),
+    statCard(t('Static leases'), String(data.hosts.length), t('{n} with a lease now', { n: active }), { iconName: 'pin-angle-fill' }));
 }
 
 //#endregion
 
+// Page object registered in pages/index.js (contract documented there).
 export default {
   interval: 10000,
   // A redraw would take the focus away from a control, or rebuild the side panel under the user's hands.
@@ -112,58 +113,60 @@ export default {
   load,
 
   controls({ rerender, reload }) {
-    const iface = selectControl(filter, 'iface', rerender, 'Show the clients of one interface');
-    iface.setOptions([['all', 'All interfaces']]);
-    const type = selectControl(filter, 'type', rerender, 'Show static or dynamic leases');
+    const iface = selectControl(filter, 'iface', rerender, t('Show the clients of one interface'));
+    iface.setOptions([['all', t('All interfaces')]]);
+    const type = selectControl(filter, 'type', rerender, t('Show static or dynamic leases'));
     type.setOptions(CLIENT_TYPES);
-    clientControls = { search: searchControl(filter, 'q', rerender, 'Filter clients…'), iface, type };
+    clientControls = { search: searchControl(filter, 'q', rerender, t('Filter clients…')), iface, type };
     return {
       nodes: [pauseControl(live), editor.attach(reload)],
       update(data) {
         const names = [...new Set([...data.pools.map(p => p.iface), ...clientList(data, state.draft ?? draftFrom(data)).map(c => c.iface).filter(Boolean)])].sort();
-        clientControls.iface.setOptions([['all', 'All interfaces'], ...names.map(n => [n, n])]);
+        clientControls.iface.setOptions([['all', t('All interfaces')], ...names.map(n => [n, n])]);
       },
     };
   },
 
   view(data, rerender) {
     const canEdit = editor.begin(data, rerender);
-    const ctx = { data, draft: state.draft, canEdit, inputs: {}, active: ui.active, redraw: () => editor.redraw(), touched: () => {}, sync: () => {}, openPool: () => {}, openHost: () => {}, openBoot: () => {} };
+    const ctx = { data, draft: state.draft, canEdit, inputs: {}, active: ui.active, redraw: () => editor.redraw() };
     ctx.touched = editor.touched(ctx);
 
+    // A client the client drawer asked to make static (handed over in sessionStorage) becomes a new static lease row.
     let addedFromDrawer = false;
-    const pendingStatic = (() => { try { return sessionStorage.getItem('flab-dhcp-new-static'); } catch { return null; } })();
-    if (pendingStatic) {
-      try {
+    try {
+      const pending = sessionStorage.getItem('flab-dhcp-new-static');
+      if (pending) {
         sessionStorage.removeItem('flab-dhcp-new-static');
-        const req = JSON.parse(pendingStatic);
+        const req = JSON.parse(pending);
         if (canEdit && req) {
           const row = newHost(state.draft);
           row.values = { ...row.values, name: req.name ?? '', mac: req.mac ?? '', ip: req.ip ?? '' };
           ui.section = 'clients';
           addedFromDrawer = true;
         }
-      } catch {}
-    }
+      }
+    } catch { /* storage unavailable or a malformed request: nothing to add */ }
 
     const pools = poolList(data, state.draft);
     const clients = clientList(data, state.draft);
     const prefixes = data.ra.reduce((n, a) => n + a.prefixes.length, 0);
+    const bootFiles = state.draft.boot6.filter(r => !r.removed).length;
     const running = data.daemonRunning;
     const items = [
-      { id: 'clients', title: 'Clients', iconName: 'laptop', blurb: `${clients.length} client${clients.length === 1 ? '' : 's'} · ${clients.filter(c => c.row && !c.row.removed).length} static`, group: 'Live' },
-      { id: 'prefixes', title: 'Advertised prefixes', iconName: 'broadcast', blurb: `${prefixes} prefix${prefixes === 1 ? '' : 'es'}`, group: 'Live' },
-      { id: 'daemon', title: 'odhcpd daemon', iconName: 'cpu', blurb: running == null ? 'state not available' : running ? 'running' : 'not running', group: 'Server' },
-      { id: 'boot', title: 'Network boot', iconName: 'hdd-network', blurb: `${state.draft.boot6.filter(r => !r.removed).length} boot file${state.draft.boot6.filter(r => !r.removed).length === 1 ? '' : 's'}`, group: 'Server' },
-      ...pools.map(p => ({ id: `pool-${p.section}`, title: `Pool ${p.iface}`, iconName: p.removed ? 'trash' : 'ethernet', blurb: poolBlurb(ctx, p), group: 'Pools' })),
+      { id: 'clients', title: t('Clients'), iconName: 'laptop', blurb: `${tn('{n} client', '{n} clients', clients.length)} · ${t('{n} static', { n: clients.filter(c => c.row && !c.row.removed).length })}`, group: 'Live' },
+      { id: 'prefixes', title: t('Advertised prefixes'), iconName: 'broadcast', blurb: tn('{n} prefix', '{n} prefixes', prefixes), group: 'Live' },
+      { id: 'daemon', title: t('odhcpd daemon'), iconName: 'cpu', blurb: running == null ? t('state not available') : running ? t('running') : t('not running'), group: 'Server' },
+      { id: 'boot', title: t('Network boot'), iconName: 'hdd-network', blurb: tn('{n} boot file', '{n} boot files', bootFiles), group: 'Server' },
+      ...pools.map(p => ({ id: `pool-${p.section}`, title: t('Pool {name}', { name: p.iface }), iconName: p.removed ? 'trash' : 'ethernet', blurb: poolBlurb(ctx, p), group: 'Pools' })),
     ];
     const free = freeInterfaces(data, state.draft);
-    const add = button('Add pool', 'plus-lg', () => ctx.openPool(null), 'btn-outline-primary w-100', { disabled: !canEdit || !free.length, title: free.length ? 'Serve another interface' : 'Every interface already has a pool' });
+    const add = button(t('Add pool'), 'plus-lg', () => ctx.openPool(null), 'btn-outline-primary w-100', { disabled: !canEdit || !free.length, title: free.length ? t('Serve another interface') : t('Every interface already has a pool') });
     const layout = createSections({
-      prefix: 'dhcp', label: 'DHCP sections', items, current: ui.section, onPick: id => { ui.section = id; },
+      prefix: 'dhcp', label: t('DHCP sections'), items, current: ui.section, onPick: id => { ui.section = id; },
       footer: h('div', { className: 'vstack gap-2' }, add, h('span', { className: 'text-secondary small' }, free.length
-        ? 'A pool serves one interface: DHCPv4, DHCPv6 and router advertisements, each with its own options.'
-        : 'Every interface already has a pool.')),
+        ? t('A pool serves one interface: DHCPv4, DHCPv6 and router advertisements, each with its own options.')
+        : t('Every interface already has a pool.'))),
     });
 
     // Opens a side panel and marks the row it is about. `make(onClose)` opens the panel.
@@ -237,9 +240,9 @@ export default {
       summary(data),
       ...editor.notes(data),
       data.daemonRunning === false ? note('bad', data.server === 'dnsmasq'
-        ? 'odhcpd is not running, so DHCPv6 and router advertisements are not served (DHCPv4 comes from dnsmasq). The configuration can still be edited.'
-        : 'odhcpd is not running, so there are no leases and no clients are being served. The configuration can still be edited.') : null,
-      data.leasesUnreadable ? note('bad', 'dnsmasq serves DHCPv4, but its lease file could not be read, so the DHCPv4 leases are not shown.') : null,
+        ? t('odhcpd is not running, so DHCPv6 and router advertisements are not served (DHCPv4 comes from dnsmasq). The configuration can still be edited.')
+        : t('odhcpd is not running, so there are no leases and no clients are being served. The configuration can still be edited.')) : null,
+      data.leasesUnreadable ? note('bad', t('dnsmasq serves DHCPv4, but its lease file could not be read, so the DHCPv4 leases are not shown.')) : null,
       h('div', { className: 'dhcp-form' }, layout.build()),
     ];
     ctx.sync();

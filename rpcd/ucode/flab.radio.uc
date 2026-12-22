@@ -29,7 +29,7 @@
 import { deferred } from 'flab.worker';
 import { connect } from 'ubus';
 import { lsdir } from 'fs';
-import { run, ubus_call, uci_all, sysfs, safe_ifname, num, security_label, iw_channel_info } from 'flab.util';
+import { run, ubus_call, uci_all, sysfs, safe_ifname, num, as_list, security_label, iw_channel_info } from 'flab.util';
 
 // Options of a wireless section that hold a secret: never returned. The WPA passphrase and WEP keys, the SAE password,
 // the RADIUS, accounting and DAE secrets, EAP identity and passwords, the WPS PIN and the 802.11r key-holder lists.
@@ -58,11 +58,7 @@ function popcount(mask) {
 
 // UCI sections of type `kind` in configuration order.
 function sections_of(all, kind) {
-	let list = [];
-	for (let name in keys(all))
-		if (all[name]['.type'] == kind)
-			push(list, all[name]);
-	return sort(list, (a, b) => (a['.index'] ?? 0) - (b['.index'] ?? 0));
+	return sort(filter(values(all), (s) => s['.type'] == kind), (a, b) => (a['.index'] ?? 0) - (b['.index'] ?? 0));
 }
 //#endregion
 
@@ -345,23 +341,12 @@ function interface_view(conn, s, wl_iface) {
 		ifname,
 		mode,
 		ssid: mode == 'mesh' ? s.mesh_id : s.ssid,
-		networks: filter(split(opt(s, 'network') ?? '', /[[:space:]]+/), (n) => n != ''),
+		networks: filter(as_list(s.network), (n) => n != ''),
 		encryption: s.encryption ?? 'none',
 		security: security_label(s.encryption),
 		enabled: !flag(s, 'disabled'),
-		hidden: flag(s, 'hidden'),
-		isolate: flag(s, 'isolate'),
-		max_clients: num(s.maxassoc),
 		macfilter: s.macfilter ? { policy: s.macfilter, entries: length(type(s.maclist) == 'array' ? s.maclist : (s.maclist ? [s.maclist] : [])) } : null,
-		features: {
-			roaming_11r: flag(s, 'ieee80211r'),
-			neighbor_11k: flag(s, 'ieee80211k'),
-			bss_transition_11v: flag(s, 'bss_transition'),
-			wps: flag(s, 'wps_pushbutton'),
-			ocv: flag(s, 'ocv'),
-			proxy_arp: flag(s, 'proxy_arp'),
-			wnm_sleep: flag(s, 'wnm_sleep_mode'),
-		},
+		features: { wps: flag(s, 'wps_pushbutton') },
 		// Whether netifd brought the interface up (an enabled interface without an ifname is not running).
 		up: ifname != null,
 	};
@@ -370,8 +355,6 @@ function interface_view(conn, s, wl_iface) {
 		let hs = ubus_call(conn, 'hostapd.' + ifname, 'get_status');
 		view.bssid = hs?.bssid ?? sysfs(`/sys/class/net/${ifname}/address`);
 		view.bss_status = hs?.status;
-		view.bss_color = hs?.bss_color;
-		view.beacon_interval = hs?.beacon_interval;
 		let clients = ubus_call(conn, 'hostapd.' + ifname, 'get_clients')?.clients;
 		view.clients = clients != null ? length(keys(clients)) : null;
 		view.rx_bytes = num(sysfs(`/sys/class/net/${ifname}/statistics/rx_bytes`));
@@ -421,9 +404,7 @@ function collect() {
 			pending: st.pending ?? false,
 			retry_failed: st.retry_setup_failed ?? false,
 			config: {
-				channel: r.channel ?? 'auto', htmode: r.htmode, country: r.country, txpower: num(r.txpower),
-				cell_density: num(r.cell_density), noscan: flag(r, 'noscan'), legacy_rates: flag(r, 'legacy_rates'),
-				beacon_int: num(r.beacon_int), path: r.path,
+				channel: r.channel ?? 'auto', htmode: r.htmode, country: r.country, txpower: num(r.txpower), path: r.path,
 			},
 			interfaces: views,
 		};
@@ -623,7 +604,8 @@ function wps(request) {
 	ubus_call(conn, 'hostapd.' + name, action == 'start' ? 'wps_start' : 'wps_cancel');
 	let error = conn.error();
 	if (error != null)
-		return fail(`hostapd refused: ${error}. The WPS push button needs the full wpad and a WPA2-Personal network.`);
+		return { ...fail(`hostapd refused: ${error}. The WPS push button needs the full wpad and a WPA2-Personal network.`),
+			key: 'hostapd refused: {error}. The WPS push button needs the full wpad and a WPA2-Personal network.', vars: { error } };
 	return { ok: true, ifname: name, action };
 }
 //#endregion
@@ -669,7 +651,7 @@ function power(request) {
 	if (error == null && action != 'stop')
 		error = call('up');
 	if (error != null)
-		return fail(`netifd refused: ${error}.`);
+		return { ...fail(`netifd refused: ${error}.`), key: 'netifd refused: {error}.', vars: { error } };
 	return { ok: true, radio: name, action };
 }
 //#endregion
@@ -702,12 +684,14 @@ function freq_from_channel(ch, ref_freq) {
 	return 2407 + ch * 5;
 }
 
-// Parses `iw dev <if> scan` output into an array of neighbor APs, strongest first.
+// Parses `iw dev <if> scan` output into an array of neighbor APs ({ bssid, ssid, freq, channel, signal, width,
+// center_freq, security }), strongest first.
 function parse_scan(raw) {
 	let list = [];
 	let cur = null;
-	let in_vht = false, in_ht = false, in_rsn = false, in_wpa = false;
+	let in_vht = false, in_ht = false, in_rsn = false;
 
+	// Fills the gaps of the finished BSS block and keeps it.
 	let finish = () => {
 		if (!cur || cur.freq == null)
 			return;
@@ -717,7 +701,6 @@ function parse_scan(raw) {
 			cur.center_freq = cur.freq;
 		if (!cur.security)
 			cur.security = 'Open';
-		delete cur._ht_sec;
 		push(list, cur);
 	};
 
@@ -726,7 +709,7 @@ function parse_scan(raw) {
 		if (bss) {
 			finish();
 			cur = { bssid: lc(bss[1]), ssid: '', freq: null, channel: null, signal: null, width: 20, center_freq: null, security: null };
-			in_vht = in_ht = in_rsn = in_wpa = false;
+			in_vht = in_ht = in_rsn = false;
 			continue;
 		}
 		if (!cur)
@@ -735,36 +718,36 @@ function parse_scan(raw) {
 		let m;
 		if ((m = match(line, /^\tfreq: ([0-9]+)/))) {
 			cur.freq = +m[1];
-			in_vht = in_ht = in_rsn = in_wpa = false;
+			in_vht = in_ht = in_rsn = false;
 		}
 		else if ((m = match(line, /^\tsignal: (-?[0-9.]+) dBm/))) {
 			cur.signal = +m[1];
-			in_vht = in_ht = in_rsn = in_wpa = false;
+			in_vht = in_ht = in_rsn = false;
 		}
 		else if ((m = match(line, /^\tSSID: (.*)$/))) {
 			let s = m[1];
 			cur.ssid = match(s, /^\\x00/) ? '' : s;
-			in_vht = in_ht = in_rsn = in_wpa = false;
+			in_vht = in_ht = in_rsn = false;
 		}
 		else if ((m = match(line, /^\tDS Parameter set: channel ([0-9]+)/))) {
 			cur.channel = +m[1];
 		}
 		else if (match(line, /^\tHT operation:/)) {
-			in_ht = true; in_vht = in_rsn = in_wpa = false;
+			in_ht = true; in_vht = in_rsn = false;
 		}
 		else if (match(line, /^\tVHT operation:/)) {
-			in_vht = true; in_ht = in_rsn = in_wpa = false;
+			in_vht = true; in_ht = in_rsn = false;
 		}
 		else if (match(line, /^\tRSN:/)) {
-			in_rsn = true; in_ht = in_vht = in_wpa = false;
+			in_rsn = true; in_ht = in_vht = false;
 			if (!cur.security) cur.security = 'WPA2';
 		}
 		else if (match(line, /^\tWPA:/)) {
-			in_wpa = true; in_ht = in_vht = in_rsn = false;
+			in_ht = in_vht = in_rsn = false;
 			if (!cur.security) cur.security = 'WPA';
 		}
 		else if (match(line, /^\t[A-Za-z0-9]/)) {
-			in_ht = in_vht = in_rsn = in_wpa = false;
+			in_ht = in_vht = in_rsn = false;
 		}
 		else if (in_ht && (m = match(line, /^\t\t \* secondary channel offset: (above|below)/))) {
 			if (cur.width < 40 && cur.freq != null) {
@@ -775,8 +758,7 @@ function parse_scan(raw) {
 		else if (in_vht && (m = match(line, /^\t\t \* channel width: ([0-9]+)/))) {
 			let code = +m[1];
 			if (code == 1) cur.width = 80;
-			else if (code == 2) cur.width = 160;
-			else if (code == 3) cur.width = 160;
+			else if (code == 2 || code == 3) cur.width = 160;
 		}
 		else if (in_vht && (m = match(line, /^\t\t \* center freq segment 1: ([0-9]+)/))) {
 			let cf = freq_from_channel(+m[1], cur.freq ?? 5000);
@@ -811,40 +793,22 @@ function scan(request) {
 		raw = run('iw dev ' + ifname + ' scan 2>/dev/null');
 	if (raw == null || trim(raw) == '')
 		return fail('The driver did not return any scan results.');
-	return { ok: true, radio: name, ifname, scanned: time(), neighbors: parse_scan(raw) };
+	return { ok: true, radio: name, ifname, neighbors: parse_scan(raw) };
 }
 //#endregion
 
 // rpcd registration: ubus object flab.radio with the methods `status`, `config` (no arguments), `scan` (radio), `wps` (ifname, action) and `power` (radio, action).
 return deferred({
 	'flab.radio': {
-		status: {
-			call: function(request) {
-				return collect();
-			},
-		},
-		config: {
-			call: function(request) {
-				return config();
-			},
-		},
-		scan: {
-			args: { radio: '' },
-			call: function(request) {
-				return scan(request);
-			},
-		},
-		wps: {
-			args: { ifname: '', action: '' },
-			call: function(request) {
-				return wps(request);
-			},
-		},
-		power: {
-			args: { radio: '', action: '' },
-			call: function(request) {
-				return power(request);
-			},
-		},
+		// Live state of radios and SSIDs.
+		status: { call: collect },
+		// The wireless configuration without secrets, plus what each radio supports.
+		config: { call: config },
+		// Neighbor access points heard by a radio.
+		scan: { args: { radio: '' }, call: scan },
+		// Open or cancel the WPS push button.
+		wps: { args: { ifname: '', action: '' }, call: wps },
+		// Stop, start or restart a radio.
+		power: { args: { radio: '', action: '' }, call: power },
 	},
 });

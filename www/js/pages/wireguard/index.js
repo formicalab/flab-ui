@@ -16,6 +16,7 @@ import { createSections } from '../../core/sections.js';
 import { optional, ubus } from '../../core/ubus.js';
 import { pauseControl } from '../../core/controls.js';
 import { fmtLine, fmtSpan } from '../../core/format.js';
+import { t } from '../../core/i18n.js';
 import { note } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
 import { interfaceBlurb, interfaceCards, findings, recordWireguard, rateNow } from './iface.js';
@@ -56,7 +57,7 @@ const editor = createEditor({
   verify: (base, draft, after) => checkApplied(after, draft, base),
   // The Show button of an error or a change in the review: puts the interface on show; an option opens in its side panel.
   jump: key => {
-    const [kind, id, peer, field] = key.split(':');
+    const [kind, id, peer] = key.split(':');
     if (!shown) return;
     shown.layout.jump(sectionId(id));
     if (kind === 'peer') shown.ctx.openPeer(id, peer);
@@ -73,14 +74,14 @@ function summary(list) {
   const connected = peers.filter(({ p }) => p.state === 'connected');
   const ages = peers.map(({ p }) => p.handshake_age).filter(a => a != null);
   // Total live rate over all enabled peers in one direction (rx or tx).
-  const sum = dir => peers.reduce((t, { i, p }) => t + (rateNow(i, p, dir) ?? 0), 0);
+  const sum = dir => peers.reduce((total, { i, p }) => total + (rateNow(i, p, dir) ?? 0), 0);
   const allUp = list.every(i => i.up || !i.enabled);
   return statCards(
     statCard('Interfaces up', `${list.filter(i => i.up).length} / ${list.length}`, list.map(i => i.name).join(', ') || 'none',
       { iconName: 'key', tone: allUp ? 'success' : 'warning', valueClass: allUp ? '' : 'text-warning' }),
     statCard('Peers connected', `${connected.length} / ${peers.length}`, 'handshake within 3 minutes',
       { iconName: 'people', tone: connected.length ? 'success' : peers.length ? 'warning' : 'secondary', valueClass: !connected.length && peers.length ? 'text-warning' : '' }),
-    statCard('Latest handshake', ages.length ? `${fmtSpan(Math.min(...ages))} ago` : '–', ages.length ? 'most recent peer contact' : 'no peer has connected', { iconName: 'clock-history' }),
+    statCard('Latest handshake', ages.length ? t('{span} ago', { span: fmtSpan(Math.min(...ages)) }) : '–', ages.length ? 'most recent peer contact' : 'no peer has connected', { iconName: 'clock-history' }),
     statCard('Traffic now', fmtLine(sum('rx') + sum('tx')), `↓ ${fmtLine(sum('rx'))}  ↑ ${fmtLine(sum('tx'))}`, { iconName: 'activity' }));
 }
 
@@ -94,7 +95,7 @@ export default {
   // without the plugin gives a page with a note.
   load: async () => {
     const raw = await optional(ubus('flab.wireguard', 'status'));
-    if (!raw) return { unavailable: true, ...readWireguard(null), staged: 0 };
+    if (!raw) return { unavailable: true };
     const data = readWireguard(raw);
     recordWireguard(data);
     return editor.withStaged(data);
@@ -180,7 +181,7 @@ export default {
       const layout = createSections({
         prefix: 'wg', label: 'WireGuard interfaces', items: sections, current,
         onPick: id => { ui.section = id; ui.name = sections.find(s => s.id === id)?.title ?? null; },
-        footer: h('div', { className: 'vstack gap-2' }, add, h('span', { className: 'text-secondary small' }, intro)),
+        footer: h('div', { className: 'vstack gap-2' }, add, h('span', { className: 'text-secondary small' }, t(intro))),
       });
       for (const item of items) layout.panelOf(sectionId(item.id), interfaceCards(ctx, item));
       // Called after every edit: marks the interfaces that hold an error (their controls are in the side panel, so the draft is searched) and refreshes the banner.

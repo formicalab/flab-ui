@@ -5,14 +5,15 @@ import { h, onActivate } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import { icon } from '../../core/icons.js';
 import { ubus } from '../../core/ubus.js';
-import { badge, button, cardHead, mono, muted, rollbackBadge } from '../../core/ui.js';
+import { badge, button, cardHead, closeButton, mono, muted, rollbackBadge } from '../../core/ui.js';
 import { createEditor } from '../../core/editpage.js';
 import { openDrawer } from '../../core/drawer.js';
-import { CONFIG, changesOf, checkApplied, draftFrom, isDirty, itemState, plan, problems } from './model.js';
+import { CONFIG, changesOf, checkApplied, draftFrom, isDirty, itemState, list as parseList, plan, problems } from './model.js';
 
+// A UCI section name the editor accepts.
 const NAME_RE = /^[A-Za-z0-9_]{1,32}$/;
-const parseList = v => String(v ?? '').split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
 
+// The algorithm choices of the proposal form, as [value, label]; the pickers also offer "Other / custom…".
 const ENC_ALGS = [
   ['aes256gcm16', 'AES-256-GCM-16 (aes256gcm16 · AEAD · recommended)'],
   ['aes128gcm16', 'AES-128-GCM-16 (aes128gcm16 · AEAD · fast)'],
@@ -45,8 +46,10 @@ const HASH_ALGS = [
   ['sha512', 'SHA-512 (sha512 · for CBC ciphers only)'],
 ];
 
+// The open editor panel and the table row (`kind:name`) it edits.
 const ui = { drawer: null, activeKey: null };
 
+// The draft, review banner, save and discard of /etc/config/ipsec (core/editpage.js).
 export const ipsecEditor = createEditor({
   config: CONFIG,
   readAfter: async () => ({ uciConfig: await ubus('flab.ipsec', 'config') }),
@@ -54,8 +57,10 @@ export const ipsecEditor = createEditor({
   verify: (base, draft, after) => checkApplied(base, after, draft),
 });
 
+// Whether polling must wait: the editor panel is open, or the form has edits, focus or a save in progress.
 export const ipsecConfigBusy = () => Boolean(ui.drawer?.isOpen()) || ipsecEditor.paused('.ipsec-cfg-form');
 
+// The badge after a row's name when the draft adds, edits or removes it.
 function stateBadges(base, draft, kind, name) {
   const st = itemState(base, draft, kind, name);
   if (st === 'new') return [' ', badge(t('new'), 'info')];
@@ -64,6 +69,7 @@ function stateBadges(base, draft, kind, name) {
   return null;
 }
 
+// Opens the side panel that adds (`existing` null) or edits a section of `kind`; "Add/Update the changes" puts it in the draft.
 function openSectionDrawer(ctx, kind, existing) {
   const isNew = !existing;
   const draft = ctx.draft;
@@ -95,11 +101,7 @@ function openSectionDrawer(ctx, kind, existing) {
     const render = () => {
       chips.replaceChildren(...selected.map(id => h('span', { className: 'badge bg-primary-lt d-inline-flex align-items-center gap-1 fw-normal py-1 px-2', title: labelOf(id) },
         mono(id),
-        h('button', {
-          type: 'button', className: 'btn-close', style: 'font-size: 0.55rem;',
-          ariaLabel: t('Remove'),
-          onclick: () => { const i = selected.indexOf(id); if (i >= 0) selected.splice(i, 1); render(); },
-        }))));
+        closeButton(() => { const i = selected.indexOf(id); if (i >= 0) selected.splice(i, 1); render(); }, 'Remove', { style: 'font-size: 0.55rem;' }))));
       const remaining = choices.filter(([v]) => !selected.includes(v));
       dropdown.replaceChildren(
         h('option', { value: '' }, remaining.length ? t(emptyPrompt) : t('All defined sections selected')),
@@ -140,9 +142,10 @@ function openSectionDrawer(ctx, kind, existing) {
     };
   };
 
+  // Proposals of the phase being edited first, then the others, each group by name.
   const propChoices = espOnly => Object.values(draft.proposals ?? {})
     .filter(p => !p._removed)
-    .sort((a, b) => (a.is_esp === espOnly ? -1 : b.is_esp === espOnly ? 1 : a.name.localeCompare(b.name)))
+    .sort((a, b) => (a.is_esp !== espOnly) - (b.is_esp !== espOnly) || a.name.localeCompare(b.name))
     .map(p => [p.name, `${p.name} — ${[p.is_esp ? 'ESP' : 'IKE', p.encryption_algorithm, p.dh_group, p.prf_algorithm, p.hash_algorithm].filter(Boolean).join(' · ')}`]);
   const childChoices = Object.values(draft.children ?? {})
     .filter(ch => !ch._removed)
@@ -157,7 +160,7 @@ function openSectionDrawer(ctx, kind, existing) {
     const en = chk(existing ? existing.enabled : true, 'Enabled');
     const ke = sel(existing?.keyexchange || 'ikev2', [['ikev2', 'IKEv2 (recommended)'], ['ikev1', 'IKEv1 (legacy)'], ['ike', 'IKEv1/v2']]);
     const rem = area(existing?.remote_addrs, '203.0.113.10');
-    const loc = area(existing?.local_addrs, 'leave blank for automatic WAN IP');
+    const loc = area(existing?.local_addrs, t('leave blank for automatic WAN IP'));
     const props = refPicker(existing?.crypto_proposal, propChoices(false), 'Add a Phase 1 proposal…');
     const kids = refPicker(existing?.child, childChoices, 'Add a child tunnel…');
     const locAuth = refPicker(existing?.local, authChoices('local'), 'Select local auth…');
@@ -248,7 +251,7 @@ function openSectionDrawer(ctx, kind, existing) {
     const side = sel(existing?.kind || 'remote', [['local', 'local (this router)'], ['remote', 'remote (VPN peer)']]);
     if (!isNew) side.disabled = true;
     const auth = sel(existing?.auth || 'psk', [['psk', 'psk (pre-shared key)'], ['pubkey', 'pubkey (X.509 certificate · recommended for PKI)'], ['eap-mschapv2', 'eap-mschapv2']]);
-    const id = txt(existing?.id, 'peer IP or FQDN');
+    const id = txt(existing?.id, t('peer IP or FQDN'));
     const certs = area(existing?.certs, 'my-cert.pem');
     const cacerts = area(existing?.cacerts, 'ca-cert.pem');
     const certBox = h('div', { className: 'vstack gap-3' },
@@ -324,12 +327,14 @@ function openSectionDrawer(ctx, kind, existing) {
   ctx.rerender();
 }
 
+// One editable table of the configuration panel: a heading with an Add button, then a row per section (click or cogwheel
+// edits, trash removes, Undo takes a removal back). `rowCells(item)` makes the cells after the name.
 function sectionTable(ctx, kind, heading, addLabel, cols, rowCells) {
   const items = Object.values(ctx.draft[kind] ?? {}).sort((a, b) => a.name.localeCompare(b.name));
   return h('div', { className: 'vstack gap-2' },
     h('div', { className: 'd-flex flex-wrap justify-content-between align-items-center gap-2' },
       h('div', { className: 'subheader mb-0' }, t(heading)),
-      ctx.canEdit ? button(addLabel, 'plus-lg', () => openSectionDrawer(ctx, kind, null), 'btn-outline-primary btn-sm') : null),
+      ctx.canEdit ? button(addLabel, 'plus-lg', () => openSectionDrawer(ctx, kind, null), 'btn-outline-primary') : null),
     items.length
       ? h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter table-hover mb-0' },
         h('thead', {}, h('tr', {}, ...cols.map(c => h('th', {}, t(c))), ctx.canEdit ? h('th', { className: 'text-end' }, '') : null)),
@@ -357,13 +362,19 @@ function sectionTable(ctx, kind, heading, addLabel, cols, rowCells) {
           ctx.canEdit ? h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' },
             !item._removed ? button('', 'gear', e => { e.stopPropagation(); openEdit(); }, 'btn-icon btn-ghost-secondary', { title: t('Edit'), ariaLabel: t('Edit') }) : null,
             item._removed
-              ? button(t('Undo'), 'arrow-counterclockwise', removeOrUndo, 'btn-outline-secondary btn-sm')
+              ? button(t('Undo'), 'arrow-counterclockwise', removeOrUndo)
               : button('', 'trash', removeOrUndo, 'btn-icon btn-ghost-danger', { title: t('Remove'), ariaLabel: t('Remove') }))) : null);
         }))))
       : h('div', { className: 'text-secondary small' }, t('None configured.')));
 }
 
+// Section names in monospace, separated by spaces.
+const monoList = names => names.flatMap((name, i) => (i ? [' ', mono(name)] : [mono(name)]));
+
+// The configuration card (only shown when the router has the config): connections, child tunnels, proposals, auth
+// rounds, secrets and globals.
 export function ipsecConfigPanel(data, rerender) {
+  // A safety net: the page only offers this section when the config is available.
   if (!data.uciConfig?.available)
     return h('div', { className: 'card' }, cardHead({ iconName: 'gear', title: 'IPsec configuration', subtitle: '/etc/config/ipsec' }),
       h('div', { className: 'card-body text-secondary' }, t('/etc/config/ipsec is not available on this router.')));
@@ -387,8 +398,8 @@ export function ipsecConfigPanel(data, rerender) {
     ...ipsecEditor.notes(data),
     sectionTable(ctx, 'connections', 'Connections', 'Add connection', ['Name', 'Remote gateways', 'Proposals', 'Tunnels', 'State'], c => [
       h('td', { className: 'font-monospace small text-break' }, c.remote_addrs.join(', ') || muted('–')),
-      h('td', { className: 'small' }, c.crypto_proposal.map(p => mono(p)).reduce((a, b) => [...a, ' ', b], [])),
-      h('td', { className: 'small' }, c.child.map(p => mono(p)).reduce((a, b) => [...a, ' ', b], [])),
+      h('td', { className: 'small' }, monoList(c.crypto_proposal)),
+      h('td', { className: 'small' }, monoList(c.child)),
       h('td', {}, badge(c.enabled ? t('Enabled') : t('Disabled'), c.enabled ? 'success' : '')),
     ]),
     h('div', { className: 'pt-3 border-top' },

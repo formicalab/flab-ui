@@ -2,6 +2,7 @@
 // tunnel network, and what an endpoint address looks like. Pure functions, no DOM and no network; addresses are BigInt values
 // (core/ip.js), so IPv4 and IPv6 are handled the same way.
 import { parseAddress, parseCidr as parseCidrCore, formatAddress } from '../../core/ip.js';
+import { t } from '../../core/i18n.js';
 
 // Parses "address/prefix" into { family, value, prefix, bits, first, last, text } (`first` and `last` are the network's lowest and highest
 // address), or null when it is not one. Options: `bare` accepts an address without a prefix (a host: /32 or /128) and
@@ -59,25 +60,25 @@ export function endpointProblems(host, tunnels = []) {
   const out = [];
   if (!a) {
     const lower = text.toLowerCase();
-    if (lower === 'localhost' || lower.endsWith('.localhost')) out.push('is this router itself');
-    else if (!lower.includes('.')) out.push('is a name without a dot, which the router may not be able to resolve');
-    else if (/\.(local|lan|home|internal|localdomain)$/.test(lower)) out.push('ends in a domain that public DNS does not know');
+    if (lower === 'localhost' || lower.endsWith('.localhost')) out.push(t('is this router itself'));
+    else if (!lower.includes('.')) out.push(t('is a name without a dot, which the router may not be able to resolve'));
+    else if (/\.(local|lan|home|internal|localdomain)$/.test(lower)) out.push(t('ends in a domain that public DNS does not know'));
     return out;
   }
   // Whether the address is inside the network `cidr` (a CIDR text).
-  const inside = (cidr) => holds(parseCidr(cidr), { family: a.family, value: a.value });
+  const inside = cidr => holds(parseCidr(cidr), a);
   if (a.family === 4) {
-    if (inside('0.0.0.0/8')) out.push('is not a usable address (0.0.0.0/8)');
-    else if (inside('127.0.0.0/8')) out.push('is this router itself (loopback)');
-    else if (inside('169.254.0.0/16')) out.push('is a link-local address, valid only on one link');
-    else if (inside('224.0.0.0/4') || a.value === 0xffffffffn) out.push('is a multicast or broadcast address');
+    if (inside('0.0.0.0/8')) out.push(t('is not a usable address (0.0.0.0/8)'));
+    else if (inside('127.0.0.0/8')) out.push(t('is this router itself (loopback)'));
+    else if (inside('169.254.0.0/16')) out.push(t('is a link-local address, valid only on one link'));
+    else if (inside('224.0.0.0/4') || a.value === 0xffffffffn) out.push(t('is a multicast or broadcast address'));
   } else {
-    if (a.value === 0n) out.push('is the unspecified address (::)');
-    else if (a.value === 1n) out.push('is this router itself (loopback)');
-    else if (inside('fe80::/10')) out.push('is a link-local address, valid only on one link');
-    else if (inside('ff00::/8')) out.push('is a multicast address');
+    if (a.value === 0n) out.push(t('is the unspecified address (::)'));
+    else if (a.value === 1n) out.push(t('is this router itself (loopback)'));
+    else if (inside('fe80::/10')) out.push(t('is a link-local address, valid only on one link'));
+    else if (inside('ff00::/8')) out.push(t('is a multicast address'));
   }
-  if (tunnels.some(t => holds(t, { family: a.family, value: a.value }))) out.push('is inside one of this router\'s own tunnel networks, so its packets would be sent into the tunnel they are meant to set up');
+  if (tunnels.some(net => holds(net, a))) out.push(t('is inside one of this router\'s own tunnel networks, so its packets would be sent into the tunnel they are meant to set up'));
   return out;
 }
 

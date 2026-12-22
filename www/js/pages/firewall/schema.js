@@ -42,7 +42,7 @@ export const ICMP_TYPES = [
 ];
 
 // The protocols offered as check boxes (any other name from /etc/protocols or a number can be added next to them). `all` means every protocol.
-export const PROTOCOLS = ['tcp', 'udp', 'icmp', 'icmpv6', 'esp', 'ah', 'gre', 'sctp', 'udplite', 'all'];
+const PROTOCOLS = ['tcp', 'udp', 'icmp', 'icmpv6', 'esp', 'ah', 'gre', 'sctp', 'udplite', 'all'];
 
 // The days of a rule's schedule: the value written to the file, and the label.
 export const WEEKDAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['fri', 'Fri'], ['sat', 'Sat'], ['sun', 'Sun']];
@@ -219,7 +219,7 @@ export const REDIRECT_FIELDS = [
 
 //#region Forwardings
 
-// The options of a `forwarding` section. The matrix creates and removes these; the list under it shows what else a section can hold.
+// The options of a `forwarding` section. The matrix and the zone panel create and remove these; the other options are kept as they are.
 export const FORWARDING_FIELDS = [
   { key: 'name', type: 'string', label: 'Name', hint: 'A description (optional).' },
   { key: 'enabled', type: 'bool', label: 'Enabled', default: true, hint: 'A disabled forwarding stays in the file but the firewall ignores it.' },

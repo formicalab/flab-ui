@@ -3,6 +3,8 @@
 // explains the choice BIRD already made (the path flagged best) by finding, for every other path, the rule on which it lost.
 // BIRD's "internal distance to a boundary router" rule is not reported by `show route`, so it is not shown.
 
+import { t } from '../../../core/i18n.js';
+
 // Rank of the origin attribute as BIRD prints it: lower wins.
 const ORIGIN_RANK = { IGP: 0, EGP: 1, Incomplete: 2 };
 
@@ -13,7 +15,7 @@ function ipv4(text) {
 }
 
 // The candidates for `prefix`: its BGP paths and the routes of other protocols (static, direct), each as
-// { kind, peer, preference, best, localPref, asPathLength, origin, med, neighborAs, external, routerId, nextHop, inKernel, path }.
+// { kind, peer, preference, best, localPref, asPathLength, origin, med, neighborAs, external, routerId, inKernel, path }.
 export function candidates(data, prefix) {
   const peers = new Map((data.peers ?? []).map(p => [p.name, p]));
   const bgp = (data.paths ?? []).filter(r => r.prefix === prefix).map(r => {
@@ -23,26 +25,29 @@ export function candidates(data, prefix) {
       localPref: r.local_pref ?? 100, asPathLength: r.as_path.length, origin: r.origin ?? null,
       med: r.med ?? 0, neighborAs: peer?.neighbor_as ?? r.as_path[0] ?? null,
       external: /\bexternal\b/.test(peer?.session ?? ''), routerId: peer?.router_id ?? null,
-      nextHop: r.next_hop, inKernel: r.in_kernel, path: r,
+      inKernel: r.in_kernel, path: r,
     };
   });
   const local = (data.local ?? []).filter(r => r.prefix === prefix).map(r => ({
-    kind: 'local', peer: r.protocol, preference: r.preference, best: r.best, nextHop: null, inKernel: r.in_kernel, path: r,
+    kind: 'local', peer: r.protocol, preference: r.preference, best: r.best, inKernel: r.in_kernel, path: r,
   }));
   return [...bgp, ...local];
 }
 
-// The rules in BIRD's order. Each has the text that names it, `differs(best, other)` returning null when the two tie on it or the
-// words of the result ("1 hop against 3"), and the values in the table of the page.
+// The words of a difference.
+const against = (a, b) => t('{a} against {b}', { a, b });
+
+// The rules in BIRD's order. Each has the text that names it and `differs(best, other)`, which returns null when the two tie on it or the
+// words of the result ("1 hop against 3").
 const RULES = [
-  { id: 'preference', label: 'route preference (highest wins)', differs: (a, b) => a.preference !== b.preference && a.preference != null && b.preference != null ? `${a.preference} against ${b.preference}` : null },
-  { id: 'local_pref', label: 'local preference (highest wins)', bgp: true, differs: (a, b) => a.localPref !== b.localPref ? `${a.localPref} against ${b.localPref}` : null },
-  { id: 'as_path', label: 'AS path length (shortest wins)', bgp: true, differs: (a, b) => a.asPathLength !== b.asPathLength ? `${a.asPathLength} against ${b.asPathLength}` : null },
-  { id: 'origin', label: 'origin (IGP, then EGP, then incomplete)', bgp: true, differs: (a, b) => (ORIGIN_RANK[a.origin] ?? 3) !== (ORIGIN_RANK[b.origin] ?? 3) ? `${a.origin ?? 'unknown'} against ${b.origin ?? 'unknown'}` : null },
+  { id: 'preference', label: 'route preference (highest wins)', differs: (a, b) => a.preference !== b.preference && a.preference != null && b.preference != null ? against(a.preference, b.preference) : null },
+  { id: 'local_pref', label: 'local preference (highest wins)', bgp: true, differs: (a, b) => a.localPref !== b.localPref ? against(a.localPref, b.localPref) : null },
+  { id: 'as_path', label: 'AS path length (shortest wins)', bgp: true, differs: (a, b) => a.asPathLength !== b.asPathLength ? against(a.asPathLength, b.asPathLength) : null },
+  { id: 'origin', label: 'origin (IGP, then EGP, then incomplete)', bgp: true, differs: (a, b) => (ORIGIN_RANK[a.origin] ?? 3) !== (ORIGIN_RANK[b.origin] ?? 3) ? against(a.origin ?? t('unknown'), b.origin ?? t('unknown')) : null },
   // MED only compares paths that come from the same neighboring AS (BIRD's default; `med metric` would compare any two).
-  { id: 'med', label: 'MED (lowest wins, only within the same neighboring AS)', bgp: true, differs: (a, b) => a.neighborAs === b.neighborAs && a.med !== b.med ? `${a.med} against ${b.med}` : null },
-  { id: 'ebgp', label: 'learned over eBGP rather than iBGP', bgp: true, differs: (a, b) => a.external !== b.external ? (a.external ? 'eBGP against iBGP' : 'iBGP against eBGP') : null },
-  { id: 'router_id', label: 'router ID of the advertising router (lowest wins)', bgp: true, differs: (a, b) => a.routerId !== b.routerId && ipv4(a.routerId) !== null && ipv4(b.routerId) !== null ? `${a.routerId} against ${b.routerId}` : null },
+  { id: 'med', label: 'MED (lowest wins, only within the same neighboring AS)', bgp: true, differs: (a, b) => a.neighborAs === b.neighborAs && a.med !== b.med ? against(a.med, b.med) : null },
+  { id: 'ebgp', label: 'learned over eBGP rather than iBGP', bgp: true, differs: (a, b) => a.external !== b.external ? (a.external ? t('eBGP against iBGP') : t('iBGP against eBGP')) : null },
+  { id: 'router_id', label: 'router ID of the advertising router (lowest wins)', bgp: true, differs: (a, b) => a.routerId !== b.routerId && ipv4(a.routerId) !== null && ipv4(b.routerId) !== null ? against(a.routerId, b.routerId) : null },
 ];
 
 // The rules as text, in the order BIRD applies them, for the page to list.
@@ -70,7 +75,7 @@ export function decidedBy(best, other) {
     const detail = rule.differs(best, other);
     if (detail && wins(rule, best, other)) return { rule, detail };
     // A difference that favors the other path means BIRD did not follow these rules for this pair (a route kept for another reason).
-    if (detail) return { rule: null, detail: `${rule.label}: ${detail}` };
+    if (detail) return { rule: null, detail: `${t(rule.label)}: ${detail}` };
   }
   return null;
 }
@@ -82,22 +87,19 @@ export function explainPrefix(data, prefix) {
   const all = candidates(data, prefix);
   const best = all.find(c => c.best) ?? null;
   const rows = all.map(c => {
-    if (c === best) {
-      const rest = all.length - 1;
-      return { candidate: c, role: 'best', reason: rest ? `BIRD's choice among ${all.length} routes for this prefix.` : 'The only route for this prefix.' };
-    }
+    if (c === best) return { candidate: c, role: 'best', reason: all.length > 1 ? t('BIRD\'s choice among {n} routes for this prefix.', { n: all.length }) : t('The only route for this prefix.') };
     const verdict = best ? decidedBy(best, c) : null;
-    if (c.kind === 'local') return { candidate: c, role: 'other', reason: verdict?.rule ? `Not selected: the best route wins on ${verdict.rule.label}: ${verdict.detail}.` : 'A route of another protocol that is not selected.' };
+    if (c.kind === 'local') return { candidate: c, role: 'other', reason: verdict?.rule ? t('Not selected: the best route wins on {rule}: {detail}.', { rule: t(verdict.rule.label), detail: verdict.detail }) : t('A route of another protocol that is not selected.') };
     if (c.inKernel) {
       // The router ID only breaks ties for the single best path; BIRD merges paths for multipath without looking at it.
       const tie = !verdict?.rule || verdict.rule.id === 'router_id';
       return { candidate: c, role: 'ecmp', reason: tie
-        ? 'Ties with the best path on every rule except the router ID, which does not matter for multipath, so it is installed in the kernel as an equal-cost next hop.'
-        : `Installed in the kernel next to the best path although it differs on ${verdict.rule.label} (${verdict.detail}).` };
+        ? t('Ties with the best path on every rule except the router ID, which does not matter for multipath, so it is installed in the kernel as an equal-cost next hop.')
+        : t('Installed in the kernel next to the best path although it differs on {rule} ({detail}).', { rule: t(verdict.rule.label), detail: verdict.detail }) };
     }
     return { candidate: c, role: 'backup', reason: verdict?.rule
-      ? `Lost on ${verdict.rule.label}: ${verdict.detail}.`
-      : verdict ? `Not selected (${verdict.detail}).` : 'Ties with the best path on every rule that BIRD reports; kept as a backup.' };
+      ? t('Lost on {rule}: {detail}.', { rule: t(verdict.rule.label), detail: verdict.detail })
+      : verdict ? t('Not selected ({detail}).', { detail: verdict.detail }) : t('Ties with the best path on every rule that BIRD reports; kept as a backup.') };
   });
   rows.sort((a, b) => (b.role === 'best') - (a.role === 'best'));
   return { prefix, best, rows };

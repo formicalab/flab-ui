@@ -1,6 +1,7 @@
 // The controls of the Dynamic DNS page's options: the option tables of schema.js drawn with the shared controls of core/forms.js, for the global
 // settings in their panel and for a service in its side panel (servicedrawer.js).
 import { fieldRow } from '../../core/forms.js';
+import { t } from '../../core/i18n.js';
 import { providerLabel } from './model.js';
 
 // The option keys whose value changes which other controls are shown, so changing one redraws the form.
@@ -13,8 +14,8 @@ function fieldFor(data, svc, f, values) {
   if (f.dynamic === 'providers') g = { ...f, options: data.providers.map(p => p.name), labels: Object.fromEntries(data.providers.map(p => [p.name, providerLabel(p)])) };
   else if (f.dynamic === 'networks') g = { ...f, options: data.networks };
   else if (f.dynamic === 'devices') g = { ...f, options: data.devices };
-  if (f.key === 'ip_network') g = { ...g, blank: `Default (${values.use_ipv6 ? 'wan6' : 'wan'})` };
-  if (f.secret) g = { ...g, placeholder: svc.secrets?.[f.key] ? 'stored; leave empty to keep it' : 'not set' };
+  if (f.key === 'ip_network') g = { ...g, blank: t('Default ({val})', { val: values.use_ipv6 ? 'wan6' : 'wan' }) };
+  if (f.secret) g = { ...g, placeholder: svc.secrets?.[f.key] ? t('stored; leave empty to keep it') : t('not set') };
   return g;
 }
 

@@ -12,12 +12,12 @@ import { CONFIG, DEFAULT_FIELDS, FORWARDING_FIELDS, REDIRECT_FIELDS, RULE_FIELDS
 
 export { CONFIG };
 
-// The lists of the draft: the draft's key, the UCI section type, the option table and the word for the thing in messages.
+// The lists of the draft: the draft's key, the UCI section type and the option table.
 export const KINDS = {
-  zones: { type: 'zone', fields: ZONE_FIELDS, noun: 'zone' },
-  forwardings: { type: 'forwarding', fields: FORWARDING_FIELDS, noun: 'forwarding' },
-  rules: { type: 'rule', fields: RULE_FIELDS, noun: 'rule' },
-  redirects: { type: 'redirect', fields: REDIRECT_FIELDS, noun: 'port forward' },
+  zones: { type: 'zone', fields: ZONE_FIELDS },
+  forwardings: { type: 'forwarding', fields: FORWARDING_FIELDS },
+  rules: { type: 'rule', fields: RULE_FIELDS },
+  redirects: { type: 'redirect', fields: REDIRECT_FIELDS },
 };
 // The draft's list names, in the order sections are staged.
 export const KIND_KEYS = Object.keys(KINDS);

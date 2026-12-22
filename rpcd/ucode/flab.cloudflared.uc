@@ -10,23 +10,18 @@
 'use strict';
 
 import { deferred } from 'flab.worker';
-import { command_result, uci_all } from 'flab.util';
-import { open, readfile, realpath, stat } from 'fs';
+import { command_result, uci_all, procd_instance, proc_rss_kb } from 'flab.util';
+import { open, realpath, stat } from 'fs';
 import { connect } from 'ubus';
 
-function proc_rss_kb(pid) {
-	if (!pid) return null;
-	let txt = readfile(`/proc/${pid}/status`, 4096) ?? '';
-	let m = match(txt, /VmRSS:[ \t]+([0-9]+)[ \t]+kB/);
-	return m ? +m[1] : null;
-}
-
+// A log message with token-like values replaced, cut at 400 characters.
 function redact_msg(s) {
 	if (type(s) != 'string') return '';
 	s = replace(s, /(token|secret|key|authorization|bearer)[=: ]+[^ \t"',}]+/gi, '$1=<redacted>');
 	return length(s) > 400 ? substr(s, 0, 400) + '…' : s;
 }
 
+// The last `max_bytes` of a log file, or '' when it is not a regular file below /var/log or /tmp (the path comes from uci).
 function read_tail(path, max_bytes) {
 	let real = realpath(path);
 	if (!real) return '';
@@ -44,12 +39,14 @@ function read_tail(path, max_bytes) {
 	return chunk;
 }
 
+// Parses the last 64 KiB of cloudflared's JSON log into { connections (edge PoPs of the latest run), ingress (the latest
+// pushed configuration), precheck (the latest run's checks and result), recent (the newest 30 messages, redacted) }.
 function parse_logs(path) {
 	let raw = read_tail(path, 65536);
 	let lines = split(raw, '\n');
 	let conns = {};
-	let precheck = { suggested_protocol: null, hard_fail: null, time: null, checks: [] };
-	let ingress = { version: null, warp_routing: false, fallback: null, rules: [] };
+	let precheck = { suggested_protocol: null, hard_fail: null, checks: [] };
+	let ingress = { version: null, warp_routing: false, rules: [] };
 	let latest_run = null;
 	let recent = [];
 
@@ -77,23 +74,18 @@ function parse_logs(path) {
 			try { cfg_obj = json(obj.config); } catch (e) { cfg_obj = null; }
 			if (type(cfg_obj) == 'object') {
 				let rules = [];
-				let fallback = null;
 				for (let r in (cfg_obj.ingress ?? [])) {
-					if (type(r) != 'object' || !r.service) continue;
-					if (r.hostname) {
-						push(rules, {
-							hostname: `${r.hostname}`,
-							path: r.path ? `${r.path}` : '',
-							service: `${r.service}`,
-						});
-					} else {
-						fallback = `${r.service}`;
-					}
+					// Rules without a hostname are the catch-all fallback, which the page does not show.
+					if (type(r) != 'object' || !r.service || !r.hostname) continue;
+					push(rules, {
+						hostname: `${r.hostname}`,
+						path: r.path ? `${r.path}` : '',
+						service: `${r.service}`,
+					});
 				}
 				ingress = {
 					version: obj.version ?? null,
 					warp_routing: cfg_obj['warp-routing']?.enabled == true,
-					fallback,
 					rules,
 				};
 			}
@@ -111,7 +103,6 @@ function parse_logs(path) {
 		} else if (msg == 'precheck complete') {
 			precheck.suggested_protocol = obj.suggested_protocol ?? null;
 			precheck.hard_fail = obj.hard_fail == true;
-			precheck.time = obj.time ?? null;
 		}
 
 		if (msg != '' && !match(msg, /^[\|+][- ]/)) {
@@ -131,6 +122,7 @@ function parse_logs(path) {
 	return { connections: conn_list, ingress, precheck, recent };
 }
 
+// The reply of `status`: installation, procd instance, non-secret uci settings and what the log says.
 function status() {
 	let installed = trim(command_result('command -v cloudflared 2>/dev/null', { timeout: 3 }).output ?? '') != '';
 	let version = null;
@@ -140,22 +132,9 @@ function status() {
 		if (vm) version = vm[1];
 	}
 
-	let running = false;
-	let pid = null;
-	let respawn_count = 0;
 	let bus = connect();
-	if (bus) {
-		let svc = bus.call('service', 'list', { name: 'cloudflared' });
-		for (let _, inst in (svc?.cloudflared?.instances ?? {})) {
-			if (inst.running) {
-				running = true;
-				pid = inst.pid ?? null;
-				respawn_count = inst.respawn_count ?? 0;
-				break;
-			}
-		}
-		bus.disconnect();
-	}
+	let inst = procd_instance(bus, 'cloudflared');
+	bus?.disconnect();
 
 	let cfg_all = uci_all('cloudflared');
 	let sec_name = null;
@@ -186,18 +165,17 @@ function status() {
 		origincert: s.origincert ?? '',
 	} : null;
 
-	let log_path = config?.logfile && config.logfile != '' ? config.logfile : '/var/log/cloudflared.log';
-	let logs = parse_logs(log_path);
+	let logs = parse_logs(config?.logfile || '/var/log/cloudflared.log');
 
 	return {
 		generated: time(),
 		installed,
 		version,
 		service: {
-			running,
-			pid,
-			rss_kb: proc_rss_kb(pid),
-			respawn_count,
+			running: inst != null,
+			pid: inst?.pid ?? null,
+			rss_kb: proc_rss_kb(inst?.pid),
+			respawn_count: inst?.respawn_count ?? 0,
 		},
 		config,
 		connections: logs.connections,
@@ -209,10 +187,7 @@ function status() {
 
 return deferred({
 	'flab.cloudflared': {
-		status: {
-			call: function() {
-				return status();
-			},
-		},
+		// Service, settings and log summary.
+		status: { call: status },
 	},
 });

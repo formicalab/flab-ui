@@ -177,7 +177,7 @@ console.log('\n== tables and policy rules ==');
 const how = page.locator('.rt-how');
 const howCard = page.locator('.card:has(.rt-how)');
 check(await how.count() === 1 && await how.isVisible() && await how.locator('xpath=ancestor::*[@aria-expanded]').count() === 0, 'the explanation is a plain card, with no fold');
-check((await howCard.boundingBox()).y > (await cardOf('Next hop lookup').boundingBox()).y && await howCard.evaluate(e => e.closest('.rt-panel')?.id) === await cardOf('Next hop lookup').evaluate(e => e.closest('.rt-panel')?.id), 'it belongs to the lookup section, under the lookup');
+check((await howCard.boundingBox()).y > (await cardOf('Next-hop lookup').boundingBox()).y && await howCard.evaluate(e => e.closest('.rt-panel')?.id) === await cardOf('Next-hop lookup').evaluate(e => e.closest('.rt-panel')?.id), 'it belongs to the lookup section, under the lookup');
 check(/lowest priority number to the highest/.test(await how.innerText()) && /not a table number/.test(await how.innerText()) && /ends the lookup at once/.test(await how.innerText()) && /throw route means/.test(await how.innerText()) && /Then the metric[\s\S]*never compared across tables/.test(await how.innerText()), 'it explains how the kernel picks a route: rules by priority, longest prefix, then metric within a table, fall-through to the next rule, and the exceptions');
 check(/Where static routes fit[\s\S]*Consulted by/.test(await how.innerText()), 'and has the static-route paragraph that names the Consulted by column');
 await refresh();
@@ -195,7 +195,7 @@ check(/Priority 220 and table 220 are strongSwan's defaults/.test(await badgeTit
 check(rl.some(t => /^300 IPv4 uidrange 1000-1999 continue at rule 32766/.test(t)) && rl.some(t => /^400 IPv4 to 203\.0\.113\.0\/24 prohibit/.test(t)) && rl.some(t => /^4200000000 IPv6 from 2001:db8:1::1\/60 iif br-lan unreachable/.test(t)), 'goto and drop rules');
 
 console.log('\n== the next-hop lookup ==');
-check(await result().count() === 0 && /Enter an address/.test(await cardOf('Next hop lookup').innerText()), 'no answer before the first lookup');
+check(await result().count() === 0 && /Enter an address/.test(await cardOf('Next-hop lookup').innerText()), 'no answer before the first lookup');
 const calls0 = mock.lookups.length;
 await submit('999.1.1.1');
 check(/Enter an IPv4 or IPv6 address to look up/.test(await page.locator('.rt-error').innerText()) && mock.lookups.length === calls0, 'a bad address is refused in the form, nothing is asked');

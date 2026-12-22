@@ -164,7 +164,6 @@ function Get-ArtifactEntries {
             }
         }
     }
-    if (-not $entries) { throw 'The artifact manifest resolved to no files.' }
     return $entries
 }
 
@@ -173,7 +172,10 @@ function Test-ArtifactContract {
     .SYNOPSIS
     Checks the source artifact manifest before a build or sync.
     .DESCRIPTION
-    Ensures every declared artifact exists, targets are absolute and plugin/ACL names remain paired.
+    Ensures targets are absolute, unique and free of whitespace, and that plugin/ACL names remain paired. (Get-ArtifactEntries
+    already fails on a missing source.)
+    .OUTPUTS
+    The resolved artifact entries.
     #>
     $entries = @(Get-ArtifactEntries)
     $targets = @($entries | ForEach-Object Target)
@@ -187,9 +189,24 @@ function Test-ArtifactContract {
     foreach ($entry in $entries) {
         if (-not $entry.Target.StartsWith('/')) { throw "Artifact target must be absolute: $($entry.Target)" }
         if ($entry.Target -match '\s') { throw "Artifact target contains whitespace and cannot use sha256sum -c: $($entry.Target)" }
-        if (-not (Test-Path -LiteralPath $entry.Source -PathType Leaf)) { throw "Artifact file is missing: $($entry.Source)" }
     }
     return $entries
+}
+
+function Read-LfText {
+    <#
+    .SYNOPSIS
+    Reads a text file with its line endings normalized to LF.
+    .DESCRIPTION
+    The router, Git's canonical form and the packages tree use LF, while a Windows checkout may hold CRLF.
+    .PARAMETER Path
+    File to read.
+    .OUTPUTS
+    The text.
+    #>
+    param([Parameter(Mandatory)][string]$Path)
+
+    return [IO.File]::ReadAllText($Path).Replace("`r`n", "`n").Replace("`r", "`n")
 }
 
 function Get-InstalledArtifactHash {
@@ -211,7 +228,7 @@ function Get-InstalledArtifactHash {
     $textExtensions = @('.css', '.html', '.js', '.json', '.md', '.svg', '.uc', '')
     $extension = [IO.Path]::GetExtension($Entry.Source)
     if ($Entry.Target -like '/usr/share/rpcd/acl.d/flab-*.json' -or ($FromFeed -and $extension -in $textExtensions)) {
-        $text = [IO.File]::ReadAllText($Entry.Source).Replace("`r`n", "`n").Replace("`r", "`n")
+        $text = Read-LfText $Entry.Source
         $bytes = [Text.UTF8Encoding]::new($false).GetBytes($text)
         return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
     }
@@ -321,6 +338,8 @@ function Invoke-Retry {
     Number of tries.
     .PARAMETER DelaySeconds
     Pause between tries.
+    .OUTPUTS
+    The output of the script block.
     #>
     param([Parameter(Mandatory)][scriptblock]$Script, [int]$Attempts = 6, [int]$DelaySeconds = 10)
 
@@ -356,6 +375,30 @@ function Wait-Objects {
         Start-Sleep -Seconds 1
     } while ((Get-Date) -lt $deadline)
     throw "ubus objects differ after $TimeoutSeconds s ('<=' expected but missing, '=>' present but unexpected): $(($diff | ForEach-Object { $_.SideIndicator + ' ' + $_.InputObject }) -join ', ')"
+}
+
+function Get-LocalPluginNames {
+    <#
+    .SYNOPSIS
+    Returns the ubus object names (flab.*) of the rpcd plugins in the working tree.
+    .DESCRIPTION
+    One per rpcd/ucode/flab.*.uc file.
+    .OUTPUTS
+    Plugin names such as flab.wifi.
+    #>
+    return @(Get-ChildItem (Join-Path (Join-Path $root 'rpcd') 'ucode') -Filter 'flab.*.uc' | ForEach-Object { $_.BaseName })
+}
+
+function Get-InstalledFlabVersion {
+    <#
+    .SYNOPSIS
+    Returns the installed flab-ui metapackage with its version, for example flab-ui-0.2.3-r1.
+    .DESCRIPTION
+    Reads the first line of apk list on the router; empty when flab-ui is not installed.
+    .OUTPUTS
+    String.
+    #>
+    return (Invoke-Remote 'apk list -I flab-ui 2>/dev/null | head -n 1') -replace '^(\S+).*$', '$1'
 }
 
 function Get-InstalledFlabPackages {
@@ -544,6 +587,10 @@ function Get-NextVersion {
     <#
     .SYNOPSIS
     The patch version after the highest v<major>.<minor>.<patch> tag on origin.
+    .DESCRIPTION
+    Fetches the tags from origin first; used by Cut when -Version is omitted. Throws when there is no version tag.
+    .OUTPUTS
+    String.
     #>
     $null = Invoke-Retry { Invoke-Native git @('-C', $root, 'fetch', '--quiet', '--tags', 'origin') }
     $latest = @(Invoke-Native git @('-C', $root, 'tag', '--list', 'v*')) |
@@ -551,6 +598,18 @@ function Get-NextVersion {
         ForEach-Object { [version]$_.Substring(1) } | Sort-Object -Descending | Select-Object -First 1
     if (-not $latest) { throw 'No version tag found; give -Version.' }
     return '{0}.{1}.{2}' -f $latest.Major, $latest.Minor, ($latest.Build + 1)
+}
+
+function Get-RepoSlug {
+    <#
+    .SYNOPSIS
+    Returns origin's GitHub repository as owner/name.
+    .DESCRIPTION
+    Derived from the origin URL (HTTPS or SSH form), for gh --repo and archive URLs.
+    .OUTPUTS
+    String.
+    #>
+    return (Invoke-Native git @('-C', $root, 'remote', 'get-url', 'origin')) -replace '^.*github\.com[:/]', '' -replace '\.git$', ''
 }
 
 function Get-LatestReleaseVersion {
@@ -562,7 +621,7 @@ function Get-LatestReleaseVersion {
     .OUTPUTS
     String.
     #>
-    $slug = ((Invoke-Native git @('-C', $root, 'remote', 'get-url', 'origin')) -replace '^.*github\.com[:/]', '' -replace '\.git$', '')
+    $slug = Get-RepoSlug
     $tag = (Invoke-Retry { Invoke-Native gh @('release', 'view', '--repo', $slug, '--json', 'tagName', '--jq', '.tagName') }) -join ''
     if ($tag -notmatch '^v(\d+\.\d+\.\d+)$') {
         throw "Latest GitHub release tag '$tag' is not a v<major>.<minor>.<patch> tag."
@@ -589,7 +648,7 @@ function Install-Release {
             ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_) })
     }
     else {
-        @(Get-ChildItem (Join-Path (Join-Path $root 'rpcd') 'ucode') -Filter 'flab.*.uc' | ForEach-Object { $_.BaseName })
+        Get-LocalPluginNames
     }
     if (-not $expected) { throw "No rpcd plugins found for $tag." }
     $dir = Join-Path ([IO.Path]::GetTempPath()) "flab-release-$Version"
@@ -625,7 +684,7 @@ apk add --allow-untrusted /tmp/flab-ui-*.apk
                 Test-InstalledArtifacts -Entries $artifacts -FromFeed
             }
         }
-        $installed = (Invoke-Remote 'apk list -I flab-ui 2>/dev/null | head -n 1') -replace '^(\S+).*$', '$1'
+        $installed = Get-InstalledFlabVersion
         if ($installed -ne "flab-ui-$Version-r1") { throw "The router reports '$installed', not flab-ui-$Version-r1." }
         $hostName = Test-FlabPage
         Write-Host "Router runs $installed ($($expected.Count) rpcd objects). Open https://$hostName/flab/ and sign in as root."
@@ -645,7 +704,7 @@ function Invoke-Cut {
     if ((Invoke-Native git @('-C', $root, 'branch', '--show-current')) -ne 'main') { throw 'Cut from the main branch.' }
     if (-not $script:Version) { $script:Version = Get-NextVersion }
     $script:Amend = [switch]$true
-    $script:NotesFile = 'CHANGELOG.md'
+    $script:NotesFile = Join-Path $root 'CHANGELOG.md'
     Write-Host "Cutting v$Version$(if ($DryRun) { ' (dry run)' })."
     if (-not $DryRun) {
         if ([IO.File]::ReadAllText((Join-Path $root 'CHANGELOG.md')) -notmatch "(?m)^## $([regex]::Escape($Version)) ") {
@@ -712,7 +771,7 @@ function Sync-Router {
                 New-Item -ItemType Directory (Split-Path $destination -Parent) -Force | Out-Null
                 if ($entry.Target -like '/usr/share/rpcd/acl.d/flab-*.json') {
                     # The packages tree keeps ACL copies with LF line endings; do the same here.
-                    $text = [IO.File]::ReadAllText($entry.Source).Replace("`r`n", "`n").Replace("`r", "`n")
+                    $text = Read-LfText $entry.Source
                     [IO.File]::WriteAllText($destination, $text, [Text.UTF8Encoding]::new($false))
                 }
                 else {
@@ -752,8 +811,7 @@ $backendScript
         Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
     }
     if ($Backend) {
-        $expected = @(Get-ChildItem (Join-Path (Join-Path $root 'rpcd') 'ucode') -Filter 'flab.*.uc' | ForEach-Object { $_.BaseName })
-        Wait-Objects -Expected $expected
+        Wait-Objects -Expected (Get-LocalPluginNames)
         Test-InstalledArtifacts -Entries $artifacts
     }
     $hostName = Test-FlabPage
@@ -766,6 +824,14 @@ function Get-MakeVariable {
     <#
     .SYNOPSIS
     Reads a PKG_* variable of a Makefile text, or $null when it is not set exactly once.
+    .DESCRIPTION
+    Matches "NAME:=value" lines, with LF or CRLF endings.
+    .PARAMETER Text
+    Makefile text.
+    .PARAMETER Name
+    Variable name.
+    .OUTPUTS
+    The trimmed value, or $null.
     #>
     param([string]$Text, [string]$Name)
 
@@ -832,14 +898,15 @@ function Get-FeedProblems {
     }
 
     if ($FeedAclDir) {
-        foreach ($acl in & $fromPaths '^rpcd/acl\.d/(flab-[A-Za-z0-9_-]+\.json)$') {
+        $treeAcls = @(& $fromPaths '^rpcd/acl\.d/(flab-[A-Za-z0-9_-]+\.json)$')
+        foreach ($acl in $treeAcls) {
             $feedFile = Join-Path $FeedAclDir $acl
             if (-not (Test-Path -LiteralPath $feedFile)) { "ACL file $acl is not in the feed"; continue }
             $source = (Invoke-Native git @('-C', $root, 'show', "${Ref}:rpcd/acl.d/$acl")) -join "`n"
             $feed = [IO.File]::ReadAllText($feedFile) -replace "`r`n", "`n"
             if ($source.TrimEnd("`n") -ne $feed.TrimEnd("`n")) { "ACL file $acl in the feed differs from the source" }
         }
-        foreach ($stale in @(Get-ChildItem $FeedAclDir -Filter 'flab-*.json' -File | Where-Object { $_.Name -notin (& $fromPaths '^rpcd/acl\.d/(flab-[A-Za-z0-9_-]+\.json)$') })) {
+        foreach ($stale in @(Get-ChildItem $FeedAclDir -Filter 'flab-*.json' -File | Where-Object { $_.Name -notin $treeAcls })) {
             "ACL file $($stale.Name) is in the feed but not in the source"
         }
     }
@@ -867,12 +934,22 @@ function Test-Consistency {
     $apkName = "flab-ui-$version-r$release.apk"
     $state = @{ Failed = 0 }
     function Report([bool]$Ok, [string]$Message) {
+        <#
+        .SYNOPSIS
+        Prints one check result and counts the failures.
+        .DESCRIPTION
+        Writes "ok" or "FAIL" with the message; Test-Consistency throws at the end when any check failed.
+        .PARAMETER Ok
+        Whether the check passed.
+        .PARAMETER Message
+        What was checked.
+        #>
         Write-Host ('{0} {1}' -f $(if ($Ok) { '  ok' } else { 'FAIL' }), $Message)
         if (-not $Ok) { $state.Failed++ }
     }
     Report ([bool]($version -and $release -and $hash)) "Makefile (packages checkout): PKG_VERSION=$version PKG_RELEASE=$release; apk $apkName"
 
-    $slug = ((Invoke-Native git @('-C', $root, 'remote', 'get-url', 'origin')) -replace '^.*github\.com[:/]', '' -replace '\.git$', '')
+    $slug = Get-RepoSlug
     $localTag = [bool](Invoke-Native git @('-C', $root, 'tag', '--list', $tag))
     $remoteTag = [bool](Invoke-Native git @('-C', $root, 'ls-remote', '--tags', 'origin', "refs/tags/$tag"))
     Report ($localTag -and $remoteTag) "Git tag ${tag}: local $localTag, on origin $remoteTag"
@@ -927,7 +1004,7 @@ function Test-Consistency {
     if ($NoRouter) { Write-Host '  --  router not checked' }
     else {
         try {
-            $installed = (Invoke-Remote 'apk list -I flab-ui 2>/dev/null | head -n 1') -replace '^(\S+).*$', '$1'
+            $installed = Get-InstalledFlabVersion
             if (-not $installed) { Report $false 'router: flab-ui is not installed' }
             elseif ($installed -eq [IO.Path]::GetFileNameWithoutExtension($apkName)) { Report $true "router has $installed" }
             else { Report $false "router has $installed, the Makefile names $([IO.Path]::GetFileNameWithoutExtension($apkName))" }

@@ -5,6 +5,7 @@ import { h } from '../../core/dom.js';
 import { AuthError, can, ubus } from '../../core/ubus.js';
 import { openDialog } from '../../core/modal.js';
 import { badge, button } from '../../core/ui.js';
+import { t } from '../../core/i18n.js';
 
 // How long hostapd keeps the push button open after it was started.
 const WINDOW_MS = 120000;
@@ -20,7 +21,7 @@ async function send(i, action, redraw) {
   try {
     const r = await ubus('flab.radio', 'wps', { ifname: i.ifname, action });
     if (r?.ok) { if (action === 'start') open.set(i.ifname, { until: Date.now() + WINDOW_MS }); else open.delete(i.ifname); }
-    else open.set(i.ifname, { error: r?.error ?? 'The router refused.' });
+    else open.set(i.ifname, { error: r?.key ? t(r.key, r.vars) : t(r?.error ?? 'The router refused.') });
   } catch (e) {
     if (e instanceof AuthError) { location.reload(); return; }
     open.set(i.ifname, { error: e.message });
@@ -31,10 +32,10 @@ async function send(i, action, redraw) {
 // The confirmation before the button is opened: what it lets in.
 function confirm(i, redraw) {
   const dialog = openDialog({
-    title: `WPS push button on ${i.ssid ?? i.ifname}`,
+    title: t('WPS push button on {name}', { name: i.ssid ?? i.ifname }),
     body: h('div', {},
-      h('p', {}, `The access point accepts the WPS button of a device for two minutes. Press the WPS button of the device within that time and it joins ${i.ssid ?? 'the network'} without the password.`),
-      h('p', { className: 'text-secondary' }, 'Any device in range that presses its WPS button during these two minutes joins, so open it only when you are ready to connect the device.')),
+      h('p', {}, t('The access point accepts the WPS button of a device for two minutes. Press the WPS button of the device within that time and it joins {network} without the password.', { network: i.ssid ?? t('the network') })),
+      h('p', { className: 'text-secondary' }, t('Any device in range that presses its WPS button during these two minutes joins, so open it only when you are ready to connect the device.'))),
     footer: [
       button('Cancel', 'x-lg', () => dialog.close()),
       button('Open the WPS button', 'key', () => { dialog.close(); send(i, 'start', redraw); }, 'btn-primary'),
@@ -59,5 +60,5 @@ export function wpsControls(i, redraw) {
   const error = open.get(i.ifname)?.error;
   const b = button(left ? 'Cancel WPS' : 'WPS', 'key', () => (left ? send(i, 'cancel', redraw) : confirm(i, redraw)), 'btn-outline-secondary wps-btn',
     { title: left ? 'Close the WPS push button' : 'Open the WPS push button for two minutes so a device can join by pressing its WPS button' });
-  return { button: b, badges: [left ? badge(`WPS open ${left}`, 'info', 'A device that presses its WPS button now joins without the password') : null, error ? badge('WPS refused', 'danger', error) : null].filter(Boolean) };
+  return { button: b, badges: [left ? badge(t('WPS open {time}', { time: left }), 'info', 'A device that presses its WPS button now joins without the password') : null, error ? badge('WPS refused', 'danger', error) : null].filter(Boolean) };
 }

@@ -21,7 +21,7 @@ import { deferred } from 'flab.worker';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { readfile } from 'fs';
-import { run, safe_ifname, normalize_mac, security_label, dhcpv6_by_mac, odhcpd_leases } from 'flab.util';
+import { run, safe_ifname, normalize_mac, security_label, dhcpv6_by_mac, odhcpd_leases, as_list } from 'flab.util';
 
 // IEEE 802.11 AKM suite selectors (OUI-type as hostapd prints them) -> short authentication names.
 const AKM_NAMES = {
@@ -209,7 +209,7 @@ function ipv6_rank(addr) {
 function wireless_devices(uci) {
 	let devices = {};
 	uci.foreach('wireless', 'wifi-iface', (s) => {
-		let nets = type(s.network) == 'array' ? s.network : split(s.network ?? '', /\s+/);
+		let nets = as_list(s.network);
 		for (let net in nets) {
 			let dev = net ? (uci.get('network', net, 'device') ?? uci.get('network', net, 'ifname')) : null;
 			if (dev)
@@ -292,9 +292,12 @@ function name_by_mac(uci, leases) {
 	let names = {};
 	uci.load('dhcp');
 	uci.foreach('dhcp', 'host', (s) => {
-		let mac = s.mac ? normalize_mac(s.mac) : null;
-		if (mac && s.name)
-			names[mac] = s.name;
+		// A host entry may list several MACs.
+		for (let raw in as_list(s.mac)) {
+			let mac = normalize_mac(raw);
+			if (mac && s.name)
+				names[mac] = s.name;
+		}
 	});
 	for (let mac, l in leases)
 		if (!names[mac] && l.hostname && l.hostname != '*')
@@ -338,7 +341,6 @@ function build_client(mac, base_security, hc, hs, block, net) {
 		rx: bitrate(hc, block, 'rx'),
 		security,
 		akm, cipher,
-		sae_group: sec.sae_group != null ? +sec.sae_group : null,
 		pmf: sec.pmf,
 		connected: hs?.connected_time != null ? +hs.connected_time : null,
 		rx_bytes: hc?.bytes?.rx,
@@ -396,7 +398,6 @@ function collect() {
 	};
 
 	let radios = [];
-	let total = 0;
 
 	uci.foreach('wireless', 'wifi-device', (r) => {
 		if (r.disabled == '1')
@@ -447,7 +448,6 @@ function collect() {
 
 				for (let mac in sort(keys(macs)))
 					push(iface.clients, build_client(mac, iface.security, hc_all[mac], hs_all[mac], iw_all[mac], net));
-				total += length(iface.clients);
 			}
 			push(radio.interfaces, iface);
 		});
@@ -455,7 +455,7 @@ function collect() {
 		push(radios, radio);
 	});
 
-	return { total, radios };
+	return { radios };
 }
 
 //#region Disconnecting a client
@@ -496,7 +496,7 @@ function disconnect(request) {
 	conn.call('hostapd.' + name, 'del_client', args);
 	let error = conn.error();
 	if (error != null)
-		return fail(`hostapd refused: ${error}.`);
+		return { ...fail(`hostapd refused: ${error}.`), key: 'hostapd refused: {error}.', vars: { error } };
 	return { ok: true, ifname: name, mac, ban: ban ?? null };
 }
 //#endregion
@@ -549,7 +549,8 @@ function steer(request) {
 	conn.call('hostapd.' + name, 'bss_transition_request', req);
 	let error = conn.error();
 	if (error != null)
-		return fail(`hostapd refused: ${error}. The device may have just left, or the access point lacks 802.11v (bss_transition).`);
+		return { ...fail(`hostapd refused: ${error}. The device may have just left, or the access point lacks 802.11v (bss_transition).`),
+			key: 'hostapd refused: {error}. The device may have just left, or the access point lacks 802.11v (bss_transition).', vars: { error } };
 	return { ok: true, ifname: name, target, mac, force: force || null };
 }
 //#endregion
@@ -557,22 +558,11 @@ function steer(request) {
 // rpcd registration: ubus object flab.wifi with the method `clients` (no arguments), `disconnect` (ifname, mac, ban) and `steer` (ifname, target, mac, force), which only run on request.
 return deferred({
 	'flab.wifi': {
-		clients: {
-			call: function(request) {
-				return collect();
-			},
-		},
-		disconnect: {
-			args: { ifname: '', mac: '', ban: 0 },
-			call: function(request) {
-				return disconnect(request);
-			},
-		},
-		steer: {
-			args: { ifname: '', target: '', mac: '', force: 0 },
-			call: function(request) {
-				return steer(request);
-			},
-		},
+		// Every radio, interface and connected client.
+		clients: { call: collect },
+		// Deauthenticate (and optionally ban) a client.
+		disconnect: { args: { ifname: '', mac: '', ban: 0 }, call: disconnect },
+		// Ask a client to roam to another radio.
+		steer: { args: { ifname: '', target: '', mac: '', force: 0 }, call: steer },
 	},
 });

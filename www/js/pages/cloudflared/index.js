@@ -9,6 +9,7 @@ import { copyValue } from '../../core/clipboard.js';
 import { pauseControl } from '../../core/controls.js';
 import { createSections } from '../../core/sections.js';
 import { createEditor } from '../../core/editpage.js';
+import { appLocale, fmtRss } from '../../core/format.js';
 import { CONFIG, changesOf, checkApplied, draftFrom, isDirty, plan, problems } from './model.js';
 import { tunnelDiagram } from './diagram.js';
 
@@ -28,11 +29,7 @@ const editor = createEditor({
   },
 });
 
-function fmtRss(kb) {
-  if (kb == null) return '–';
-  return kb >= 1024 ? `${(kb / 1024).toFixed(1)} MiB` : `${kb} KiB`;
-}
-
+// The read-only section: topology, service facts, ingress routes, edge connections and the connectivity precheck.
 function statusPanel(data) {
   const conns = data.connections ?? [];
   const rules = data.ingress?.rules ?? [];
@@ -69,7 +66,7 @@ function statusPanel(data) {
             h('td', {}, c.location ? mono(c.location) : muted('–')),
             h('td', {}, mono(c.protocol || '–')),
             h('td', {}, c.ip ? copyValue(c.ip) : muted('–')),
-            h('td', { className: 'text-secondary small' }, c.time ? new Date(c.time).toLocaleString() : '–'))))))
+            h('td', { className: 'text-secondary small' }, c.time ? new Date(c.time).toLocaleString(appLocale()) : '–'))))))
         : h('div', { className: 'text-secondary small' }, t('No registered edge connection lines were found in the recent log tail.'))),
     checks.length ? h('div', { className: 'vstack gap-2 pt-3 border-top' },
       h('div', { className: 'd-flex flex-wrap align-items-center gap-2' },
@@ -84,6 +81,7 @@ function statusPanel(data) {
           h('td', { className: 'text-secondary small' }, c.details))))))) : null);
 }
 
+// The form of /etc/config/cloudflared; the token box is write-only.
 function configPanel(ctx) {
   const dv = ctx.draft;
   if (!dv) return h('div', { className: 'text-secondary' }, t('No /etc/config/cloudflared section found.'));
@@ -118,16 +116,17 @@ function configPanel(ctx) {
     h('div', { className: 'row g-3' },
       h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('Protocol')), sel('protocol', [['auto', 'auto'], ['quic', 'quic'], ['http2', 'http2']])),
       h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('Log level')), sel('loglevel', [['info', 'info'], ['warn', 'warn'], ['error', 'error'], ['debug', 'debug'], ['fatal', 'fatal']])),
-      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('Edge IP version')), sel('edge_ip_version', [['', 'auto'], ['4', 'IPv4 only (4)'], ['6', 'IPv6 only (6)']])),
+      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('Edge IP version')), sel('edge_ip_version', [['', 'auto'], ['4', t('IPv4 only (4)')], ['6', t('IPv6 only (6)')]])),
       h('div', { className: 'col-md-6' }, h('label', { className: 'form-label' }, t('Log file')), txt('logfile', '/var/log/cloudflared.log')),
       h('div', { className: 'col-md-6' }, h('label', { className: 'form-label' }, t('Metrics listen address')), txt('metrics', '127.0.0.1:2000')),
-      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('Region')), txt('region', 'us (optional)')),
+      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('Region')), txt('region', t('us (optional)'))),
       h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('Retries')), txt('retries', '5', { type: 'number', min: 0, max: 100 })),
       h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('Grace period')), txt('grace_period', '30s')),
       h('div', { className: 'col-md-6' }, h('label', { className: 'form-label' }, t('Config YAML path')), txt('config', '/etc/cloudflared/config.yml')),
       h('div', { className: 'col-md-6' }, h('label', { className: 'form-label' }, t('Origin certificate path')), txt('origincert', '/etc/cloudflared/cert.pem'))));
 }
 
+// The recent log entries, newest first unless the Time heading was clicked.
 function logsPanel(data, rerender) {
   const logs = data.logs ?? [];
   if (!logs.length) return h('div', { className: 'text-secondary small' }, t('No recent structured log entries found.'));
@@ -139,7 +138,7 @@ function logsPanel(data, rerender) {
   return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter table-hover mb-0' },
     h('thead', {}, h('tr', {}, timeHead, h('th', {}, t('Level')), h('th', {}, t('Message')))),
     h('tbody', {}, ordered.map(l => h('tr', {},
-      h('td', { className: 'text-secondary small text-nowrap num' }, l.time ? new Date(l.time).toLocaleTimeString() : '–'),
+      h('td', { className: 'text-secondary small text-nowrap num' }, l.time ? new Date(l.time).toLocaleTimeString(appLocale()) : '–'),
       h('td', {}, badge(l.level, l.level === 'error' || l.level === 'fatal' ? 'danger' : l.level === 'warn' ? 'warning' : 'info')),
       h('td', { className: 'font-monospace small text-break' }, l.message))))));
 }

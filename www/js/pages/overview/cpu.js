@@ -19,6 +19,7 @@ const sampleSeconds = () => {
   const ms = effectiveInterval(10000);
   return ms > 0 ? Math.max(1, Math.round(ms / 1000)) : 10;
 };
+// Four missed polls (at least 20 s) is a gap.
 const gapSeconds = () => Math.max(20, sampleSeconds() * 4);
 
 // Module-level so it survives the redraw on every poll: { uptime, cpus: { id: counters } } samples, oldest first.
@@ -60,30 +61,19 @@ function shares(a, b) {
 
 // Utilization of one cpu line ('cpu' = all cores, 'cpu0'…) over the last sample interval, or null until
 // two samples exist.
-export function current(id) {
+function current(id) {
   const n = history.length;
   return n >= 2 ? shares(history[n - 2].cpus[id], history[n - 1].cpus[id]) : null;
 }
 
-// One value per sample interval, oldest first; intervals that cannot be computed count as zero.
-function series(id, pick) {
-  const out = [];
-  for (let i = 1; i < history.length; i++) {
-    const s = shares(history[i - 1].cpus[id], history[i].cpus[id]);
-    out.push(s ? pick(s) : 0);
-  }
-  return out;
-}
-
-// The total busy share per sample interval, oldest first, for the history in the CPU card.
-const busyHistory = () => series('cpu', s => s.busy);
+// The total busy share per sample interval, oldest first, for the history in the CPU card; intervals that
+// cannot be computed count as zero.
+const busyHistory = () => history.slice(1).map((sample, i) => shares(history[i].cpus.cpu, sample.cpus.cpu)?.busy ?? 0);
 //#endregion
 
 //#region presentation
-// Color level for a busy percentage: good below 60 %, fair below 85 %, weak above.
-const level = busy => busy < 60 ? 'good' : busy < 85 ? 'fair' : 'weak';
-// Text color class per level.
-const levelText = { good: 'text-success', fair: 'text-warning', weak: 'text-danger' };
+// Tabler color for a busy percentage: green below 60 %, amber below 85 %, red above.
+const tone = busy => busy < 60 ? 'success' : busy < 85 ? 'warning' : 'danger';
 
 // Stacked-bar segments as [key in shares(), label, tooltip, Tabler color]; idle is the unfilled remainder and is not listed.
 const SEGMENTS = [
@@ -132,20 +122,19 @@ function breakdown(total, data) {
 // page (see `busyNow`), so the card holds what the figure does not say: the history, where the time goes and each core.
 export function cpuCard(data) {
   const total = current('cpu');
-  const cores = data.cores;
-  const history = busyHistory();
+  const busy = busyHistory();
   const body = total
     ? h('div', { className: 'card-body vstack gap-4' },
-      history.length >= 3 ? h('div', {}, h('div', { className: 'subheader mb-1' }, t('Busy share, last {span}', { span: fmtSpan(history.length * sampleSeconds()) })),
-        trend(history, { min: 0, max: 100, height: '3rem', label: t('Busy share of the CPU over time'), cls: levelText[level(total.busy)] })) : null,
+      busy.length >= 3 ? h('div', {}, h('div', { className: 'subheader mb-1' }, t('Busy share, last {span}', { span: fmtSpan(busy.length * sampleSeconds()) })),
+        trend(busy, { min: 0, max: 100, height: '3rem', label: t('Busy share of the CPU over time'), cls: `text-${tone(total.busy)}` })) : null,
       breakdown(total, data))
     : h('div', { className: 'card-body text-secondary' }, t('Measuring… (utilization needs two samples)'));
-  return h('div', { className: 'card' }, cardHead({ iconName: 'cpu', title: t('CPU load'), subtitle: tn('{n} core', '{n} cores', cores) }), body);
+  return h('div', { className: 'card' }, cardHead({ iconName: 'cpu', title: t('CPU load'), subtitle: tn('{n} core', '{n} cores', data.cores) }), body);
 }
 
-// The busy share of the whole CPU now and its color level, or null until two samples exist: the CPU stat card's figure.
+// The busy share of the whole CPU now and its Tabler color, or null until two samples exist: the CPU stat card's figure.
 export function busyNow() {
   const total = current('cpu');
-  return total ? { busy: total.busy, tone: { good: 'success', fair: 'warning', weak: 'danger' }[level(total.busy)] } : null;
+  return total ? { busy: total.busy, tone: tone(total.busy) } : null;
 }
 //#endregion

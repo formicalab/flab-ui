@@ -3,6 +3,8 @@
 // X25519; where it does not (older browsers), a small BigInt implementation of RFC 7748 derives the public key from random bytes
 // from the browser's own random number generator. Nothing here touches the network.
 
+import { t } from '../../core/i18n.js';
+
 // A key as WireGuard prints it: 32 bytes in base64, 44 characters. The 43rd character carries only two bits, so the four low bits
 // of the last data character are zero in a valid key.
 const KEY_TEXT = /^[A-Za-z0-9+/]{43}=$/;
@@ -22,6 +24,7 @@ const fromBase64Url = text => fromBase64(text.replace(/-/g, '+').replace(/_/g, '
 
 //#region X25519 in plain JavaScript (RFC 7748)
 
+// The field prime 2^255 - 19 and the curve constant (486662 - 2) / 4 of RFC 7748.
 const P = (1n << 255n) - 19n;
 const A24 = 121665n;
 
@@ -115,9 +118,14 @@ export async function publicKeyOf(privateKey) {
 
 //#endregion
 
+// Throws when the browser has no secure random number generator, so no key can be made.
+function requireRandom() {
+  if (!globalThis.crypto?.getRandomValues) throw new Error(t('This browser cannot make keys: it has no secure random number generator. Paste a key instead.'));
+}
+
 // Makes a key pair, { privateKey, publicKey } as base64, in the browser. Throws when the browser has no secure random number generator.
 export async function generateKeyPair() {
-  if (!globalThis.crypto?.getRandomValues) throw new Error('This browser cannot make keys: it has no secure random number generator. Paste a key instead.');
+  requireRandom();
   if (await hasWebCrypto()) {
     const pair = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
     const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', pair.privateKey));
@@ -130,6 +138,6 @@ export async function generateKeyPair() {
 
 // A new pre-shared key (32 random bytes, base64), as `wg genpsk` makes.
 export function generatePresharedKey() {
-  if (!globalThis.crypto?.getRandomValues) throw new Error('This browser cannot make keys: it has no secure random number generator. Paste a key instead.');
+  requireRandom();
   return toBase64(crypto.getRandomValues(new Uint8Array(32)));
 }

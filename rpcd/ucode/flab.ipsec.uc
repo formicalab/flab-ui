@@ -34,6 +34,7 @@ const KE = {
 	MODP_1536: 0.15, MODP_1024: 0, MODP_768: 0,
 };
 
+// Whether a key-exchange method name is post-quantum (ML-KEM, formerly Kyber).
 function is_pqc_ke(name) {
 	return match(uc(name ?? ''), /ML_KEM|KYBER/) != null;
 }
@@ -201,7 +202,11 @@ function assess(v) {
 		if (v.child_rekey != null && (v.child_rekey <= 28800 || v.child_rekey_bytes > 0)) { hygiene += 2; } else { push(notes, 'child SA lifetime above 8 h'); }
 		if ((v.ike_rekey != null && v.ike_rekey <= 86400) || v.reauth > 0) { hygiene += 1; } else { push(notes, 'IKE SA lifetime above 24 h'); }
 	}
-	push(parts, part('hygiene', 'Rekeying & liveness', 5, hygiene / 5, null, length(notes) ? join(', ', notes) : 'DPD on, short lifetimes'));
+	push(parts, {
+		...part('hygiene', 'Rekeying & liveness', 5, hygiene / 5, null, length(notes) ? join(', ', notes) : 'DPD on, short lifetimes'),
+		// The separate fixed phrases of the note, for the page to translate one by one.
+		...(length(notes) ? { note_list: notes } : {}),
+	});
 
 	if (v.orphan)
 		push(warnings, { level: 'warn', text: 'This SA is not in the loaded configuration (removed or renamed without terminating it); authentication and lifetime policy cannot be rated.' });
@@ -209,19 +214,19 @@ function assess(v) {
 	if (v.version != 'IKEv2')
 		push(warnings, { level: 'bad', text: 'IKEv1 is deprecated; use IKEv2.' });
 	if (rate_enc(v.ike.encr, v.ike.keysize) < 0.55)
-		push(warnings, { level: 'bad', text: `Weak IKE cipher in use: ${v.ike.encr}.` });
+		push(warnings, { level: 'bad', text: `Weak IKE cipher in use: ${v.ike.encr}.`, key: 'Weak IKE cipher in use: {name}.', vars: { name: v.ike.encr } });
 	if (rate_enc(v.esp.encr, v.esp.keysize) < 0.55)
-		push(warnings, { level: 'bad', text: `Weak ESP cipher in use: ${v.esp.encr}.` });
+		push(warnings, { level: 'bad', text: `Weak ESP cipher in use: ${v.esp.encr}.`, key: 'Weak ESP cipher in use: {name}.', vars: { name: v.esp.encr } });
 	if (v.ike.integ != null && rate_hash(v.ike.integ) != null && rate_hash(v.ike.integ) < 0.55)
-		push(warnings, { level: 'bad', text: `Weak IKE integrity algorithm: ${v.ike.integ}.` });
+		push(warnings, { level: 'bad', text: `Weak IKE integrity algorithm: ${v.ike.integ}.`, key: 'Weak IKE integrity algorithm: {name}.', vars: { name: v.ike.integ } });
 	if (v.esp.replay_in === 0)
 		push(warnings, { level: 'bad', text: 'Anti-replay protection is disabled on the inbound SA.' });
 	if (v.esp.replay_failed > 0)
-		push(warnings, { level: 'warn', text: `${v.esp.replay_failed} packets failed the replay check.` });
+		push(warnings, { level: 'warn', text: `${v.esp.replay_failed} packets failed the replay check.`, key: '{n} packets failed the replay check.', vars: { n: v.esp.replay_failed } });
 
 	let weak = weak_offered([...v.ike_proposals, ...v.esp_proposals]);
 	if (length(weak))
-		push(warnings, { level: 'bad', text: 'Configuration also offers weak algorithms: ' + join(', ', weak) + '.' });
+		push(warnings, { level: 'bad', text: 'Configuration also offers weak algorithms: ' + join(', ', weak) + '.', key: 'Configuration also offers weak algorithms: {list}.', vars: { list: join(', ', weak) } });
 
 	let total = 0;
 	for (let p in parts)
@@ -247,8 +252,8 @@ function sorted_values(section) {
 	return out;
 }
 
-// Authentication rounds of a connection as [{ auth, id, eap_id, certs, cacerts, groups }], read from the
-// "local-N" or "remote-N" sections (`prefix` is "local" or "remote") in key order.
+// Authentication rounds of a connection as [{ auth, id, certs, cacerts }], read from the "local-N" or "remote-N" sections
+// (`prefix` is "local" or "remote") in key order.
 function auth_rounds(conf, prefix) {
 	let out = [];
 	let re = regexp('^' + prefix + '-[0-9]+$');
@@ -256,59 +261,41 @@ function auth_rounds(conf, prefix) {
 		if (!match(k, re))
 			continue;
 		let r = conf[k];
-		push(out, {
-			auth: r['class'], id: r.id, eap_id: r.eap_id,
-			certs: r.certs ?? [], cacerts: r.cacerts ?? [], groups: r.groups ?? [],
-		});
+		push(out, { auth: r['class'], id: r.id, certs: r.certs ?? [], cacerts: r.cacerts ?? [] });
 	}
 	return out;
 }
 
-// Kernel SAs keyed by SPI (lower-case hex without 0x), parsed from `ip -s xfrm state`. Only whitelisted,
-// non-secret fields are extracted; key bytes on the "enc"/"auth" lines are matched but never stored.
-// Each SA starts at its "src ... dst ..." line and the following indented lines add to it.
+// Kernel SAs keyed by SPI (lower-case hex without 0x), parsed from `ip -s xfrm state`. Only whitelisted, non-secret fields
+// are extracted (cipher name and size, replay window and failures, encapsulation, offload, direction); key bytes on the
+// "enc"/"aead" lines are matched but never stored. Each SA starts at its "src ... dst ..." line and the following indented
+// lines add to it.
 function xfrm_states() {
 	let states = {};
 	let cur = null;
 	for (let line in split(run('ip -s xfrm state 2>/dev/null'), '\n')) {
-		let m = match(line, /^src ([^ ]+) dst ([^ ]+)/);
+		let m = match(line, /^src [^ ]+ dst [^ ]+/);
 		if (m) {
-			cur = { src: m[1], dst: m[2] };
+			cur = {};
 			continue;
 		}
 		if (!cur)
 			continue;
 
-		if ((m = match(line, /proto ([a-z]+) spi 0x([0-9a-f]+)\(([0-9]+)\) reqid ([0-9]+)\(.*mode ([a-z]+)/))) {
-			cur.proto = m[1];
-			cur.reqid = +m[4];
-			cur.mode = m[5];
-			states[lc(m[2])] = cur;
-		}
+		if ((m = match(line, /proto [a-z]+ spi 0x([0-9a-f]+)\(/)))
+			states[lc(m[1])] = cur;
 		else if ((m = match(line, /^[[:space:]]+replay-window ([0-9]+) seq/)))
 			cur.replay_window = +m[1];
-		else if ((m = match(line, /^[[:space:]]+(aead|enc|auth-trunc|auth) ([^ ]+) 0x[0-9a-f]+ \(([0-9]+) bits\)( ([0-9]+))?/)))
+		else if ((m = match(line, /^[[:space:]]+(aead|enc) ([^ ]+) 0x[0-9a-f]+ \(([0-9]+) bits\)( ([0-9]+))?/)))
 			cur[m[1]] = { name: m[2], bits: +m[3], icv: m[5] != null ? +m[5] : null };
 		else if ((m = match(line, /encap type ([a-z]+) sport ([0-9]+) dport ([0-9]+)/)))
 			cur.encap = { type: m[1], sport: +m[2], dport: +m[3] };
 		else if ((m = match(line, /^[[:space:]]+dir (in|out|fwd)/)))
 			cur.dir = m[1];
-		else if ((m = match(line, /anti-replay context: seq 0x([0-9a-f]+), oseq 0x([0-9a-f]+)/))) {
-			cur.seq = hex(m[1]);
-			cur.oseq = hex(m[2]);
-		}
-		else if ((m = match(line, /replay-window [0-9]+ replay ([0-9]+) failed ([0-9]+)/))) {
-			cur.replay_dropped = +m[1];
-			cur.replay_failed = +m[2];
-		}
-		else if ((m = match(line, /^[[:space:]]+([0-9]+)\(bytes\), ([0-9]+)\(packets\)/))) {
-			cur.bytes = +m[1];
-			cur.packets = +m[2];
-		}
+		else if ((m = match(line, /replay-window [0-9]+ replay [0-9]+ failed ([0-9]+)/)))
+			cur.replay_failed = +m[1];
 		else if ((m = match(line, /offload parameters: dev ([^ ]+)/)))
 			cur.offload = m[1];
-		else if ((m = match(line, /^[[:space:]]+lastused ([0-9]{4}-[0-9-]+ [0-9:]+)/)))
-			cur.lastused = m[1];
 	}
 	return states;
 }
@@ -377,8 +364,6 @@ function child_sa_view(sa, kernel, ifaces) {
 	return {
 		name: sa.name,
 		state: sa.state,
-		uniqueid: num(sa.uniqueid),
-		reqid: num(sa.reqid),
 		mode: sa.mode,
 		protocol: sa.protocol,
 		spi_in: sa['spi-in'], spi_out: sa['spi-out'],
@@ -569,7 +554,6 @@ function collect() {
 			total: num(stats.workers?.total), idle: num(stats.workers?.idle),
 			active: stats.workers?.active ?? {},
 		};
-		daemon.queues = stats.queues ?? {};
 		daemon.scheduled = num(stats.scheduled);
 		daemon.ike_sas = { total: num(stats.ikesas?.total), half_open: num(stats.ikesas?.['half-open']) };
 		daemon.plugins = stats.plugins ?? [];
@@ -753,16 +737,11 @@ function read_config() {
 // rpcd registration: ubus object flab.ipsec (`status` and `config` read, `action` runs confirmed swanctl controls).
 return deferred({
 	'flab.ipsec': {
-		status: {
-			call: function() {
-				return collect();
-			},
-		},
-		config: {
-			call: function() {
-				return read_config();
-			},
-		},
+		// Daemon, connections, SAs and ratings.
+		status: { call: collect },
+		// /etc/config/ipsec without secrets.
+		config: { call: read_config },
+		// Rekey, initiate or terminate a loaded tunnel.
 		action: {
 			args: { action: '', target: '' },
 			call: function(request) {

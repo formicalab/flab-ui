@@ -5,6 +5,7 @@
 // prints them with -nn -tt (the first lines only: a final `### MORE <n>` line counts the ones left out), and `stats`, with
 // what the capturing tcpdump said on its error output when it ended ("listening on ...", "N packets captured", ...).
 import { parseBlocks } from './diagmodel.js';
+import { t, tn } from '../../core/i18n.js';
 
 // An endpoint as tcpdump prints it, "192.168.1.5.443" or "fe80::1.443" (the port follows the last dot; a bare address has
 // none), as { addr, port }.
@@ -113,11 +114,11 @@ export function parseCapture(text) {
 export function captureNotes(c, cap) {
   const notes = [];
   if (!c.done) return notes;
-  if (c.error && !c.captured) return [{ level: 'bad', text: `The capture failed: ${c.error}.` }];
-  if (!c.captured) return [{ level: 'warn', text: 'No packet matched. Check the interface and the filter, and that the traffic crosses this router (traffic between two devices on the same switch port never does).' }];
-  if (c.dropped > 0) notes.push({ level: 'warn', text: `The kernel dropped ${c.dropped} packet${c.dropped === 1 ? '' : 's'} before they could be captured. Narrow the filter or keep less of each packet.` });
-  if (cap?.packets && c.captured >= cap.packets) notes.push({ level: 'ok', text: `The capture ended at its limit of ${cap.packets} packets, so it covers the first part of the period only.` });
-  if (c.tcp >= 20 && c.rst / c.tcp >= 0.1) notes.push({ level: 'warn', text: `${c.rst} of ${c.tcp} TCP packets are resets (RST): connections are being refused or torn down.` });
-  if (c.more > 0) notes.push({ level: 'ok', text: `The table and the figures cover the first ${c.packets.length} packets; the file has all ${c.captured}.` });
+  if (c.error && !c.captured) return [{ level: 'bad', text: t('The capture failed: {error}.', { error: c.error }) }];
+  if (!c.captured) return [{ level: 'warn', text: t('No packet matched. Check the interface and the filter, and that the traffic crosses this router (traffic between two devices on the same switch port never does).') }];
+  if (c.dropped > 0) notes.push({ level: 'warn', text: tn('The kernel dropped {n} packet before they could be captured. Narrow the filter or keep less of each packet.', 'The kernel dropped {n} packets before they could be captured. Narrow the filter or keep less of each packet.', c.dropped) });
+  if (cap?.packets && c.captured >= cap.packets) notes.push({ level: 'ok', text: t('The capture ended at its limit of {packets} packets, so it covers the first part of the period only.', { packets: cap.packets }) });
+  if (c.tcp >= 20 && c.rst / c.tcp >= 0.1) notes.push({ level: 'warn', text: t('{rst} of {tcp} TCP packets are resets (RST): connections are being refused or torn down.', { rst: c.rst, tcp: c.tcp }) });
+  if (c.more > 0) notes.push({ level: 'ok', text: t('The table and the figures cover the first {shown} packets; the file has all {captured}.', { shown: c.packets.length, captured: c.captured }) });
   return notes;
 }

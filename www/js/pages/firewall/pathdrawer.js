@@ -7,19 +7,14 @@ import { icon } from '../../core/icons.js';
 import { openDrawer } from '../../core/drawer.js';
 import { badge, button, mono } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
-import { buildMatrix, ROUTER } from './model.js';
-
-const VERDICT_BADGE = { ACCEPT: 'success', REJECT: 'danger', DROP: '', DNAT: 'info' };
-
-const endLabel = end => (end === ROUTER ? t('Router') : end);
+import { buildMatrix, covers, ROUTER } from './model.js';
+import { endLabel, VERDICT_BADGE } from './parts.js';
 
 // Matches enabled rules and port forwards that apply to `src -> dest` (mirrors buildMatrix() semantics).
 function matchingItems(fw, src, dest) {
   const names = fw.zones.filter(z => z.enabled).map(z => z.name);
-  const hasSrc = r => (r.src === '*' ? names.includes(src) : r.src ? r.src === src : src === ROUTER);
-  const hasDest = r => (r.dest === '*' ? names.includes(dest) : r.dest ? r.dest === dest : dest === ROUTER);
-  const rules = (fw.rules ?? []).filter(r => r.enabled && hasSrc(r) && hasDest(r));
-  const redirects = (fw.redirects ?? []).filter(r => r.enabled && r.kind !== 'nat' && r.target === 'DNAT' && hasSrc(r) && hasDest(r));
+  const rules = (fw.rules ?? []).filter(r => r.enabled && covers(r, src, dest, names));
+  const redirects = (fw.redirects ?? []).filter(r => r.enabled && r.kind !== 'nat' && r.target === 'DNAT' && covers(r, src, dest, names));
   return { rules, redirects };
 }
 
@@ -31,11 +26,12 @@ function pathMeta(src, dest) {
   return { kind: 'cross', zone: null, field: null, dir: 'Inter-zone forwarding', subtitle: t('Inter-zone forwarding: traffic from zone "{src}" to zone "{dest}"', { src, dest }) };
 }
 
-// Opens the Path Inspector drawer for `src -> dest`. `getFw()` returns the current effectiveView so the drawer redraws live after edits.
+// Opens the Path Inspector drawer for `src -> dest`. `getFw()` returns the current effectiveView; the body is built once, when the drawer opens.
 export function openPathDrawer({ src, dest, getFw, ctx, onClose }) {
   const meta = pathMeta(src, dest);
   const title = `${endLabel(src)} → ${endLabel(dest)}`;
 
+  // The two steps of fw4's evaluation of the path, with links to the settings that decide it.
   const renderBody = () => {
     const fw = getFw();
     const m = buildMatrix(fw);
@@ -61,7 +57,7 @@ export function openPathDrawer({ src, dest, getFw, ctx, onClose }) {
             className: `list-group-item d-flex align-items-start justify-content-between gap-2${canOpen ? ' list-group-item-action cursor-pointer' : ''}`,
             ...(canOpen ? { role: 'button', tabIndex: 0, onclick: () => ctx.edit(item.kind, item.id) } : {}),
           },
-          h('div', { className: 'min-width-0' },
+          h('div', { className: 'min-w-0' },
             h('div', { className: 'fw-medium text-truncate' }, item.name),
             item.words ? h('div', { className: 'text-secondary small text-truncate' }, item.words) : null),
           badge(item.target, VERDICT_BADGE[item.target] ?? ''));
@@ -70,7 +66,7 @@ export function openPathDrawer({ src, dest, getFw, ctx, onClose }) {
         : h('div', { className: 'text-secondary small border rounded p-3' }, t('No specific rule overrides this path.')));
 
     // Step 2: default verdict governing this path (read-only explanation + cogwheel link to the real zone settings).
-    let controlNode = null;
+    let controlNode;
     if (meta.kind === 'cross') {
       const allowed = cell.policy === 'ACCEPT';
       const fallback = fw.defaults?.forward ?? 'REJECT';
@@ -100,22 +96,17 @@ export function openPathDrawer({ src, dest, getFw, ctx, onClose }) {
         badge(cell.policy, VERDICT_BADGE[cell.policy] ?? '')),
       controlNode);
 
-    const netNote = meta.zone
-      ? (() => {
-        const z = fw.zones.find(x => x.name === meta.zone);
-        return z?.networks?.length ? h('div', { className: 'text-secondary small' }, t('Zone interfaces:'), ' ', mono(z.networks.join(', '))) : null;
-      })()
-      : null;
+    const networks = meta.zone ? fw.zones.find(x => x.name === meta.zone)?.networks : null;
+    const netNote = networks?.length ? h('div', { className: 'text-secondary small' }, t('Zone interfaces:'), ' ', mono(networks.join(', '))) : null;
 
     return h('div', { className: 'vstack gap-4' }, netNote, step1, h('hr', { className: 'my-0' }), step2);
   };
 
-  const drawer = openDrawer({
+  return openDrawer({
     title,
     subtitle: meta.subtitle,
     icon: icon('shield-check', 20),
     body: renderBody(),
     onClose,
   });
-  return drawer;
 }

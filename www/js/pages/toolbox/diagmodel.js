@@ -3,6 +3,7 @@
 // The plugin (rpcd/ucode/flab.diag.uc) only streams the tools' text; everything shown beyond the raw text is
 // derived here, which keeps the parsing next to the tests that pin the formats of busybox ping and traceroute.
 // The limits and allow-lists of the request are the plugin's, repeated so the form can refuse early; the plugin checks again.
+import { t, tn } from '../../core/i18n.js';
 
 //#region Requests
 
@@ -46,6 +47,7 @@ export const STARTTLS = ['smtp', 'imap', 'pop3', 'ftp'];
 export const TLS_ALPNS = [
   ['', 'none (default)'], ['h2,http/1.1', 'HTTPS (h2, http/1.1)'], ['h2', 'HTTP/2 only (h2)'], ['http/1.1', 'HTTP/1.1 only'],
 ];
+// The key-exchange group presets of the certificate check, as [value, label].
 export const TLS_GROUP_PRESETS = [
   ['', 'OpenSSL default'], ['pq', 'Post-quantum (PQ) + classical (ML-KEM + ECDH)'],
   ['pq-only', 'Post-quantum (PQ) only (ML-KEM)'], ['classical', 'Classical only (X25519 / NIST)'],
@@ -77,7 +79,7 @@ export const blankForm = () => ({
 });
 
 // A whole number between the limits of `field`, or null when the text is not one. Empty text is the default.
-export function numberOf(text, field) {
+function numberOf(text, field) {
   const [lo, hi, def] = LIMITS[field];
   const t = String(text ?? '').trim();
   if (t === '') return def;
@@ -90,21 +92,21 @@ export function requestOf(form) {
   const host = String(form.host ?? '').trim();
   // Wake-on-LAN takes a MAC address in the host field and an optional interface (empty: the one the host was seen on).
   if (form.tool === 'wol') {
-    if (!isMac(host)) return { error: 'Enter a MAC address such as aa:bb:cc:dd:ee:ff.' };
+    if (!isMac(host)) return { error: t('Enter a MAC address such as aa:bb:cc:dd:ee:ff.') };
     const iface = String(form.iface ?? '').trim();
-    if (iface && !/^[A-Za-z0-9_.:-]{1,15}$/.test(iface)) return { error: 'The interface must be a network device name.' };
+    if (iface && !/^[A-Za-z0-9_.:-]{1,15}$/.test(iface)) return { error: t('The interface must be a network device name.') };
     return { args: iface ? { tool: 'wol', mac: normMac(host), iface } : { tool: 'wol', mac: normMac(host) } };
   }
   // The connectivity check works without a host (it uses the plugin's default name). The port of its last step is optional:
   // empty and 443 are the same (a TLS handshake); another port is sent. An optional source interface tests a specific WAN/tunnel.
   if (form.tool === 'check') {
-    if (host && !isHost(host)) return { error: 'Enter a host name, or leave it empty to use the default.' };
-    const t = String(form.checkPort ?? '').trim();
-    const port = t === '' ? LIMITS.port[2] : numberOf(t, 'port');
-    if (port == null) return { error: `The port must be a whole number from ${LIMITS.port[0]} to ${LIMITS.port[1]}.` };
+    if (host && !isHost(host)) return { error: t('Enter a host name, or leave it empty to use the default.') };
+    const text = String(form.checkPort ?? '').trim();
+    const port = text === '' ? LIMITS.port[2] : numberOf(text, 'port');
+    if (port == null) return { error: t('The port must be a whole number from {lo} to {hi}.', { lo: LIMITS.port[0], hi: LIMITS.port[1] }) };
     const iface = String(form.source ?? '').trim();
     if (iface && (!/^[A-Za-z0-9_.:-]{1,15}$/.test(iface) || iface.startsWith('-') || iface === '.' || iface === '..')) {
-      return { error: 'The source must be a network interface name.' };
+      return { error: t('The source must be a network interface name.') };
     }
     return { args: { tool: 'check', ...(host ? { host } : {}), ...(port !== LIMITS.port[2] ? { port } : {}), ...(iface ? { source: iface } : {}) } };
   }
@@ -112,91 +114,93 @@ export function requestOf(form) {
   // router's own.
   if (form.tool === 'iperf') {
     const minutes = +form.minutes;
-    if (!IPERF_MINUTES.includes(minutes)) return { error: `The server may run for ${[...IPERF_MINUTES].sort((a, b) => a - b).join(', ')} minutes.` };
+    if (!IPERF_MINUTES.includes(minutes)) return { error: t('The server may run for {minutes} minutes.', { minutes: [...IPERF_MINUTES].sort((a, b) => a - b).join(', ') }) };
     const port = numberOf(form.iperfPort, 'iperfPort');
-    if (port == null) return { error: `The port must be a whole number from ${LIMITS.iperfPort[0]} to ${LIMITS.iperfPort[1]}.` };
+    if (port == null) return { error: t('The port must be a whole number from {lo} to {hi}.', { lo: LIMITS.iperfPort[0], hi: LIMITS.iperfPort[1] }) };
     const bind = String(form.bind ?? '').trim();
-    if (bind && !isAddress(bind)) return { error: 'The address to listen on must be an IP address of the router.' };
+    if (bind && !isAddress(bind)) return { error: t('The address to listen on must be an IP address of the router.') };
     return { args: { tool: 'iperf', minutes, ...(port !== LIMITS.iperfPort[2] ? { port } : {}), ...(bind ? { bind } : {}) } };
   }
   // A packet capture has no target: it listens on an interface (or all of them), for the packets that match an optional
   // protocol, address and port, until the time or the packet count is used up. The port only applies to TCP, UDP or all.
   if (form.tool === 'capture') {
     const iface = String(form.capIface ?? '');
-    if (iface !== 'any' && !/^[A-Za-z0-9_.:-]{1,15}$/.test(iface)) return { error: 'Choose the interface to capture on.' };
+    if (iface !== 'any' && !/^[A-Za-z0-9_.:-]{1,15}$/.test(iface)) return { error: t('Choose the interface to capture on.') };
     const proto = String(form.capProto ?? '');
-    if (proto && !CAPTURE.protos.some(([p]) => p === proto)) return { error: 'Choose one of the protocols, or all.' };
-    if (host && !isAddress(host)) return { error: 'A capture filters by IP address: enter an IPv4 or IPv6 address, or leave the host empty.' };
-    const t = String(form.capPort ?? '').trim();
+    if (proto && !CAPTURE.protos.some(([p]) => p === proto)) return { error: t('Choose one of the protocols, or all.') };
+    if (host && !isAddress(host)) return { error: t('A capture filters by IP address: enter an IPv4 or IPv6 address, or leave the host empty.') };
+    const text = String(form.capPort ?? '').trim();
     let port = null;
-    if (t !== '' && (!proto || proto === 'tcp' || proto === 'udp')) {
-      if (!/^\d+$/.test(t) || +t < 1 || +t > 65535) return { error: 'The port must be a whole number from 1 to 65535.' };
-      port = +t;
+    if (text !== '' && (!proto || proto === 'tcp' || proto === 'udp')) {
+      if (!/^\d+$/.test(text) || +text < 1 || +text > 65535) return { error: t('The port must be a whole number from {lo} to {hi}.', { lo: 1, hi: 65535 }) };
+      port = +text;
     }
     const seconds = +form.capSeconds, packets = +form.capPackets, snaplen = +form.capSnap;
-    if (!CAPTURE.seconds.includes(seconds) || !CAPTURE.packets.includes(packets) || !CAPTURE.snaplen.includes(snaplen)) return { error: 'Choose the duration, the number of packets and how much of each to keep from the lists.' };
+    if (!CAPTURE.seconds.includes(seconds) || !CAPTURE.packets.includes(packets) || !CAPTURE.snaplen.includes(snaplen)) return { error: t('Choose the duration, the number of packets and how much of each to keep from the lists.') };
     const filter = String(form.capFilter ?? '').trim();
     if (filter) {
-      if (filter.length > CAPTURE.filterMax) return { error: `The advanced filter may be at most ${CAPTURE.filterMax} characters.` };
-      if (filter.startsWith('-')) return { error: 'The advanced filter must not start with "-".' };
-      if (!CAPTURE.filterChars.test(filter)) return { error: 'The advanced filter may only hold letters, digits, spaces and . : / _ ( ) ! & | = < > [ ] , -' };
+      if (filter.length > CAPTURE.filterMax) return { error: t('The advanced filter may be at most {max} characters.', { max: CAPTURE.filterMax }) };
+      if (filter.startsWith('-')) return { error: t('The advanced filter must not start with "-".') };
+      if (!CAPTURE.filterChars.test(filter)) return { error: t('The advanced filter may only hold letters, digits, spaces and . : / _ ( ) ! & | = < > [ ] , -') };
     }
     return { args: { tool: 'capture', iface, ...(proto ? { proto } : {}), ...(host ? { host } : {}), ...(port != null ? { port } : {}), ...(filter ? { filter } : {}), seconds, packets, snaplen } };
   }
-  if (!isHost(host)) return { error: 'Enter a host name or an IPv4 or IPv6 address.' };
+  if (!isHost(host)) return { error: t('Enter a host name or an IPv4 or IPv6 address.') };
   const source = String(form.source ?? '').trim();
-  if (source && !isAddress(source) && !/^[A-Za-z0-9_.:-]{1,15}$/.test(source)) return { error: 'The source must be an address or an interface name.' };
+  if (source && !isAddress(source) && !/^[A-Za-z0-9_.:-]{1,15}$/.test(source)) return { error: t('The source must be an address or an interface name.') };
   const args = { tool: form.tool, host };
+  // The refusal of a numeric option outside its limits.
+  const outside = (label, [lo, hi]) => t('{label} must be a whole number from {lo} to {hi}.', { label, lo, hi });
   // Validates one numeric option against LIMITS and stores it in `args`; returns an error message, or null when valid.
   const need = (field, label) => {
     const n = numberOf(form[field], field);
-    if (n == null) return `${label} must be a whole number from ${LIMITS[field][0]} to ${LIMITS[field][1]}.`;
+    if (n == null) return outside(label, LIMITS[field]);
     args[field] = n;
     return null;
   };
   let problem = null;
   if (form.tool === 'ping') {
-    problem = need('count', 'The number of pings') ?? need('size', 'The packet size');
+    problem = need('count', t('The number of pings')) ?? need('size', t('The packet size'));
   } else if (form.tool === 'traceroute') {
-    problem = need('hops', 'The maximum number of hops') ?? need('probes', 'The number of probes');
+    problem = need('hops', t('The maximum number of hops')) ?? need('probes', t('The number of probes'));
     if (form.method === 'icmp') args.method = 'icmp';
     if (form.resolve === '1') args.resolve = true;
     if (form.asn === '1') args.asn = true;
   } else if (form.tool === 'mtr') {
-    problem = need('cycles', 'The number of rounds');
+    problem = need('cycles', t('The number of rounds'));
     if (form.mtrMethod === 'udp' || form.mtrMethod === 'tcp') args.method = form.mtrMethod;
     // The port and the packet size are optional (empty: the tool's own default); the port needs UDP or TCP and TCP has no size.
     const optional = (field, label, used) => {
-      const t = String(form[field] ?? '').trim();
-      if (!used || t === '') return null;
+      const text = String(form[field] ?? '').trim();
+      if (!used || text === '') return null;
       const [lo, hi] = LIMITS[field];
-      if (!/^\d+$/.test(t) || +t < lo || +t > hi) return `${label} must be a whole number from ${lo} to ${hi}.`;
-      args[field === 'mtrPort' ? 'port' : 'size'] = +t;
+      if (!/^\d+$/.test(text) || +text < lo || +text > hi) return outside(label, LIMITS[field]);
+      args[field === 'mtrPort' ? 'port' : 'size'] = +text;
       return null;
     };
-    problem ??= optional('mtrPort', 'The port', Boolean(args.method)) ?? optional('mtrSize', 'The packet size', args.method !== 'tcp');
+    problem ??= optional('mtrPort', t('The port'), Boolean(args.method)) ?? optional('mtrSize', t('The packet size'), args.method !== 'tcp');
     if (form.resolve === '1') args.resolve = true;
     if (form.asn === '1') args.asn = true;
   } else if (form.tool === 'trace') {
-    if (!DNS_TYPES.includes(form.type)) return { error: 'Choose a record type.' };
+    if (!DNS_TYPES.includes(form.type)) return { error: t('Choose a record type.') };
     args.type = form.type;
   } else if (form.tool === 'dns') {
     // One server is a plain lookup (the router's own resolver is the default, so "router" sends no server); two or more
     // are a comparison, which the plugin runs as its own tool.
-    if (!DNS_TYPES.includes(form.type)) return { error: 'Choose a record type.' };
+    if (!DNS_TYPES.includes(form.type)) return { error: t('Choose a record type.') };
     args.type = form.type;
     const proto = String(form.dnsProto ?? '').trim();
     if (proto && proto !== 'udp') {
-      if (!DNS_PROTOS.some(([p]) => p === proto)) return { error: 'Choose one of the DNS protocols.' };
+      if (!DNS_PROTOS.some(([p]) => p === proto)) return { error: t('Choose one of the DNS protocols.') };
       args.proto = proto;
     }
     const servers = [...(form.servers ?? [])];
     const extra = String(form.extraServer ?? '').trim();
-    if (extra && !isHost(extra)) return { error: 'The extra DNS server must be a host name or an address.' };
+    if (extra && !isHost(extra)) return { error: t('The extra DNS server must be a host name or an address.') };
     if (extra && !servers.includes(extra)) servers.push(extra);
-    if (!servers.length) return { error: 'Choose at least one DNS server.' };
-    if (servers.length > MAX_SERVERS) return { error: `Choose at most ${MAX_SERVERS} DNS servers.` };
-    if (!servers.every(s => s === 'router' || isHost(s))) return { error: 'Every DNS server must be a host name or an address.' };
+    if (!servers.length) return { error: t('Choose at least one DNS server.') };
+    if (servers.length > MAX_SERVERS) return { error: t('Choose at most {max} DNS servers.', { max: MAX_SERVERS }) };
+    if (!servers.every(s => s === 'router' || isHost(s))) return { error: t('Every DNS server must be a host name or an address.') };
     if (servers.length > 1) {
       args.tool = 'compare';
       args.servers = servers;
@@ -204,26 +208,26 @@ export function requestOf(form) {
       args.server = servers[0];
     }
   } else if (form.tool === 'tls') {
-    problem = need('port', 'The port');
+    problem = need('port', t('The port'));
     const sni = String(form.sni ?? '').trim();
-    if (sni && (!isHost(sni) || isAddress(sni))) return { error: 'The server name must be a host name.' };
+    if (sni && (!isHost(sni) || isAddress(sni))) return { error: t('The server name must be a host name.') };
     if (sni) args.sni = sni;
     if (form.starttls) {
-      if (!STARTTLS.includes(form.starttls)) return { error: 'Choose one of the STARTTLS protocols, or none.' };
+      if (!STARTTLS.includes(form.starttls)) return { error: t('Choose one of the STARTTLS protocols, or none.') };
       args.starttls = form.starttls;
     }
     const alpn = String(form.tlsAlpn ?? '').trim();
     if (alpn) {
-      if (!TLS_ALPNS.some(([v]) => v === alpn)) return { error: 'Choose one of the ALPN options, or none.' };
+      if (!TLS_ALPNS.some(([v]) => v === alpn)) return { error: t('Choose one of the ALPN options, or none.') };
       args.alpn = alpn;
     }
     const groups = String(form.tlsGroups ?? '').trim();
     if (groups) {
-      if (!TLS_GROUP_PRESETS.some(([v]) => v === groups)) return { error: 'Choose one of the key-exchange group presets.' };
+      if (!TLS_GROUP_PRESETS.some(([v]) => v === groups)) return { error: t('Choose one of the key-exchange group presets.') };
       args.groups = groups;
     }
   } else {
-    return { error: 'Choose a tool.' };
+    return { error: t('Choose a tool.') };
   }
   if (problem) return { error: problem };
   if (['ping', 'traceroute', 'mtr', 'trace'].includes(form.tool) && (form.family === '4' || form.family === '6')) args.family = form.family;
@@ -410,8 +414,8 @@ export function scriptProblem(job) {
   const script = ['check', 'compare', 'tls', 'trace', 'capture'].includes(job.tool) || (['traceroute', 'mtr'].includes(job.tool) && job.asn);
   if (job.running || job.stopped || job.timedOut || !script) return null;
   const stray = outsideBlocks(job.text);
-  if (stray.length) return `The job script could not run: ${stray.slice(0, 3).join(' ')}`;
-  if (!parseBlocks(job.text).length && !job.error) return 'The job produced no output.';
+  if (stray.length) return t('The job script could not run: {lines}', { lines: stray.slice(0, 3).join(' ') });
+  if (!parseBlocks(job.text).length && !job.error) return t('The job produced no output.');
   return null;
 }
 
@@ -473,6 +477,7 @@ export function parseCompare(text, total = null) {
 
 //#region TLS certificate
 
+// Month names as openssl prints them.
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 // A date as openssl prints it ("Sep  3 00:00:00 2025 GMT") as a time in milliseconds, or null when it is not one.
@@ -643,7 +648,7 @@ export function parseTls(text, ctx = {}, now = Date.now()) {
     Object.assign(c, { serial: d.serial ?? null, sha256: d.sha256 ?? null, sans: d.sans ?? [], ca: d.ca ?? null });
     c.selfSigned = c.subject === c.issuer;
     c.daysLeft = c.notAfter == null ? null : Math.floor((c.notAfter - now) / 86400000);
-    c.role = c.n === 0 ? 'Server certificate' : c.selfSigned ? 'Root' : 'Intermediate';
+    c.role = c.n === 0 ? t('Server certificate') : c.selfSigned ? t('Root') : t('Intermediate');
   }
   // The chain as the server sent it, judged on its own: each certificate should have been issued by the next one. The
   // router's CA store plays no part here (s_client lists the certificates received, not the ones it verified).
@@ -669,87 +674,87 @@ const UNRESOLVED_RE = /Name does not resolve|Name or service not known|getaddrin
 
 // Why no certificate came back, in words: the refusal, the timeout, the unknown name or a server that hung up.
 function connectionError(output, ctx) {
-  const target = ctx.target ?? 'the server';
-  if (REFUSED_RE.test(output)) return `${target} refused the connection. Nothing is listening on that port.`;
-  if (/errno=110|errno=113|timed out|Operation timed out/i.test(output)) return `${target} did not answer in time.`;
-  if (UNRESOLVED_RE.test(output)) return `The name ${ctx.name ?? target} could not be resolved.`;
-  if (/errno=104|no peer certificate/.test(output)) return `${target} closed the connection during the handshake without sending a certificate. A server that picks its certificate by name often does this when it does not know the name asked for.`;
-  return `No certificate was received from ${target}.`;
+  const target = ctx.target ?? t('the server');
+  if (REFUSED_RE.test(output)) return t('{target} refused the connection. Nothing is listening on that port.', { target });
+  if (/errno=110|errno=113|timed out|Operation timed out/i.test(output)) return t('{target} did not answer in time.', { target });
+  if (UNRESOLVED_RE.test(output)) return t('The name {name} could not be resolved.', { name: ctx.name ?? target });
+  if (/errno=104|no peer certificate/.test(output)) return t('{target} closed the connection during the handshake without sending a certificate. A server that picks its certificate by name often does this when it does not know the name asked for.', { target });
+  return t('No certificate was received from {target}.', { target });
 }
 
 // What the certificates the server sent say about the chain itself, whatever the router's CA store would add: a lone
 // certificate without its issuer, a gap or a wrong order, or a chain in order. Each finding has `chain: true`.
-function chainFindings(t, leaf) {
-  const sent = t.chain.length;
-  const last = t.chain[sent - 1];
-  const trusted = t.verify?.code === 0;
-  if (t.gaps.length) {
-    const i = t.gaps[0];
-    return [{ level: 'warn', chain: true, text: `The chain the server sent is incomplete or out of order: certificate ${i} was issued by ${t.chain[i].issuer}, but the next certificate it sent is ${t.chain[i + 1].subject}.${trusted ? ' The router only trusts it because its own CA store fills the gap.' : ''}` }];
+function chainFindings(tls, leaf) {
+  const sent = tls.chain.length;
+  const last = tls.chain[sent - 1];
+  const trusted = tls.verify?.code === 0;
+  if (tls.gaps.length) {
+    const i = tls.gaps[0];
+    return [{ level: 'warn', chain: true, text: t('The chain the server sent is incomplete or out of order: certificate {i} was issued by {issuer}, but the next certificate it sent is {subject}.', { i, issuer: tls.chain[i].issuer, subject: tls.chain[i + 1].subject }) + (trusted ? ` ${t('The router only trusts it because its own CA store fills the gap.')}` : '') }];
   }
   if (sent === 1 && !leaf.selfSigned)
-    return [{ level: 'warn', chain: true, text: `The server sent only its own certificate, without the certificate of its issuer (${leaf.issuer}). A client that does not already have that issuer cannot verify it.${trusted ? ' The router only trusts it because its own CA store holds that issuer.' : ''}` }];
+    return [{ level: 'warn', chain: true, text: t('The server sent only its own certificate, without the certificate of its issuer ({issuer}). A client that does not already have that issuer cannot verify it.', { issuer: leaf.issuer }) + (trusted ? ` ${t('The router only trusts it because its own CA store holds that issuer.')}` : '') }];
   if (sent > 1 && last.selfSigned)
-    return [{ level: 'ok', chain: true, text: `The server sent ${sent} certificates in order, up to the root ${last.subject}.` }];
-  if (sent > 1 && t.verify?.code !== 20 && t.verify?.code !== 21)
-    return [{ level: 'ok', chain: true, text: `The server sent ${sent} certificates in order, ending with ${last.subject}; the root that issued it is not part of the chain, as usual.` }];
+    return [{ level: 'ok', chain: true, text: t('The server sent {n} certificates in order, up to the root {subject}.', { n: sent, subject: last.subject }) }];
+  if (sent > 1 && tls.verify?.code !== 20 && tls.verify?.code !== 21)
+    return [{ level: 'ok', chain: true, text: t('The server sent {n} certificates in order, ending with {subject}; the root that issued it is not part of the chain, as usual.', { n: sent, subject: last.subject }) }];
   return [];
 }
 
 // What the chain and the session mean: the trust verdict, the name, the dates, weak algorithms and old protocols.
-function findingsOf(t, ctx, now) {
+function findingsOf(tls, ctx, now) {
   const f = [];
-  const leaf = t.chain[0];
+  const leaf = tls.chain[0];
   if (!leaf) return f;
   const name = ctx.name ?? null;
   const names = leaf.sans.length ? leaf.sans.map(s => s.replace(/^(DNS|IP Address):/i, '').trim()) : [(leaf.subject.match(/CN\s*=\s*([^,]+)/) ?? [])[1]?.trim()].filter(Boolean);
   const namesKnown = leaf.sans.length > 0;
   // Without the names list (the connectivity check does not read it) openssl's own verdict on the name stands in.
-  const covered = name == null ? null : namesKnown ? nameMatches(name, names) : t.verify ? !(t.verify.code === 62 || t.verify.code === 64) : null;
-  if (t.verify) {
-    if (t.verify.code === 0) f.push({ level: 'ok', text: 'The chain is trusted: it leads to a certificate authority in the router\'s store.' });
-    else if (!(t.verify.code === 62 || t.verify.code === 64) || covered !== false) {
+  const covered = name == null ? null : namesKnown ? nameMatches(name, names) : tls.verify ? !(tls.verify.code === 62 || tls.verify.code === 64) : null;
+  if (tls.verify) {
+    if (tls.verify.code === 0) f.push({ level: 'ok', text: t('The chain is trusted: it leads to a certificate authority in the router\'s store.') });
+    else if (!(tls.verify.code === 62 || tls.verify.code === 64) || covered !== false) {
       // An expiry the dates below already report is not said twice.
-      if (!(t.verify.code === 10 && leaf.daysLeft != null && leaf.daysLeft < 0)) f.push({ level: 'bad', text: VERIFY_TEXT[t.verify.code] ?? `The certificate is not trusted: ${t.verify.text}.` });
+      if (!(tls.verify.code === 10 && leaf.daysLeft != null && leaf.daysLeft < 0)) f.push({ level: 'bad', text: VERIFY_TEXT[tls.verify.code] ? t(VERIFY_TEXT[tls.verify.code]) : t('The certificate is not trusted: {text}.', { text: tls.verify.text }) });
     }
   }
-  f.push(...chainFindings(t, leaf));
-  if (covered === true) f.push({ level: 'ok', text: `The certificate covers ${name}.` });
-  else if (covered === false) f.push({ level: 'bad', text: `The certificate does not cover ${name}. It is valid for ${names.join(', ') || 'no name'}.` });
-  if (leaf.notBefore != null && leaf.notBefore > now) f.push({ level: 'bad', text: `The certificate is not valid until ${new Date(leaf.notBefore).toISOString().slice(0, 10)}.` });
-  else if (leaf.daysLeft != null && leaf.daysLeft < 0) f.push({ level: 'bad', text: `The certificate expired ${-leaf.daysLeft} day${leaf.daysLeft === -1 ? '' : 's'} ago.` });
-  else if (leaf.daysLeft != null && leaf.daysLeft <= 14) f.push({ level: 'warn', text: `The certificate expires in ${leaf.daysLeft} day${leaf.daysLeft === 1 ? '' : 's'}.` });
-  else if (leaf.daysLeft != null) f.push({ level: 'ok', text: `The certificate is valid for ${leaf.daysLeft} more days.` });
-  for (const c of t.chain) {
-    if (c.bits != null && /^RSA/.test(c.key ?? '') && c.bits < 2048) f.push({ level: 'warn', text: `Certificate ${c.n} has a weak ${c.bits} bit RSA key.` });
-    if (/sha1|md5/i.test(c.sigalg ?? '') && !c.selfSigned) f.push({ level: 'warn', text: `Certificate ${c.n} is signed with ${c.sigalg}, which is no longer considered safe.` });
+  f.push(...chainFindings(tls, leaf));
+  if (covered === true) f.push({ level: 'ok', text: t('The certificate covers {name}.', { name }) });
+  else if (covered === false) f.push({ level: 'bad', text: t('The certificate does not cover {name}. It is valid for {names}.', { name, names: names.join(', ') || t('no name') }) });
+  if (leaf.notBefore != null && leaf.notBefore > now) f.push({ level: 'bad', text: t('The certificate is not valid until {date}.', { date: new Date(leaf.notBefore).toISOString().slice(0, 10) }) });
+  else if (leaf.daysLeft != null && leaf.daysLeft < 0) f.push({ level: 'bad', text: tn('The certificate expired {n} day ago.', 'The certificate expired {n} days ago.', -leaf.daysLeft) });
+  else if (leaf.daysLeft != null && leaf.daysLeft <= 14) f.push({ level: 'warn', text: tn('The certificate expires in {n} day.', 'The certificate expires in {n} days.', leaf.daysLeft) });
+  else if (leaf.daysLeft != null) f.push({ level: 'ok', text: t('The certificate is valid for {days} more days.', { days: leaf.daysLeft }) });
+  for (const c of tls.chain) {
+    if (c.bits != null && /^RSA/.test(c.key ?? '') && c.bits < 2048) f.push({ level: 'warn', text: t('Certificate {n} has a weak {bits} bit RSA key.', { n: c.n, bits: c.bits }) });
+    if (/sha1|md5/i.test(c.sigalg ?? '') && !c.selfSigned) f.push({ level: 'warn', text: t('Certificate {n} is signed with {alg}, which is no longer considered safe.', { n: c.n, alg: c.sigalg }) });
   }
-  if (t.protocol && /^(SSL|TLSv1(\.[01])?$)/.test(t.protocol)) f.push({ level: 'warn', text: `The server negotiated ${t.protocol}, which is older than TLS 1.2.` });
-  f.push(...pqFindings(t));
+  if (tls.protocol && /^(SSL|TLSv1(\.[01])?$)/.test(tls.protocol)) f.push({ level: 'warn', text: t('The server negotiated {protocol}, which is older than TLS 1.2.', { protocol: tls.protocol }) });
+  f.push(...pqFindings(tls));
   return f;
 }
 
 // What the session means against a quantum computer (NIST FIPS 203 ML-KEM for key exchange, FIPS 204 ML-DSA and FIPS 205
 // SLH-DSA for signatures). The key exchange decides whether traffic recorded today can be read later; signatures only
 // have to hold while the connection is made, so classical ones are noted, not warned about. Each finding has `pq: true`.
-function pqFindings(t) {
+function pqFindings(tls) {
   const f = [];
-  const group = t.group?.replace(/,\s*\d+ bits$/, '') ?? 'a classical key exchange';
-  const offeredPq = t.offered?.groups?.filter(g => kexKind(g) !== 'classical') ?? [];
+  const group = tls.group?.replace(/,\s*\d+ bits$/, '') ?? t('a classical key exchange');
+  const offeredPq = tls.offered?.groups?.filter(g => kexKind(g) !== 'classical') ?? [];
   const offeredNames = offeredPq.length ? `${offeredPq.join(', ')} (ML-KEM, NIST FIPS 203)` : 'X25519MLKEM768 (ML-KEM, NIST FIPS 203)';
   const say = (level, text) => f.push({ level, pq: true, text });
-  if (t.pq === 'hybrid') say('ok', `Post-quantum key exchange: ${t.group} combines a classical algorithm with ML-KEM (NIST FIPS 203), so recorded traffic stays confidential even if a quantum computer is built later.`);
-  else if (t.pq === 'pure') say('ok', `Post-quantum key exchange: ${t.group} uses ML-KEM (NIST FIPS 203), so recorded traffic stays confidential even if a quantum computer is built later.`);
-  else if (t.pq === 'draft') say('warn', `The key exchange ${t.group} is post-quantum, but it is the draft that ML-KEM (NIST FIPS 203) replaced. The server should move to X25519MLKEM768.`);
-  else if (t.pq === 'legacy') say('warn', `No post-quantum key exchange: ${t.protocol} cannot use ML-KEM, which needs TLS 1.3. Traffic recorded today could be decrypted by a future quantum computer.`);
-  else if (t.pq === 'no') say('warn', `No post-quantum key exchange: the router offered ${offeredNames} and the server chose ${group}. Traffic recorded today could be decrypted by a future quantum computer.`);
-  else if (t.pq === 'not-offered') say('info', `The key exchange is classical (${group}): this check offered classical groups only, so post-quantum support was not requested.`);
-  else if (t.pq === 'untested') say('info', `The key exchange is classical (${group}). The router's ${t.client.text} cannot offer post-quantum key exchange (ML-KEM needs OpenSSL 3.5), so this does not show whether the server supports it.`);
-  else if (t.pq === 'unknown') say('info', `The key exchange is classical (${group}). Whether the router offered a post-quantum one could not be told.`);
-  if (t.helloRetry) say('info', `The server sent a HelloRetryRequest because ${group} was not among the initial key shares (${t.offered?.keyShares?.join(', ') || 'none'}), adding one extra round trip.`);
-  const pqSignature = t.chain.some(c => c.pqSignature) || PQ_SIG_RE.test(t.sigtype ?? '');
-  if (pqSignature) say('ok', 'The certificates or the handshake use a post-quantum signature (ML-DSA or SLH-DSA, NIST FIPS 204 and 205).');
-  else if (t.pq) say('info', `The certificate chain and the handshake are signed with classical algorithms (${[t.chain[0]?.key, t.sigtype].filter(Boolean).join(', ') || 'RSA or elliptic curve'}). Post-quantum signatures are not in common use yet; they matter once a quantum computer can forge a signature while the connection is made.`);
+  if (tls.pq === 'hybrid') say('ok', t('Post-quantum key exchange: {group} combines a classical algorithm with ML-KEM (NIST FIPS 203), so recorded traffic stays confidential even if a quantum computer is built later.', { group: tls.group }));
+  else if (tls.pq === 'pure') say('ok', t('Post-quantum key exchange: {group} uses ML-KEM (NIST FIPS 203), so recorded traffic stays confidential even if a quantum computer is built later.', { group: tls.group }));
+  else if (tls.pq === 'draft') say('warn', t('The key exchange {group} is post-quantum, but it is the draft that ML-KEM (NIST FIPS 203) replaced. The server should move to X25519MLKEM768.', { group: tls.group }));
+  else if (tls.pq === 'legacy') say('warn', t('No post-quantum key exchange: {protocol} cannot use ML-KEM, which needs TLS 1.3. Traffic recorded today could be decrypted by a future quantum computer.', { protocol: tls.protocol }));
+  else if (tls.pq === 'no') say('warn', t('No post-quantum key exchange: the router offered {offered} and the server chose {group}. Traffic recorded today could be decrypted by a future quantum computer.', { offered: offeredNames, group }));
+  else if (tls.pq === 'not-offered') say('info', t('The key exchange is classical ({group}): this check offered classical groups only, so post-quantum support was not requested.', { group }));
+  else if (tls.pq === 'untested') say('info', t('The key exchange is classical ({group}). The router\'s {client} cannot offer post-quantum key exchange (ML-KEM needs OpenSSL 3.5), so this does not show whether the server supports it.', { group, client: tls.client.text }));
+  else if (tls.pq === 'unknown') say('info', t('The key exchange is classical ({group}). Whether the router offered a post-quantum one could not be told.', { group }));
+  if (tls.helloRetry) say('info', t('The server sent a HelloRetryRequest because {group} was not among the initial key shares ({shares}), adding one extra round trip.', { group, shares: tls.offered?.keyShares?.join(', ') || t('none') }));
+  const pqSignature = tls.chain.some(c => c.pqSignature) || PQ_SIG_RE.test(tls.sigtype ?? '');
+  if (pqSignature) say('ok', t('The certificates or the handshake use a post-quantum signature (ML-DSA or SLH-DSA, NIST FIPS 204 and 205).'));
+  else if (tls.pq) say('info', t('The certificate chain and the handshake are signed with classical algorithms ({algorithms}). Post-quantum signatures are not in common use yet; they matter once a quantum computer can forge a signature while the connection is made.', { algorithms: [tls.chain[0]?.key, tls.sigtype].filter(Boolean).join(', ') || t('RSA or elliptic curve') }));
   return f;
 }
 
@@ -795,13 +800,13 @@ export function parseCheck(text, running, ctx = {}, now = Date.now()) {
   const of = id => blocks.filter(b => b.id === id);
   // The first block with the given id, or null.
   const first = id => of(id)[0] ?? null;
-  const steps = CHECK_STEPS.map(([id, title]) => ({ id, title, state: running ? 'pending' : 'skip', text: '', output: '' }));
+  const steps = CHECK_STEPS.map(([id, title]) => ({ id, title: t(title), state: running ? 'pending' : 'skip', text: '', output: '' }));
   // A port other than 443 turns the last step into "Connection to host:port": a TLS service is judged as usual, a service that
   // does not speak TLS is a plain TCP connection that works, and a refusal or silence is a failure of its own.
   const port = ctx.port && ctx.port !== 443 ? ctx.port : null;
   const target = port ? `${ctx.name}:${port}` : ctx.name;
-  if (ctx.source) steps.find(s => s.id === 'route').title = `Route on ${ctx.source}`;
-  if (port) steps.find(s => s.id === 'tls').title = `Connection to ${target}`;
+  if (ctx.source) steps.find(s => s.id === 'route').title = t('Route on {iface}', { iface: ctx.source });
+  if (port) steps.find(s => s.id === 'tls').title = t('Connection to {target}', { target });
   let plain = false;
   // The step with the given id.
   const step = id => steps.find(s => s.id === id);
@@ -818,17 +823,17 @@ export function parseCheck(text, running, ctx = {}, now = Date.now()) {
   // Default route
   const r4 = first('route4');
   const via = r4?.output.match(/^default(?: via (\S+))? dev (\S+)/m);
-  if (r4 && !r4.running) set('route', via ? 'ok' : 'bad', via ? `${via[1] ? `via ${via[1]} ` : ''}on ${via[2]}` : ctx.source ? `Interface ${ctx.source} has no IPv4 route to the internet.` : 'The router has no default IPv4 route, so it does not know where to send internet traffic.', [r4]);
+  if (r4 && !r4.running) set('route', via ? 'ok' : 'bad', via ? (via[1] ? t('via {gateway} on {iface}', { gateway: via[1], iface: via[2] }) : t('on {iface}', { iface: via[2] })) : ctx.source ? t('Interface {iface} has no IPv4 route to the internet.', { iface: ctx.source }) : t('The router has no default IPv4 route, so it does not know where to send internet traffic.'), [r4]);
 
   // Next hop
   const gw = first('gateway');
   const gwAddr = gw?.detail.split(/\s+/)[0] ?? '';
   if (gw && gw.running) busy('gateway');
   else if (gw) {
-    if (!gwAddr) set('gateway', 'skip', 'No next hop address could be found.', [gw]);
+    if (!gwAddr) set('gateway', 'skip', t('No next hop address could be found.'), [gw]);
     else {
       const g = pingOf(gw);
-      set('gateway', g.ok ? 'ok' : g.partial ? 'warn' : 'bad', g.ok ? `${gwAddr} answers (${fmtMs(g.avg)})` : g.partial ? `${gwAddr} loses some pings` : `${gwAddr} does not answer`, [gw]);
+      set('gateway', g.ok ? 'ok' : g.partial ? 'warn' : 'bad', g.ok ? t('{addr} answers ({time})', { addr: gwAddr, time: fmtMs(g.avg) }) : g.partial ? t('{addr} loses some pings', { addr: gwAddr }) : t('{addr} does not answer', { addr: gwAddr }), [gw]);
     }
   }
 
@@ -838,8 +843,17 @@ export function parseCheck(text, running, ctx = {}, now = Date.now()) {
   else if (inet.length >= 2) {
     const res = inet.map(b => [b.detail, pingOf(b)]);
     const up = res.filter(([, g]) => g.ok || g.partial);
-    set('internet', up.length === res.length && res.every(([, g]) => g.ok) ? 'ok' : up.length ? 'warn' : 'bad',
-      up.length ? `${up.map(([a, g]) => `${a} (${fmtMs(g.avg)})`).join(' and ')} answer${up.length === 1 ? 's' : ''}${up.length < res.length ? `; ${res.filter(([, g]) => !g.ok && !g.partial).map(([a]) => a).join(' and ')} does not` : ''}` : `Neither ${res.map(([a]) => a).join(' nor ')} answers.`, inet);
+    const both = list => list.reduce((a, b) => t('{a} and {b}', { a, b }));
+    let msg;
+    if (up.length) {
+      const list = both(up.map(([a, g]) => `${a} (${fmtMs(g.avg)})`));
+      msg = tn('{list} answers', '{list} answer', up.length, { list });
+      if (up.length < res.length) msg = t('{answering}; {silent} does not', { answering: msg, silent: both(res.filter(([, g]) => !g.ok && !g.partial).map(([a]) => a)) });
+    } else {
+      const [first, ...others] = res.map(([a]) => a);
+      msg = t('Neither {a} nor {b} answers.', { a: first, b: others.join(' nor ') });
+    }
+    set('internet', up.length === res.length && res.every(([, g]) => g.ok) ? 'ok' : up.length ? 'warn' : 'bad', msg, inet);
   }
 
   // DNS through the router and through a public resolver
@@ -848,24 +862,35 @@ export function parseCheck(text, running, ctx = {}, now = Date.now()) {
     if (!b) continue;
     if (b.running) { busy(id); continue; }
     const r = dnsReply(b.output);
-    const msg = { ok: `${label} answers with ${r.answers.length} address${r.answers.length === 1 ? '' : 'es'}${r.ms != null ? ` in ${fmtMs(r.ms)}` : ''}`, empty: `${label} answers, but with no address`, nxdomain: `${label} says the name does not exist`, servfail: `${label} fails (SERVFAIL)`, refused: `${label} refuses the query`, timeout: `${label} does not answer` }[r.verdict];
+    const resolver = t(label);
+    const vars = { resolver, time: r.ms != null ? fmtMs(r.ms) : null };
+    const count = r.answers.length;
+    const msg = {
+      ok: () => (r.ms != null ? tn('{resolver} answers with {n} address in {time}', '{resolver} answers with {n} addresses in {time}', count, vars)
+        : tn('{resolver} answers with {n} address', '{resolver} answers with {n} addresses', count, vars)),
+      empty: () => t('{resolver} answers, but with no address', vars),
+      nxdomain: () => t('{resolver} says the name does not exist', vars),
+      servfail: () => t('{resolver} fails (SERVFAIL)', vars),
+      refused: () => t('{resolver} refuses the query', vars),
+      timeout: () => t('{resolver} does not answer', vars),
+    }[r.verdict]();
     set(id, r.verdict === 'ok' ? 'ok' : r.verdict === 'empty' ? 'warn' : 'bad', msg, [b]);
   }
 
   // IPv6: no default route means IPv6 is simply not in use, which is not a fault.
   const r6 = first('route6');
   const i6 = first('internet6');
-  if (r6 && !r6.running && !/^default/m.test(r6.output)) set('ipv6', 'skip', 'No IPv6 default route: IPv6 is not in use on this router.', [r6]);
+  if (r6 && !r6.running && !/^default/m.test(r6.output)) set('ipv6', 'skip', t('No IPv6 default route: IPv6 is not in use on this router.'), [r6]);
   else if (i6 && i6.running) busy('ipv6', 'internet6');
   else if (i6) {
     const g = pingOf(i6);
-    set('ipv6', g.ok ? 'ok' : g.partial ? 'warn' : 'bad', g.ok ? `${i6.detail} answers (${fmtMs(g.avg)})` : g.partial ? `${i6.detail} loses some pings` : `${i6.detail} does not answer over IPv6`, [i6]);
+    set('ipv6', g.ok ? 'ok' : g.partial ? 'warn' : 'bad', g.ok ? t('{addr} answers ({time})', { addr: i6.detail, time: fmtMs(g.avg) }) : g.partial ? t('{addr} loses some pings', { addr: i6.detail }) : t('{addr} does not answer over IPv6', { addr: i6.detail }), [i6]);
   }
   const d6 = first('dns6');
   if (d6 && d6.running) busy('dns6');
   else if (d6) {
     const r = dnsReply(d6.output);
-    set('dns6', r.verdict === 'ok' ? 'ok' : 'warn', r.verdict === 'ok' ? `${r.answers.length} IPv6 address${r.answers.length === 1 ? '' : 'es'} found` : r.verdict === 'empty' ? 'The name has no IPv6 address.' : 'The lookup for IPv6 addresses failed.', [d6]);
+    set('dns6', r.verdict === 'ok' ? 'ok' : 'warn', r.verdict === 'ok' ? tn('{n} IPv6 address found', '{n} IPv6 addresses found', r.answers.length) : r.verdict === 'empty' ? t('The name has no IPv6 address.') : t('The lookup for IPv6 addresses failed.'), [d6]);
   }
 
   // TLS
@@ -879,35 +904,37 @@ export function parseCheck(text, running, ctx = {}, now = Date.now()) {
       tls = parseTls(text, { name: ctx.name, target }, now);
       const leaf = tls.chain[0];
       const bad = tls.findings.find(x => x.level === 'bad') ?? tls.findings.find(x => x.level === 'warn' && x.chain);
-      set('tls', tls.error ? 'bad' : tls.level, tls.error ?? (bad ? bad.text : leaf ? `${tls.protocol ?? 'TLS'} · certificate for ${ctx.name ?? 'the server'} is trusted, ${leaf.daysLeft} days left` : 'No certificate was received.'), [tlsBlock]);
+      set('tls', tls.error ? 'bad' : tls.level, tls.error ?? (bad ? bad.text : leaf ? t('{protocol} · certificate for {name} is trusted, {days} days left', { protocol: tls.protocol ?? 'TLS', name: ctx.name ?? t('the server'), days: leaf.daysLeft }) : t('No certificate was received.')), [tlsBlock]);
       step('tls').tls = tls;
     } else if (outcome === 'plain') {
       plain = true;
-      set('tls', 'ok', `${target} accepts connections. It does not speak TLS, so it is a plain TCP service.`, [tlsBlock]);
+      set('tls', 'ok', t('{target} accepts connections. It does not speak TLS, so it is a plain TCP service.', { target }), [tlsBlock]);
     } else {
       portFailed = true;
-      set('tls', 'bad', { refused: `${target} refused the connection. Nothing is listening on that port, or a firewall rejects it.`, timeout: `${target} did not answer in time. The service may be down, or a firewall drops the traffic.`, name: `The name ${ctx.name} could not be resolved.` }[outcome], [tlsBlock]);
+      set('tls', 'bad', outcome === 'refused' ? t('{target} refused the connection. Nothing is listening on that port, or a firewall rejects it.', { target })
+        : outcome === 'timeout' ? t('{target} did not answer in time. The service may be down, or a firewall drops the traffic.', { target })
+          : t('The name {name} could not be resolved.', { name: ctx.name }), [tlsBlock]);
     }
   }
 
   // The state of a step once it has been judged.
   const state = id => step(id).state;
   const notes = [];
-  if (state('ipv6') === 'bad') notes.push('IPv4 works, but IPv6 does not: the router has an IPv6 default route that does not lead anywhere. Applications that prefer IPv6 can be slow.');
+  if (state('ipv6') === 'bad') notes.push(t('IPv4 works, but IPv6 does not: the router has an IPv6 default route that does not lead anywhere. Applications that prefer IPv6 can be slow.'));
   let verdict = null;
   const anyPending = steps.some(s => s.state === 'pending' || s.state === 'running');
-  if (state('route') === 'bad') verdict = { level: 'bad', text: ctx.source ? `Interface ${ctx.source} has no IPv4 route to the internet. Check that ${ctx.source} is up and has an address or tunnel peer.` : 'The router has no default route, so it cannot reach the internet. Check that the WAN interface is up and has an address.' };
-  else if (state('internet') === 'bad' && state('gateway') === 'bad') verdict = { level: 'bad', text: `The next hop ${gwAddr} does not answer. The link to the provider (the modem, the cable or the PPP session) is the first thing to check.` };
-  else if (state('internet') === 'bad') verdict = { level: 'bad', text: `${state('gateway') === 'ok' ? 'The next hop answers, but nothing' : 'Nothing'} on the internet does. The provider may have an outage, or a firewall or routing rule is blocking the traffic.` };
-  else if (state('dns_router') === 'bad' && state('dns_public') === 'ok') verdict = { level: 'bad', text: 'The internet works, but the router\'s DNS resolver fails while a public one answers. Check the resolver on the router (Unbound or dnsmasq) and the servers it asks.' };
-  else if (state('dns_router') === 'bad' && state('dns_public') === 'bad' && state('internet') === 'ok') verdict = { level: 'bad', text: 'The internet works, but no name can be looked up through either the router or a public resolver. DNS traffic (port 53) may be blocked.' };
-  else if (portFailed) verdict = { level: 'bad', text: `The router reaches the internet and resolves names, but ${step('tls').text}` };
+  if (state('route') === 'bad') verdict = { level: 'bad', text: ctx.source ? t('Interface {iface} has no IPv4 route to the internet. Check that {iface} is up and has an address or tunnel peer.', { iface: ctx.source }) : t('The router has no default route, so it cannot reach the internet. Check that the WAN interface is up and has an address.') };
+  else if (state('internet') === 'bad' && state('gateway') === 'bad') verdict = { level: 'bad', text: t('The next hop {addr} does not answer. The link to the provider (the modem, the cable or the PPP session) is the first thing to check.', { addr: gwAddr }) };
+  else if (state('internet') === 'bad') verdict = { level: 'bad', text: state('gateway') === 'ok' ? t('The next hop answers, but nothing on the internet does. The provider may have an outage, or a firewall or routing rule is blocking the traffic.') : t('Nothing on the internet does. The provider may have an outage, or a firewall or routing rule is blocking the traffic.') };
+  else if (state('dns_router') === 'bad' && state('dns_public') === 'ok') verdict = { level: 'bad', text: t('The internet works, but the router\'s DNS resolver fails while a public one answers. Check the resolver on the router (Unbound or dnsmasq) and the servers it asks.') };
+  else if (state('dns_router') === 'bad' && state('dns_public') === 'bad' && state('internet') === 'ok') verdict = { level: 'bad', text: t('The internet works, but no name can be looked up through either the router or a public resolver. DNS traffic (port 53) may be blocked.') };
+  else if (portFailed) verdict = { level: 'bad', text: t('The router reaches the internet and resolves names, but {problem}', { problem: step('tls').text }) };
   else if (tls && (tls.error || tls.level === 'bad')) {
     const code = tls.verify?.code;
-    verdict = { level: 'warn', text: (code === 9 || code === 10) ? 'Connections work, but the certificate looks out of date: this often means the router\'s clock is wrong. Check the time on the System page.' : tls.error ? 'Connections work, but the secure connection test failed.' : 'Connections and names work, but the certificate of the test server is not trusted. The router may be missing its CA bundle, or something on the path is intercepting TLS.' };
-  } else if (!anyPending && steps.every(s => s.state === 'ok' || s.state === 'skip')) verdict = { level: 'ok', text: plain ? `Everything works: the router reaches the internet, resolves names and connects to ${target}.` : 'Everything works: the router reaches the internet, resolves names and makes secure connections.' };
-  else if (!anyPending) verdict = { level: 'warn', text: 'The router is online, with some warnings in the steps above.' };
-  return { steps, verdict: verdict ? { ...verdict, notes } : null, done: !anyPending && !running, tls };
+    verdict = { level: 'warn', text: (code === 9 || code === 10) ? t('Connections work, but the certificate looks out of date: this often means the router\'s clock is wrong. Check the time on the System page.') : tls.error ? t('Connections work, but the secure connection test failed.') : t('Connections and names work, but the certificate of the test server is not trusted. The router may be missing its CA bundle, or something on the path is intercepting TLS.') };
+  } else if (!anyPending && steps.every(s => s.state === 'ok' || s.state === 'skip')) verdict = { level: 'ok', text: plain ? t('Everything works: the router reaches the internet, resolves names and connects to {target}.', { target }) : t('Everything works: the router reaches the internet, resolves names and makes secure connections.') };
+  else if (!anyPending) verdict = { level: 'warn', text: t('The router is online, with some warnings in the steps above.') };
+  return { steps, verdict: verdict ? { ...verdict, notes } : null, done: !anyPending && !running };
 }
 
 //#endregion
@@ -918,11 +945,11 @@ export function parseCheck(text, running, ctx = {}, now = Date.now()) {
 // `limit` is the number of seconds the tool was allowed to run. An iperf3 server is meant to run until its time is up (the
 // timeout ends it with code 124) or until the user stops it (it then exits with 0, so the page's own note of the Stop is used).
 export function endOf(job, limit) {
-  if (job.error) return { kind: 'failed', text: 'Failed' };
-  if (job.stopped || job.stopRequested) return { kind: 'stopped', text: 'Stopped' };
-  if (job.timedOut) return job.tool === 'iperf' ? { kind: 'ok', text: 'Time is up' } : { kind: 'limit', text: `Stopped at the ${limit} second limit` };
-  if (job.exit === 0 || job.exit === 1) return { kind: 'ok', text: 'Finished' };
-  return { kind: 'failed', text: job.exit == null ? 'Ended' : `Failed (exit code ${job.exit})` };
+  if (job.error) return { kind: 'failed', text: t('Failed') };
+  if (job.stopped || job.stopRequested) return { kind: 'stopped', text: t('Stopped') };
+  if (job.timedOut) return job.tool === 'iperf' ? { kind: 'ok', text: t('Time is up') } : { kind: 'limit', text: t('Stopped at the {limit} second limit', { limit }) };
+  if (job.exit === 0 || job.exit === 1) return { kind: 'ok', text: t('Finished') };
+  return { kind: 'failed', text: job.exit == null ? t('Ended') : t('Failed (exit code {code})', { code: job.exit }) };
 }
 
 // A time in milliseconds, with the precision that suits its size ("0.12 ms", "4.3 ms", "120 ms").
@@ -935,15 +962,17 @@ export function fmtMs(n) {
 
 //#region Plain-text reports
 
+// The fixed-width tag of a state or level in the plain-text reports.
 const STATE_TAG = { ok: 'OK  ', warn: 'WARN', bad: 'FAIL', skip: 'SKIP', running: 'RUN ', pending: 'WAIT', info: 'INFO' };
 
 // Plain-text summary of a connectivity check for a ticket or chat.
 export function checkReport({ host, port, source, command, when, check }) {
-  const target = `${host}${port && port !== 443 ? `:${port}` : ''}${source ? ` via ${source}` : ''}`;
-  const out = [`Connectivity check (${target})`, command, when].filter(Boolean);
+  let target = `${host}${port && port !== 443 ? `:${port}` : ''}`;
+  if (source) target = t('{target} via {iface}', { target, iface: source });
+  const out = [t('Connectivity check ({target})', { target }), command, when].filter(Boolean);
   if (check.verdict) {
-    out.push('', `Verdict [${(STATE_TAG[check.verdict.level] ?? 'INFO').trim()}]: ${check.verdict.text}`);
-    for (const n of check.verdict.notes ?? []) out.push(`Note: ${n}`);
+    out.push('', t('Verdict [{level}]: {text}', { level: (STATE_TAG[check.verdict.level] ?? 'INFO').trim(), text: check.verdict.text }));
+    for (const n of check.verdict.notes ?? []) out.push(t('Note: {note}', { note: n }));
   }
   out.push('');
   const width = Math.max(...check.steps.map(s => s.title.length));
@@ -956,50 +985,60 @@ export function checkReport({ host, port, source, command, when, check }) {
 // Plain-text summary of a TLS certificate check (session, ClientHello offers vs picked, chain and findings, without PEM blobs).
 export function tlsReport({ host, port, sni, command, when, tls }) {
   const target = `${host}${port ? `:${port}` : ''}${sni && sni !== host ? ` (SNI ${sni})` : ''}`;
-  const out = [`TLS certificate check for ${target}`, command, when].filter(Boolean);
+  const out = [t('TLS certificate check for {target}', { target }), command, when].filter(Boolean);
   out.push('');
-  if (tls.error) out.push(`Error: ${tls.error}`);
+  // A labelled line, the value in a column of its own.
+  const row = (label, width, value) => `${label.padEnd(width - 1)} ${value}`;
+  if (tls.error) out.push(t('Error: {error}', { error: tls.error }));
   if (tls.address || tls.protocol || tls.cipher) {
     const parts = [tls.protocol, tls.cipher, tls.group, tls.sigtype, tls.alpn && `ALPN ${tls.alpn}`].filter(Boolean);
-    if (tls.address) out.push(`Server:   ${tls.address}`);
-    if (parts.length) out.push(`Session:  ${parts.join(' · ')}`);
+    if (tls.address) out.push(row(t('Server:'), 10, tls.address));
+    if (parts.length) out.push(row(t('Session:'), 10, parts.join(' · ')));
   }
-  if (tls.verify) out.push(`Verify:   code ${tls.verify.code} (${tls.verify.text})`);
+  if (tls.verify) out.push(row(t('Verify:'), 10, t('code {code} ({text})', { code: tls.verify.code, text: tls.verify.text })));
   if (tls.offered) {
     const o = tls.offered;
-    out.push('', 'Handshake negotiation (offered -> picked):');
-    if (o.versions.length) out.push(`  Versions:   ${o.versions.join(', ')} -> ${tls.protocol ?? 'none'}`);
-    if (o.groups.length) out.push(`  Groups:     ${o.groups.join(', ')}${o.keyShares.length ? ` (key_share: ${o.keyShares.join(', ')})` : ''}${tls.helloRetry ? ' [HRR]' : ''} -> ${tls.group ?? 'none'}`);
-    if (o.ciphers.length) out.push(`  Ciphers:    ${o.ciphers.slice(0, 6).join(', ')}${o.ciphers.length > 6 ? ` (+${o.ciphers.length - 6} more)` : ''} -> ${tls.cipher ?? o.pickedCipher ?? 'none'}`);
-    if (o.sigalgs.length) out.push(`  Signatures: ${o.sigalgs.slice(0, 8).join(', ')}${o.sigalgs.length > 8 ? ` (+${o.sigalgs.length - 8} more)` : ''} -> ${tls.sigtype ?? 'none'}`);
-    if (o.alpn.length || tls.alpn) out.push(`  ALPN:       ${o.alpn.join(', ') || 'none'} -> ${tls.alpn ?? 'none'}`);
+    const offered = (label, value) => out.push(`  ${row(label, 12, value)}`);
+    const none = t('none');
+    const more = n => t('(+{n} more)', { n });
+    out.push('', t('Handshake negotiation (offered -> picked):'));
+    if (o.versions.length) offered(t('Versions:'), `${o.versions.join(', ')} -> ${tls.protocol ?? none}`);
+    if (o.groups.length) offered(t('Groups:'), `${o.groups.join(', ')}${o.keyShares.length ? ` (key_share: ${o.keyShares.join(', ')})` : ''}${tls.helloRetry ? ' [HRR]' : ''} -> ${tls.group ?? none}`);
+    if (o.ciphers.length) offered(t('Ciphers:'), `${o.ciphers.slice(0, 6).join(', ')}${o.ciphers.length > 6 ? ` ${more(o.ciphers.length - 6)}` : ''} -> ${tls.cipher ?? o.pickedCipher ?? none}`);
+    if (o.sigalgs.length) offered(t('Signatures:'), `${o.sigalgs.slice(0, 8).join(', ')}${o.sigalgs.length > 8 ? ` ${more(o.sigalgs.length - 8)}` : ''} -> ${tls.sigtype ?? none}`);
+    if (o.alpn.length || tls.alpn) offered('ALPN:', `${o.alpn.join(', ') || none} -> ${tls.alpn ?? none}`);
   }
   if (tls.chain.length) {
-    out.push('', 'Certificate chain:');
+    out.push('', t('Certificate chain:'));
     for (const c of tls.chain) {
       const exp = c.notAfter != null ? new Date(c.notAfter).toISOString().slice(0, 10) : null;
-      const days = c.daysLeft != null ? ` (${c.daysLeft < 0 ? `expired ${-c.daysLeft}d ago` : `${c.daysLeft}d left`})` : '';
-      const meta = [c.key, exp ? `until ${exp}${days}` : null].filter(Boolean).join(', ');
-      out.push(`  #${c.n} ${c.subject || '(no subject)'} <- ${c.issuer || '(no issuer)'}${meta ? ` [${meta}]` : ''}`);
+      const days = c.daysLeft != null ? ` (${c.daysLeft < 0 ? t('expired {n}d ago', { n: -c.daysLeft }) : t('{n}d left', { n: c.daysLeft })})` : '';
+      const meta = [c.key, exp ? `${t('until {date}', { date: exp })}${days}` : null].filter(Boolean).join(', ');
+      out.push(`  #${c.n} ${c.subject || t('(no subject)')} <- ${c.issuer || t('(no issuer)')}${meta ? ` [${meta}]` : ''}`);
     }
   }
   if (tls.findings.length) {
-    out.push('', 'Findings:');
+    out.push('', t('Findings:'));
     for (const f of tls.findings) out.push(`  [${STATE_TAG[f.level] ?? 'INFO'}] ${f.text}`);
   }
   return out.join('\n');
 }
 
+// "Time" as a duration (a response time): the shared key "Time" means the time of day in other places.
+export const durationLabel = () => t('Time{span}', { span: '' });
+
 // Plain-text summary of a multi-server DNS comparison.
 export function compareReport({ host, type, proto, command, when, cmp }) {
-  const out = [`DNS comparison for ${host} ${type ?? 'A'}${proto && proto !== 'udp' ? ` (${proto.toUpperCase()})` : ''}`, command, when].filter(Boolean);
+  const query = `${host} ${type ?? 'A'}${proto && proto !== 'udp' ? ` (${proto.toUpperCase()})` : ''}`;
+  const out = [t('DNS comparison for {query}', { query }), command, when].filter(Boolean);
   out.push('');
-  if (cmp.agree === true) out.push(`Summary: All answering servers returned the same records${cmp.fastest ? ` (fastest: ${cmp.fastest})` : ''}.`);
-  else if (cmp.agree === false) out.push(`Summary: Servers returned different answers${cmp.fastest ? ` (fastest: ${cmp.fastest})` : ''}.`);
-  const head = ['Server', 'Status', 'Time', 'DNSSEC', 'Answers'];
+  const fastest = cmp.fastest ? ` ${t('(fastest: {server})', { server: cmp.fastest })}` : '';
+  if (cmp.agree === true) out.push(`${t('Summary: All answering servers returned the same records')}${fastest}.`);
+  else if (cmp.agree === false) out.push(`${t('Summary: Servers returned different answers')}${fastest}.`);
+  const head = [t('Server'), t('Status'), durationLabel(), 'DNSSEC', t('Answers')];
   const rows = cmp.rows.map(r => [
     r.server === 'router' ? 'router (127.0.0.1)' : r.server,
-    r.running ? 'running' : (r.verdict ?? '-').toUpperCase(),
+    r.running ? t('running') : (r.verdict ?? '-').toUpperCase(),
     r.ms != null ? fmtMs(r.ms) : '-',
     r.ad ? 'AD' : '-',
     r.data.length ? r.data.join(', ') : '-',

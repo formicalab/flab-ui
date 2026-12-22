@@ -6,14 +6,12 @@ import { fieldRow } from '../../core/forms.js';
 import { t } from '../../core/i18n.js';
 import { DEFAULT_FIELDS, DEFAULT_GROUPS } from './schema.js';
 import { isShown } from './edit.js';
-import { fieldSection } from './parts.js';
+import { fieldSection, verdictPicker, VERDICT_BADGE } from './parts.js';
 
 // The options whose value decides which other controls are shown, so changing one redraws the page.
 const REDRAWS = new Set(['synflood_protect', 'flow_offloading']);
 
-// Verdict button colors matching the matrix: green ACCEPT, red REJECT, dark DROP.
-const VERDICT_BTN = { ACCEPT: 'btn-success', REJECT: 'btn-danger', DROP: 'btn-dark' };
-const VERDICT_BADGE = { ACCEPT: 'success', REJECT: 'danger', DROP: '' };
+// The tooltip of each verdict button.
 const VERDICT_TIP = {
   ACCEPT: 'ACCEPT: allows packets',
   REJECT: 'REJECT: refuses packets with a reply (TCP RST / ICMP unreachable)',
@@ -23,25 +21,15 @@ const VERDICT_TIP = {
 // Segmented ACCEPT / REJECT / DROP selector for one default policy field (`input`, `output`, `forward`).
 function policyPicker(f, ctx) {
   const values = ctx.draft.defaults;
-  const active = (values[f.key] || f.default || 'DROP').toUpperCase();
-  const group = h('div', { className: 'btn-group w-100', role: 'group', ariaLabel: t(f.label) },
-    f.options.map(verdict => {
-      const on = active === verdict;
-      const btn = h('button', {
-        type: 'button',
-        className: `btn btn-sm fw-bold ${on ? VERDICT_BTN[verdict] : 'btn-outline-secondary'}`,
-        title: t(VERDICT_TIP[verdict]),
-        disabled: !ctx.canEdit,
-        onclick: () => {
-          if (active === verdict) return;
-          values[f.key] = verdict;
-          ctx.touched();
-          ctx.redraw();
-        },
-      }, verdict);
-      btn.setAttribute('aria-pressed', String(on));
-      return btn;
-    }));
+  const group = verdictPicker({
+    label: t(f.label), value: (values[f.key] || f.default || 'DROP').toUpperCase(), disabled: !ctx.canEdit,
+    titles: Object.fromEntries(Object.entries(VERDICT_TIP).map(([verdict, tip]) => [verdict, t(tip)])),
+    onPick: verdict => {
+      values[f.key] = verdict;
+      ctx.touched();
+      ctx.redraw();
+    },
+  });
   ctx.inputs[`defaults:${f.key}`] = group;
   return h('div', { className: 'col-md-4 set-field' },
     h('label', { className: 'form-label' }, t(f.label)),

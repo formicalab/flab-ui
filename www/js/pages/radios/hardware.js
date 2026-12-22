@@ -4,6 +4,7 @@
 // with an older plugin has no `caps`, and the facts that come from it are left out).
 import { h } from '../../core/dom.js';
 import { badge, datagrid, datagridItem, muted } from '../../core/ui.js';
+import { t, tn } from '../../core/i18n.js';
 import { chipName } from './parts.js';
 
 // The marketing name of each standard the phy advertises.
@@ -23,7 +24,7 @@ const ROLES = { AP: 'access point', managed: 'client', 'mesh point': 'mesh', mon
 const rolesOf = r => Object.entries(ROLES).filter(([mode]) => r.caps?.modes?.includes(mode)).map(([, role]) => role);
 
 // The line under a radio's name in its card header: the generation, the chip and the widest channel, as far as they are known.
-export const hardwareSummary = r => [generation(r), chipName(r), r.caps?.width ? `up to ${r.caps.width} MHz` : null].filter(Boolean).join(' · ');
+export const hardwareSummary = r => [generation(r), chipName(r), r.caps?.width ? t('up to {n} MHz', { n: r.caps.width }) : null].filter(Boolean).join(' · ');
 
 // One fact of the datagrid: `sub` is the dimmed line under the value.
 const fact = (label, value, sub) => datagridItem(label, value, { note: sub });
@@ -31,15 +32,15 @@ const fact = (label, value, sub) => datagridItem(label, value, { note: sub });
 // How many networks the phy runs at once, in words.
 function capacity(limits) {
   if (!limits) return null;
-  const parts = [limits.ap != null ? `${limits.ap} access or mesh points` : null, limits.total != null ? `${limits.total} interfaces in all` : null,
-    limits.channels != null ? `${limits.channels} channel${limits.channels === 1 ? '' : 's'} at a time` : null].filter(Boolean);
-  return parts.length ? `up to ${parts.join(', ')}` : null;
+  const parts = [limits.ap != null ? t('{n} access or mesh points', { n: limits.ap }) : null, limits.total != null ? t('{n} interfaces in all', { n: limits.total }) : null,
+    limits.channels != null ? tn('{n} channel at a time', '{n} channels at a time', limits.channels) : null].filter(Boolean);
+  return parts.length ? t('up to {list}', { list: parts.join(', ') }) : null;
 }
 
 // The facts of the Hardware block inside the radio card (non-redundant with the card header, live figures and channel strip).
 export function hardwareInfo(r) {
   const hw = r.hardware ?? {}, caps = r.caps ?? {};
-  const modes = hw.hwmodes ?? ((r.standards ?? []).length ? (r.standards ?? []).map(s => s.replace('802.', '')).join(', ') : null);
+  const modes = hw.hwmodes ?? (r.standards?.length ? r.standards.map(s => s.replace('802.', '')).join(', ') : null);
   const features = [
     hw.wed === true ? badge('WED', 'success', 'Wireless Ethernet Dispatch: Wi-Fi frames offloaded to hardware PPE')
       : hw.wed === false ? badge('WED off', 'warning', 'Wireless Ethernet Dispatch is supported by the driver but disabled') : null,

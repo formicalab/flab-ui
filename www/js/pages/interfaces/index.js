@@ -15,12 +15,12 @@ import { statCard, statCards, healthBanner, button, muted, rollbackBadge, spinne
 import { icon } from '../../core/icons.js';
 import { ubus, optional } from '../../core/ubus.js';
 import { pauseControl, searchControl, tabsControl } from '../../core/controls.js';
-import { t } from '../../core/i18n.js';
+import { t, tn } from '../../core/i18n.js';
 import { openDrawer } from '../../core/drawer.js';
 import { focusedInput, restoreFocus } from '../../core/focus.js';
 import { bridgeFindings } from '../network/util.js';
 import { loadWired } from '../network/shared.js';
-import { closePanel as closeDevicePanel, connected, takeJump } from '../connected/index.js';
+import { connected, takeJump } from '../connected/index.js';
 import { buildBoard, editSource } from './boardmodel.js';
 import { boardView } from './board.js';
 import { livePanel, zonePanel } from './livepanel.js';
@@ -50,11 +50,11 @@ function summary(board) {
   const down = s.interfaces - s.interfacesUp;
   const devices = s.bridges + s.vlans + s.protocolDevices;
   const cards = statCards(
-    statCard('Interfaces up', `${s.interfacesUp} / ${s.interfaces}`, down ? `${down} down or pending` : 'all configured interfaces', { iconName: 'diagram-3', tone: down ? 'warning' : 'success', valueClass: down ? 'text-warning' : 'text-success' }),
-    statCard('Ports linked', `${s.portsUp} / ${s.ports}`, s.ports ? `${s.ports - s.portsUp} without a link` : 'no Ethernet port', { iconName: 'ethernet', tone: 'azure' }),
-    statCard('Devices', devices, `${s.bridges} bridge${s.bridges === 1 ? '' : 's'} · ${s.vlans} VLAN · ${s.protocolDevices} protocol`, { iconName: 'diagram-2', tone: 'primary' }),
-    statCard('Tunnels', s.tunnels, s.tunnels ? 'interfaces with no port or bridge' : 'none', { iconName: 'shield-lock', tone: 'purple' }),
-    statCard('Wi-Fi', `${s.radiosUp} / ${s.radios}`, `radios up · ${s.wireless} interface${s.wireless === 1 ? '' : 's'}`, { iconName: 'wifi', tone: 'teal' }));
+    statCard(t('Interfaces up'), `${s.interfacesUp} / ${s.interfaces}`, down ? t('{n} down or pending', { n: down }) : t('all configured interfaces'), { iconName: 'diagram-3', tone: down ? 'warning' : 'success', valueClass: down ? 'text-warning' : 'text-success' }),
+    statCard(t('Ports linked'), `${s.portsUp} / ${s.ports}`, s.ports ? t('{n} without a link', { n: s.ports - s.portsUp }) : t('no Ethernet port'), { iconName: 'ethernet', tone: 'azure' }),
+    statCard(t('Devices'), devices, t('{bridges} · {vlans} VLAN · {protocols} protocol', { bridges: tn('{n} bridge', '{n} bridges', s.bridges), vlans: s.vlans, protocols: s.protocolDevices }), { iconName: 'diagram-2', tone: 'primary' }),
+    statCard(t('Tunnels'), s.tunnels, s.tunnels ? t('interfaces with no port or bridge') : t('none'), { iconName: 'shield-lock', tone: 'purple' }),
+    statCard('Wi-Fi', `${s.radiosUp} / ${s.radios}`, tn('radios up · {n} interface', 'radios up · {n} interfaces', s.wireless), { iconName: 'wifi', tone: 'teal' }));
   // Five cards share one row from the extra-large breakpoint (statCards leaves that to six or more).
   cards.classList.remove('row-cols-xxl-6');
   cards.classList.add('row-cols-xl-5');
@@ -68,7 +68,7 @@ const drawerIcon = item => icon(item?.kind === 'zone' ? 'shield-check' : item?.k
 function panelFor(id) {
   const { board, ctx, data } = cur;
   if (id === 'globals') {
-    const p = ctx ? panels.globalsPanel(ctx) : { title: 'Network-wide settings', subtitle: 'Not available', body: h('div', { className: 'vstack gap-3' }, muted('This router does not offer the global network options to this login.')), footer: [] };
+    const p = ctx ? panels.globalsPanel(ctx) : { title: t('Network-wide settings'), subtitle: t('Not available'), body: h('div', { className: 'vstack gap-3' }, muted(t('This router does not offer the global network options to this login.'))), footer: [] };
     return { ...p, form: Boolean(ctx), icon: icon('gear', 20) };
   }
   const item = board.items.get(id);
@@ -169,8 +169,8 @@ onJump(key => {
 // the box redraws nothing else.
 function boardTools() {
   const set = patch => { Object.assign(state.view, patch); cur.node?.setView(state.view); };
-  const filter = searchControl(state.view, 'text', () => cur.node?.setView(state.view), 'Filter: a name, an address, a zone…',
-    { inputCls: 'nb-filter', ariaLabel: 'Filter the board', style: 'width: 20rem; max-width: 100%' });
+  const filter = searchControl(state.view, 'text', () => cur.node?.setView(state.view), t('Filter: a name, an address, a zone…'),
+    { inputCls: 'nb-filter', ariaLabel: t('Filter the board'), style: 'width: 20rem; max-width: 100%' });
   const problems = h('input', { className: 'form-check-input', type: 'checkbox', checked: state.view.problems, onchange: e => set({ problems: e.target.checked }) });
   return h('div', { className: 'nb-toolbar d-flex flex-wrap align-items-center justify-content-between gap-2' },
     h('div', { className: 'nb-legend text-secondary' }, t('Click an interface, a device or a zone to open it; a port or a radio opens its own page. Hover a card to follow what it is connected to.')),
@@ -189,7 +189,7 @@ function boardControls() {
   density.value = state.view.compact ? 'compact' : 'detailed';
   density.onchange = () => { state.view.compact = density.value === 'compact'; cur.node?.setView(state.view); };
   boardBar.settings = button('', 'gear', () => openItem('globals'), 'btn-outline-secondary btn-icon nb-settings',
-    { title: 'Network-wide settings: the ULA prefix, packet steering and other options that apply to the whole network configuration', ariaLabel: 'Network-wide settings' });
+    { title: t('Network-wide settings: the ULA prefix, packet steering and other options that apply to the whole network configuration'), ariaLabel: t('Network-wide settings') });
   boardBar.settings.hidden = true;
   boardBar.node = h('span', { className: 'gap-2 align-items-center', style: 'display: none' }, rollbackBadge(APPLY_SECONDS), density, boardBar.settings);
   return boardBar.node;
@@ -213,10 +213,9 @@ export default {
 
   controls({ rerender, reload }) {
     closeDrawer();
-    closeDevicePanel();
     // A link from the Wi-Fi radios page opens the Connected devices view.
     if (takeJump()) state.tab = 'connected';
-    tabs = tabsControl(state, 'tab', () => { closeDrawer(); closeDevicePanel(); reload(); });
+    tabs = tabsControl(state, 'tab', () => { closeDrawer(); reload(); });
     tabs.setOptions(TABS);
     connected.attach(rerender);
     connected.bindReload(reload);
@@ -232,7 +231,7 @@ export default {
 
   // The connected devices, the VLAN tables; or the board: stat cards, the findings banner, the line with the filter, the board and, beside it, the drawer of the open item.
   view(data, rerender) {
-    if (data.tab !== state.tab) return [h('div', { className: 'text-center text-secondary p-5' }, spinner('Loading view…'))];
+    if (data.tab !== state.tab) return [h('div', { className: 'text-center text-secondary p-5' }, spinner(t('Loading view…')))];
     if (state.tab === 'connected') return connected.view(data, rerender);
     if (state.tab === 'vlans') return vlansView(data, rerender);
     const before = focusedInput(state.handle, cur.ctx?.inputs ?? {});
@@ -247,7 +246,7 @@ export default {
     ctx?.refresh(refreshBoard);
     const page = [
       summary(board),
-      healthBanner([...board.findings, ...bridgeFindings(data.net)], 'All interfaces are up.'),
+      healthBanner([...board.findings, ...bridgeFindings(data.net)], t('All interfaces are up.')),
       ...editNotes(data),
       boardTools(),
       node,

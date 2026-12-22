@@ -6,6 +6,7 @@ import { icon } from '../../core/icons.js';
 import { AuthError, can, ubus } from '../../core/ubus.js';
 import { openDialog } from '../../core/modal.js';
 import { badge, button } from '../../core/ui.js';
+import { t, tn } from '../../core/i18n.js';
 
 // How long a radio may stay "in progress" without the status agreeing.
 const GIVE_UP_MS = 45000;
@@ -41,6 +42,7 @@ export function settle(radios) {
   if (!busy.size) stopPower();
 }
 
+// Stops the polling (nothing is in progress any more, or the page was left).
 export function stopPower() {
   clearInterval(timer);
   timer = null;
@@ -53,7 +55,7 @@ async function send(r, action, redraw) {
   try {
     const reply = await ubus('flab.radio', 'power', { radio: r.name, action });
     if (reply?.ok) busy.set(r.name, { action, since: Date.now() });
-    else busy.set(r.name, { action, since: Date.now(), error: reply?.error ?? 'The router refused.' });
+    else busy.set(r.name, { action, since: Date.now(), error: reply?.key ? t(reply.key, reply.vars) : t(reply?.error ?? 'The router refused.') });
   } catch (e) {
     if (e instanceof AuthError) { location.reload(); return; }
     busy.set(r.name, { action, since: Date.now(), error: e.message });
@@ -63,16 +65,16 @@ async function send(r, action, redraw) {
 
 // The confirmation before a radio is stopped or restarted: what goes off the air, and that the configuration does not change.
 function confirm(r, action, info, redraw) {
-  const what = `${info.networks} network${info.networks === 1 ? '' : 's'} and ${info.clients} client${info.clients === 1 ? '' : 's'}`;
+  const what = t('{networks} and {clients}', { networks: tn('{n} network', '{n} networks', info.networks), clients: tn('{n} client', '{n} clients', info.clients) });
   const dialog = openDialog({
-    title: `${action === 'stop' ? 'Stop' : 'Restart'} ${r.name}?`,
+    title: action === 'stop' ? t('Stop {name}?', { name: r.name }) : t('Restart {name}?', { name: r.name }),
     body: h('div', {},
       h('p', {}, action === 'stop'
-        ? `${r.name} stops transmitting. Its ${what} go off the air: clients are disconnected until you start the radio again.`
-        : `${r.name} stops and starts again, which takes about ten to twenty seconds. Its ${what} are disconnected and then reconnect.`),
+        ? t('{name} stops transmitting. Its {what} go off the air: clients are disconnected until you start the radio again.', { name: r.name, what })
+        : t('{name} stops and starts again, which takes about ten to twenty seconds. Its {what} are disconnected and then reconnect.', { name: r.name, what })),
       h('p', { className: 'text-secondary mb-0' }, action === 'stop'
-        ? 'The configuration is not changed, so the radio also comes back at the next reboot. If you are connected to this router over Wi-Fi on this radio, you lose the connection.'
-        : 'The configuration is not changed. If you are connected to this router over Wi-Fi on this radio, the connection drops for a moment.')),
+        ? t('The configuration is not changed, so the radio also comes back at the next reboot. If you are connected to this router over Wi-Fi on this radio, you lose the connection.')
+        : t('The configuration is not changed. If you are connected to this router over Wi-Fi on this radio, the connection drops for a moment.'))),
     footer: [
       button('Cancel', 'x-lg', () => dialog.close()),
       button(action === 'stop' ? 'Stop the radio' : 'Restart the radio', action === 'stop' ? 'power' : 'arrow-clockwise', () => { dialog.close(); send(r, action, redraw); }, 'btn-primary'),
@@ -84,11 +86,11 @@ function confirm(r, action, info, redraw) {
 export function powerMenu(r, info, redraw) {
   if (!hasPower(r)) return null;
   const p = busy.get(r.name);
-  const item = (label, iconName, action, run) => h('button', { type: 'button', className: 'dropdown-item', onclick: run ?? (() => confirm(r, action, info, redraw)) }, icon(iconName, 16, 'dropdown-item-icon me-2'), label);
+  const item = (label, iconName, action, run) => h('button', { type: 'button', className: 'dropdown-item', onclick: run ?? (() => confirm(r, action, info, redraw)) }, icon(iconName, 16, 'dropdown-item-icon me-2'), t(label));
   const items = r.up || r.pending
     ? [item('Restart', 'arrow-clockwise', 'restart'), item('Stop', 'power', 'stop')]
     : [item('Start', 'play-fill', 'start', () => send(r, 'start', redraw))];
-  const toggle = h('button', { type: 'button', className: `btn btn-sm btn-icon ${p ? 'btn-outline-warning' : 'btn-outline-secondary'}`, disabled: Boolean(p) && !p.error, title: `Stop, start or restart ${r.name}`, 'aria-label': `Power menu of ${r.name}` }, icon('power', 16));
+  const toggle = h('button', { type: 'button', className: `btn btn-sm btn-icon ${p ? 'btn-outline-warning' : 'btn-outline-secondary'}`, disabled: Boolean(p) && !p.error, title: t('Stop, start or restart {name}', { name: r.name }), 'aria-label': t('Power menu of {name}', { name: r.name }) }, icon('power', 16));
   toggle.setAttribute('data-bs-toggle', 'dropdown');
   return h('div', { className: 'dropdown' }, toggle, h('div', { className: 'dropdown-menu dropdown-menu-end' }, items));
 }

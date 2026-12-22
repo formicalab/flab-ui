@@ -207,8 +207,8 @@ check(await flowSvg.locator('.flow-lane').count() === 8, 'and it stays open acro
 await flowSvg.locator('.flow-lane', { hasText: 'azure_xfrm2' }).click();
 check(await flowSvg.locator('.flow-lane').count() === 5, 'a click on one of the sessions groups them again');
 await flowSvg.locator('.flow-lane', { hasText: 'direct1' }).click();
-await page.waitForTimeout(400);
-check(await page.locator('#bgp-row-direct1.bgp-row-flash').count() === 1, 'a click on a single protocol\'s lane goes to its row in the table and flashes it');
+const flashed = await page.locator('#bgp-row-direct1.bgp-row-flash').waitFor({ state: 'attached', timeout: 1500 }).then(() => true, () => false);
+check(flashed, 'a click on a single protocol\'s lane goes to its row in the table and flashes it');
 check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no horizontal page overflow with the diagram');
 
 console.log('\n== routes of a protocol, under its row ==');

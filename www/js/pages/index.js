@@ -1,5 +1,5 @@
-// Page registry: which pages exist, the menu they are grouped into, and the deep link into the Toolbox. Exports basePages, installedPages(),
-// aliases, buildMenu(), groupName(), toolboxAvailable() and openTool(); the shell (core/app.js) uses them. This module
+// Page registry: which pages exist, the menu they are grouped into, and the deep links into other modules. Exports basePages, installedPages(),
+// aliases, buildMenu(), groupName(), the *Available() checks and the open*() deep links; the shell (core/app.js) and pages use them. This module
 // imports no page: a page's code is fetched only when its route is first opened (the entry's `resolve`).
 //
 // Where the pages come from: Overview and System settings are `basePages` below and always exist. Every other page belongs to an installable
@@ -42,82 +42,53 @@
 //   isPaused()  return true to suspend auto-refresh (also while a redraw would rebuild a form or a panel the user is working in)
 //   onRefresh()  called when the user presses the shell's Refresh button, before the page is loaded again (a page that reuses an answer for a while drops it here)
 //   teardown()  called when the user leaves the route or signs out, so page-owned timers stop at once
-let pendingTool = null;
-let pendingIpsec = null;
-let pendingBgpPeer = null;
-let pendingMetric = null;
-// Whether optional modules are installed; set when the installed modules are read.
-let toolboxInstalled = false;
-let dhcpInstalled = false;
-let ipsecInstalled = false;
-let routingInstalled = false;
-let metricsInstalled = false;
+// Deep-link requests waiting for their target page, by route id, and the ids of the installed module pages.
+const pending = new Map();
+let installedIds = new Set();
 
 // Whether links into optional modules can be offered.
-export const toolboxAvailable = () => toolboxInstalled;
-export const dhcpAvailable = () => dhcpInstalled;
-export const ipsecAvailable = () => ipsecInstalled;
-export const routingAvailable = () => routingInstalled;
-export const metricsAvailable = () => metricsInstalled;
+export const toolboxAvailable = () => installedIds.has('toolbox');
+export const dhcpAvailable = () => installedIds.has('dhcp');
+export const ipsecAvailable = () => installedIds.has('ipsec');
+export const routingAvailable = () => installedIds.has('routing');
+export const metricsAvailable = () => installedIds.has('metrics');
 
-// Lightweight deep-link bridges: importing these from another page must not fetch the target page's implementation.
-export function openTool(tool, host, options) {
-  if (!toolboxInstalled) return false;
-  pendingTool = { tool, host, options };
-  location.hash = '#toolbox';
+// Lightweight deep-link bridges: importing these from another page must not fetch the target page's implementation. Each
+// remembers the request, goes to the route and returns false when the module is not installed.
+function deepLink(id, request) {
+  if (!installedIds.has(id)) return false;
+  pending.set(id, request);
+  location.hash = `#${id}`;
   return true;
 }
 
-export function openIpsec(connKey) {
-  if (!ipsecInstalled) return false;
-  pendingIpsec = connKey;
-  location.hash = '#ipsec';
-  return true;
-}
+// Opens a Toolbox tool for `host`; `options` are passed to the Toolbox's openTool.
+export const openTool = (tool, host, options) => deepLink('toolbox', { tool, host, options });
+// Shows one IPsec connection.
+export const openIpsec = connKey => deepLink('ipsec', connKey);
+// Shows one BGP peer on the Routing page.
+export const openBgpPeer = peerName => deepLink('routing', peerName);
+// Shows one metrics section.
+export const openMetric = sectionId => deepLink('metrics', sectionId);
 
-export function openBgpPeer(peerName) {
-  if (!routingInstalled) return false;
-  pendingBgpPeer = peerName;
-  location.hash = '#routing';
-  return true;
-}
+// The activation of a deep-link target: hands the waiting request, once, to the page module. The shell calls it only after
+// the page import completes and this navigation is still current.
+const activator = (id, apply) => module => {
+  const request = pending.get(id);
+  if (!request) return;
+  pending.delete(id);
+  apply(module, request);
+};
 
-export function openMetric(sectionId) {
-  if (!metricsInstalled) return false;
-  pendingMetric = sectionId;
-  location.hash = '#metrics';
-  return true;
-}
-
-// Called by the shell only after the target page import completes and this navigation is still current.
-function activateToolbox(module) {
-  if (!pendingTool) return;
-  const { tool, host, options } = pendingTool;
-  pendingTool = null;
+const activateToolbox = activator('toolbox', (module, { tool, host, options }) => {
   if (options !== undefined) module.openTool(tool, host, options);
   else module.openTool(tool, host);
-}
-
-function activateIpsec(module) {
-  if (!pendingIpsec) return;
-  const key = pendingIpsec;
-  pendingIpsec = null;
-  module.openConnection?.(key);
-}
-
-function activateRouting(module) {
-  if (!pendingBgpPeer) return;
-  const peer = pendingBgpPeer;
-  pendingBgpPeer = null;
-  module.openBgpPeer?.(peer);
-}
-
-function activateMetrics(module) {
-  if (!pendingMetric) return;
-  const id = pendingMetric;
-  pendingMetric = null;
-  module.openMetric?.(id);
-}
+});
+const activateById = new Map([
+  ['ipsec', activator('ipsec', (module, key) => module.openConnection?.(key))],
+  ['routing', activator('routing', (module, peer) => module.openBgpPeer?.(peer))],
+  ['metrics', activator('metrics', (module, id) => module.openMetric?.(id))],
+]);
 
 // Keep this module free of page imports, including Toolbox's openTool helper, so that pages can import it without pulling in the Toolbox.
 // Native ES modules cache successful imports and preserve each page's state on return.
@@ -143,19 +114,11 @@ export function installedPages(manifests = []) {
         ...entry,
         resolve: () => import(entry.module),
         activate: entry.activation === 'toolbox' ? activateToolbox
-          : entry.id === 'ipsec' ? activateIpsec
-          : entry.id === 'routing' ? activateRouting
-          : entry.id === 'metrics' ? activateMetrics
-          : entry.tab ? module => module.openTab?.(entry.tab)
-          : undefined,
+          : activateById.get(entry.id) ?? (entry.tab ? module => module.openTab?.(entry.tab) : undefined),
       });
     }
   }
-  toolboxInstalled = installed.some(p => p.id === 'toolbox');
-  dhcpInstalled = installed.some(p => p.id === 'dhcp');
-  ipsecInstalled = installed.some(p => p.id === 'ipsec');
-  routingInstalled = installed.some(p => p.id === 'routing');
-  metricsInstalled = installed.some(p => p.id === 'metrics');
+  installedIds = new Set(installed.map(p => p.id));
   return [
     ...basePages.filter(p => p.nav !== 'bottom'),
     ...installed.sort((a, b) => a.order - b.order),
@@ -180,8 +143,10 @@ const menuGroups = [
 // The menu for the registered pages: [{ name, icon, items: [page] }], Overview first as a group of its own. `hidden` routes have no entry.
 export function buildMenu(pages) {
   const visible = pages.filter(p => p.nav !== 'hidden');
-  const groupOf = p => p.group ?? menuGroups.find(g => g.pages.includes(p.id))?.name ?? (p.id === visible[0]?.id ? p.label : 'More');
-  const order = [...menuGroups.map(g => g.name), 'More'];
+  // The first page is left out of the groups below: it is a group of its own.
+  const groupOf = p => p.group ?? menuGroups.find(g => g.pages.includes(p.id))?.name ?? 'More';
+  const order = [...new Set([...menuGroups.map(g => g.name), ...visible.filter(p => p !== visible[0]).map(groupOf), 'More'])]
+    .sort((a, b) => (a === 'More') - (b === 'More'));
   const menu = [];
   const first = visible[0];
   if (first) menu.push({ name: first.label, icon: first.icon, items: [first] });
@@ -200,5 +165,5 @@ export function buildMenu(pages) {
 // The group name a page sits under (shown above the page title), or null for the first page.
 export function groupName(pages, page) {
   const entry = buildMenu(pages).find(g => g.items.includes(page));
-  return entry && entry.items.length > 0 && entry.items[0] !== pages[0] ? entry.name : null;
+  return entry && entry.items[0] !== pages[0] ? entry.name : null;
 }

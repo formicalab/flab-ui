@@ -11,6 +11,7 @@
 // section: '' not a member, 't' tagged, 'u' untagged, 'u*' untagged and the port's PVID, 't*' tagged and PVID. A cell of a
 // swconfig table is '' (not a member), 't' (tagged, the port number followed by `t`) or 'u' (untagged: the bare port number).
 import { asList, uciBool } from '../../core/fields.js';
+import { t, tn } from '../../core/i18n.js';
 
 export const CONFIG = 'network';
 // The section types the editor reads, in the order of the reply it gets (see readConfig).
@@ -92,7 +93,7 @@ function carriersOf(ifs, devices, host) {
   return out;
 }
 
-// The cells of a row from its port entries, and which port came first.
+// The cells of a row ({ port: state }) from its port entries.
 function cellsOfEntries(entries) {
   const cells = {};
   for (const e of entries) {
@@ -122,7 +123,7 @@ function bridgeTable(b, net, conf, ifs, host) {
     if (m && m[1] === b.name && !devices.has(m[0])) devices.set(m[0], +m[2]);
   }
   return {
-    kind: 'bridge', key: `bridge:${b.name}`, name: b.name, label: `Bridge ${b.name}`,
+    kind: 'bridge', key: `bridge:${b.name}`, name: b.name, label: t('Bridge {name}', { name: b.name }),
     filteringLive: Boolean(b.vlan_filtering), filtering: device ? device.filtering : null, deviceSection: device?.sec ?? null,
     defaultPvid: b.default_pvid ?? 1, columns, vlanDevices, carriers: carriersOf(ifs, devices, host),
     rows: own.map(v => ({ key: v.sec, sec: v.sec, vid: v.vid, local: v.local, cells: cellsOfEntries(v.entries), orig: v.entries })),
@@ -142,20 +143,20 @@ function liveDifference(b, own) {
     const vid = Number(v.vid);
     configured.add(vid);
     const row = live.get(vid);
-    if (!row) { problems.push(`VLAN ${vid} is in the config but not in the kernel`); continue; }
+    if (!row) { problems.push(t('VLAN {vid} is in the config but not in the kernel', { vid })); continue; }
     for (const e of v.entries) {
       const p = parseEntry(e);
       if (!p) continue;
       const lp = row.ports.find(x => x.name === p.port);
-      if (!lp) problems.push(`${p.port} is not in VLAN ${vid} in the kernel`);
-      else if (lp.tagged !== p.state.startsWith('t')) problems.push(`${p.port} is ${lp.tagged ? 'tagged' : 'untagged'} in VLAN ${vid} in the kernel`);
+      if (!lp) problems.push(t('{port} is not in VLAN {vid} in the kernel', { port: p.port, vid }));
+      else if (lp.tagged !== p.state.startsWith('t')) problems.push(lp.tagged ? t('{port} is tagged in VLAN {vid} in the kernel', { port: p.port, vid }) : t('{port} is untagged in VLAN {vid} in the kernel', { port: p.port, vid }));
     }
     for (const lp of row.ports) {
-      if (memberNames.has(lp.name) && !v.entries.some(e => parseEntry(e)?.port === lp.name)) problems.push(`${lp.name} is in VLAN ${vid} in the kernel but not in the config`);
+      if (memberNames.has(lp.name) && !v.entries.some(e => parseEntry(e)?.port === lp.name)) problems.push(t('{port} is in VLAN {vid} in the kernel but not in the config', { port: lp.name, vid }));
     }
   }
   for (const vid of live.keys()) {
-    if (!configured.has(vid) && vid !== (b.default_pvid ?? 1)) problems.push(`VLAN ${vid} is in the kernel but not in the config`);
+    if (!configured.has(vid) && vid !== (b.default_pvid ?? 1)) problems.push(t('VLAN {vid} is in the kernel but not in the config', { vid }));
   }
   return problems.length ? problems : null;
 }
@@ -172,9 +173,9 @@ function switchTable(sw, net, conf, ifs, host) {
     ...cpu.map(c => ({ id: String(c.port), label: `CPU (${c.port})`, cpu: true })),
   ];
   const known = new Set(columns.map(c => c.id));
-  for (const v of own) for (const t of v.tokens) {
-    const p = parseToken(t);
-    if (p && !known.has(p.port)) { known.add(p.port); columns.push({ id: p.port, label: `port ${p.port}`, cpu: false }); }
+  for (const v of own) for (const tok of v.tokens) {
+    const p = parseToken(tok);
+    if (p && !known.has(p.port)) { known.add(p.port); columns.push({ id: p.port, label: t('port {port}', { port: p.port }), cpu: false }); }
   }
   const conduits = new Set(cpu.map(c => c.conduit).filter(Boolean));
   const devices = new Map();
@@ -185,10 +186,10 @@ function switchTable(sw, net, conf, ifs, host) {
   }
   const rows = own.map(v => ({
     key: v.sec, sec: v.sec, vlan: v.vlan, vid: v.vid, cells: Object.fromEntries(v.tokens.map(parseToken).filter(Boolean).map(p => [p.port, p.state])),
-    orig: v.tokens, foreign: v.tokens.filter(t => !parseToken(t)),
+    orig: v.tokens, foreign: v.tokens.filter(tok => !parseToken(tok)),
   }));
   return {
-    kind: 'switch', key: `switch:${name}`, name, label: `Switch ${sw.label ?? name}`, enable: section ? section.enable : null, enableSection: section?.sec ?? null,
+    kind: 'switch', key: `switch:${name}`, name, label: t('Switch {name}', { name: sw.label ?? name }), enable: section ? section.enable : null, enableSection: section?.sec ?? null,
     enableLive: Boolean(sw.vlan_enabled), columns, carriers: carriersOf(ifs, devices, host), conduits: [...conduits],
     pvids: conf.switchPorts.filter(p => p.device === name && p.pvid).map(p => ({ port: p.port, pvid: p.pvid })), rows,
   };
@@ -245,13 +246,13 @@ function rowChanges(table, draft) {
 
 // The words for a row's membership, for the review list: "lan1 tagged, lan2 untagged + PVID, bridge".
 function describeRow(table, row) {
-  const parts = table.columns.filter(c => cellOf(row, c.id)).map(c => `${c.label} ${table.kind === 'bridge' ? STATE_LABEL[cellOf(row, c.id)] : cellOf(row, c.id) === 't' ? 'tagged' : 'untagged'}`);
+  const parts = table.columns.filter(c => cellOf(row, c.id)).map(c => `${c.label} ${table.kind === 'bridge' ? t(STATE_LABEL[cellOf(row, c.id)]) : cellOf(row, c.id) === 't' ? t('tagged') : t('untagged')}`);
   if (table.kind === 'bridge' && row.local) parts.push('router');
-  return parts.length ? parts.join(', ') : 'no ports';
+  return parts.length ? parts.join(', ') : t('no ports');
 }
 
 // The name of a row in messages: "VLAN 20" (a swconfig group with another index says so).
-const rowName = (table, row) => (table.kind === 'switch' && row.vid !== '' && row.vid !== row.vlan ? `VLAN ${row.vid} (group ${row.vlan})` : `VLAN ${table.kind === 'switch' ? switchVid(row) : row.vid}`);
+const rowName = (table, row) => (table.kind === 'switch' && row.vid !== '' && row.vid !== row.vlan ? t('VLAN {vid} (group {group})', { vid: row.vid, group: row.vlan }) : `VLAN ${table.kind === 'switch' ? switchVid(row) : row.vid}`);
 
 // The review list: what changes from what to what.
 export function changesOf(data, draft) {
@@ -261,12 +262,12 @@ export function changesOf(data, draft) {
     if (!d) continue;
     for (const c of rowChanges(table, d)) {
       const name = `${table.name} ${rowName(table, c.row)}`;
-      if (c.kind === 'added') out.push({ label: `${name} added`, from: 'none', to: describeRow(table, c.row) });
-      else if (c.kind === 'removed') out.push({ label: `${name} removed`, from: describeRow(table, c.before), to: 'none' });
+      if (c.kind === 'added') out.push({ label: t('{name} added', { name }), from: t('none'), to: describeRow(table, c.row) });
+      else if (c.kind === 'removed') out.push({ label: t('{name} removed', { name }), from: describeRow(table, c.before), to: t('none') });
       else out.push({ label: name, from: describeRow(table, c.before), to: describeRow(table, c.row) });
     }
-    if (table.kind === 'bridge' && table.filtering !== null && d.filtering !== table.filtering) out.push({ label: `${table.name} VLAN filtering`, from: table.filtering ? 'on' : 'off', to: d.filtering ? 'on' : 'off' });
-    if (table.kind === 'switch' && table.enable !== null && d.enable !== table.enable) out.push({ label: `${table.name} enable_vlan`, from: table.enable ? 'on' : 'off', to: d.enable ? 'on' : 'off' });
+    if (table.kind === 'bridge' && table.filtering !== null && d.filtering !== table.filtering) out.push({ label: t('{name} VLAN filtering', { name: table.name }), from: table.filtering ? t('on') : t('off'), to: d.filtering ? t('on') : t('off') });
+    if (table.kind === 'switch' && table.enable !== null && d.enable !== table.enable) out.push({ label: `${table.name} enable_vlan`, from: table.enable ? t('on') : t('off'), to: d.enable ? t('on') : t('off') });
   }
   return out;
 }
@@ -281,9 +282,9 @@ export function addRow(data, draft, key, vidText) {
   const table = tableOf(data, key);
   const d = draft.tables[key];
   const vid = String(vidText ?? '').trim();
-  if (!/^[0-9]+$/.test(vid) || +vid < 1 || +vid > 4094) return 'A VLAN id is a whole number from 1 to 4094.';
+  if (!/^[0-9]+$/.test(vid) || +vid < 1 || +vid > 4094) return t('A VLAN id is a whole number from 1 to 4094.');
   const exists = d.rows.some(r => (table.kind === 'switch' ? switchVid(r) : r.vid) === String(+vid));
-  if (exists) return `VLAN ${+vid} is already in the table.`;
+  if (exists) return t('VLAN {vid} is already in the table.', { vid: +vid });
   const id = `new:${d.next++}`;
   if (table.kind === 'bridge') {
     d.rows.push({ key: id, sec: null, vid: String(+vid), local: true, cells: {}, orig: [] });
@@ -319,8 +320,8 @@ function bridgeProblems(table, d, errors, warnings) {
   for (const r of d.rows) {
     const vid = intIn(r.vid, 1, 4094);
     const name = `VLAN ${r.vid}`;
-    if (vid === null) { errors.push({ text: `${table.name}: "${r.vid}" is not a VLAN id (a whole number from 1 to 4094).`, key: `row:${table.key}|${r.key}` }); continue; }
-    if (vids.has(vid)) errors.push({ text: `${table.name}: ${name} is in the table twice.`, key: `row:${table.key}|${r.key}`, also: `row:${table.key}|${vids.get(vid)}` });
+    if (vid === null) { errors.push({ text: t('{table}: "{value}" is not a VLAN id (a whole number from 1 to 4094).', { table: table.name, value: r.vid }), key: `row:${table.key}|${r.key}` }); continue; }
+    if (vids.has(vid)) errors.push({ text: t('{table}: {vlan} is in the table twice.', { table: table.name, vlan: name }), key: `row:${table.key}|${r.key}`, also: `row:${table.key}|${vids.get(vid)}` });
     vids.set(vid, r.key);
   }
   const base = new Map(table.rows.map(r => [r.key, r]));
@@ -330,36 +331,39 @@ function bridgeProblems(table, d, errors, warnings) {
     for (const r of d.rows) {
       const state = cellOf(r, c.id);
       if (!state) continue;
-      if (!c.member && state !== cellOf(base.get(r.key) ?? { cells: {} }, c.id)) errors.push({ text: `${table.name}: ${c.label} is not a member of the bridge, so it cannot be in a VLAN of it.`, key: cellKey(table, r, c.id) });
+      if (!c.member && state !== cellOf(base.get(r.key) ?? { cells: {} }, c.id)) errors.push({ text: t('{table}: {port} is not a member of the bridge, so it cannot be in a VLAN of it.', { table: table.name, port: c.label }), key: cellKey(table, r, c.id) });
       if (state.endsWith('*')) pvids.set(c.id, [...(pvids.get(c.id) ?? []), r]);
       if (state.startsWith('u')) untagged.set(c.id, [...(untagged.get(c.id) ?? []), r]);
     }
   }
+  const vlanList = rows => rows.map(r => `VLAN ${r.vid}`).join(` ${t('and')} `);
   for (const [id, rows] of pvids) {
-    if (rows.length > 1) errors.push({ text: `${table.name}: ${id} is the PVID of ${rows.map(r => `VLAN ${r.vid}`).join(' and ')}, but a port has only one PVID.`, key: cellKey(table, rows[0], id), also: cellKey(table, rows[1], id) });
+    if (rows.length > 1) errors.push({ text: t('{table}: {port} is the PVID of {list}, but a port has only one PVID.', { table: table.name, port: id, list: vlanList(rows) }), key: cellKey(table, rows[0], id), also: cellKey(table, rows[1], id) });
   }
   for (const [id, rows] of untagged) {
-    if (rows.length > 1) warnings.push(`${table.name}: ${id} is untagged in ${rows.map(r => `VLAN ${r.vid}`).join(' and ')}. A port normally sends a single VLAN untagged; the others should be tagged.`);
-    if (!pvids.has(id)) warnings.push(`${table.name}: ${id} is untagged in VLAN ${rows[0].vid} but no VLAN is marked as its PVID, so what happens to frames that arrive on it without a tag depends on the netifd version.`);
+    if (rows.length > 1) warnings.push(t('{table}: {port} is untagged in {list}. A port normally sends a single VLAN untagged; the others should be tagged.', { table: table.name, port: id, list: vlanList(rows) }));
+    if (!pvids.has(id)) warnings.push(t('{table}: {port} is untagged in VLAN {vid} but no VLAN is marked as its PVID, so what happens to frames that arrive on it without a tag depends on the netifd version.', { table: table.name, port: id, vid: rows[0].vid }));
   }
-  if (!filtering) warnings.push(`VLAN filtering is off on ${table.name}, so this table has no effect until it is turned on${table.filtering === null ? ' (the vlan_filtering option of the bridge device)' : ''}.`);
+  if (!filtering) warnings.push(table.filtering === null
+    ? t('VLAN filtering is off on {table}, so this table has no effect until it is turned on (the vlan_filtering option of the bridge device).', { table: table.name })
+    : t('VLAN filtering is off on {table}, so this table has no effect until it is turned on.', { table: table.name }));
   if (filtering && d.filtering === true && table.filtering === false) {
-    warnings.push(`Turning VLAN filtering on changes how every port of ${table.name} forwards at once: a port that is in no VLAN carries no traffic, and frames without a tag join only the VLAN marked PVID on that port. If you reach the router through this bridge, check the table first; the router puts the old settings back by itself if the page loses contact.`);
+    warnings.push(t('Turning VLAN filtering on changes how every port of {table} forwards at once: a port that is in no VLAN carries no traffic, and frames without a tag join only the VLAN marked PVID on that port. If you reach the router through this bridge, check the table first; the router puts the old settings back by itself if the page loses contact.', { table: table.name }));
   }
   if (filtering) {
     for (const c of table.columns.filter(x => x.member)) {
-      if (!d.rows.some(r => cellOf(r, c.id))) warnings.push(`${table.name}: ${c.label} is in no VLAN, so it carries no traffic.`);
+      if (!d.rows.some(r => cellOf(r, c.id))) warnings.push(t('{table}: {port} is in no VLAN, so it carries no traffic.', { table: table.name, port: c.label }));
     }
   }
-  for (const r of d.rows) if (!r.local && !table.columns.some(c => cellOf(r, c.id))) warnings.push(`${table.name}: VLAN ${r.vid} has no member at all.`);
+  for (const r of d.rows) if (!r.local && !table.columns.some(c => cellOf(r, c.id))) warnings.push(t('{table}: VLAN {vid} has no member at all.', { table: table.name, vid: r.vid }));
   // The VLAN devices on top of the bridge need their VLAN, with the bridge itself in it, once the bridge filters.
   if (filtering) {
     for (const v of table.vlanDevices) {
       const row = d.rows.find(r => r.vid === String(v.vid));
-      if (!row || !row.local) warnings.push(`${v.name} is a VLAN device on ${table.name}: with VLAN filtering on it carries nothing unless VLAN ${v.vid} is in this table with the router as a member.`);
+      if (!row || !row.local) warnings.push(t('{device} is a VLAN device on {table}: with VLAN filtering on it carries nothing unless VLAN {vid} is in this table with the router as a member.', { device: v.name, table: table.name, vid: v.vid }));
     }
   }
-  if (d.filtering === false && table.filtering === true) warnings.push(`Turning VLAN filtering off removes the separation between the VLANs of ${table.name}: the ports go back to forwarding between each other as one network.`);
+  if (d.filtering === false && table.filtering === true) warnings.push(t('Turning VLAN filtering off removes the separation between the VLANs of {table}: the ports go back to forwarding between each other as one network.', { table: table.name }));
   // While the bridge does not filter, its table is not in force and cannot cut anything off.
   if (filtering) lockoutWarnings(table, d, warnings, d.filtering === true && table.filtering === false);
 }
@@ -370,22 +374,22 @@ function bridgeProblems(table, d, errors, warnings) {
 function lockoutWarnings(table, d, warnings, turnedOn) {
   const base = new Map(table.rows.map(r => [r.key, r]));
   for (const car of table.carriers) {
-    const via = car.mgmt ? ` You are connected through this address (${car.addresses[0].split('/')[0]}).` : '';
-    const what = `VLAN ${car.vid} carries ${car.iface} (${car.addresses[0]})`;
+    const via = car.mgmt ? ` ${t('You are connected through this address ({address}).', { address: car.addresses[0].split('/')[0] })}` : '';
+    const what = t('VLAN {vid} carries {iface} ({address})', { vid: car.vid, iface: car.iface, address: car.addresses[0] });
     const row = d.rows.find(r => (table.kind === 'bridge' ? r.vid : switchVid(r)) === String(car.vid));
     const before = base.get(row?.key) ?? [...base.values()].find(r => (table.kind === 'bridge' ? r.vid : switchVid(r)) === String(car.vid));
     if (!row) {
-      if (before || turnedOn) warnings.push(`${table.name}: ${what}; without this VLAN in the table the interface loses its traffic.${via}`);
+      if (before || turnedOn) warnings.push(`${t('{table}: {what}; without this VLAN in the table the interface loses its traffic.', { table: table.name, what })}${via}`);
       continue;
     }
     if (!before) continue;
-    if (table.kind === 'bridge' && before.local && !row.local) warnings.push(`${table.name}: ${what}, and the router leaves this VLAN, so the interface stops working.${via}`);
+    if (table.kind === 'bridge' && before.local && !row.local) warnings.push(`${t('{table}: {what}, and the router leaves this VLAN, so the interface stops working.', { table: table.name, what })}${via}`);
     if (table.kind === 'switch') {
       const lost = table.columns.filter(c => c.cpu && cellOf(before, c.id) && cellOf(row, c.id) !== cellOf(before, c.id));
-      if (lost.length) warnings.push(`${table.name}: ${what}; the CPU port no longer carries it the same way, so the interface stops working.${via}`);
+      if (lost.length) warnings.push(`${t('{table}: {what}; the CPU port no longer carries it the same way, so the interface stops working.', { table: table.name, what })}${via}`);
     }
     const hurt = table.columns.filter(c => !c.cpu && cellOf(before, c.id) && cellOf(row, c.id) !== cellOf(before, c.id));
-    if (hurt.length) warnings.push(`${table.name}: ${what}; ${hurt.map(c => c.label).join(', ')} ${hurt.length > 1 ? 'change' : 'changes'} here, so devices behind ${hurt.length > 1 ? 'them' : 'it'} may lose the router.${via}`);
+    if (hurt.length) warnings.push(`${tn('{table}: {what}; {ports} changes here, so devices behind it may lose the router.', '{table}: {what}; {ports} change here, so devices behind them may lose the router.', hurt.length, { table: table.name, what, ports: hurt.map(c => c.label).join(', ') })}${via}`);
   }
 }
 
@@ -396,27 +400,27 @@ function switchProblems(table, d, errors, warnings) {
   for (const r of d.rows) {
     const index = intIn(r.vlan, 0, 4094);
     const vid = intIn(switchVid(r), 1, 4094);
-    if (index === null) errors.push({ text: `${table.name}: "${r.vlan}" is not a VLAN group number.`, key: `row:${table.key}|${r.key}` });
-    else if (groups.has(index)) errors.push({ text: `${table.name}: group ${index} is in the table twice.`, key: `row:${table.key}|${r.key}`, also: `row:${table.key}|${groups.get(index)}` });
+    if (index === null) errors.push({ text: t('{table}: "{value}" is not a VLAN group number.', { table: table.name, value: r.vlan }), key: `row:${table.key}|${r.key}` });
+    else if (groups.has(index)) errors.push({ text: t('{table}: group {n} is in the table twice.', { table: table.name, n: index }), key: `row:${table.key}|${r.key}`, also: `row:${table.key}|${groups.get(index)}` });
     else groups.set(index, r.key);
-    if (vid === null) errors.push({ text: `${table.name}: "${switchVid(r)}" is not a VLAN id (a whole number from 1 to 4094).`, key: `row:${table.key}|${r.key}` });
-    else if (vids.has(vid)) errors.push({ text: `${table.name}: VLAN ${vid} is in the table twice.`, key: `row:${table.key}|${r.key}`, also: `row:${table.key}|${vids.get(vid)}` });
+    if (vid === null) errors.push({ text: t('{table}: "{value}" is not a VLAN id (a whole number from 1 to 4094).', { table: table.name, value: switchVid(r) }), key: `row:${table.key}|${r.key}` });
+    else if (vids.has(vid)) errors.push({ text: t('{table}: {vlan} is in the table twice.', { table: table.name, vlan: `VLAN ${vid}` }), key: `row:${table.key}|${r.key}`, also: `row:${table.key}|${vids.get(vid)}` });
     else vids.set(vid, r.key);
   }
   for (const c of table.columns) {
     const untagged = d.rows.filter(r => cellOf(r, c.id) === 'u');
-    if (untagged.length > 1) errors.push({ text: `${table.name}: ${c.label} is untagged in ${untagged.map(r => `VLAN ${switchVid(r)}`).join(' and ')}, but an untagged port can only be in one VLAN.`, key: cellKey(table, untagged[0], c.id), also: cellKey(table, untagged[1], c.id) });
+    if (untagged.length > 1) errors.push({ text: t('{table}: {port} is untagged in {list}, but an untagged port can only be in one VLAN.', { table: table.name, port: c.label, list: untagged.map(r => `VLAN ${switchVid(r)}`).join(` ${t('and')} `) }), key: cellKey(table, untagged[0], c.id), also: cellKey(table, untagged[1], c.id) });
   }
   const enabled = d.enable ?? table.enableLive;
-  if (!enabled) warnings.push(`VLANs are off on ${table.name} (the enable_vlan option of its switch section), so these groups have no effect until they are turned on.`);
-  if (d.enable === true && table.enable === false) warnings.push(`Turning VLANs on changes how every port of ${table.name} forwards at once: a port that is in no group carries no traffic.`);
+  if (!enabled) warnings.push(t('VLANs are off on {table} (the enable_vlan option of its switch section), so these groups have no effect until they are turned on.', { table: table.name }));
+  if (d.enable === true && table.enable === false) warnings.push(t('Turning VLANs on changes how every port of {table} forwards at once: a port that is in no group carries no traffic.', { table: table.name }));
   for (const c of table.columns.filter(x => !x.cpu)) {
-    if (!d.rows.some(r => cellOf(r, c.id))) warnings.push(`${table.name}: ${c.label} is in no VLAN, so it carries no traffic.`);
+    if (!d.rows.some(r => cellOf(r, c.id))) warnings.push(t('{table}: {port} is in no VLAN, so it carries no traffic.', { table: table.name, port: c.label }));
   }
-  for (const r of d.rows) if (!table.columns.some(c => cellOf(r, c.id))) warnings.push(`${table.name}: ${rowName(table, r)} has no port.`);
+  for (const r of d.rows) if (!table.columns.some(c => cellOf(r, c.id))) warnings.push(t('{table}: {vlan} has no port.', { table: table.name, vlan: rowName(table, r) }));
   const cpuIds = table.columns.filter(c => c.cpu).map(c => c.id);
-  if (cpuIds.length && d.rows.length && !d.rows.some(r => cpuIds.some(id => cellOf(r, id)))) warnings.push(`${table.name}: the CPU port is in no VLAN, so the router cannot reach any port.`);
-  if (d.enable === false && table.enable === true) warnings.push(`Turning VLANs off on ${table.name} makes the switch forward between all its ports as one network.`);
+  if (cpuIds.length && d.rows.length && !d.rows.some(r => cpuIds.some(id => cellOf(r, id)))) warnings.push(t('{table}: the CPU port is in no VLAN, so the router cannot reach any port.', { table: table.name }));
+  if (d.enable === false && table.enable === true) warnings.push(t('Turning VLANs off on {table} makes the switch forward between all its ports as one network.', { table: table.name }));
   if (enabled) lockoutWarnings(table, d, warnings, d.enable === true && table.enable === false);
 }
 
@@ -536,15 +540,15 @@ export function checkApplied(data, draft, afterRaw) {
       const id = table.kind === 'bridge' ? r.vid : switchVid(r);
       ids.add(id);
       const s = stored.find(x => x.id === id);
-      if (!s) { bad.push(`${table.name} VLAN ${id} is not in the config`); continue; }
+      if (!s) { bad.push(t('{table} VLAN {vid} is not in the config', { table: table.name, vid: id })); continue; }
       const cells = [...new Set([...table.columns.map(c => c.id), ...Object.keys(s.cells)])];
-      if (cells.some(c => (s.cells[c] ?? '') !== cellOf(r, c)) || (table.kind === 'bridge' && s.local !== r.local)) bad.push(`${table.name} VLAN ${id} was stored differently from what was saved`);
+      if (cells.some(c => (s.cells[c] ?? '') !== cellOf(r, c)) || (table.kind === 'bridge' && s.local !== r.local)) bad.push(t('{table} VLAN {vid} was stored differently from what was saved', { table: table.name, vid: id }));
     }
-    for (const s of stored) if (!ids.has(s.id)) bad.push(`${table.name} VLAN ${s.id} is still in the config`);
-    if (table.kind === 'bridge' && table.filtering !== null && (conf.devices[table.name]?.filtering ?? false) !== d.filtering) bad.push(`VLAN filtering on ${table.name} is not ${d.filtering ? 'on' : 'off'} in the config`);
-    if (table.kind === 'switch' && table.enable !== null && (conf.switches[table.name]?.enable ?? false) !== d.enable) bad.push(`enable_vlan of ${table.name} is not ${d.enable ? 'on' : 'off'} in the config`);
+    for (const s of stored) if (!ids.has(s.id)) bad.push(t('{table} VLAN {vid} is still in the config', { table: table.name, vid: s.id }));
+    if (table.kind === 'bridge' && table.filtering !== null && (conf.devices[table.name]?.filtering ?? false) !== d.filtering) bad.push(d.filtering ? t('VLAN filtering on {table} is not on in the config', { table: table.name }) : t('VLAN filtering on {table} is not off in the config', { table: table.name }));
+    if (table.kind === 'switch' && table.enable !== null && (conf.switches[table.name]?.enable ?? false) !== d.enable) bad.push(d.enable ? t('enable_vlan of {table} is not on in the config', { table: table.name }) : t('enable_vlan of {table} is not off in the config', { table: table.name }));
   }
-  if (bad.length) throw new Error(`The router did not keep the change: ${bad.join('; ')}.`);
+  if (bad.length) throw new Error(t('The router did not keep the change: {list}.', { list: bad.join('; ') }));
 }
 
 //#endregion

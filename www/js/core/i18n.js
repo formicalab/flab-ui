@@ -23,7 +23,6 @@ export function setInstalledLocales(list = []) {
     next.push({ id: item.id, label: typeof item.label === 'string' && item.label.trim() ? item.label.trim() : item.id });
   }
   locales = next;
-  return locales;
 }
 
 // Matches a browser or stored locale string to an installed locale id, defaulting to en-US.

@@ -181,10 +181,11 @@ function interface_view(all, fw, ifname, running, now) {
 	return view;
 }
 
+let big_endian = null;
+
 // Whether the router's CPU is big-endian, from the ELF header of this very process (byte 5 is 1 for little-endian, 2
 // for big-endian). /proc/net/tcp prints addresses as host-order words, so the byte order depends on it. Cached; the
 // replay seam is always little-endian, like the router the fixtures come from.
-let big_endian = null;
 function is_big_endian() {
 	if (big_endian == null) {
 		let head = fixture('files.json') != null ? null : readfile('/proc/self/exe', 6);
@@ -298,10 +299,7 @@ function collect() {
 // rpcd registration: ubus object flab.wireguard with the single method `status` (no arguments).
 return deferred({
 	'flab.wireguard': {
-		status: {
-			call: function() {
-				return collect();
-			},
-		},
+		// Interfaces, peers and administration sessions.
+		status: { call: collect },
 	},
 });

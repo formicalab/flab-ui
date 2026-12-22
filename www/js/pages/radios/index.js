@@ -11,6 +11,7 @@ import { ubus, optional } from '../../core/ubus.js';
 import { pauseControl } from '../../core/controls.js';
 import { note } from '../../core/forms.js';
 import { healthBanner, muted, statCard, statCards } from '../../core/ui.js';
+import { t, tn } from '../../core/i18n.js';
 import { createSections } from '../../core/sections.js';
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
@@ -22,8 +23,8 @@ import { editable } from '../wifi/channels.js';
 import { channelPicker } from '../wifi/picker.js';
 import { addIface, problems, readWifi } from '../wifi/model.js';
 import { airtime, bandOf, findings, hardwareText, channelStrip, recordRadios, regulatoryNote } from './parts.js';
-import { findings as meshFindings, recordMesh } from './mesh.js';
-import { radioBlurb, radioCards } from './section.js';
+import { establishedPeers, findings as meshFindings, recordMesh } from './mesh.js';
+import { radioBlurb, radioCard } from './section.js';
 import { networkRows, networksTable } from './table.js';
 import { liveOf } from './networks.js';
 import { bindPower, settle, stopPower } from './power.js';
@@ -39,22 +40,20 @@ let rerender = () => {};
 let layout = null;
 
 // Stat cards, the totals no single section shows: radios up, clients on the access points, the mesh peers (when the router has a mesh point), the issues and the busiest channel.
-function summary(radios, mesh, issues) {
+function summary(radios, mesh, issues, clients) {
   const up = radios.filter(r => r.up).length;
-  const clients = radios.flatMap(r => r.interfaces).filter(i => i.mode !== 'mesh').reduce((n, i) => n + (i.clients ?? 0), 0);
   const busiest = radios.map(r => ({ r, busy: airtime(r).busyNow })).filter(x => x.busy != null).sort((a, b) => b.busy - a.busy)[0];
   const nodes = mesh?.nodes ?? [];
   const peers = nodes.flatMap(n => n.peers ?? []);
-  const estab = peers.filter(p => p.plink === 'ESTAB');
-  const signals = estab.map(p => p.signal_avg ?? p.signal).filter(s => s != null);
+  const { established, weakest } = establishedPeers(peers);
   const worst = issues.some(f => f.level === 'bad') ? 'danger' : issues.length ? 'warning' : 'success';
   const affected = new Set(issues.map(f => f.radio)).size;
   return statCards(
     statCard('Radios up', `${up} / ${radios.length}`, radios.map(bandOf).join(' · '), { iconName: 'wifi', tone: up < radios.length ? 'warning' : 'success', valueClass: up < radios.length ? 'text-warning' : '' }),
     statCard('Clients', String(clients), 'on access points', { iconName: 'people' }),
-    nodes.length ? statCard('Mesh peers', `${estab.length} / ${peers.length}`, signals.length ? `weakest link ${Math.min(...signals)} dBm` : 'no established link', { iconName: 'diagram-3', tone: estab.length ? 'success' : 'warning' }) : null,
-    statCard('Issues', String(issues.length), issues.length ? `across ${affected} radio${affected === 1 ? '' : 's'}` : 'nothing to report', { iconName: issues.length ? 'exclamation-triangle' : 'check-circle', tone: worst, valueClass: issues.length ? `text-${worst}` : '' }),
-    statCard('Busiest channel', busiest ? `${Math.round(busiest.busy)} %` : '–', busiest ? `${busiest.r.name} · channel ${busiest.r.live?.channel ?? '?'}` : 'measuring…', { iconName: 'activity', tone: busiest?.busy >= 70 ? 'warning' : 'primary' }));
+    nodes.length ? statCard('Mesh peers', `${established} / ${peers.length}`, weakest != null ? t('weakest link {n} dBm', { n: weakest }) : 'no established link', { iconName: 'diagram-3', tone: established ? 'success' : 'warning' }) : null,
+    statCard('Issues', String(issues.length), issues.length ? tn('across {n} radio', 'across {n} radios', affected) : 'nothing to report', { iconName: issues.length ? 'exclamation-triangle' : 'check-circle', tone: worst, valueClass: issues.length ? `text-${worst}` : '' }),
+    statCard('Busiest channel', busiest ? `${Math.round(busiest.busy)} %` : '–', busiest ? t('{radio} · channel {channel}', { radio: busiest.r.name, channel: busiest.r.live?.channel ?? '?' }) : 'measuring…', { iconName: 'activity', tone: busiest?.busy >= 70 ? 'warning' : 'primary' }));
 }
 
 // The radios with their interfaces split into the access points and client networks (`interfaces`, which the key figures count) and the mesh points (`mesh`).
@@ -73,11 +72,16 @@ function openPanel(kind, id) {
   rerender();
 }
 
-// Closes the panel and forgets what it showed.
-function closePanel() {
+// Forgets what the panel shows, then closes it (forgetting first, so that its onClose does not redraw again).
+function forgetPanel() {
   const handle = panel.handle;
   panel.kind = panel.id = panel.handle = null;
   handle?.close();
+}
+
+// Closes the panel and redraws, so its card or row is unmarked.
+function closePanel() {
+  forgetPanel();
   rerender();
 }
 
@@ -93,7 +97,7 @@ function panelContent(radios, rows, edit, ctx, reg) {
   if (!row) return null;
   const live = liveOf(row.i, ctx, () => edit.redraw());
   const radio = radios.find(x => x.name === row.radio);
-  const subtitle = [MODE_BADGE[row.mode] ?? row.mode, row.radio, radio ? bandOf(radio) : null].filter(Boolean).join(' · ');
+  const subtitle = [t(MODE_BADGE[row.mode] ?? row.mode), row.radio, radio ? bandOf(radio) : null].filter(Boolean).join(' · ');
   if (!edit.wifi.editable) return { title: row.title, subtitle, body: live?.body ?? muted('Nothing is known about this network.'), footer: [] };
   return { title: row.title, subtitle, ...ifacePanel(row.i, edit, live) };
 }
@@ -102,9 +106,7 @@ function panelContent(radios, rows, edit, ctx, reg) {
 function syncPanel(radios, rows, edit, ctx, reg) {
   const content = panel.kind ? panelContent(radios, rows, edit, ctx, reg) : null;
   if (!content) {
-    const handle = panel.handle;
-    panel.kind = panel.id = panel.handle = null;
-    handle?.close();
+    forgetPanel();
     return;
   }
   const before = panel.handle?.isOpen() ? focusedInput(panel.handle, edit.inputs) : null;
@@ -179,19 +181,19 @@ export default {
     const infoOf = new Map(radios.map(r => [r.name, {
       findings: [...findings(r, data.hw.regdomain), ...radioMeshFindings(r, ctx)],
       networks: rows.filter(x => x.radio === r.name).length,
-      clients: r.interfaces.filter(i => i.mode !== 'mesh').reduce((n, i) => n + (i.clients ?? 0), 0),
+      clients: r.interfaces.reduce((n, i) => n + (i.clients ?? 0), 0),
     }]));
     const issues = radios.flatMap(r => infoOf.get(r.name).findings.filter(f => f.level !== 'info').map(f => ({ ...f, radio: r.name })));
     const clients = radios.reduce((n, r) => n + infoOf.get(r.name).clients, 0);
 
     const items = [
       ...radios.map(r => ({ id: `radio-${r.name}`, title: `${r.name} · ${bandOf(r)}`, iconName: 'broadcast', blurb: radioBlurb(r, infoOf.get(r.name)), group: 'Radios' })),
-      { id: 'networks', title: 'Wireless networks', iconName: 'wifi', blurb: `${rows.length} network${rows.length === 1 ? '' : 's'} · ${clients} client${clients === 1 ? '' : 's'}`, group: 'Networks' },
+      { id: 'networks', title: 'Wireless networks', iconName: 'wifi', blurb: `${tn('{n} network', '{n} networks', rows.length)} · ${tn('{n} client', '{n} clients', clients)}`, group: 'Networks' },
     ];
     layout = createSections({ prefix: 'rd', label: 'Wi-Fi sections', items, current: ui.section, onPick: id => { ui.section = id; } });
     layout.panelOf('networks', networksTable(rows, radios, edit, ctx, actions, panel.kind === 'net' ? panel.id : null));
     for (const r of radios) {
-      layout.panelOf(`radio-${r.name}`, radioCards(r, infoOf.get(r.name), rows, data.hw.regdomain, {
+      layout.panelOf(`radio-${r.name}`, radioCard(r, infoOf.get(r.name), rows, data.hw.regdomain, {
         canConfigure: edit.wifi.editable, selected: panel.kind === 'radio' && panel.id === r.name, selectedNet: panel.kind === 'net' ? panel.id : null, actions: radioActions,
       }));
     }
@@ -208,7 +210,7 @@ export default {
     const unreadable = !data.wifi.editable
       ? note('info', 'The Wi-Fi plugin on this router cannot report the wireless configuration (flab.radio config), so the radios and their networks cannot be changed here. Install the current flab-ui package and reload rpcd.') : null;
     const page = [
-      summary(data.hw.radios, data.mesh, issues), ...editor.notes(data), unreadable,
+      summary(radios, data.mesh, issues, clients), ...editor.notes(data), unreadable,
       issues.length ? healthBanner(issues.map(f => ({ level: f.level, text: `${f.radio}: ${f.text}` }))) : null,
       h('div', { className: 'rd-form' }, layout.build()),
     ].filter(Boolean);

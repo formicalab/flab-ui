@@ -44,7 +44,7 @@ export const GLOBAL_FIELDS = [
     hint: 'The identity this router presents to DHCPv6 clients, in hexadecimal; empty lets odhcpd choose one. Stored in /etc/config/network. Clients that remember the old one may ask for their leases again.' },
 ];
 
-// The groups of a pool's options, in order. They start collapsed so the pool summary remains prominent.
+// The groups of a pool's options, in order: the headings of the pool's side panel.
 export const POOL_GROUPS = [
   { id: 'service', title: 'Services',
     legend: 'Which services this interface offers to its clients: DHCPv4, DHCPv6, router advertisements (RA) and the neighbor discovery proxy (NDP).' },

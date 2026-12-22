@@ -10,6 +10,7 @@
 // buildFlow() returns plain geometry (lanes, tables, outside nodes, edges with their tags); flow.js only draws it.
 
 import { channelPolicy, protocolBlocks } from './configmodel.js';
+import { t, tn } from '../../../core/i18n.js';
 
 // Geometry, in the units of the SVG's viewBox.
 export const FLOW = { width: 1040, outsideW: 130, laneX: 172, laneW: 172, tableW: 150, pad: 12, edgeGap: 22, laneMin: 50, laneGap: 7, tableMin: 78, tableGap: 18 };
@@ -27,15 +28,15 @@ function commonName(names) {
 }
 
 // "1 route" / "10 routes".
-const routes = n => `${n} route${n === 1 ? '' : 's'}`;
+const routes = n => tn('{n} route', '{n} routes', n);
 
 // The policy one side of a channel has, from what BIRD reports (`live`: ACCEPT, REJECT or a filter's name) and what the file says
 // (`stmt`, or null when the file has no such line). `known` is whether the file defines the protocol at all, which decides whether
 // "default" can be said. Returns { kind: accept | reject | filter, text, filter, source: file | default | null, blocked }.
 function policyOf(live, stmt, known) {
   const source = known ? (stmt ? 'file' : 'default') : null;
-  if (live === 'ACCEPT') return { kind: 'accept', text: 'accept all', filter: null, source, blocked: false };
-  if (live === 'REJECT') return { kind: 'reject', text: 'reject all', filter: null, source, blocked: true };
+  if (live === 'ACCEPT') return { kind: 'accept', text: t('accept all'), filter: null, source, blocked: false };
+  if (live === 'REJECT') return { kind: 'reject', text: t('reject all'), filter: null, source, blocked: true };
   if (live) return { kind: 'filter', text: live, filter: live, source, blocked: false };
   return { kind: 'filter', text: '–', filter: null, source: null, blocked: false };
 }
@@ -49,21 +50,21 @@ function nextHopRoutes(data, names, table) {
 
 // The tooltip of an edge: what the filter is for, which one it is, and, when it is the default, that nothing in the file chose it.
 function explain(dir, policy, lane, table, external, proto, hops) {
-  const who = lane.group ? `the ${lane.sessions} sessions ${lane.names.join(', ')}` : lane.names[0];
+  const who = lane.group ? t('the {n} sessions {names}', { n: lane.sessions, names: lane.names.join(', ') }) : lane.names[0];
   const head = dir === 'in'
-    ? `Import filter of ${who}: applied to the routes the protocol passes to ${table}.`
-    : `Export filter of ${who}: applied to the routes ${table} passes to the protocol.`;
-  const what = policy.kind === 'filter' ? `The filter "${policy.text}" decides route by route.`
-    : policy.kind === 'accept' ? 'Every route passes.' : 'No route passes.';
+    ? t('Import filter of {who}: applied to the routes the protocol passes to {table}.', { who, table })
+    : t('Export filter of {who}: applied to the routes {table} passes to the protocol.', { who, table });
+  const what = policy.kind === 'filter' ? t('The filter "{name}" decides route by route.', { name: policy.text })
+    : policy.kind === 'accept' ? t('Every route passes.') : t('No route passes.');
   let note = '';
   if (policy.source === 'default') {
-    note = dir === 'in' ? ' This is BIRD\'s default: the file has no import line for this channel, so it imports all routes.'
-      : (proto === 'L3VPN' ? ' This is the default for L3VPN: the file has no export line, so it exports all routes.'
-        : ' This is BIRD\'s default: the file has no export line for this channel, so it exports none.');
-  } else if (policy.source === 'file') note = ' Set in the configuration file.';
-  if (external && policy.source === 'default') note += ' (An external BGP session has no default: it must say it.)';
+    note = ` ${dir === 'in' ? t('This is BIRD\'s default: the file has no import line for this channel, so it imports all routes.')
+      : (proto === 'L3VPN' ? t('This is the default for L3VPN: the file has no export line, so it exports all routes.')
+        : t('This is BIRD\'s default: the file has no export line for this channel, so it exports none.'))}`;
+  } else if (policy.source === 'file') note = ` ${t('Set in the configuration file.')}`;
+  if (external && policy.source === 'default') note += ` ${t('(An external BGP session has no default: it must say it.)')}`;
   if (dir === 'in' && hops?.routes && !policy.blocked) {
-    note += ` ${hops.routes} of these routes are the addresses of the neighbors of the ${hops.sessions} multihop BGP sessions: BIRD finds the gateway of a multihop session's routes by looking its next hop up in ${table} (the guide's "gateway recursive", the default for multihop), so they are needed in the table even though no export filter sends them to a peer.`;
+    note += ` ${t('{n} of these routes are the addresses of the neighbors of the {sessions} multihop BGP sessions: BIRD finds the gateway of a multihop session\'s routes by looking its next hop up in {table} (the guide\'s "gateway recursive", the default for multihop), so they are needed in the table even though no export filter sends them to a peer.', { n: hops.routes, sessions: hops.sessions, table })}`;
   }
   return `${head} ${what}${note}`;
 }
@@ -73,21 +74,21 @@ function explain(dir, policy, lane, table, external, proto, hops) {
 // or null. `both` is whether routes also go back (the Kernel protocol writes to the kernel; BGP speaks both ways).
 function outsideOf(unit) {
   const p = unit.members[0].p, peer = unit.members[0].peer;
-  if (p.proto === 'Kernel') return { key: 'linux', title: 'Linux kernel', sub: 'forwarding table (FIB)', rank: 0, both: true };
-  if (p.proto === 'Device' || p.proto === 'Direct') return { key: 'ifaces', title: 'Network interfaces', sub: 'and their addresses', rank: 1, both: false };
+  if (p.proto === 'Kernel') return { key: 'linux', title: t('Linux kernel'), sub: t('forwarding table (FIB)'), rank: 0, both: true };
+  if (p.proto === 'Device' || p.proto === 'Direct') return { key: 'ifaces', title: t('Network interfaces'), sub: t('and their addresses'), rank: 1, both: false };
   if (p.proto === 'BGP') {
     const as = peer?.neighbor_as ?? null;
-    return { key: `as:${as}`, title: as == null ? 'BGP neighbors' : `AS ${as}`, sub: 'BGP neighbors', rank: 3, both: true, order: as ?? 0 };
+    return { key: `as:${as}`, title: as == null ? t('BGP neighbors') : `AS ${as}`, sub: t('BGP neighbors'), rank: 3, both: true, order: as ?? 0 };
   }
   return null;
 }
 
 // Builds the whole diagram. `data` is the flab.bgp status reply, `config` the parsed bird.conf or null, `open` the set of group keys
 // the user expanded into one lane per session. Returns
-//   { width, height, lanes, tables, outside, links, edges, groups }
-// lane: { key, names, label, type, group, member, groupKey, sessions, sub, status, x, y, w, h, channels, outside }
-// edge: { id, lane, table, dir: in | out, count, countText, tag: { text, kind, filter, source, title, x, y, w }, blocked, path, stop, strokeWidth }
-// table: { name, x, y, w, h, routes }; outside: { key, title, sub, x, y, w, h, lanes }; link: { outside, lane, path, both }
+//   { width, height, lanes, tables, outside, links, edges }
+// lane: { key, names, label, type, group, member, groupKey, sessions, sub, status, x, y, w, h, edges, outside }
+// edge: { id, lane, names, type, table, afi, dir: in | out, count, countText, tag: { text, kind, filter, source, title, x, y, w }, blocked, path, head, stop, strokeWidth }
+// table: { name, x, y, w, h, routes, flowing }; outside: { key, title, sub, x, y, w, h, lanes }; link: { outside, lane, path, both }
 export function buildFlow(data, config, open = new Set()) {
   const peers = new Map(data.peers.map(p => [p.name, p]));
   const units = data.protocols.map(p => ({ p, peer: peers.get(p.name), template: protocolBlocks(config, p.name).own?.from ?? null }));
@@ -116,12 +117,12 @@ export function buildFlow(data, config, open = new Set()) {
     const first = l.members[0];
     const names = l.members.map(m => m.p.name);
     const up = l.members.filter(m => (m.p.proto === 'BGP' ? m.peer?.state === 'Established' : m.p.state === 'up')).length;
-    const state = first.p.proto === 'BGP' ? (l.members.length > 1 ? `${up} of ${l.members.length} Established` : (first.peer?.state ?? first.p.info ?? first.p.state))
+    const state = first.p.proto === 'BGP' ? (l.members.length > 1 ? t('{up} of {total} Established', { up, total: l.members.length }) : (first.peer?.state ?? first.p.info ?? first.p.state))
       : (first.p.state === 'up' ? 'up' : `${first.p.state}${first.p.info ? ` · ${first.p.info}` : ''}`);
     const lane = {
       key: l.group ? l.groupKey : names[0], names, group: l.group, member: l.member, groupKey: l.groupKey, sessions: l.sessions,
       label: l.group ? commonName(names) : names[0], type: first.p.proto, sub: `${first.p.proto} · ${state}`,
-      status: up === l.members.length ? 'up' : up ? 'warn' : 'down', outside: l.outside, channels: [], edges: [],
+      status: up === l.members.length ? 'up' : up ? 'warn' : 'down', outside: l.outside, edges: [],
     };
     if (l.group) lane.label = `${lane.label} ×${l.members.length}`;
     const known = protocolBlocks(config, first.p.name).own != null;
@@ -139,15 +140,14 @@ export function buildFlow(data, config, open = new Set()) {
         const same = each(key);
         const edge = {
           id: `${lane.key}:${c.afi}:${dir}`, lane: lane.key, names, type: first.p.proto, table: tableName, afi: c.afi, dir, count,
-          countText: policy.blocked ? '' : (l.group && dir === 'out' && same.length === 1 && l.members.length > 1 ? `${same[0]} each` : routes(count)),
+          countText: policy.blocked ? '' : (l.group && dir === 'out' && same.length === 1 && l.members.length > 1 ? t('{n} each', { n: same[0] }) : routes(count)),
           blocked: policy.blocked, strokeWidth: Math.min(7, 1.6 + Math.log2(1 + count)),
-          tag: { text: policy.text + (policy.source === 'default' ? ' · default' : ''), kind: policy.kind, filter: policy.filter, source: policy.source,
-            title: explain(dir, policy, { ...lane, group: l.group, sessions:             l.members.length }, tableName, external, first.p.proto, first.p.proto === 'BGP' ? null : nextHopRoutes(data, names, tableName)) },
+          tag: { text: policy.source === 'default' ? t('{policy} · default', { policy: policy.text }) : policy.text, kind: policy.kind, filter: policy.filter, source: policy.source,
+            title: explain(dir, policy, lane, tableName, external, first.p.proto, first.p.proto === 'BGP' ? null : nextHopRoutes(data, names, tableName)) },
         };
         lane.edges.push(edge);
         edges.push(edge);
       }
-                  lane.channels.push({ afi: c.afi, table: tableName });
     });
     lanes.push(lane);
   }
@@ -167,25 +167,25 @@ export function buildFlow(data, config, open = new Set()) {
   // The tables that edges end at, in order of first appearance, with the edges that really arrive there (a blocked edge stops short).
   const tableNames = [...new Set(edges.map(e => e.table).filter(Boolean))];
   const tables = tableNames.map(name => ({ name, x: F.width - F.tableW, w: F.tableW, flowing: edges.filter(e => e.table === name && !e.blocked) }));
-  for (const t of tables) {
-    t.h = Math.max(F.tableMin, t.flowing.length * F.edgeGap + 16);
-    t.routes = data.local && data.paths ? data.paths.filter(r => r.table === t.name).length + data.local.filter(r => r.table === t.name).length : null;
+  for (const tb of tables) {
+    tb.h = Math.max(F.tableMin, tb.flowing.length * F.edgeGap + 16);
+    tb.routes = data.local && data.paths ? data.paths.filter(r => r.table === tb.name).length + data.local.filter(r => r.table === tb.name).length : null;
   }
-  const tablesH = tables.reduce((n, t) => n + t.h, 0) + Math.max(0, tables.length - 1) * F.tableGap;
+  const tablesH = tables.reduce((n, tb) => n + tb.h, 0) + Math.max(0, tables.length - 1) * F.tableGap;
   const lanesH = lanesBottom - F.pad;
   const bodyH = Math.max(lanesH, tablesH);
   // Both blocks are centered on the taller one.
   const laneShift = (bodyH - lanesH) / 2, tableShift = (bodyH - tablesH) / 2;
   for (const lane of lanes) lane.y += laneShift;
   let ty = F.pad + tableShift;
-  for (const t of tables) { t.y = ty; ty += t.h + F.tableGap; }
+  for (const tb of tables) { tb.y = ty; ty += tb.h + F.tableGap; }
 
   // The ends of every edge: along the lane's side and along the table's, one slot each.
   for (const lane of lanes) {
     const n = lane.edges.length;
     lane.edges.forEach((e, k) => { e.laneY = lane.y + lane.h / 2 + (k - (n - 1) / 2) * F.edgeGap; });
   }
-  for (const t of tables) t.flowing.forEach((e, j) => { e.tableY = t.y + (j + 0.5) * (t.h / t.flowing.length); });
+  for (const tb of tables) tb.flowing.forEach((e, j) => { e.tableY = tb.y + (j + 0.5) * (tb.h / tb.flowing.length); });
   const x1 = F.laneX + F.laneW, x2 = F.width - F.tableW;
   for (const e of edges) {
     // The tag says which way the edge goes, as the legend does: → into the table (import), ← out of it (export).
@@ -232,9 +232,9 @@ export function buildFlow(data, config, open = new Set()) {
     o.h = bottom - top;
     if (o.key.startsWith('as:')) {
       const neighbors = o.lanes.reduce((n, l) => n + (l.group ? l.sessions : 1), 0);
-      o.sub = `${neighbors} BGP neighbor${neighbors === 1 ? '' : 's'}`;
+      o.sub = tn('{n} BGP neighbor', '{n} BGP neighbors', neighbors);
     }
-    for (const l of o.lanes) links.push({ outside: o.key, lane: l.key, both: o.both, path: `M${F.outsideW} ${l.y + l.h / 2}H${F.laneX}`, y: l.y + l.h / 2 });
+    for (const l of o.lanes) links.push({ outside: o.key, lane: l.key, both: o.both, path: `M${F.outsideW} ${l.y + l.h / 2}H${F.laneX}` });
   }
 
   const height = F.pad * 2 + bodyH;
@@ -249,7 +249,7 @@ export function buildFlow(data, config, open = new Set()) {
 export const LIST_MAX = 500;
 export function edgeRoutes(data, edge) {
   const names = new Set(edge.names);
-  const who = edge.names.length > 1 ? `${edge.names.length} sessions (${edge.names.join(', ')})` : edge.names[0];
+  const who = edge.names.length > 1 ? t('{n} sessions ({names})', { n: edge.names.length, names: edge.names.join(', ') }) : edge.names[0];
   const sameTable = r => r.table == null || edge.table == null || r.table === edge.table;
   let kind, rows;
   if (edge.dir === 'in') {
@@ -263,9 +263,10 @@ export function edgeRoutes(data, edge) {
       for (const r of entries ?? []) if (sameTable(r)) rows.push({ ...r, to: name });
     }
   }
-  const subtitle = `${edge.dir === 'in' ? 'into' : 'out of'} ${edge.table ?? 'its table'} · ${edge.tag.text.slice(2)}`;
+  const vars = { table: edge.table ?? t('its table'), policy: edge.tag.text.slice(2) };
+  const subtitle = edge.dir === 'in' ? t('into {table} · {policy}', vars) : t('out of {table} · {policy}', vars);
   return {
     kind, rows: rows.slice(0, LIST_MAX), capped: rows.length > LIST_MAX, total: rows.length,
-    title: edge.dir === 'in' ? `Routes imported from ${who}` : `Routes exported to ${who}`, subtitle,
+    title: edge.dir === 'in' ? t('Routes imported from {who}', { who }) : t('Routes exported to {who}', { who }), subtitle,
   };
 }

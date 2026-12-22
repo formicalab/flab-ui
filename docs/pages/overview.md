@@ -11,6 +11,8 @@ The page the UI opens with, refreshed every 10 s. It has two parts: **stat cards
 
 A click on a card opens the section that explains it (System, Internet, CPU and memory, Temperatures, Storage); the move takes a history entry, so Back returns to the section that was open.
 
+Under the stat cards a banner appears only when needed: a TLS certificate that expired or expires within 30 days (from `flab.system certs`), or a UPS that is on battery, low, in alarm or counting down to shutdown (from `flab.ups`).
+
 **Sections** (the one on show is kept across the refresh):
 - **System** (group Router): the model, host name and release in the card header, then the build (the revision; the tooltip has the description and the build time), kernel, processor, target, board name, build date, when the router started and its load average (1, 5 and 15 minutes).
 - **Internet** (group Router): the *Internet connectivity* card and the *IPv6 delegation* card.
@@ -32,11 +34,10 @@ used/free/total bytes and utilization, for the root overlay, flash, temporary an
 
 **CPU load** comes from `flab.system cpu`, which returns the kernel's cumulative counters from
 `/proc/stat` (plus load average and task counts). Utilization is a rate, so the browser derives it from
-the difference between two successive samples (`overview/cpu.js`): total busy percentage (the CPU stat card), the busy history of the last minutes as a chart (the card), a stacked bar per
+the difference between two successive samples (`overview/cpu.js`): total busy percentage (the stat card), the busy history of the last minutes as a chart, a stacked bar per
 state (user, system, interrupts = irq + softirq, I/O wait, steal) and one bar per core. "Busy" excludes idle and I/O wait, like top and htop. On a router the interrupts share is worth
 watching: packet forwarding and Wi-Fi show up as softirq. The first visit takes a second sample a moment after
-the first, so numbers appear immediately; the history restarts if the router uptime shows a gap longer than
-20 s (page paused or not open), since a delta over minutes would be a misleading average.
+the first; the history restarts after a gap longer than 20 s.
 
 **Memory** is one stacked bar of what the memory holds (used, buffers, cached; the rest is free) with each part's amount and share, then the memory programs can still take and the swap in use.
 

@@ -3,7 +3,7 @@
 //   1. Enabled DNAT port forwards (redirects) matching src, dest, proto, and src_dport
 //   2. Enabled traffic rules in configuration order matching src, dest, proto, and dest_port
 //   3. Zone policy (input / output / intra-zone forward), inter-zone forwarding, or global defaults fallback.
-import { ROUTER } from './model.js';
+import { covers, ROUTER } from './model.js';
 
 // Canonical IP protocol name <-> IANA number map so rules using either form (e.g. "esp" or "50") match identically.
 const PROTO_NUM = {
@@ -13,11 +13,13 @@ const PROTO_NUM = {
 };
 const PORT_PROTO_NUMS = new Set(['6', '17', '132', '136']);
 
+// The IANA number of a protocol name, or the trimmed lower-case input when it is not in the table (it may already be a number).
 export function normalizeProto(p) {
   const s = String(p ?? '').trim().toLowerCase();
   return PROTO_NUM[s] ?? s;
 }
 
+// Whether the protocol (name or number) has ports, so a port can be given for it.
 export function protoHasPort(p) {
   return PORT_PROTO_NUMS.has(normalizeProto(p));
 }
@@ -65,15 +67,13 @@ export function simulatePacket(fw, { src, dest, proto = 'tcp', port = null }) {
   const zones = (fw.zones ?? []).filter(z => z.enabled);
   const byName = new Map(zones.map(z => [z.name, z]));
   const names = zones.map(z => z.name);
-  const hasSrc = r => (r.src === '*' ? names.includes(src) : r.src ? r.src === src : src === ROUTER);
-  const hasDest = r => (r.dest === '*' ? names.includes(dest) : r.dest ? r.dest === dest : dest === ROUTER);
 
   // 1. Enabled DNAT port forwards (evaluated in prerouting before forward/input).
   let redirNum = 0;
   for (const r of fw.redirects ?? []) {
     if (!r.removed) redirNum++;
     if (!r.enabled || r.kind === 'nat' || r.target !== 'DNAT') continue;
-    if (!hasSrc(r) || !hasDest(r)) continue;
+    if (!covers(r, src, dest, names)) continue;
     if (!protoMatches(r.proto, proto, r.family)) continue;
     if (!portMatches(r.src_dport, port)) continue;
     return { verdict: 'DNAT', source: 'redirect', id: r.id, num: redirNum, name: r.name || r.key || r.id || 'redirect', destIp: [].concat(r.dest_ip ?? []).join(', '), destPort: [].concat(r.dest_port ?? []).join(', ') };
@@ -84,7 +84,7 @@ export function simulatePacket(fw, { src, dest, proto = 'tcp', port = null }) {
   for (const r of fw.rules ?? []) {
     if (!r.removed) ruleNum++;
     if (!r.enabled) continue;
-    if (!hasSrc(r) || !hasDest(r)) continue;
+    if (!covers(r, src, dest, names)) continue;
     if (!protoMatches(r.proto, proto, r.family)) continue;
     if (!portMatches(r.dest_port, port)) continue;
     return { verdict: String(r.target || 'ACCEPT').toUpperCase(), source: 'rule', id: r.id, num: ruleNum, name: r.name || r.key || r.id || 'rule' };

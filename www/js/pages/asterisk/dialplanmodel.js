@@ -9,6 +9,7 @@ import { t } from '../../core/i18n.js';
 // Whether an extension name is a pattern (it starts with "_").
 const isPattern = name => typeof name === 'string' && name.startsWith('_');
 
+// The digits, and the set of those from `from` to `to` (for the X, Z and N elements).
 const DIGITS = '0123456789';
 const range = (from, to) => new Set([...DIGITS.slice(+from, +to + 1)]);
 

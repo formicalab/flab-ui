@@ -1,34 +1,20 @@
 // Copying text to the clipboard: full buttons (Toolbox) and subtle inline icon buttons for addresses/prefixes.
-import { h } from './dom.js';
+import { h, svgEl } from './dom.js';
 import { icon } from './icons.js';
 import { button } from './ui.js';
 import { t } from './i18n.js';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
+// The two outlines of the copy icon.
+const COPY_PATHS = [
+  'M7 7m0 2.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667z',
+  'M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1',
+];
 
 // Tabler-style outline copy icon (14x14), kept inline so it does not require regenerating the icon sprite.
-function copyIcon() {
-  const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('width', '14');
-  svg.setAttribute('height', '14');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '2');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.classList.add('icon-inline');
-  for (const d of [
-    'M7 7m0 2.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667z',
-    'M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1',
-  ]) {
-    const p = document.createElementNS(SVG_NS, 'path');
-    p.setAttribute('d', d);
-    svg.append(p);
-  }
-  return svg;
-}
+const copyIcon = () => svgEl('svg', {
+  width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2,
+  'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: 'icon-inline',
+}, COPY_PATHS.map(d => svgEl('path', { d })));
 
 // Copies `text` to the clipboard (the async API where the page may use it, a selected textarea otherwise). Resolves to
 // whether it worked.

@@ -12,6 +12,7 @@ import { button, muted } from '../../core/ui.js';
 import { note } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
 import { openDialog } from '../../core/modal.js';
+import { t, tn } from '../../core/i18n.js';
 import { loadWired } from '../network/shared.js';
 import { APPLY_SECONDS, CONFIG, SETTLE_MS, changesOf, checkApplied, downAfter, draftFrom, isDirty, plan, problems, readNetwork, risksOf } from './model.js';
 
@@ -29,7 +30,7 @@ async function readAfter() {
     try {
       const [reply, dump] = await Promise.all([ubus('flab.network', 'config'), ubus('network.interface', 'dump')]);
       const cfg = readNetwork(reply);
-      if (!cfg.available) throw new Error('the router did not return the network configuration');
+      if (!cfg.available) throw new Error(t('the router did not return the network configuration'));
       const after = { cfg, ifs: dump?.interface ?? [] };
       after.down = downAfter(base, draft, after.ifs);
       if (!after.down.length || last) return after;
@@ -47,15 +48,15 @@ function confirmSave(base, draft) {
   if (!risks.length) return Promise.resolve(true);
   return new Promise(resolve => {
     let go = false;
-    const apply = button('Apply the change', 'check2', () => { go = true; dialog.close(); }, 'btn-primary');
-    const cancel = button('Cancel', 'x-lg', () => dialog.close());
+    const apply = button(t('Apply the change'), 'check2', () => { go = true; dialog.close(); }, 'btn-primary');
+    const cancel = button(t('Cancel'), 'x-lg', () => dialog.close());
     const dialog = openDialog({
-      title: 'This change can cut your connection',
-      subtitle: `${risks.length} risk${risks.length === 1 ? '' : 's'}`,
+      title: t('This change can cut your connection'),
+      subtitle: tn('{n} risk', '{n} risks', risks.length),
       staticBackdrop: true,
       body: h('div', { className: 'vstack gap-3' },
         h('ul', { className: 'mb-0 ps-3' }, risks.map(r => h('li', { className: 'mb-2' }, r))),
-        h('p', { className: 'text-secondary small mb-0' }, `The router applies the change and this page then checks that it can still read the configuration and that the interfaces that were up still are. If it cannot, or if you close the page, the router restores the previous configuration by itself after ${APPLY_SECONDS} seconds. Keep a second way to reach the router (a console or another port) while you do this.`)),
+        h('p', { className: 'text-secondary small mb-0' }, t('The router applies the change and this page then checks that it can still read the configuration and that the interfaces that were up still are. If it cannot, or if you close the page, the router restores the previous configuration by itself after {seconds} seconds. Keep a second way to reach the router (a console or another port) while you do this.', { seconds: APPLY_SECONDS }))),
       footer: [cancel, apply],
       onClose: () => resolve(go),
     });
@@ -109,10 +110,10 @@ export function editContext(data, rerender) {
 // The notes above the board: a read-only login, staged leftovers, or why there is no editor.
 export function editNotes(data) {
   if (!data.cfg?.available) {
-    return [note('info', 'The network settings cannot be edited here: the router does not offer the configuration to this login (the flab.network plugin is out of date or this login may not read it), so only what the router is doing is shown.')];
+    return [note('info', t('The network settings cannot be edited here: the router does not offer the configuration to this login (the flab.network plugin is out of date or this login may not read it), so only what the router is doing is shown.'))];
   }
   return editor.notes(data).filter(Boolean);
 }
 
 // A muted line telling how a saved change is protected.
-export const safetyNote = () => muted(`Saving applies the change with an automatic rollback after ${APPLY_SECONDS} seconds unless the page confirms that the router still works.`);
+export const safetyNote = () => muted(t('Saving applies the change with an automatic rollback after {seconds} seconds unless the page confirms that the router still works.', { seconds: APPLY_SECONDS }));

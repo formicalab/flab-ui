@@ -1,6 +1,6 @@
 // The System card of the Overview: which router this is and what it runs.
 import { h } from '../../core/dom.js';
-import { cardHead, datagrid, datagridItem } from '../../core/ui.js';
+import { cardHead, datagrid, datagridItem, mono } from '../../core/ui.js';
 import { getLocale, t } from '../../core/i18n.js';
 
 // Hover text of the build line: the full description and, when known, when the image was built.
@@ -14,7 +14,6 @@ function buildTitle(release) {
 export function systemCard(b, info) {
   const load = info.load.map(l => (l / 65536).toFixed(2));
   const release = b.release ?? {};
-  const mono = text => h('span', { className: 'font-monospace' }, text);
   return h('div', { className: 'card ov-system' },
     cardHead({ iconName: 'router', title: b.model, subtitle: [b.hostname, `${release.distribution ?? 'OpenWrt'} ${release.version ?? ''}`.trim()].filter(Boolean).join(' · ') }),
     h('div', { className: 'card-body' }, datagrid([

@@ -3,9 +3,10 @@
 import { h } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
 import { ubus } from '../../core/ubus.js';
-import { alert, badge, button, mono, muted } from '../../core/ui.js';
+import { alert, badge, button, closeButton, mono, muted } from '../../core/ui.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
+// An SVG element with attributes (null ones skipped) and children; strings become text nodes.
 const svgEl = (tag, attrs = {}, ...kids) => {
   const el = document.createElementNS(SVG_NS, tag);
   for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, String(v));
@@ -21,17 +22,19 @@ const DB_MAX = -25;
 // Module-level scan cache per radio name so results survive polling redraws.
 const scans = new Map();
 
+// The cached scan state of a radio, empty when it was never scanned.
 function getScan(name) {
   return scans.get(name) ?? { loading: false, error: null, data: null };
 }
 
+// Scans a radio, keeping the previous results while the new scan runs, and repaints before and after.
 async function runScan(radio, redraw) {
   const prev = getScan(radio);
   scans.set(radio, { loading: true, error: null, data: prev.data });
   redraw();
   try {
     const res = await ubus('flab.radio', 'scan', { radio });
-    if (!res?.ok) scans.set(radio, { loading: false, error: res?.error ?? 'Scan failed.', data: prev.data });
+    if (!res?.ok) scans.set(radio, { loading: false, error: res?.key ? t(res.key, res.vars) : t(res?.error ?? 'Scan failed.'), data: prev.data });
     else scans.set(radio, { loading: false, error: null, data: res });
   } catch (err) {
     scans.set(radio, { loading: false, error: err?.message ?? String(err), data: prev.data });
@@ -41,11 +44,11 @@ async function runScan(radio, redraw) {
 
 // Frequency bounds (MHz) for the spectrum chart of radio `r`.
 function freqBounds(r, neighbors) {
+  if (r.band === '2g') return [2400, 2495];
   const chFreqs = (r.channels ?? []).filter(c => !c.disabled).map(c => c.freq);
   const apFreqs = neighbors.flatMap(n => [n.center_freq - (n.width ?? 20) / 2, n.center_freq + (n.width ?? 20) / 2]);
   const liveFreqs = r.live?.freq ? [r.live.freq - (r.live.width ?? 20) / 2, r.live.freq + (r.live.width ?? 20) / 2] : [];
   const all = [...chFreqs, ...apFreqs, ...liveFreqs].filter(Number.isFinite);
-  if (r.band === '2g') return [2400, 2495];
   if (!all.length) return [5170, 5835];
   return [Math.min(...all) - 15, Math.max(...all) + 15];
 }
@@ -79,6 +82,12 @@ export function cleanestChannels(r, neighbors) {
   return scored.slice(0, 3);
 }
 
+// The neighbors without this radio's own BSSs.
+function externalAps(r, neighbors) {
+  const own = new Set((r.interfaces ?? []).map(i => i.bssid?.toLowerCase()).filter(Boolean));
+  return neighbors.filter(n => !own.has(n.bssid?.toLowerCase()));
+}
+
 // Interactive SVG spectrum chart of neighbor APs + this radio's live channel.
 function spectrumSvg(r, neighbors) {
   const W = 760, H = 220;
@@ -87,8 +96,7 @@ function spectrumSvg(r, neighbors) {
   const plotH = H - pad.top - pad.bottom;
   const yBase = pad.top + plotH;
 
-  const ownBssids = new Set((r.interfaces ?? []).map(i => i.bssid?.toLowerCase()).filter(Boolean));
-  const external = neighbors.filter(n => !ownBssids.has(n.bssid?.toLowerCase()));
+  const external = externalAps(r, neighbors);
   const [fMin, fMax] = freqBounds(r, external);
   const xOf = f => pad.left + ((f - fMin) / (fMax - fMin || 1)) * plotW;
   const yOf = db => {
@@ -119,7 +127,7 @@ function spectrumSvg(r, neighbors) {
       svgEl('text', { x, y: yBase + 16, 'text-anchor': 'middle', fill: primary2g ? 'var(--tblr-body-color, #212529)' : 'var(--tblr-secondary, #6c757d)', 'font-weight': primary2g ? '600' : '400', 'font-size': 10 }, String(c.channel))
     );
   }
-  ticks.push(svgEl('text', { x: pad.left + plotW / 2, y: H - 4, 'text-anchor': 'middle', fill: 'var(--tblr-secondary, #6c757d)', 'font-size': 10 }, 'Channel'));
+  ticks.push(svgEl('text', { x: pad.left + plotW / 2, y: H - 4, 'text-anchor': 'middle', fill: 'var(--tblr-secondary, #6c757d)', 'font-size': 10 }, t('Channel')));
 
   // Neighbor AP lobes (draw weakest first so strongest sit on top).
   const lobes = [];
@@ -129,11 +137,11 @@ function spectrumSvg(r, neighbors) {
     const cx = xOf(n.center_freq ?? n.freq);
     const hw = Math.max(8, (xOf((n.center_freq ?? n.freq) + (n.width ?? 20) / 2) - xOf((n.center_freq ?? n.freq) - (n.width ?? 20) / 2)) / 2);
     const yPeak = yOf(n.signal);
-    const name = n.ssid || '(hidden)';
+    const name = n.ssid || t('(hidden)');
     const path = svgEl('path', {
       d: lobePath(cx, hw, yPeak, yBase),
       fill: color, 'fill-opacity': '0.16', stroke: color, 'stroke-width': '1.6',
-    }, svgEl('title', {}, `${name} · ${n.bssid}\nCh ${n.channel ?? '?'} (${n.width} MHz) · ${n.signal} dBm · ${n.security}`));
+    }, svgEl('title', {}, `${name} · ${n.bssid}\n${t('Ch {channel} ({width} MHz) · {signal} dBm · {security}', { channel: n.channel ?? '?', width: n.width, signal: n.signal, security: securityText(n.security) })}`));
     lobes.push(path);
   });
 
@@ -149,14 +157,14 @@ function spectrumSvg(r, neighbors) {
   const own = [];
   if (r.live?.freq) {
     const w = r.live.width ?? 20;
-    const cf = r.live.center_freq1 ?? r.live.freq;
+    const cf = r.live.center ?? r.live.freq;
     const xL = xOf(cf - w / 2), xR = xOf(cf + w / 2);
     const yOwn = pad.top + 6;
     own.push(
       svgEl('rect', { x: xL, y: yOwn, width: Math.max(6, xR - xL), height: yBase - yOwn, fill: '#0ca678', 'fill-opacity': '0.12', stroke: '#0ca678', 'stroke-width': '1.8', 'stroke-dasharray': '5 3', rx: 3 },
-        svgEl('title', {}, `This radio (${r.name}): ch ${r.live.channel} · ${w} MHz`)),
+        svgEl('title', {}, t('This radio ({name}): ch {channel} · {width} MHz', { name: r.name, channel: r.live.channel, width: w }))),
       svgEl('text', { x: (xL + xR) / 2, y: yOwn + 13, 'text-anchor': 'middle', fill: '#0ca678', 'font-size': 10, 'font-weight': '600' },
-        `This radio · ch ${r.live.channel} (${w} MHz)`)
+        t('This radio · ch {channel} ({width} MHz)', { channel: r.live.channel, width: w }))
     );
   }
 
@@ -167,10 +175,12 @@ function spectrumSvg(r, neighbors) {
   return h('div', { className: 'border rounded p-2 bg-surface-secondary' }, svg);
 }
 
+// The security of a neighbor; "Open" is kept apart from the catalog's verb "Open".
+const securityText = s => (s && s !== 'Open' ? s : t('Open{network}', { network: '' }));
+
 // Neighbor table below the spectrum SVG.
 function neighborTable(r, neighbors) {
-  const ownBssids = new Set((r.interfaces ?? []).map(i => i.bssid?.toLowerCase()).filter(Boolean));
-  const external = neighbors.filter(n => !ownBssids.has(n.bssid?.toLowerCase()));
+  const external = externalAps(r, neighbors);
   if (!external.length) return muted(t('No neighboring access points were heard.'));
   return h('div', { className: 'table-responsive' },
     h('table', { className: 'table table-sm table-vcenter mb-0' },
@@ -183,7 +193,7 @@ function neighborTable(r, neighbors) {
           h('td', {}, n.channel != null ? String(n.channel) : '–'),
           h('td', {}, `${n.width ?? 20} MHz`),
           h('td', {}, badge(`${n.signal} dBm`, sigKind)),
-          h('td', {}, badge(n.security ?? 'Open', n.security === 'Open' ? 'warning' : '')));
+          h('td', {}, badge(securityText(n.security), n.security === 'Open' ? 'warning' : '')));
       }))));
 }
 
@@ -200,10 +210,10 @@ export function spectrumSection(r, redraw) {
   if (!st.loading && !st.error && !st.data) return null;
   const neighbors = st.data?.neighbors ?? [];
   const best = st.data ? cleanestChannels(r, neighbors) : [];
-  const dismiss = button('', 'x', () => { scans.delete(r.name); redraw(); }, 'btn-icon btn-ghost-secondary btn-sm', { title: t('Close spectrum'), ariaLabel: t('Close spectrum') });
+  const dismiss = closeButton(() => { scans.delete(r.name); redraw(); }, 'Close spectrum');
 
   const bodyKids = [];
-  if (st.error) bodyKids.push(alert(st.error, 'warning'));
+  if (st.error) bodyKids.push(alert('warning', 'exclamation-triangle', null, st.error));
   if (st.loading && !st.data) {
     bodyKids.push(muted(t('Scanning neighboring access points…')));
   } else if (st.data) {

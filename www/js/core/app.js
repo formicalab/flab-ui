@@ -49,6 +49,12 @@ let shell = null;
 // The first registered page opens when the URL has no hash.
 const defaultPageId = basePages[0].id;
 
+// The skip link is written in index.html, so it is translated here.
+const translateSkipLink = () => {
+  const link = document.querySelector?.('.skip-link');
+  if (link) link.textContent = t('Skip to main content');
+};
+
 // h() sets properties, which most data-* and aria-* attributes do not have: set those as attributes.
 const withAttrs = (node, attrs) => {
   for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
@@ -60,7 +66,6 @@ const withAttrs = (node, attrs) => {
 const navContent = (iconName, label) => [
   h('span', { className: 'nav-link-icon' }, icon(iconName, 20)),
   h('span', { className: 'nav-link-title' }, label)];
-
 // The menu: a group with one page is a link, a group with several is a drop-down. Returns the <ul>, and fills `links` with what shows
 // each page as the open one.
 function buildMenuBar(menu, links) {
@@ -107,6 +112,7 @@ function buildShell(menu) {
   let lastUpdatedAt = 0;
   let lastEffMs = null;
   let lastPaused = false;
+  // The cue beside the last-read time: "Paused", or "Stale" once a poll is overdue by 2.5 periods (at least 30 s).
   const syncStale = () => {
     if (lastPaused && lastEffMs) {
       stamp.classList.remove('text-warning');
@@ -141,7 +147,14 @@ function buildShell(menu) {
     setRefreshOverride(value);
     reschedule?.();
   };
+  // What the interval menu was last built from.
+  let menuKey = null;
+  // Fills the interval drop-down (and its copy in the user menu on narrow screens) with the choices, marking the one in use. Rebuilt only when the
+  // period or the override changed, so a poll or a focus change does not replace the items of an open menu.
   const renderIntervalMenu = (pageMs, override) => {
+    const key = `${pageMs}|${override}`;
+    if (key === menuKey) return;
+    menuKey = key;
     const item = (label, value, active) => h('button', {
       type: 'button',
       className: `dropdown-item d-flex align-items-center justify-content-between gap-3${active ? ' active' : ''}`,
@@ -177,6 +190,7 @@ function buildShell(menu) {
     h('div', { className: 'card' },
       h('div', { className: 'card-header' }, h('h2', { className: 'card-title' }, t('Configuration changes'))),
       h('div', { className: 'card-body vstack gap-3', style: 'max-height: 70vh; overflow-y: auto' }, draftHost, otherDraftsHost, pendingText)));
+  // Closes the bell's drop-down (after Save, Discard, a Show or Open button), also when Tabler's script made no instance for it.
   const closeBell = () => {
     const inst = globalThis.tabler?.Dropdown?.getInstance?.(bellLink);
     if (inst) { inst.hide(); return; }
@@ -188,6 +202,7 @@ function buildShell(menu) {
   const bell = h('div', { className: 'nav-item dropdown' }, bellLink, bellMenu);
   // The unsaved edits of the open page, unsaved drafts remembered on other visited routes, and changes staged in the session.
   const bellState = { staged: 0, editors: [], routeId: null, routeLabel: '', byRoute: new Map() };
+  // Redraws the bell's badge and its list of drafts from bellState.
   const paintBell = () => {
     const curCount = bellState.editors.reduce((n, e) => n + e.pendingState.count, 0);
     const curInvalid = bellState.editors.some(e => e.pendingState.invalid);
@@ -224,6 +239,7 @@ function buildShell(menu) {
 
   const userName = h('div', {}, 'root');
   const userRole = h('div', { className: 'mt-1 small text-secondary' }, t('Administrator'));
+  // Another language rebuilds the whole shell and the page, since both translate while building.
   const switchLocale = async id => {
     if (id === getLocale()) return;
     await setLocale(id);
@@ -284,7 +300,7 @@ function buildShell(menu) {
         h('div', { className: 'd-flex me-3' }, bell),
         user)));
 
-  const menuNav = withAttrs(h('nav', {}, buildMenuBar(menu, links)), { 'aria-label': 'Primary', 'data-bs-toggle': 'nav-overflow' });
+  const menuNav = withAttrs(h('nav', {}, buildMenuBar(menu, links)), { 'aria-label': t('Primary'), 'data-bs-toggle': 'nav-overflow' });
   menuNav.className = 'nav-overflow';
   const menuRow = h('header', { className: 'fl-menu navbar-expand-md d-print-none' },
     h('div', { className: 'collapse navbar-collapse', id: 'navbar-menu' },
@@ -321,7 +337,8 @@ function buildShell(menu) {
   const overflow = globalThis.tabler?.NavOverflow?.getOrCreateInstance(menuNav);
 
   return {
-    root, pauseSlot, pretitle, title, actions, views, banner, pollError, summary, results, stamp,
+    root, pauseSlot, pretitle, actions, views, banner, pollError, summary, results, stamp,
+    // When the page was last read, for the stale cue.
     setUpdatedAt: ts => { lastUpdatedAt = ts; syncStale(); },
     syncStale,
     // Spins the Refresh icon and prevents double-clicks while a manual reload is in flight.
@@ -368,15 +385,19 @@ function buildShell(menu) {
       model.textContent = b?.model ?? '';
       if (typeof document !== 'undefined') document.title = title.textContent ? `${title.textContent} · ${hostname.textContent}` : hostname.textContent;
     },
+    // The title of the page, in the header and in the browser tab.
     setPageTitle: label => {
       title.textContent = label;
       if (typeof document !== 'undefined') document.title = label ? `${label} · ${hostname.textContent}` : hostname.textContent;
     },
+    // Unsaved edits on any visited page, for the warning before the tab is closed.
     hasUnsaved: () => bellState.editors.some(e => e.pendingState.count > 0) || bellState.byRoute.size > 0,
+    // The route the bell attributes the page's drafts to.
     setRoute: (id, label) => {
       bellState.routeId = id;
       bellState.routeLabel = label;
     },
+    // Forgets the drafts remembered from other pages (on sign-out and session expiry).
     clearDrafts: () => { bellState.byRoute.clear(); },
     setUser: () => { userName.textContent = sessionUser() ?? 'root'; userRole.textContent = can('uci', 'set') ? t('Administrator') : t('Read-only'); },
     // Uptime and load, and the pending-changes bell.
@@ -415,6 +436,7 @@ function ensureShell() {
 // Reads the uptime and the staged changes for the top row. Called after a page load, and at most every 10 s, so that a paused page
 // also stops the traffic and the session can end for inactivity as before.
 let statusAt = 0;
+// See above; a failed call just leaves that part as it was.
 async function updateStatus() {
   if (Date.now() - statusAt < 10_000) return;
   statusAt = Date.now();
@@ -430,19 +452,25 @@ const columns = nodes => nodes.map(node => h('div', { className: 'col-12' }, nod
 const scrollByRoute = new Map();
 let activeRoute = null;
 
-// Renders the page named by the URL hash (shell, menu, page header) and starts its refresh loop.
-// Runs on start and on every hashchange; shows the login form first when there is no session.
-async function route() {
-  if (activeRoute && typeof window !== 'undefined') scrollByRoute.set(activeRoute, window.scrollY);
+// Stops the open page: its poll timer and its page-owned timers, and forgets its refresh hooks.
+function stopPage() {
   clearInterval(timer);
   leavePage?.();
   leavePage = null;
   refresh = null;
   reloadNow = null;
   reschedule = null;
+}
+
+// Renders the page named by the URL hash (shell, menu, page header) and starts its refresh loop.
+// Runs on start and on every hashchange; shows the login form first when there is no session.
+async function route() {
+  if (activeRoute && typeof window !== 'undefined') scrollByRoute.set(activeRoute, window.scrollY);
+  stopPage();
   const mine = ++routeNo;
   // Invalidate pending imports and requests even when this navigation opens login or redirects an alias.
   const current = () => mine === routeNo;
+  translateSkipLink();
   if (!hasSession()) return showLogin(route);
   // Once per page load, after sign-in (the check is an authenticated call): replace browser-cached files that
   // the router no longer has; when that reloads the page, this route is abandoned.
@@ -457,6 +485,7 @@ async function route() {
       pages = installedPages(reply?.modules);
       setInstalledLocales(reply?.languages);
       await loadLocale();
+      translateSkipLink();
       modulesLoaded = true;
     } catch (e) {
       if (e instanceof AuthError) return expire();
@@ -525,6 +554,7 @@ async function route() {
   if (!current()) return;
   entry.activate?.(module);
   const page = module.default;
+  // The period of the page in ms (a page may compute it), or null when it does not refresh by itself.
   const pageInterval = () => {
     const ms = typeof page.interval === 'function' ? page.interval() : page.interval;
     return Number.isFinite(ms) && ms > 0 ? ms : null;
@@ -684,12 +714,7 @@ async function route() {
 // request still in flight give up instead of drawing over the sign-in screen.
 function expire() {
   ++routeNo;
-  clearInterval(timer);
-  leavePage?.();
-  leavePage = null;
-  refresh = null;
-  reloadNow = null;
-  reschedule = null;
+  stopPage();
   shell?.clearDrafts?.();
   disposeWidgets(shell?.root);
   clearSession();
@@ -701,12 +726,7 @@ function expire() {
 // own choice or the router could not be told to end the session).
 async function signOut(message) {
   const mine = ++routeNo;
-  clearInterval(timer);
-  leavePage?.();
-  leavePage = null;
-  refresh = null;
-  reloadNow = null;
-  reschedule = null;
+  stopPage();
   shell?.clearDrafts?.();
   disposeWidgets(shell?.root);
   hideNotice();
@@ -720,7 +740,9 @@ async function signOut(message) {
 // close to its idle limit offers "Stay signed in", which makes a cheap call; one that nears its maximum age cannot
 // be extended, so the user is told to finish.
 let notice = null;
+// Removes the session notice, if shown.
 function hideNotice() { notice?.remove(); notice = null; }
+// Shows the notice for `info` (from sessionNotice), or updates the text of the one already up.
 function showNotice(info) {
   const text = info.kind === 'age'
     ? t('This session reaches its maximum age in {seconds} s. Finish your work; you will have to sign in again.', { seconds: info.seconds })
@@ -803,6 +825,19 @@ export function start() {
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh?.(); checkSession(); } });
   document.addEventListener('keydown', onShortcut);
+  // The skip link moves the focus to the page content. Following its #content hash would be read as a route (and open Overview).
+  document.querySelector?.('.skip-link')?.addEventListener('click', e => {
+    e.preventDefault();
+    const main = byId('content');
+    if (!main) return;
+    main.tabIndex = -1;
+    main.focus();
+  });
+  // The installed languages are known only after sign-in: the stored choice is tried so that the sign-in screen is in that language too.
+  try {
+    const saved = globalThis.localStorage?.getItem('flab-lang');
+    if (saved) setInstalledLocales([{ id: saved }]);
+  } catch { /* no storage: English until sign-in */ }
   loadLocale().then(route);
 }
 

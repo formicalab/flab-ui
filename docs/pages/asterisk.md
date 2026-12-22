@@ -1,15 +1,16 @@
 # Asterisk (route `#asterisk`, optional `flab-ui-mod-asterisk`)
-The PBX of the router, read only apart from three reload buttons. One menu beside the page title: Overview (which holds the daemon, SIP and the calls), then, after a separator line, the Dialplan and, after another, Configuration files; only the open view is polled (Calls in progress every 3 s, the rest of Overview and Dialplan every 10 s, Configuration not at all: Refresh reads it again). Data comes from the `flab.asterisk` plugin, which talks to
-Asterisk through its CLI (`asterisk -rx '<command>'`, over the control socket). The only change the page can make is a
-reload (see Reload below): there is no originate and no edit. The page is built for Asterisk 23, the version in the
-OpenWrt telephony feed; the parsers skip lines they do not know, so another version loses fields instead of breaking.
+The PBX of the router, read only apart from the three reload buttons and Asterisk's in-memory PJSIP Logger. One drop-down beside
+the page title: Overview (daemon, SIP and calls), Dialplan and, after separators, Configuration files. Only the open view is polled
+(Calls in progress every 3 s, the PJSIP Logger every 2 s while capturing, the rest of Overview and Dialplan every 10 s;
+Configuration files only on Refresh). Data comes from the `flab.asterisk` plugin, which talks to Asterisk through its CLI
+(`asterisk -rx`). There is no originate and no edit. The page is built for Asterisk 23, the version in the OpenWrt telephony feed;
+the parsers skip lines they do not know.
 
 ## Layout
-Every tab follows the layout of the other pages: stat cards on top, then Tabler's settings layout (`core/sections.js`), the parts of
-the tab listed at the left and the one on show in a card at the right. `parts.js` has the two helpers: `acard(icon, title, body, {subtitle, end})` (a card with the standard header) and
-`sectioned(key, label, items, build, {current, footer, onPick})` (a settings layout whose prefix is `ast-<key>`; the section on show is
-remembered in `state.sec`). The sections are: Overview (Asterisk daemon; Transports under *Network*; Registrations, Signalling, Endpoints, AORs, Contacts under *SIP*; Calls in progress, Recent calls; Warnings and errors),
-Dialplan (under *Routing* the Routing map and the Number tester; then All extensions, one per context, plus the global
+Stat cards on top, then Tabler's settings layout (`core/sections.js`) with the parts of the view listed at the left. Overview holds
+the Asterisk daemon; Transports under *Network*; Registrations, Signalling, Endpoints, AORs and Contacts under *SIP*; Calls in
+progress and Recent calls; Warnings and errors and the PJSIP Logger. Dialplan holds the Routing map, the Number tester, All
+extensions, one section per context and the global
 variables) and Configuration files (one per file).
 
 ## Reload
@@ -33,41 +34,28 @@ Overview banner about a configuration file changed after the last load points he
 - The daemon card: version, PJPROJECT version, uptime, last reload, process id and resident memory, call counters and
   limit, what is exposed (AMI, AMI over HTTP, realtime), whether CDR has a backend, the logger channels, the directories,
   and, in a card of their own below it, the loaded modules as chips (their descriptions are tooltips).
-- The transports and the SIP sections (registrations, signalling, endpoints, AORs, contacts; the read of SIP happens only while one of them is on show, and the endpoint filter by text and role appears beside the menu only on Endpoints), the recent warnings and errors of `/var/log/asterisk/messages.log`
-  (the last 30; NOTICE lines are kept because the reason of a failed call is often one), and **PJSIP Logger** (under *Log*): a live SIP packet trace backed by Asterisk's in-memory `res_pjsip_history.so` ring buffer (`pjsip set history on/off/clear`, `pjsip show history`, `pjsip show history entry <n>`), polled every 2 s while capturing, with direction/text filters, Digest `response="..."` redaction on `Authorization`/`Proxy-Authorization` headers, and inline row expansion showing the full SIP message on row click. A known harmless line is marked
-  *harmless* and raises no finding: on OpenWrt (musl) Asterisk cannot read the nameservers, so it logs "There are no local
-  system nameservers configured" at every start and reload and resolves through the system resolver, which works.
+- Transports and the SIP sections (read only while one is on show; the text and role filter appears only on Endpoints), the
+  last 30 warnings and errors of `messages.log` (NOTICE lines too, as they often give the reason of a failed call), and the
+  **PJSIP Logger** (under *Log*): a live SIP packet trace from Asterisk's in-memory `res_pjsip_history` buffer, with on, off and
+  clear, direction and text filters, Digest `response` redaction, and the full message on a row click. A known harmless line is
+  marked *harmless* and raises no finding: on OpenWrt (musl) Asterisk cannot read the nameservers and says so at every start.
 
 ## Calls (sections of the Overview)
-The Overview lists them as the group *Calls*; their data (`calls`, `pjsip`, `active`) is read only while one of them is on show, and the filter by kind and text appears beside the menu only on Recent calls.
-**Calls in progress** (polled every 3 s while on show) and **Recent calls** (every 10 s):
-- **Stat cards** over all calls: how many (by direction), how many channels Asterisk converts (and of those how many sit in a bridge, which is the
-  one that matters), the worst loss, the worst jitter, and how many calls are on hold. Loss and jitter are colored green, amber or red.
-- **One block per call**, longest running first (the channels that share a bridge are the two sides of one call; a channel still ringing is a call of
-  its own). It opens with a line with the **direction** (incoming: the trunk channel runs the dialplan; outgoing: the trunk channel is shown as `AppDial`;
-  internal: no trunk), an **on hold** badge when the endpoint reports On Hold (music on hold is playing; Asterisk generates it in its own format, so the
-  channel writes `slin` and shows a blue transcoding badge) and an amber/red badge when the dialplan's `TIMEOUT(absolute)` will hang the call up within a
-  minute / 15 s. Under it a **diagram of the media path**: the caller's endpoint (who calls, where it is), the wire to the bridge with the codec in use,
-  a *transcoding* badge where Asterisk converts, and the quality of that side; the **bridge** (technology, channels, age); the same for the other side, ending
-  at the called endpoint with the number dialed. The far end's address is the contact of its endpoint (a phone's address, a provider's host) then the
-  addresses that identify it; PJSIP does not tell which contact carries this call, so with several contacts they are all listed. A channel in no bridge (a menu
-  or announcement) ends at an Asterisk node with the application it talks to. The wires animate while audio flows and stop, in amber, on hold.
-- **One row per channel** under the diagram, caller first: its name, the caller's name and number and the number dialed (`DNID`), its state, what it is
-  doing (the application and the dialplan position), then two codec columns in the order they are decided: the codecs **our endpoint allows** (its `allow`
-  option, in our order of preference) and the codec **in use** (what Asterisk reads from and writes to the channel, picked among the codecs both sides
-  support; when the read and write codecs differ, both are named; under it the codecs *negotiated* with the far side when the call was set up, shown only when
-  they say more than the codec in use, i.e. several of them or one that Asterisk converts; Asterisk does not keep the far side's own list), with a
-  **transcoding** badge when Asterisk converts the audio (amber between the two sides of a call, which costs CPU and quality; blue for its own audio: a menu,
-  an announcement, music on hold, which is normal), the **RTP** quality with a colored dot (loss, jitter and round trip in each direction, from
-  `pjsip show channelstats`; loss is counted from the packets, so a loss under 1 % shows; amber from 1 % loss, 30 ms jitter or 150 ms round trip, red from 5 %,
-  80 ms or 300 ms; a trend line of the jitter over the last polls; a round trip appears only when the peer sends RTCP reports), the time the channel started
-  (from the router's clock) and how long it has been up, with the time at which `TIMEOUT(absolute)` hangs it up. A call with direct media has no RTP numbers
-  here, because the media does not pass through the router. The arguments of the application are not shown.
-- **Click a channel** for a side panel with everything known about it: ids (unique, linked, call identifier), parties, the far end (endpoint, kind, state,
-  addresses), all the codec facts (allowed, negotiated, read, write, conversions, the media streams and their state), the RTP numbers of both directions, the
-  bridge and the timing.
+The data (`calls`, `pjsip`, `active`) is read only while one of these sections is on show; the filter by kind and text appears
+only on Recent calls. **Calls in progress** (polled every 3 s) and **Recent calls** (every 10 s):
+- **Stat cards**: calls by direction, channels Asterisk transcodes (and how many sit in a bridge, which matters), worst loss and
+  jitter (colored green, amber or red) and calls on hold.
+- **One block per call**, longest first (channels sharing a bridge are the two sides of one call): direction (incoming,
+  outgoing or internal), an **on hold** badge, a warning when `TIMEOUT(absolute)` will hang up soon, and a **media path diagram**:
+  caller endpoint, wire with the codec and quality, *transcoding* badge, bridge, and the same for the other side. A channel in no
+  bridge (a menu or announcement) ends at an Asterisk node. PJSIP does not say which contact carries a call, so all are listed.
+- **One row per channel**, caller first: parties, state and dialplan position, the codecs **our endpoint allows** and the codec
+  **in use** (negotiated codecs only when they say more), **transcoding** (amber between the two sides of a call, blue for
+  Asterisk's own audio), RTP loss, jitter and round trip in each direction (amber from 1 %, 30 ms, 150 ms; red from 5 %, 80 ms,
+  300 ms) with a jitter trend, and the start and duration. Direct media has no RTP numbers; application arguments are not shown.
+- **Click a channel** for a side panel with its ids, parties, far end, codecs and streams, RTP numbers, bridge and timing.
 
-The card says so when nothing is in progress, when Asterisk does not answer or when the calls could not be read (for instance a login that may not call `active`).
+The card says so when nothing is in progress or the calls cannot be read.
 
 **Recent calls**: the recent calls, newest first, from the file `cdr_csv.so` writes (`/var/log/asterisk/cdr-csv/Master.csv`). Each row: the start and the end of the call as clock times in the browser's time zone (the end without its date when it is the
 same day), direction (incoming, outgoing or internal: a call that came in through a trunk endpoint is incoming, one that

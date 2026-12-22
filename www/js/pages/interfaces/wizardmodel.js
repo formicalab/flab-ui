@@ -4,6 +4,7 @@
 // model.js functions (addDevice, addInterface, setPort, setProto) the editing panels use. No DOM and no network (tests/netpanels/panelmodel.test.mjs).
 import { addDevice, addInterface, portChoices, problems, setPort, setProto } from './model.js';
 import { DEVICE_NAME_MAX, deviceItems, effectiveDevice, interfaceNameMax, suggestBridgeName, suggestInterfaceName, suggestSubnet, suggestVlanId, vlanName } from './panelmodel.js';
+import { t } from '../../core/i18n.js';
 
 // The three ways a new network connects to a device, in the order of the first step.
 export const WHERE = [
@@ -14,10 +15,10 @@ export const WHERE = [
 
 // What the wizard does not do, by protocol: [{ text, href, link }]. The last page of the wizard lists it.
 export function notDone(proto) {
-  const firewall = { text: 'No firewall zone. Until the network is in a zone it has no rules: the router treats it with its default policy.', href: '#firewall', link: 'Firewall page' };
-  const dhcp = { text: 'No DHCP server and no router advertisements. Clients of this network will not get an address until one is set up.', href: '#dhcp', link: 'DHCP page' };
-  const wifi = { text: 'No Wi-Fi network. A Wi-Fi network joins this one by naming it in its "network" option.', href: '#radios', link: 'Wi-Fi radios page' };
-  const routes = { text: 'No static routes or policy rules. Anything that must reach this network through another router needs a route.', href: '#routing', link: 'Routing page' };
+  const firewall = { text: t('No firewall zone. Until the network is in a zone it has no rules: the router treats it with its default policy.'), href: '#firewall', link: t('Firewall page') };
+  const dhcp = { text: t('No DHCP server and no router advertisements. Clients of this network will not get an address until one is set up.'), href: '#dhcp', link: t('DHCP page') };
+  const wifi = { text: t('No Wi-Fi network. A Wi-Fi network joins this one by naming it in its "network" option.'), href: '#radios', link: t('Wi-Fi radios page') };
+  const routes = { text: t('No static routes or policy rules. Anything that must reach this network through another router needs a route.'), href: '#routing', link: t('Routing page') };
   return proto === 'static' ? [firewall, dhcp, wifi, routes] : [firewall, routes];
 }
 
@@ -109,13 +110,18 @@ export function previewChoice(data, draft, choice) {
   const part = key => (ids.device && key.startsWith(`dev:${ids.device}:`) ? 'device' : key.startsWith(`if:${ids.iface}:`) ? 'iface' : 'other');
   const errors = after.errors.filter(e => !had.has(e.text)).map(e => ({ ...e, part: part(e.key), field: e.key.split(':')[2] }));
   // The wizard asks for an address the model only warns about, because a static network without one is of no use.
-  if (choice.proto === 'static' && !choice.address.trim()) errors.push({ key: `if:${ids.iface}:ipaddr`, text: 'Enter the address of the router on this network, for example 192.168.10.1/24.', part: 'iface', field: 'ipaddr' });
-  if (choice.where === 'device' && !choice.device) errors.push({ key: `if:${ids.iface}:device`, text: 'Choose the device the network runs on.', part: 'iface', field: 'device' });
+  if (choice.proto === 'static' && !choice.address.trim()) errors.push({ key: `if:${ids.iface}:ipaddr`, text: t('Enter the address of the router on this network, for example 192.168.10.1/24.'), part: 'iface', field: 'ipaddr' });
+  if (choice.where === 'device' && !choice.device) errors.push({ key: `if:${ids.iface}:device`, text: t('Choose the device the network runs on.'), part: 'iface', field: 'device' });
   const warnings = after.warnings.filter(w => !had.has(w));
   // The documentation's limit of 14 characters is stricter than the 15 the model enforces: say so instead of letting the device silently not be created.
   const names = [[effectiveDevice(choice.proto, choice.name.trim(), ''), 'interface'], [choice.where === 'device' ? '' : deviceNameOf(choice), 'device']];
   for (const [dev, what] of names) {
-    if (dev.length > DEVICE_NAME_MAX && !errors.some(e => e.field === 'name')) warnings.push(`The ${what} would be called ${dev} (${dev.length} characters); the OpenWrt documentation says the kernel limits a device name to ${DEVICE_NAME_MAX} characters, and a longer one can silently fail to be created.`);
+    if (dev.length > DEVICE_NAME_MAX && !errors.some(e => e.field === 'name')) {
+      const vars = { name: dev, length: dev.length, max: DEVICE_NAME_MAX };
+      warnings.push(what === 'interface'
+        ? t('The interface would be called {name} ({length} characters); the OpenWrt documentation says the kernel limits a device name to {max} characters, and a longer one can silently fail to be created.', vars)
+        : t('The device would be called {name} ({length} characters); the OpenWrt documentation says the kernel limits a device name to {max} characters, and a longer one can silently fail to be created.', vars));
+    }
   }
   return { ids, errors, warnings };
 }
@@ -134,11 +140,15 @@ export const deviceNameOf = choice => (choice.where === 'bridge' ? choice.bridge
 export function summaryLines(choice) {
   const dev = deviceNameOf(choice);
   const lines = [];
-  if (choice.where === 'bridge') lines.push(`A new bridge ${dev} with ${choice.ports.length ? `the ports ${choice.ports.join(', ')}` : 'no ports yet'}.`);
-  if (choice.where === 'vlan') lines.push(`A new VLAN device ${dev}: VLAN ${choice.vid || '?'} of ${choice.vlanBase || '?'}.`);
-  const how = { static: `a static address ${choice.address.trim() || '(none yet)'}${choice.gateway.trim() ? ` and the gateway ${choice.gateway.trim()}` : ''}`, dhcp: 'a DHCP client', dhcpv6: 'a DHCPv6 client',
-    pppoe: `a PPPoE login${choice.username.trim() ? ` as ${choice.username.trim()}` : ''}`, none: 'no protocol (unmanaged)' }[choice.proto];
-  lines.push(`A new interface ${choice.name.trim() || '(unnamed)'} on ${dev || 'no device'} with ${how}.`);
+  if (choice.where === 'bridge') lines.push(choice.ports.length ? t('A new bridge {device} with the ports {ports}.', { device: dev, ports: choice.ports.join(', ') }) : t('A new bridge {device} with no ports yet.', { device: dev }));
+  if (choice.where === 'vlan') lines.push(t('A new VLAN device {device}: VLAN {vid} of {base}.', { device: dev, vid: choice.vid || '?', base: choice.vlanBase || '?' }));
+  const address = choice.address.trim() || t('(none yet)');
+  const how = {
+    static: choice.gateway.trim() ? t('a static address {address} and the gateway {gateway}', { address, gateway: choice.gateway.trim() }) : t('a static address {address}', { address }),
+    dhcp: t('a DHCP client'), dhcpv6: t('a DHCPv6 client'),
+    pppoe: choice.username.trim() ? t('a PPPoE login as {user}', { user: choice.username.trim() }) : t('a PPPoE login'), none: t('no protocol (unmanaged)'),
+  }[choice.proto];
+  lines.push(t('A new interface {name} on {device} with {how}.', { name: choice.name.trim() || t('(unnamed)'), device: dev || t('no device'), how }));
   return lines;
 }
 

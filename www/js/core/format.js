@@ -1,5 +1,9 @@
-// Number and duration formatting helpers.
+// Number, date and duration formatting helpers.
 import { parseAddress } from './ip.js';
+import { getLocale, t } from './i18n.js';
+
+// The locale for dates and thousands separators: the app's language, or the browser's own format while the app is in English.
+export const appLocale = () => (getLocale() === 'en-US' ? undefined : getLocale());
 
 // Binary size ("1.5 MiB"); whole numbers for plain bytes, one decimal above.
 export const fmtBytes = n => {
@@ -16,7 +20,7 @@ export const fmtBps = n => n == null ? '–' : `${fmtBytes(n)}/s`;
 // Days/hours/minutes for long spans, e.g. "4d 2h 48m".
 export const fmtDur = s => {
   const d = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-  return `${d ? d + 'd ' : ''}${hh}h ${m}m`;
+  return `${d ? `${t('{n}d', { n: d })} ` : ''}${hh}h ${m}m`;
 };
 
 // Adaptive span for lifetimes: "45s", "22m 10s", "3h 5m", "2d 4h".
@@ -26,7 +30,7 @@ export const fmtSpan = s => {
   if (s < 60) return `${s}s`;
   if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
   if (s < 86400) return `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m`;
-  return `${Math.floor(s / 86400)}d ${Math.floor(s % 86400 / 3600)}h`;
+  return `${t('{n}d', { n: Math.floor(s / 86400) })} ${Math.floor(s % 86400 / 3600)}h`;
 };
 
 // Compact auto-refresh interval from milliseconds: "3s", "5s", "10s", "1m", "1m 30s".
@@ -48,10 +52,20 @@ export const fmtLine = bytesPerSec => {
   return `${Math.round(bits)} bit/s`;
 };
 
+// A process' memory use in KiB, as the daemon status replies report it: "512 KiB" or "12.3 MiB".
+export const fmtRss = kb => {
+  if (kb == null) return '–';
+  return kb >= 1024 ? `${(kb / 1024).toFixed(1)} MiB` : `${kb} KiB`;
+};
+
+// A port's link speed in Mbit/s as "100 Mbit/s" or "2.5 Gbit/s".
+export const fmtLinkSpeed = mbit => (mbit >= 1000 ? `${+(mbit / 1000).toFixed(1)} Gbit/s` : `${mbit} Mbit/s`);
+
 // Rate value with one decimal, or none for whole numbers ("12", "12.5").
 export const fmtRate = v => v == null ? '–' : Number.isInteger(v) ? String(v) : v.toFixed(1);
+
 // Integer with locale thousands separators.
-export const fmtNum = n => n == null ? '–' : n.toLocaleString();
+export const fmtNum = n => n == null ? '–' : n.toLocaleString(appLocale());
 // Dotted IPv4 string to a number for sorting; -1 (sorts first) when the address is missing or not IPv4.
 export const ipNum = ip => {
   const a = ip ? parseAddress(ip) : null;

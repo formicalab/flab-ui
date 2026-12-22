@@ -2,10 +2,10 @@
 
 import { h } from '../../../core/dom.js';
 import { parseAddress } from '../../../core/ip.js';
+import { t, tn } from '../../../core/i18n.js';
 
 // The peer palette: Tabler's colors (bg-*, text-*, border-*), one per slot. The `pc-N` class of a peer is only a hook.
 const PALETTE = ['blue', 'green', 'purple', 'orange', 'cyan', 'pink'];
-const PALETTE_SIZE = PALETTE.length;
 
 //#region peer colors
 // A peer keeps its color while it exists: slots are assigned on first sight (lowest least-used slot) and
@@ -26,7 +26,7 @@ function syncColors(data) {
     const used = new Map();
     for (const s of slots.values()) used.set(s, (used.get(s) ?? 0) + 1);
     let best = 0;
-    for (let s = 1; s < PALETTE_SIZE; s++) if ((used.get(s) ?? 0) < (used.get(best) ?? 0)) best = s;
+    for (let s = 1; s < PALETTE.length; s++) if ((used.get(s) ?? 0) < (used.get(best) ?? 0)) best = s;
     slots.set(p.name, best);
   }
 }
@@ -90,7 +90,7 @@ export const firstAddress = text => String(text ?? '').split(/\s+/)[0] ?? '';
 // AS path as badges (green for a direct neighbor, amber when the path crosses other networks); consecutive repeats (prepending)
 // collapse into "65520 ×2".
 export function asPath(path) {
-  if (!path.length) return h('span', { className: 'text-secondary' }, 'empty');
+  if (!path.length) return h('span', { className: 'text-secondary' }, t('empty'));
   const runs = [];
   for (const a of path) {
     const last = runs.at(-1);
@@ -100,9 +100,9 @@ export function asPath(path) {
   const nodes = [];
   runs.forEach((r, i) => {
     if (i) nodes.push(h('span', { className: 'text-secondary' }, '›'));
-    nodes.push(h('span', { className: `as-chip badge ${transit ? 'bg-warning-lt' : 'bg-success-lt'}`, title: r.n > 1 ? `AS${r.as} appears ${r.n} times (path prepending)` : `AS${r.as}` }, r.n > 1 ? `${r.as} ×${r.n}` : r.as));
+    nodes.push(h('span', { className: `as-chip badge ${transit ? 'bg-warning-lt' : 'bg-success-lt'}`, title: r.n > 1 ? t('AS{as} appears {n} times (path prepending)', { as: r.as, n: r.n }) : `AS${r.as}` }, r.n > 1 ? `${r.as} ×${r.n}` : r.as));
   });
-  return h('span', { className: `as-path d-inline-flex flex-wrap align-items-center gap-1 ${transit ? 'transit' : 'direct'}`, title: `${path.length} AS hop${path.length === 1 ? '' : 's'}` }, nodes);
+  return h('span', { className: `as-path d-inline-flex flex-wrap align-items-center gap-1 ${transit ? 'transit' : 'direct'}`, title: tn('{n} AS hop', '{n} AS hops', path.length) }, nodes);
 }
 
 // "0,12076" -> "0:12076", "65515, 1, 2" -> "65515:1:2".

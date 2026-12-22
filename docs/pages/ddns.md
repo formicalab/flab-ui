@@ -45,20 +45,17 @@ custom update address) on the router, and says so when it is missing.
 - **The plugin** (`flab.ddns`): `status` takes no arguments and returns the config without secrets, each service's runtime (from the
   updater's run files and log: registered address, last update and next check as epoch times, the pid from procd, the problem or
   fatal error from the log), the providers (name, IPv6 support, what the update address needs, script and whether it is installed;
-  a provider in `/usr/share/ddns/custom` replaces one of the same name; the list is read again at most once a minute, because reading
-  the ~70 provider files is the most expensive part of the call), the networks, devices and tools, whether the updater
+  a provider in `/usr/share/ddns/custom` replaces one of the same name), the networks, devices and tools, whether the updater
   starts at boot, the version and the CA certificates. `log` reads one service's log (the newest 64 KB). `control` accepts only the
   name of an existing enabled service (letters, digits, underscore; at most 64) and the action `check` or `force`; every command is
   built from those validated words, and anything else is refused with a reason before a command runs. A device name read from a service
   (the `interface` address source) reaches a command only after `safe_ifname()` of `flab.util`, which also rejects a name with a line
   break (ucode's `^...$` matches the first line of a multi-line string). The ACL fragment
   (`rpcd/acl.d/flab-ddns.json`) grants `status` and `log` (read), `control` (write), and `uci` on the `ddns` config only.
-  **The ddns write group makes the router run commands as root.** A service's `ip_script` (the address source *Script*) and
-  `update_script` (a custom update) are run by ddns-scripts through the shell as root, so whoever may write the `ddns` config and apply it
-  (or press *Check now*/*Force update*, which restart the updater) can run any command. The page keeps these options because they are a
-  documented ddns-scripts feature, and the edits go through rpcd's own `uci` object, so the group is root-equivalent and should only be
-  given to administrators. The same is true of the other script options a config can hold, for example dnsmasq's `dhcpscript`
-  and a firewall `include` of type script.
+  **The ddns write group makes the router run commands as root**: ddns-scripts runs a service's `ip_script` and `update_script`
+  through the shell, and whoever may write the `ddns` config and apply it (or press *Check now* / *Force update*) controls them.
+  The page keeps these documented options, so give the group to administrators only (the same applies to other script options, such
+  as dnsmasq's `dhcpscript` or a firewall script `include`).
   The run and log directories (`ddns_rundir`, `ddns_logdir` of the global section) are config values the plugin reads files from and
   `control` (*Force update*) deletes `<rundir>/<service>.update` in, so they are only used when they lie in `/var/log`, `/var/run` or
   `/tmp` (which hold ddns-scripts' defaults `/var/run/ddns` and `/var/log/ddns`) and have no `..`. `log` and a forced update refuse any other

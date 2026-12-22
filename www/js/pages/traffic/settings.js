@@ -16,12 +16,13 @@ import { createSections } from '../../core/sections.js';
 import { fieldRow, note } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
 import { uci } from '../../core/uci.js';
+import { t } from '../../core/i18n.js';
 import { FIELDS, GROUPS } from './settings-schema.js';
 import { CONFIG, changesOf, checkApplied, configDiffs, confirmDaemon, draftFrom, draftPath, effective, effects, fmtAgo, infoFor, isDirty, plan, problems, readNlbw, windowOf } from './settings-model.js';
 
 // The draft, the review banner, saving and discarding, shared with the other editing pages (core/editpage.js). After the config
 // is read back, the daemon must run with the saved settings if it ran before the change.
-export const settingsEditor = createEditor({
+const editor = createEditor({
   config: CONFIG,
   readAfter: async () => readNlbw(await uci.get(CONFIG)),
   model: { draftFrom, changesOf, isDirty, problems, plan },
@@ -30,7 +31,7 @@ export const settingsEditor = createEditor({
     if (base.daemon.running) await confirmDaemon(() => ubus('service', 'list', { name: 'nlbwmon' }), after.values);
   },
 });
-const editor = settingsEditor;
+export { editor as settingsEditor };
 const { state } = editor;
 
 // The section of the form on show, kept across the redraw of every poll.
@@ -77,15 +78,24 @@ function summary(data) {
   const stored = data.periods?.running ? data.periods.list.length : null;
   const dir = data.paths?.dir;
   const last = dir?.ok && dir.files?.[0]?.mtime != null && dir.generated != null ? fmtAgo(dir.files[0].mtime, dir.generated) : null;
+  const keepAll = e.database_generations === '0';
+  const runState = () => [
+    d.pid ? t('process {pid}', { pid: d.pid }) : null,
+    diffs.length ? t('runs with other settings than the file ({list})', { list: diffs.map(x => x.label).join(', ') }) : t('runs with the saved settings'),
+  ].filter(Boolean).join(' · ');
+  const where = () => [
+    dir.fstype ? t('{path} on {fstype}', { path: dir.path, fstype: dir.fstype }) : dir.path,
+    last ? t('last written {when}', { when: last }) : dir.total ? null : t('no file yet'),
+  ].filter(Boolean).join(' · ');
   return statCards(
-    statCard('nlbwmon', !d.known ? '–' : d.running ? 'Running' : 'Stopped',
-      !d.known ? 'its state is not available' : d.running ? `${d.pid ? `process ${d.pid} · ` : ''}${diffs.length ? `runs with other settings than the file (${diffs.map(x => x.label).join(', ')})` : 'runs with the saved settings'}` : 'nothing is being counted',
+    statCard('nlbwmon', !d.known ? '–' : d.running ? t('Running') : t('Stopped'),
+      !d.known ? t('its state is not available') : d.running ? runState() : t('nothing is being counted'),
       { iconName: 'activity', tone: d.known && !d.running ? 'danger' : diffs.length ? 'warning' : d.known ? 'success' : 'secondary', valueClass: d.known && !d.running ? 'text-danger' : diffs.length ? 'text-warning' : '' }),
-    statCard('Accounting period', w ? `Day ${w.day} of ${w.length}` : '–', w ? `${w.start} to ${w.end} · the next one starts ${w.next}` : 'not available', { iconName: 'clock' }),
-    statCard('Periods held', stored == null ? '–' : `${stored + 1}${e.database_generations === '0' ? '' : ` of ${e.database_generations}`}`,
-      stored == null ? 'nlbwmon is not running' : `${stored} finished and the running one${e.database_generations === '0' ? ' · none is ever deleted' : ''}`, { iconName: 'clock-history' }),
-    statCard('Database', dir?.ok ? (KIND_WORD[dir.kind] ?? '–') : '–',
-      dir?.ok ? `${dir.path}${dir.fstype ? ` on ${dir.fstype}` : ''}${last ? ` · last written ${last}` : dir.total ? '' : ' · no file yet'}` : 'not available',
+    statCard(t('Accounting period'), w ? t('Day {day} of {length}', { day: w.day, length: w.length }) : '–', w ? t('{start} to {end} · the next one starts {next}', { start: w.start, end: w.end, next: w.next }) : t('not available'), { iconName: 'clock' }),
+    statCard(t('Periods held'), stored == null ? '–' : keepAll ? `${stored + 1}` : t('{n} of {total}', { n: stored + 1, total: e.database_generations }),
+      stored == null ? t('nlbwmon is not running') : keepAll ? t('{n} finished and the running one · none is ever deleted', { n: stored }) : t('{n} finished and the running one', { n: stored }), { iconName: 'clock-history' }),
+    statCard(t('Database'), dir?.ok ? (KIND_WORD[dir.kind] ? t(KIND_WORD[dir.kind]) : '–') : '–',
+      dir?.ok ? where() : t('not available'),
       { iconName: 'hdd-stack', tone: dir?.ok && dir.kind === 'readonly' ? 'danger' : 'primary', valueClass: dir?.ok && dir.kind === 'readonly' ? 'text-danger' : '' }));
 }
 
@@ -165,7 +175,7 @@ function control(ctx, f) {
 // The body of one section of the form, from its schema group: its explanation on top, then its fields in a row of columns.
 function groupBody(ctx, g) {
   return h('div', { className: 'vstack gap-3' },
-    g.legend.map(p => h('p', { className: 'text-secondary small mb-0' }, p)),
+    g.legend.map(p => h('p', { className: 'text-secondary small mb-0' }, t(p))),
     h('div', { className: 'row g-3' }, FIELDS.filter(f => f.group === g.id).map(f => control(ctx, f))));
 }
 
@@ -191,8 +201,8 @@ function showEffects(ctx) {
 export function settingsView(data, rerender) {
   if (!data.installed) {
     return [data.status?.nlbw
-      ? note('bad', 'The nlbwmon configuration (/etc/config/nlbwmon) cannot be read: the file is missing, or this login may not read it.')
-      : note('info', 'nlbwmon is not installed on this router, so there is nothing to set here. Install it (apk add nlbwmon, or opkg install nlbwmon on older releases) to count the traffic of each host; its usage then shows on the Usage tab.')];
+      ? note('bad', t('The nlbwmon configuration (/etc/config/nlbwmon) cannot be read: the file is missing, or this login may not read it.'))
+      : note('info', t('nlbwmon is not installed on this router, so there is nothing to set here. Install it (apk add nlbwmon, or opkg install nlbwmon on older releases) to count the traffic of each host; its usage then shows on the Usage tab.'))];
   }
   const canEdit = editor.begin(data, rerender);
   // Probe answers are kept with the data the draft was made from, which a refresh while editing does not replace.
@@ -217,10 +227,12 @@ export function settingsView(data, rerender) {
   const page = [
     summary(data),
     ...editor.notes(data),
-    data.status ? null : note('warn', 'The Traffic plugin (flab.traffic) is not available, so the page cannot check the paths or show what is stored. The settings can still be changed.'),
-    data.section ? null : note('warn', 'The nlbwmon config has no nlbwmon section; saving creates one.'),
-    diffs.length ? note('warn', `nlbwmon is running with settings that differ from the saved ones (${diffs.map(x => `${x.label}: running ${x.running}, saved ${x.configured}`).join('; ')}). Saving a change reloads it with the saved settings.`) : null,
-    note('info', 'Nothing is changed until you press Save and apply. Saving reloads nlbwmon, which writes its counts to disk first; the page then checks that the config was kept and that nlbwmon runs with the new settings, and puts the old settings back if it does not.'),
+    data.status ? null : note('warn', t('The Traffic plugin (flab.traffic) is not available, so the page cannot check the paths or show what is stored. The settings can still be changed.')),
+    data.section ? null : note('warn', t('The nlbwmon config has no nlbwmon section; saving creates one.')),
+    diffs.length ? note('warn', t('nlbwmon is running with settings that differ from the saved ones ({list}). Saving a change reloads it with the saved settings.', {
+      list: diffs.map(x => t('{label}: running {running}, saved {configured}', { label: x.label, running: x.running, configured: x.configured })).join('; '),
+    })) : null,
+    note('info', t('Nothing is changed until you press Save and apply. Saving reloads nlbwmon, which writes its counts to disk first; the page then checks that the config was kept and that nlbwmon runs with the new settings, and puts the old settings back if it does not.')),
     h('div', { className: 'nlbw-form' }, layout.build()),
   ];
   ctx.sync();

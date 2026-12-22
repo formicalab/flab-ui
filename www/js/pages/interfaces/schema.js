@@ -7,7 +7,7 @@
 //   id         the name of the draft value (default: key); fields of different protocols or device types can share a UCI option name
 //              (`broadcast` is an address for a static interface and a flag for a DHCP client) and then need an id of their own
 //   key        the UCI option the field reads and writes
-//   group      the collapsible group of the card it belongs to (IFACE_GROUPS, DEVICE_GROUPS)
+//   group      the group of the card it belongs to (IFACE_GROUPS, DEVICE_GROUPS)
 //   protos     for an interface: the protocols the field applies to (default: all editable ones)
 //   types      for a device: the device types the field applies to (default: all editable ones); 'plain' is a device with no `type`
 //   verify     the name of a check in checks.js for each non-empty value (a list is checked item by item)

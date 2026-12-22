@@ -77,7 +77,7 @@ function parse_route(line, family) {
 		family, table: o.table ?? 'main', type, prefix, len: +split(prefix, '/')[1],
 		from: o.from, proto: o.proto, scope: o.scope, metric: num(o.metric), src: o.src, pref: o.pref,
 		expires: o.expires != null ? num(replace(o.expires, /sec$/, '')) : null,
-		mtu: num(o.mtu), nhid: num(o.nhid), flags: o.flags,
+		mtu: num(o.mtu), flags: o.flags,
 		nexthops: (o.via != null || o.dev != null) ? [hop(o)] : [],
 	};
 }
@@ -296,9 +296,15 @@ function lookup(args) {
 	if (match_error == null)
 		parse_routes(fib, family, entries, 1);
 
+	let get = { ok: false, error: failure(got) ?? `The route query failed (exit ${got_result.code ?? 'unknown'}).` };
+	if (got_result.ok)
+		get = parse_get(got, family);
+	else if (failure(got) == null)
+		get = { ...get, key: 'The route query failed (exit {code}).', vars: { code: got_result.code ?? '?' } };
+
 	return {
 		...out, ok: true, family,
-		get: got_result.ok ? parse_get(got, family) : { ok: false, error: failure(got) ?? `The route query failed (exit ${got_result.code ?? 'unknown'}).` },
+		get,
 		match: entries[0],
 		match_error,
 		raw: { get: trim(got ?? ''), match: trim(fib ?? '') },
@@ -310,11 +316,9 @@ function lookup(args) {
 // rpcd registration: ubus object flab.routing with `status` (no arguments) and `lookup` (dst, src, iif).
 return deferred({
 	'flab.routing': {
-		status: {
-			call: function(request) {
-				return collect();
-			},
-		},
+		// Routes, rules, table names and the configured rules.
+		status: { call: collect },
+		// The kernel's route for one destination.
 		lookup: {
 			args: { dst: '', src: '', iif: '' },
 			call: function(request) {

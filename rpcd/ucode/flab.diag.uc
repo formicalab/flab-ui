@@ -40,10 +40,10 @@
 'use strict';
 import { deferred } from 'flab.worker';
 import { launch_job, MAX_JOB_OUTPUT } from 'flab.jobs';
-import { command_line, int_in, is_address, valid_host, valid_iface, whole } from 'flab.diag-validation';
+import { command_line, int_in, is_address, valid_host } from 'flab.diag-validation';
 import { download_job, new_job_id, read_job, stop_job, sweep_jobs } from 'flab.diag-jobs';
 
-import { run, command_result, uci_all, ubus_call, as_list, odhcpd_leases } from 'flab.util';
+import { run, command_result, uci_all, ubus_call, as_list, odhcpd_leases, safe_ifname, whole, installed_commands } from 'flab.util';
 import { connect } from 'ubus';
 import { mkdir, readfile, writefile, lsdir } from 'fs';
 
@@ -76,6 +76,12 @@ const CHECK_HOST = 'example.com';
 // DNS record types and query transports the page offers.
 const TYPES = [ 'A', 'AAAA', 'MX', 'TXT', 'NS', 'CNAME', 'SOA', 'PTR', 'SRV', 'CAA' ];
 const DNS_PROTOS = [ 'udp', 'tcp', 'tls', 'quic', 'https' ];
+// Refusals shared by the builders. Declared up here: a function sees only the constants declared above it.
+const NOT_A_TYPE = {
+	error: 'The record type is not one of ' + join(', ', TYPES) + '.',
+	key: 'The record type is not one of {types}.', vars: { types: join(', ', TYPES) },
+};
+const NO_DNS_TOOL = 'The router has no DNS lookup tool (dig, kdig, drill or nslookup).';
 // How many pings one run may send, and the range of mtr cycles (one probe per hop and second each).
 const MAX_PINGS = 60;
 const MTR_CYCLES = [ 3, 60, 10 ];
@@ -111,6 +117,21 @@ const DOWNLOAD_CHUNK = 196608;
 const OURS = [ 'timeout', 'ping', 'ping6', 'traceroute', 'traceroute6', 'nslookup', 'dig', 'kdig', 'drill', 'mtr', 'mtr-packet', 'iperf3', 'tcpdump' ];
 
 //#region Tools
+
+// `key` with its {name} placeholders filled from `vars`.
+function fill(key, vars) {
+	return replace(key, /\{([a-z_]+)\}/g, (m, name) => '' + vars[name]);
+}
+
+// A refusal whose sentence carries values: `error` is the English text, `key` and `vars` let the page translate it.
+function refuse(key, vars) {
+	return { error: fill(key, vars), key, vars };
+}
+
+// A command line with words added to it: `display` is the English text, `command_key` and `command_vars` translate it.
+function words(key, vars) {
+	return { display: fill(key, vars), command_key: key, command_vars: vars };
+}
 
 // Whether the command `cmd` is installed. Only fixed names from this file are passed, never a request value.
 function have(cmd) {
@@ -153,7 +174,7 @@ function dns_protos(tools) {
 function resolve_dns_proto(a) {
 	let proto = (a.proto == null || a.proto == '') ? 'udp' : a.proto;
 	if (type(proto) != 'string' || index(DNS_PROTOS, proto) < 0)
-		return { error: 'The DNS protocol must be one of ' + join(', ', DNS_PROTOS) + '.' };
+		return refuse('The DNS protocol must be one of {protos}.', { protos: join(', ', DNS_PROTOS) });
 	if (proto == 'udp') {
 		let tool = dns_tool();
 		return tool == '' ? { error: NO_DNS_TOOL } : { tool, proto };
@@ -163,7 +184,7 @@ function resolve_dns_proto(a) {
 		return tool == '' ? { error: 'DNS over TCP needs dig or kdig, which this router does not have.' } : { tool, proto };
 	}
 	if (!have('kdig') || index(run('kdig -h 2>&1') ?? '', `+[no]${proto}`) < 0)
-		return { error: `DNS over ${uc(proto)} needs kdig with +${proto} support, which this router does not have.` };
+		return refuse('DNS over {name} needs kdig with +{proto} support, which this router does not have.', { name: uc(proto), proto });
 	return { tool: 'kdig', proto };
 }
 
@@ -172,14 +193,14 @@ function resolve_dns_proto(a) {
 function build_ping(a) {
 	let count = int_in(a.count, 1, MAX_PINGS, 4), size = int_in(a.size, 0, 1400, 56);
 	if (count == null)
-		return { error: `The number of pings must be between 1 and ${MAX_PINGS}.` };
+		return refuse('The number of pings must be between 1 and {max}.', { max: MAX_PINGS });
 	if (size == null)
 		return { error: 'The packet size must be between 0 and 1400 bytes.' };
 	let argv = [ 'ping', '-c', count, '-W', 2, '-w', count + 5, '-s', size ];
 	if (a.family == '4' || a.family == '6')
 		push(argv, `-${a.family}`);
 	if (a.source != null && a.source != '') {
-		if (!is_address(a.source) && !valid_iface(a.source))
+		if (!is_address(a.source) && !safe_ifname(a.source))
 			return { error: 'The source must be an address or an interface name.' };
 		push(argv, '-I', a.source);
 	}
@@ -189,21 +210,25 @@ function build_ping(a) {
 
 //#region iperf3 server
 
-// The router's own addresses with the firewall zone each one is in and what that zone does with traffic addressed to the
-// router: [{ iface, device, ip, family, zone, input }] (`input` is the zone's ACCEPT, REJECT or DROP, the firewall default
-// when the zone sets none; an interface in no zone gets REJECT, which is what fw4 does with it). Loopback and link-local
-// addresses are left out, and so are interfaces that are down.
-function own_addresses() {
-	let dump = ubus_call(connect(), 'network.interface', 'dump', {}) ?? {};
-	let fw = uci_all('firewall');
+// The firewall zones as fw4 sees them, each with `input` set to what it does with traffic addressed to the router
+// (ACCEPT, REJECT or DROP; the firewall default when the zone sets none).
+function firewall_zones() {
 	let fallback = 'REJECT';
 	let zones = [];
-	for (let name, s in fw) {
+	for (let name, s in uci_all('firewall')) {
 		if (s['.type'] == 'defaults')
 			fallback = s.input ?? fallback;
 		else if (s['.type'] == 'zone')
 			push(zones, s);
 	}
+	return map(zones, (z) => ({ ...z, input: uc(z.input ?? fallback) }));
+}
+
+// The router's own addresses with the firewall zone each one is in and what that zone does with traffic addressed to the
+// router: [{ iface, device, ip, family, zone, input }] (an interface in no zone gets REJECT, which is what fw4 does with
+// it). `zones` is firewall_zones(). Loopback and link-local addresses are left out, and so are interfaces that are down.
+function own_addresses(zones) {
+	let dump = ubus_call(connect(), 'network.interface', 'dump', {}) ?? {};
 	let out = [];
 	for (let i in dump.interface ?? []) {
 		if (i.interface == 'loopback' || !i.up)
@@ -212,7 +237,7 @@ function own_addresses() {
 		for (let z in zones)
 			if (index(as_list(z.network), i.interface) >= 0)
 				zone = z;
-		let base = { iface: i.interface, device: i.l3_device ?? i.device, zone: zone?.name, input: zone ? uc(zone.input ?? fallback) : 'REJECT' };
+		let base = { iface: i.interface, device: i.l3_device ?? i.device, zone: zone?.name, input: zone?.input ?? 'REJECT' };
 		for (let a in i['ipv4-address'] ?? [])
 			push(out, { ...base, ip: a.address, family: 4 });
 		for (let a in i['ipv6-address'] ?? [])
@@ -222,25 +247,13 @@ function own_addresses() {
 	return out;
 }
 
-// The names of the firewall zones that masquerade (the ones facing the internet) and still accept traffic addressed to the
-// router: a server listening on every address would be reachable from outside through them.
-function exposed_zones() {
-	let fw = uci_all('firewall');
-	let fallback = 'REJECT';
-	for (let name, s in fw)
-		if (s['.type'] == 'defaults')
-			fallback = s.input ?? fallback;
-	let out = [];
-	for (let name, s in fw)
-		if (s['.type'] == 'zone' && (s.masq == '1' || s.name == 'wan') && uc(s.input ?? fallback) == 'ACCEPT')
-			push(out, s.name);
-	return out;
-}
-
 // What the page needs to offer an iperf3 server: the minutes it may run, the default port, the addresses clients would
-// connect to, and the zones that would expose it to the internet.
+// connect to, and `exposed`: the zones that masquerade (the ones facing the internet) and still accept traffic addressed to
+// the router, because a server listening on every address would be reachable from outside through them.
 function iperf_info() {
-	return { minutes: IPERF_MINUTES, port: IPERF_PORT, min_port: IPERF_MIN_PORT, addresses: own_addresses(), exposed: exposed_zones() };
+	let zones = firewall_zones();
+	let exposed = map(filter(zones, (z) => (z.masq == '1' || z.name == 'wan') && z.input == 'ACCEPT'), (z) => z.name);
+	return { minutes: IPERF_MINUTES, port: IPERF_PORT, min_port: IPERF_MIN_PORT, addresses: own_addresses(zones), exposed };
 }
 
 // The argument list of an iperf3 server that stops by itself after the chosen minutes. It prints one JSON event per line
@@ -250,22 +263,23 @@ function iperf_info() {
 function build_iperf(a) {
 	let minutes = int_in(a.minutes, 1, 30, 2);
 	if (minutes == null || index(IPERF_MINUTES, minutes) < 0)
-		return { error: 'The server may run for ' + join(', ', IPERF_MINUTES) + ' minutes.' };
+		return refuse('The server may run for {minutes} minutes.', { minutes: join(', ', IPERF_MINUTES) });
 	let port = int_in(a.port, IPERF_MIN_PORT, 65535, IPERF_PORT);
 	if (port == null)
-		return { error: `The port must be between ${IPERF_MIN_PORT} and 65535.` };
+		return refuse('The port must be between {min} and {max}.', { min: IPERF_MIN_PORT, max: 65535 });
 	if (!have('iperf3'))
 		return { error: 'The router has no iperf3.' };
 	let argv = [ 'iperf3', '-s', '-p', port, '--json-stream', '--forceflush' ];
 	if (a.bind != null && a.bind != '') {
-		let own = filter(own_addresses(), (x) => x.ip == a.bind);
+		let own = filter(own_addresses(firewall_zones()), (x) => x.ip == a.bind);
 		if (!length(own))
 			return { error: 'The address to listen on must be one of the router\'s own addresses.' };
 		push(argv, '-B', a.bind);
 	}
 	if (trim(run('pidof iperf3 2>/dev/null') ?? '') != '')
 		return { error: 'An iperf3 server is already running on this router. Stop it first.' };
-	return { argv, limit: minutes * 60, display: `iperf3 -s -p ${port}` + (a.bind ? ` -B ${a.bind}` : '') + ` (stops after ${minutes} minute${minutes == 1 ? '' : 's'})` };
+	let stops = minutes == 1 ? 'iperf3 -s -p {port}{bind} (stops after 1 minute)' : 'iperf3 -s -p {port}{bind} (stops after {minutes} minutes)';
+	return { argv, limit: minutes * 60, ...words(stops, { port, bind: a.bind ? ` -B ${a.bind}` : '', minutes }) };
 }
 
 //#endregion
@@ -298,18 +312,15 @@ function record_type(a) {
 	return index(TYPES, t) < 0 ? null : t;
 }
 
-const NOT_A_TYPE = 'The record type is not one of ' + join(', ', TYPES) + '.';
-const NO_DNS_TOOL = 'The router has no DNS lookup tool (dig, kdig, drill or nslookup).';
-
 // The argument list of a DNS lookup with the best tool the router has. A server may be named (it must be a host
 // name or an address), and `proto` may select TCP or encrypted DNS (DoT/DoQ/DoH via kdig).
 function build_dns(a) {
 	let dp = resolve_dns_proto(a);
 	if (dp.error != null)
-		return { error: dp.error };
+		return dp;
 	let type_ = record_type(a);
 	if (type_ == null)
-		return { error: NOT_A_TYPE };
+		return NOT_A_TYPE;
 	let server = a.server == null || a.server == '' ? null : a.server;
 	if (server != null && !valid_host(server))
 		return { error: 'The DNS server must be a host name or an address.' };
@@ -527,7 +538,8 @@ function asn_tool(known) {
 	return first_tool([ 'kdig', 'dig' ], known);
 }
 
-// The awk program that picks the addresses of a traceroute's output that are worth looking up: every public IPv4 and IPv6
+// The awk program helpers of the AS lookup: priv4() marks addresses not worth looking up, rev4()/rev6() build the Team Cymru
+// query name. The awk program that picks the addresses of a traceroute's output that are worth looking up: every public IPv4 and IPv6
 // address once, each followed by the name of its Team Cymru origin record (the reversed address under
 // origin.asn.cymru.com, or the reversed nibbles under origin6.asn.cymru.com). Private, shared, loopback, link-local and
 // multicast addresses are skipped. It contains no single quote, so the shell can wrap it in single quotes.
@@ -689,10 +701,10 @@ function build_tls(a) {
 		return { error: 'The server name must be a host name.' };
 	let starttls = a.starttls == null || a.starttls == '' ? null : a.starttls;
 	if (starttls != null && index(STARTTLS, starttls) < 0)
-		return { error: 'STARTTLS must be one of ' + join(', ', STARTTLS) + '.' };
+		return refuse('STARTTLS must be one of {list}.', { list: join(', ', STARTTLS) });
 	let alpn = a.alpn == null || a.alpn == '' ? null : a.alpn;
 	if (alpn != null && (type(alpn) != 'string' || index(TLS_ALPNS, alpn) < 0))
-		return { error: 'ALPN must be one of ' + join(' | ', TLS_ALPNS) + '.' };
+		return refuse('ALPN must be one of {list}.', { list: join(' | ', TLS_ALPNS) });
 	let gkey = a.groups == null || a.groups == '' ? null : a.groups;
 	if (gkey != null && (type(gkey) != 'string' || !(gkey in TLS_GROUPS)))
 		return { error: 'The key-exchange group preset is not valid.' };
@@ -715,12 +727,12 @@ function build_tls(a) {
 function build_compare(a) {
 	let dp = resolve_dns_proto(a);
 	if (dp.error != null)
-		return { error: dp.error };
+		return dp;
 	let type_ = record_type(a);
 	if (type_ == null)
-		return { error: NOT_A_TYPE };
+		return NOT_A_TYPE;
 	if (type(a.servers) != 'array' || length(a.servers) < 1 || length(a.servers) > MAX_SERVERS)
-		return { error: `Choose between 1 and ${MAX_SERVERS} servers.` };
+		return refuse('Choose between 1 and {max} servers.', { max: MAX_SERVERS });
 	let servers = [];
 	for (let s in a.servers) {
 		if (!valid_host(s))
@@ -742,11 +754,11 @@ function build_check(a) {
 	if (port == null)
 		return { error: 'The port must be between 1 and 65535.' };
 	let iface = (a.source == null || a.source == '') ? null : a.source;
-	if (iface != null && (!valid_iface(iface) || index(lsdir('/sys/class/net') ?? [], iface) < 0))
+	if (iface != null && (!safe_ifname(iface) || index(lsdir('/sys/class/net') ?? [], iface) < 0))
 		return { error: 'The source interface must be a network device of this router.' };
 	return {
 		script: check_script(tool, a.host, port, iface), limit: LIMITS.check, tool,
-		display: `connectivity check (${a.host}${port != 443 ? `:${port}` : ''}${iface != null ? ` via ${iface}` : ''})`,
+		...words(iface != null ? 'connectivity check ({target} via {iface})' : 'connectivity check ({target})', { target: port != 443 ? `${a.host}:${port}` : a.host, iface }),
 	};
 }
 
@@ -782,7 +794,7 @@ function build_traceroute(a) {
 	if (a.source != null && a.source != '') {
 		if (is_address(a.source))
 			push(argv, '-s', a.source);
-		else if (valid_iface(a.source))
+		else if (safe_ifname(a.source))
 			push(argv, '-i', a.source);
 		else
 			return { error: 'The source must be an address or an interface name.' };
@@ -793,7 +805,7 @@ function build_traceroute(a) {
 	let tool = asn_tool();
 	if (tool == '')
 		return { error: 'Looking up the networks needs dig or kdig, which this router does not have.' };
-	return { script: trace_asn_script(tool, argv, 'trace', LIMITS.traceroute), limit: LIMITS.traceroute + MAX_ASN * 2 + MAX_WHOIS * 6, display: join(' ', argv) + ' (with AS lookups)' };
+	return { script: trace_asn_script(tool, argv, 'trace', LIMITS.traceroute), limit: LIMITS.traceroute + MAX_ASN * 2 + MAX_WHOIS * 6, ...words('{command} (with AS lookups)', { command: join(' ', argv) }) };
 }
 
 // The argument list of an mtr run: `cycles` rounds of one probe per hop, in raw mode (a line per probe, which the page
@@ -804,7 +816,7 @@ function build_traceroute(a) {
 function build_mtr(a) {
 	let cycles = int_in(a.cycles, MTR_CYCLES[0], MTR_CYCLES[1], MTR_CYCLES[2]);
 	if (cycles == null)
-		return { error: `The number of rounds must be between ${MTR_CYCLES[0]} and ${MTR_CYCLES[1]}.` };
+		return refuse('The number of rounds must be between {min} and {max}.', { min: MTR_CYCLES[0], max: MTR_CYCLES[1] });
 	let method = a.method == null || a.method == '' ? 'icmp' : a.method;
 	if (index([ 'icmp', 'udp', 'tcp' ], method) < 0)
 		return { error: 'The method must be icmp, udp or tcp.' };
@@ -816,7 +828,7 @@ function build_mtr(a) {
 		return { error: 'A port needs UDP or TCP probes.' };
 	let size = int_in(a.size, MTR_SIZE[0], MTR_SIZE[1], 0);
 	if (size == null)
-		return { error: `The packet size must be between ${MTR_SIZE[0]} and ${MTR_SIZE[1]} bytes.` };
+		return refuse('The packet size must be between {min} and {max} bytes.', { min: MTR_SIZE[0], max: MTR_SIZE[1] });
 	if (size != 0 && method == 'tcp')
 		return { error: 'TCP probes carry no payload, so they have no packet size.' };
 	let flags = flags_error(a);
@@ -840,7 +852,7 @@ function build_mtr(a) {
 	if (a.source != null && a.source != '') {
 		if (is_address(a.source))
 			push(argv, '-a', a.source);
-		else if (valid_iface(a.source))
+		else if (safe_ifname(a.source))
 			push(argv, '-I', a.source);
 		else
 			return { error: 'The source must be an address or an interface name.' };
@@ -852,7 +864,7 @@ function build_mtr(a) {
 	let tool = asn_tool();
 	if (tool == '')
 		return { error: 'Looking up the networks needs dig or kdig, which this router does not have.' };
-	return { script: trace_asn_script(tool, argv, 'mtr', limit), limit: limit + MAX_ASN * 2 + MAX_WHOIS * 6, display: join(' ', argv) + ' (with AS lookups)' };
+	return { script: trace_asn_script(tool, argv, 'mtr', limit), limit: limit + MAX_ASN * 2 + MAX_WHOIS * 6, ...words('{command} (with AS lookups)', { command: join(' ', argv) }) };
 }
 
 // The DNS trace: the name, a record type and the address family (4 or 6, default 4). It needs kdig, whose output names the
@@ -862,9 +874,9 @@ function build_trace(a) {
 		return { error: 'The DNS trace needs kdig (knot-dig), which this router does not have.' };
 	let type_ = record_type(a);
 	if (type_ == null)
-		return { error: NOT_A_TYPE };
+		return NOT_A_TYPE;
 	let fam = a.family == '6' ? '-6' : '-4';
-	return { script: trace_script(a.host, type_, fam), limit: LIMITS.trace, tool: 'kdig', display: `DNS trace ${a.host} ${type_}` };
+	return { script: trace_script(a.host, type_, fam), limit: LIMITS.trace, tool: 'kdig', ...words('DNS trace {host} {type}', { host: a.host, type: type_ }) };
 }
 
 //#endregion
@@ -910,20 +922,20 @@ function build_capture(a) {
 		return { error: 'The router has no tcpdump.' };
 	let iface = a.iface;
 	// The name must be listed by the kernel: a bare stat() of /sys/class/net/<name> would also accept "." and "..".
-	if (type(iface) != 'string' || (iface != 'any' && !(valid_iface(iface) && index(lsdir('/sys/class/net') ?? [], iface) >= 0)))
+	if (type(iface) != 'string' || (iface != 'any' && !(safe_ifname(iface) && index(lsdir('/sys/class/net') ?? [], iface) >= 0)))
 		return { error: 'The interface must be "any" or a network device of this router.' };
 	let seconds = int_in(a.seconds, 1, CAPTURE_SECONDS[length(CAPTURE_SECONDS) - 1], 30);
 	if (seconds == null)
-		return { error: `The duration must be between 1 and ${CAPTURE_SECONDS[length(CAPTURE_SECONDS) - 1]} seconds.` };
+		return refuse('The duration must be between 1 and {max} seconds.', { max: CAPTURE_SECONDS[length(CAPTURE_SECONDS) - 1] });
 	let packets = int_in(a.packets, 1, CAPTURE_PACKETS[length(CAPTURE_PACKETS) - 1], 2000);
 	if (packets == null)
-		return { error: `The number of packets must be between 1 and ${CAPTURE_PACKETS[length(CAPTURE_PACKETS) - 1]}.` };
+		return refuse('The number of packets must be between 1 and {max}.', { max: CAPTURE_PACKETS[length(CAPTURE_PACKETS) - 1] });
 	let snaplen = int_in(a.snaplen, 1, 65535, CAPTURE_SNAPLEN[0]);
 	if (snaplen == null || index(CAPTURE_SNAPLEN, snaplen) < 0)
-		return { error: 'The size kept of each packet must be one of ' + join(', ', CAPTURE_SNAPLEN) + ' bytes.' };
+		return refuse('The size kept of each packet must be one of {sizes} bytes.', { sizes: join(', ', CAPTURE_SNAPLEN) });
 	let proto = a.proto == null ? '' : a.proto;
 	if (proto != '' && index(CAPTURE_PROTOS, proto) < 0)
-		return { error: 'The protocol must be one of ' + join(', ', CAPTURE_PROTOS) + '.' };
+		return refuse('The protocol must be one of {protos}.', { protos: join(', ', CAPTURE_PROTOS) });
 	let host = a.host == null ? '' : a.host;
 	if (host != '' && !is_address(host))
 		return { error: 'The host to filter on must be an IPv4 or IPv6 address.' };
@@ -935,7 +947,7 @@ function build_capture(a) {
 		return { error: 'A port needs TCP or UDP, or no protocol.' };
 	let custom = a.filter == null ? '' : a.filter;
 	if (type(custom) != 'string' || length(custom) > CAPTURE_FILTER_MAX)
-		return { error: `The advanced filter must be text of at most ${CAPTURE_FILTER_MAX} characters.` };
+		return refuse('The advanced filter must be text of at most {max} characters.', { max: CAPTURE_FILTER_MAX });
 	custom = trim(custom);
 	if (custom != '') {
 		if (substr(custom, 0, 1) == '-')
@@ -946,11 +958,11 @@ function build_capture(a) {
 	}
 	if (trim(run('pidof tcpdump 2>/dev/null') ?? '') != '')
 		return { error: 'A packet capture is already running on this router. Stop it first.' };
-	// Reclaim any finished capture file before checking free tmpfs space.
+	// Reclaim any finished capture file before checking free tmpfs space (captures live in memory and only one runs at a time).
 	run(`rm -f ${ROOT}/*/cap.pcap`);
 	let free_kb = tmp_free_kb();
 	if (free_kb != null && free_kb < CAPTURE_MIN_FREE_KB + 1024)
-		return { error: sprintf('Not enough free memory in /tmp (%d MB available) to start a packet capture.', int(free_kb / 1024)) };
+		return refuse('Not enough free memory in /tmp ({mb} MB available) to start a packet capture.', { mb: int(free_kb / 1024) });
 	let fsize = CAPTURE_FSIZE;
 	if (free_kb != null) {
 		let max_blocks = (free_kb - CAPTURE_MIN_FREE_KB) * 2;
@@ -968,8 +980,8 @@ function build_capture(a) {
 		push(terms, length(terms) ? `(${custom})` : custom);
 	let bpf = join(' and ', terms);
 	return {
-		script: capture_script(iface, bpf, seconds, packets, snaplen), limit: seconds + 20, fsize, capture: true,
-		display: `tcpdump -i ${iface}${bpf != '' ? ` ${bpf}` : ''} (${seconds} s, up to ${packets} packets, ${snaplen} bytes each)`,
+		script: capture_script(iface, bpf, seconds, packets, snaplen), limit: seconds + 20, fsize,
+		...words('tcpdump -i {iface}{filter} ({seconds} s, up to {packets} packets, {bytes} bytes each)', { iface, filter: bpf != '' ? ` ${bpf}` : '', seconds, packets, bytes: snaplen }),
 	};
 }
 
@@ -998,7 +1010,7 @@ function start(request) {
 	let a = request?.args ?? {};
 	let tool = a.tool;
 	if (index(TOOLS, tool) < 0)
-		return { ok: false, error: 'The tool must be one of ' + join(', ', TOOLS) + '.' };
+		return { ok: false, ...refuse('The tool must be one of {tools}.', { tools: join(', ', TOOLS) }) };
 	// The connectivity check has a default host; the iperf3 server and a packet capture have none (a capture filters by an
 	// address of its own); every other tool needs one.
 	if (tool == 'check' && (a.host == null || a.host == ''))
@@ -1008,11 +1020,11 @@ function start(request) {
 	let builders = { ping: build_ping, traceroute: build_traceroute, dns: build_dns, tls: build_tls, compare: build_compare, check: build_check, trace: build_trace, mtr: build_mtr, iperf: build_iperf, capture: build_capture };
 	let built = builders[tool](a);
 	if (built.error != null)
-		return { ok: false, error: built.error };
+		return { ok: false, ...built };
 
 	mkdir(ROOT, 0700);
 	if (sweep_jobs(ROOT, KEEP, MAX_JOBS) >= MAX_RUNNING)
-		return { ok: false, error: `${MAX_RUNNING} diagnostics are already running. Stop one or wait for it to end.` };
+		return { ok: false, ...refuse('{n} diagnostics are already running. Stop one or wait for it to end.', { n: MAX_RUNNING }) };
 	let id = new_job_id(ROOT);
 	if (id == null)
 		return { ok: false, error: 'Could not create a job.' };
@@ -1027,13 +1039,11 @@ function start(request) {
 	// (a Windows checkout) inside the multi-line parts of the templates.
 	if (built.script != null)
 		writefile(`${ROOT}/${id}/job.sh`, replace(built.script, /\r/g, ''));
-	// Earlier captures live in memory (tmpfs) and only one capture runs at a time, so their files go before a new one starts.
-	if (built.capture)
-		run(`rm -f ${ROOT}/*/cap.pcap`);
 	let launched = command_result(`cd ${ROOT}/${id} || exit 1\n${launch_job(command, built.limit, built.fsize)}`);
 	if (!launched.ok)
 		return { ok: false, error: 'Could not launch the diagnostic job.' };
-	return { ok: true, id, tool, command: built.display ?? command, limit: built.limit, max_output: MAX_JOB_OUTPUT, dns_tool: built.tool ?? null, started: time() };
+	let translation = built.command_key != null ? { command_key: built.command_key, command_vars: built.command_vars } : {};
+	return { ok: true, id, tool, command: built.display ?? command, ...translation, limit: built.limit, max_output: MAX_JOB_OUTPUT, dns_tool: built.tool ?? null };
 }
 
 // The reply of `read`: the output of a job from byte offset `from` (at most MAX_OUTPUT bytes, ending at a line break when
@@ -1091,7 +1101,7 @@ function wol_hosts() {
 	for (let name, s in uci_all('dhcp')) {
 		if (s['.type'] != 'host' || s.mac == null)
 			continue;
-		for (let mac in (type(s.mac) == 'array' ? s.mac : split(s.mac, /[ \t]+/))) {
+		for (let mac in as_list(s.mac)) {
 			put(mac, 'name', s.name);
 			put(mac, 'ip', s.ip);
 			// A static DHCP host is a reservation: the router hands this host this address, so it is the list's first choice.
@@ -1124,7 +1134,7 @@ function wol_hosts() {
 	for (let i = 1; i < length(arp); i++) {
 		let f = split(trim(arp[i]), /[ \t]+/);
 		// Flag 0x2 is a complete entry; an incomplete one has the all-zero MAC.
-		if (length(f) >= 6 && (hex(substr(f[2], 2)) & 2) && valid_iface(f[5])) {
+		if (length(f) >= 6 && (hex(substr(f[2], 2)) & 2) && safe_ifname(f[5])) {
 			put(f[3], 'ip', f[0]);
 			put(f[3], 'dev', f[5]);
 		}
@@ -1166,22 +1176,24 @@ function wake(request) {
 		if (iface == null)
 			return { ok: false, error: 'Choose the interface the host is connected to.' };
 	}
-	if (!valid_iface(iface) || index(devices, iface) < 0)
+	if (!safe_ifname(iface) || index(devices, iface) < 0)
 		return { ok: false, error: 'The interface must be a network device of this router.' };
 
-	let command, display;
+	let command, display, translation = {};
 	if (method == 'etherwake') {
 		command = `timeout 5 etherwake -i '${iface}' '${mac}' 2>&1`;
 		display = `etherwake -i ${iface} ${mac}`;
 	} else {
 		command = `printf '${magic_format(mac)}' | timeout 5 socat - UDP-DATAGRAM:255.255.255.255:9,broadcast,so-bindtodevice=${iface} 2>&1`;
-		display = `UDP broadcast to 255.255.255.255:9 on ${iface} (socat)`;
+		let said = words('UDP broadcast to 255.255.255.255:9 on {iface} (socat)', { iface });
+		display = said.display;
+		translation = { command_key: said.command_key, command_vars: said.command_vars };
 	}
 	let result = command_result(command, { timeout: 7, max_output: 4096 });
 	let output = trim(result.output);
 	if (!result.ok)
-		return { ok: false, error: output != '' ? output : 'The magic packet could not be sent.', method, iface, mac, command: display };
-	return { ok: true, mac, iface, method, command: display, output, sent: time() };
+		return { ok: false, error: output != '' ? output : 'The magic packet could not be sent.', method, iface, mac, command: display, ...translation };
+	return { ok: true, mac, iface, method, command: display, ...translation, output, sent: time() };
 }
 
 //#endregion
@@ -1192,15 +1204,18 @@ function wake(request) {
 // interface names, how a Wake-on-LAN packet can be sent and the hosts it can be sent to, and (when iperf3 is installed)
 // what an iperf3 server needs to be offered.
 function status() {
+	let names = [ 'ping', 'traceroute', 'nslookup', 'dig', 'kdig', 'drill', 'openssl', 'mtr', 'iperf3', 'tcpdump' ];
+	// One shell probes everything, including the Wake-on-LAN senders, which are not reported as tools.
+	let found = installed_commands([ ...names, 'etherwake', 'socat' ]);
 	let tools = {};
-	for (let t in [ 'ping', 'traceroute', 'nslookup', 'dig', 'kdig', 'drill', 'openssl', 'mtr', 'iperf3', 'tcpdump' ])
-		tools[t] = have(t);
-	let devices = sort(filter(lsdir('/sys/class/net') ?? [], valid_iface));
+	for (let t in names)
+		tools[t] = found[t];
+	let devices = sort(filter(lsdir('/sys/class/net') ?? [], safe_ifname));
 	let tls_pq = tools.openssl ? (index(run('openssl list -tls-groups 2>/dev/null') ?? '', 'X25519MLKEM768') >= 0) : false;
 	return {
 		generated: time(), tools, dns_tool: dns_tool(tools), dns_protos: dns_protos(tools), asn: asn_tool(tools) != '', types: TYPES, devices, limits: LIMITS, max_pings: MAX_PINGS, mtr_cycles: MTR_CYCLES,
-		starttls: STARTTLS, tls_pq, upstream: upstream_resolvers(), check_host: CHECK_HOST, wol: wol_method(tools), hosts: wol_hosts(), iperf: tools.iperf3 ? iperf_info() : null,
-		capture: tools.tcpdump ? { seconds: CAPTURE_SECONDS, packets: CAPTURE_PACKETS, snaplen: CAPTURE_SNAPLEN, protos: CAPTURE_PROTOS, shown: CAPTURE_SHOWN, filter_max: CAPTURE_FILTER_MAX, tmp_free_kb: tmp_free_kb() } : null,
+		starttls: STARTTLS, tls_pq, upstream: upstream_resolvers(), check_host: CHECK_HOST, wol: wol_method(found), hosts: wol_hosts(), iperf: tools.iperf3 ? iperf_info() : null,
+		capture: tools.tcpdump ? { seconds: CAPTURE_SECONDS, packets: CAPTURE_PACKETS, snaplen: CAPTURE_SNAPLEN, protos: CAPTURE_PROTOS, shown: CAPTURE_SHOWN, tmp_free_kb: tmp_free_kb() } : null,
 	};
 }
 
@@ -1209,40 +1224,20 @@ function status() {
 // rpcd registration: ubus object flab.diag.
 return deferred({
 	'flab.diag': {
-		status: {
-			call: function(request) {
-				return status();
-			},
-		},
+		// Tools, devices, resolvers, Wake-on-LAN hosts and the options each tool offers.
+		status: { call: status },
+		// Validate a request and launch it as a background job.
 		start: {
 			args: { tool: '', host: '', count: 0, size: 0, hops: 0, probes: 0, resolve: false, asn: false, family: '', source: '', method: '', type: '', server: '', port: 0, sni: '', starttls: '', alpn: '', groups: '', servers: [], cycles: 0, minutes: 0, bind: '', iface: '', proto: '', seconds: 0, packets: 0, snaplen: 0, filter: '' },
-			call: function(request) {
-				return start(request);
-			},
+			call: start,
 		},
-		read: {
-			args: { id: '', from: 0 },
-			call: function(request) {
-				return read(request);
-			},
-		},
-		download: {
-			args: { id: '', from: 0 },
-			call: function(request) {
-				return download(request);
-			},
-		},
-		stop: {
-			args: { id: '' },
-			call: function(request) {
-				return stop(request);
-			},
-		},
-		wake: {
-			args: { mac: '', iface: '' },
-			call: function(request) {
-				return wake(request);
-			},
-		},
+		// The job's output from an offset.
+		read: { args: { id: '', from: 0 }, call: read },
+		// A chunk of a capture file.
+		download: { args: { id: '', from: 0 }, call: download },
+		// End a running job.
+		stop: { args: { id: '' }, call: stop },
+		// Send a Wake-on-LAN packet.
+		wake: { args: { mac: '', iface: '' }, call: wake },
 	},
 });

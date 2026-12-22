@@ -7,6 +7,7 @@ import { AuthError, can, ubus } from '../../core/ubus.js';
 import { alert, button, mono, spinner } from '../../core/ui.js';
 import { openDialog } from '../../core/modal.js';
 
+// The tunnel actions: button label and icon, tooltip, the swanctl command shown before running, and what it does.
 const ACTIONS = {
   rekey_ike: {
     label: 'Rekey IKE', icon: 'arrow-clockwise', danger: false,
@@ -34,6 +35,8 @@ const ACTIONS = {
   },
 };
 
+// Confirms an action on `target` (showing the command), runs it, shows its output in the same dialog and reloads the page
+// (twice after success: the SA takes a moment to change).
 function openActionDialog(action, target, subtitle, onReload) {
   const a = ACTIONS[action];
   const body = h('div', {},
@@ -59,7 +62,7 @@ function openActionDialog(action, target, subtitle, onReload) {
       ok ? t('{action}: done.', { action: t(a.label) }) : t('{action} failed.', { action: t(a.label) }),
       h('div', {},
         reply?.output ? h('pre', { className: 'font-monospace small text-body bg-body-secondary rounded p-2 mt-2 mb-0 overflow-auto', style: 'max-height: 22rem' }, reply.output) : null,
-        !ok ? h('div', { className: 'mt-2' }, error ?? reply?.error ?? t('No answer from the router.')) : null),
+        !ok ? h('div', { className: 'mt-2' }, error ?? (reply?.error ? t(reply.error) : t('No answer from the router.'))) : null),
       null, { className: `cfg-check ${ok ? 'ok' : 'bad'} mb-0`, role: 'status' }));
     dialog.setFooter(button('Close', 'x-lg', () => dialog.close(), 'btn-outline-secondary'));
     onReload?.();
@@ -89,5 +92,5 @@ export function childAction(conn, child, onReload) {
   if (!can('flab.ipsec', 'action') || conn.orphan || child.orphan) return null;
   const action = child.sas.length ? 'rekey_child' : 'initiate';
   const a = ACTIONS[action];
-  return button(a.label, a.icon, () => openActionDialog(action, child.name, conn.name, onReload), 'btn-outline-secondary btn-sm', { title: t(a.title) });
+  return button(a.label, a.icon, () => openActionDialog(action, child.name, conn.name, onReload), 'btn-outline-secondary', { title: t(a.title) });
 }

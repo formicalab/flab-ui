@@ -4,6 +4,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { alert, badge, datagrid, muted, mono } from '../../core/ui.js';
+import { t, tn } from '../../core/i18n.js';
 import { createTracker, latest } from '../../core/rates.js';
 import { fmtBytes, fmtLine, fmtNum, fmtSpan } from '../../core/format.js';
 import { bar } from './parts.js';
@@ -54,34 +55,43 @@ function bridgeOf(n, net) {
 export function findings(n) {
   const out = [];
   const name = n.mesh_id ?? n.ifname ?? n.section;
-  if (!n.enabled) return [{ level: 'info', text: `Mesh interface ${name} is disabled in the configuration.` }];
-  if (!n.up) return [{ level: 'bad', text: `Mesh interface ${name} is enabled but not running.` }];
+  if (!n.enabled) return [{ level: 'info', text: t('Mesh interface {name} is disabled in the configuration.', { name }) }];
+  if (!n.up) return [{ level: 'bad', text: t('Mesh interface {name} is enabled but not running.', { name }) }];
   const peers = n.peers ?? [];
-  if (!peers.length) out.push({ level: 'warn', text: `${name}: no mesh peer is connected.` });
+  if (!peers.length) out.push({ level: 'warn', text: t('{name}: no mesh peer is connected.', { name }) });
   for (const p of peers) {
-    if (p.plink !== 'ESTAB') out.push({ level: 'warn', text: `${name}: peer ${p.mac} is in link state ${p.plink} (not established).` });
+    if (p.plink !== 'ESTAB') out.push({ level: 'warn', text: t('{name}: peer {mac} is in link state {state} (not established).', { name, mac: p.mac, state: p.plink }) });
     const s = p.signal_avg ?? p.signal;
-    if (p.plink === 'ESTAB' && s != null && s <= -75) out.push({ level: 'warn', text: `${name}: weak link to ${p.mac}, ${s} dBm.` });
+    if (p.plink === 'ESTAB' && s != null && s <= -75) out.push({ level: 'warn', text: t('{name}: weak link to {mac}, {signal} dBm.', { name, mac: p.mac, signal: s }) });
     const fail = failRatio(p);
-    if (fail != null && fail > 10) out.push({ level: 'warn', text: `${name}: ${fail.toFixed(0)} % of the transmissions to ${p.mac} failed.` });
+    if (fail != null && fail > 10) out.push({ level: 'warn', text: t('{name}: {pct} % of the transmissions to {mac} failed.', { name, pct: fail.toFixed(0), mac: p.mac }) });
   }
-  if (n.params?.mesh_fwding === '0') out.push({ level: 'info', text: `${name}: forwarding is off, so this node does not relay frames for other mesh nodes.` });
+  if (n.params?.mesh_fwding === '0') out.push({ level: 'info', text: t('{name}: forwarding is off, so this node does not relay frames for other mesh nodes.', { name }) });
   const unresolved = (n.paths ?? []).filter(p => !p.flags.includes('resolved')).length;
-  if (unresolved) out.push({ level: 'info', text: `${name}: ${unresolved} mesh path${unresolved === 1 ? '' : 's'} not resolved yet (destinations being discovered).` });
+  if (unresolved) out.push({ level: 'info', text: tn('{name}: {n} mesh path not resolved yet (destinations being discovered).', '{name}: {n} mesh paths not resolved yet (destinations being discovered).', unresolved, { name }) });
   return out;
+}
+
+// The number of peers with an established link, and the weakest signal among them (dBm; null when none reports one).
+export function establishedPeers(peers) {
+  const estab = peers.filter(p => p.plink === 'ESTAB');
+  const signals = estab.map(p => p.signal_avg ?? p.signal).filter(s => s != null);
+  return { established: estab.length, weakest: signals.length ? Math.min(...signals) : null };
 }
 
 // The badges of a mesh point in the summary of its network: the peers with an established link out of those heard, and the weakest link.
 export function meshBadges(n) {
   if (!n?.up) return [];
   const peers = n.peers ?? [];
-  const estab = peers.filter(p => p.plink === 'ESTAB');
-  const signals = estab.map(p => p.signal_avg ?? p.signal).filter(s => s != null);
+  const { established, weakest } = establishedPeers(peers);
   return [
-    badge(`${estab.length} / ${peers.length} peers`, estab.length ? 'success' : peers.length ? 'warning' : '', 'Peer links in state ESTAB out of the peers heard'),
-    signals.length ? badge(`weakest ${Math.min(...signals)} dBm`, Math.min(...signals) <= -75 ? 'warning' : '', 'Average signal of the weakest established peer') : null,
+    badge(t('{established} / {total} peers', { established, total: peers.length }), established ? 'success' : peers.length ? 'warning' : '', 'Peer links in state ESTAB out of the peers heard'),
+    weakest != null ? badge(t('weakest {n} dBm', { n: weakest }), weakest <= -75 ? 'warning' : '', 'Average signal of the weakest established peer') : null,
   ].filter(Boolean);
 }
+
+// Puts nodes in the {placeholders} of a translated sentence.
+const fill = (text, nodes) => text.split(/\{(\w+)\}/).map((part, i) => (i % 2 ? nodes[part] : part));
 
 // How the mesh port relates to the bridge's spanning tree: a root port means the root bridge is reached through the mesh.
 function bridgeNote(n, link) {
@@ -90,10 +100,12 @@ function bridgeNote(n, link) {
   const root = m.brport?.role === 'root';
   const rootMac = bridgeMac(b.root_id);
   const via = root ? (n.peers ?? []).find(p => sameDevice(p.mac, rootMac)) : null;
+  const bridge = h('b', {}, b.name);
   return alert('info', 'info-circle', null,
     root
-      ? [`This mesh port is the root port of `, h('b', {}, b.name), `: the spanning-tree root bridge `, mono(b.root_id), ' is reached through the mesh', via ? [' (peer ', mono(via.mac), ' is that device)'] : '', `, path cost ${b.root_path_cost}.`]
-      : [`This mesh port is a member of `, h('b', {}, b.name), ` (${STP_ROLE[m.brport?.role] ?? 'no STP role'}).`],
+      ? fill(t('This mesh port is the root port of {bridge}: the spanning-tree root bridge {root} is reached through the mesh{via}, path cost {cost}.'),
+        { bridge, root: mono(b.root_id), via: via ? fill(t(' (peer {mac} is that device)'), { mac: mono(via.mac) }) : '', cost: String(b.root_path_cost) })
+      : fill(t('This mesh port is a member of {bridge} ({role}).'), { bridge, role: t(STP_ROLE[m.brport?.role] ?? 'no STP role') }),
     null, { className: 'mb-0' });
 }
 
@@ -102,8 +114,8 @@ function peersTable(n) {
   const peers = n.peers ?? [];
   const cols = ['Peer', 'Link', 'Signal', 'Bit rate', 'Expected', 'Airtime metric', 'Tx retries / failed', 'Traffic now', 'Idle', 'Connected'];
   return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter table-sm mesh-table' },
-    h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, c)))),
-    h('tbody', {}, peers.length ? peers.map(p => peerRow(n, p)) : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, 'No peers heard on this interface.')))));
+    h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, t(c))))),
+    h('tbody', {}, peers.length ? peers.map(p => peerRow(n, p)) : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, t('No peers heard on this interface.'))))));
 }
 
 // One peer row. Live traffic comes from the rate tracker; idle time is shown in ms below one second.
@@ -113,19 +125,22 @@ function peerRow(n, p) {
   const sig = p.signal_avg ?? p.signal;
   const fail = failRatio(p);
   return h('tr', {},
-    h('td', {}, mono(p.mac), p.gate ? h('div', {}, badge('gate', 'info', 'Connected to a mesh gate')) : null, p.mfp ? h('div', { className: 'text-secondary small' }, 'protected management frames') : null),
+    h('td', {}, mono(p.mac), p.gate ? h('div', {}, badge('gate', 'info', 'Connected to a mesh gate')) : null, p.mfp ? h('div', { className: 'text-secondary small' }, t('protected management frames')) : null),
     h('td', {}, badge(p.plink ?? '?', p.plink === 'ESTAB' ? 'success' : 'warning', p.plink === 'ESTAB' ? 'Peer link established' : 'Peer link is not established')),
     // The bar maps -90..-30 dBm onto 0..60.
     h('td', { className: 'num text-nowrap' }, sig != null ? h('div', { className: 'vstack gap-1' }, `${sig} dBm`, bar(Math.max(0, Math.min(60, sig + 90)), 60, signalKind(sig), 'Signal')) : '–'),
     h('td', { className: 'num text-nowrap' }, p.tx_rate ? h('div', {}, h('div', {}, icon('arrow-up', 12), `${p.tx_rate.mbit} Mbit/s`), h('div', { className: 'text-secondary small' }, p.tx_rate.detail)) : '–',
       p.rx_rate ? h('div', {}, h('div', {}, icon('arrow-down', 12), `${p.rx_rate.mbit} Mbit/s`), h('div', { className: 'text-secondary small' }, p.rx_rate.detail)) : null),
     h('td', { className: 'num text-nowrap' }, p.expected_mbit != null ? `${Math.round(p.expected_mbit)} Mbit/s` : '–'),
-    h('td', { className: 'num', title: 'Lower is better; derived from the link rate and error rate' }, p.airtime_metric ?? '–'),
-    h('td', { className: 'num text-nowrap' }, `${fmtNum(p.tx_retries ?? 0)} / ${fmtNum(p.tx_failed ?? 0)}`, fail != null ? h('div', { className: `small ${fail > 10 ? 'text-danger' : 'text-secondary'}` }, `${fail.toFixed(1)} % failed`) : null),
-    h('td', { className: 'num text-nowrap' }, h('div', {}, icon('arrow-down', 12), fmtLine(rx)), h('div', {}, icon('arrow-up', 12), fmtLine(tx)), h('div', { className: 'text-secondary small' }, `total ↓ ${fmtBytes(p.rx_bytes ?? 0)} ↑ ${fmtBytes(p.tx_bytes ?? 0)}`)),
+    h('td', { className: 'num', title: t('Lower is better; derived from the link rate and error rate') }, p.airtime_metric ?? '–'),
+    h('td', { className: 'num text-nowrap' }, `${fmtNum(p.tx_retries ?? 0)} / ${fmtNum(p.tx_failed ?? 0)}`, fail != null ? h('div', { className: `small ${fail > 10 ? 'text-danger' : 'text-secondary'}` }, t('{pct} % failed', { pct: fail.toFixed(1) })) : null),
+    h('td', { className: 'num text-nowrap' }, h('div', {}, icon('arrow-down', 12), fmtLine(rx)), h('div', {}, icon('arrow-up', 12), fmtLine(tx)), h('div', { className: 'text-secondary small' }, t('total ↓ {rx} ↑ {tx}', { rx: fmtBytes(p.rx_bytes ?? 0), tx: fmtBytes(p.tx_bytes ?? 0) }))),
     h('td', { className: 'num text-nowrap' }, p.inactive_ms != null ? (p.inactive_ms < 1000 ? `${p.inactive_ms} ms` : fmtSpan(Math.round(p.inactive_ms / 1000))) : '–'),
     h('td', { className: 'num text-nowrap' }, p.connected_s != null ? fmtSpan(p.connected_s) : '–'));
 }
+
+// The words for the kernel's mesh path flags.
+const PATH_FLAG = { active: 'active', resolving: 'resolving', sn_valid: 'sn valid', fixed: 'fixed', resolved: 'resolved' };
 
 // HWMP mesh path table: destination, next hop (unresolved paths have none yet), hops, metric, expiry and
 // flags; destinations that are direct peers are tagged.
@@ -134,29 +149,29 @@ function pathsTable(n) {
   const paths = n.paths ?? [];
   const cols = ['Destination', 'Next hop', 'Hops', 'Metric', 'Expires', 'State'];
   return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter table-sm mesh-table' },
-    h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, c)))),
+    h('thead', {}, h('tr', {}, cols.map(c => h('th', {}, t(c))))),
     h('tbody', {}, paths.length ? paths.map(p => h('tr', {},
       h('td', {}, mono(p.dest), peers.has(p.dest) ? badge('peer', 'info') : null),
       h('td', {}, p.next_hop ? mono(p.next_hop) : muted('not resolved')),
       h('td', { className: 'num' }, p.hop_count || '–'),
       h('td', { className: 'num' }, p.metric || '–'),
       h('td', { className: 'num' }, p.exptime_ms ? fmtSpan(Math.round(p.exptime_ms / 1000)) : '–'),
-      h('td', {}, p.flags.length ? p.flags.map(f => badge(f.replace('_', ' '), f === 'resolved' || f === 'active' ? 'success' : '')) : badge('discovering', 'warning')))) : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, 'No mesh paths.')))));
+      h('td', {}, p.flags.length ? p.flags.map(f => badge(PATH_FLAG[f] ?? f, f === 'resolved' || f === 'active' ? 'success' : '')) : badge('discovering', 'warning')))) : h('tr', {}, h('td', { colSpan: cols.length, className: 'text-secondary' }, t('No mesh paths.'))))));
 }
 
 // Mesh parameter (mac80211 mesh config name) -> [label, value formatter] for the configuration block;
 // parameters the interface does not report are skipped.
 const PARAM_LABELS = {
-  mesh_fwding: ['Forwarding', v => (v === '1' ? 'on: relays frames for other nodes' : 'off')],
-  mesh_ttl: ['Time to live', v => `${v} hops`],
+  mesh_fwding: ['Forwarding', v => (v === '1' ? t('on: relays frames for other nodes') : t('off'))],
+  mesh_ttl: ['Time to live', v => t('{n} hops', { n: v })],
   mesh_max_peer_links: ['Max peer links', v => v],
-  mesh_auto_open_plinks: ['Auto-open peer links', v => (v === '1' ? 'yes' : 'no')],
+  mesh_auto_open_plinks: ['Auto-open peer links', v => (v === '1' ? t('yes') : t('no'))],
   mesh_rssi_threshold: ['RSSI threshold', v => v],
-  mesh_hwmp_rootmode: ['HWMP root mode', v => ({ 0: 'not a root', 1: 'proactive PREQ, no PREP', 2: 'proactive PREQ with PREP', 3: 'proactive RANN', 4: 'proactive RANN' })[v] ?? v],
+  mesh_hwmp_rootmode: ['HWMP root mode', v => t(({ 0: 'not a root', 1: 'proactive PREQ, no PREP', 2: 'proactive PREQ with PREP', 3: 'proactive RANN', 4: 'proactive RANN' })[v] ?? v)],
   mesh_hwmp_rann_interval: ['RANN interval', v => v],
-  mesh_gate_announcements: ['Gate announcements', v => (v === '1' ? 'on' : 'off')],
-  mesh_nolearn: ['No address learning', v => (v === '1' ? 'yes' : 'no')],
-  mesh_plink_timeout: ['Peer link timeout', v => (parseInt(v, 10) === 0 ? 'never' : v)],
+  mesh_gate_announcements: ['Gate announcements', v => (v === '1' ? t('on') : t('off'))],
+  mesh_nolearn: ['No address learning', v => (v === '1' ? t('yes') : t('no'))],
+  mesh_plink_timeout: ['Peer link timeout', v => (parseInt(v, 10) === 0 ? t('never') : v)],
   mesh_power_mode: ['Power mode', v => v],
 };
 
@@ -165,7 +180,7 @@ const PARAM_LABELS = {
 function paramsBlock(n) {
   const rows = Object.entries(PARAM_LABELS).filter(([k]) => n.params?.[k] != null).map(([k, [label, fmt]]) => [label, fmt(n.params[k])]);
   return h('div', { className: 'vstack gap-3' },
-    h('p', { className: 'text-secondary mb-0' }, 'The values the interface runs with now (iw get mesh_param). /etc/config/wireless cannot hold them, because they can only be set once the interface is up: set them with iw from a hotplug script, or with the mesh11sd package.'),
+    h('p', { className: 'text-secondary mb-0' }, t('The values the interface runs with now (iw get mesh_param). /etc/config/wireless cannot hold them, because they can only be set once the interface is up: set them with iw from a hotplug script, or with the mesh11sd package.')),
     rows.length
       ? datagrid(rows)
       : muted('The interface reports no mesh parameters.'));
@@ -175,11 +190,11 @@ function paramsBlock(n) {
 // is the optional flab.network status (null when unavailable); a down interface shows only an explanation. The peers, the paths and the parameters follow one another.
 export function meshLive(n, net) {
   if (!n) return null;
-  if (!n.up) return h('p', { className: 'text-secondary mb-0' }, n.enabled ? 'The interface is not running, so there are no peers or paths to show.' : 'The interface is disabled in the configuration.');
+  if (!n.up) return h('p', { className: 'text-secondary mb-0' }, n.enabled ? t('The interface is not running, so there are no peers or paths to show.') : t('The interface is disabled in the configuration.'));
   const block = (title, body) => h('div', { className: 'vstack gap-2' }, h('div', { className: 'subheader' }, title), body);
   return h('div', { className: 'mesh-live vstack gap-4' },
     bridgeNote(n, bridgeOf(n, net)),
-    block(`Peers (${(n.peers ?? []).length})`, peersTable(n)),
-    block(`Mesh paths (${(n.paths ?? []).length})`, pathsTable(n)),
-    block('Mesh parameters in force', paramsBlock(n)));
+    block(t('Peers ({n})', { n: (n.peers ?? []).length }), peersTable(n)),
+    block(t('Mesh paths ({n})', { n: (n.paths ?? []).length }), pathsTable(n)),
+    block(t('Mesh parameters in force'), paramsBlock(n)));
 }

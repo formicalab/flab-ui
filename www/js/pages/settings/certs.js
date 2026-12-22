@@ -7,10 +7,11 @@ import { h, onActivate } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
 import { icon } from '../../core/icons.js';
 import { AuthError, can, ubus } from '../../core/ubus.js';
-import { alert, badge, button, closeButton, mono, muted, spinner } from '../../core/ui.js';
+import { alert, badge, button, dismissAlert, mono, muted, replyText, spinner } from '../../core/ui.js';
 import { openDialog } from '../../core/modal.js';
 import { openDrawer } from '../../core/drawer.js';
 import { profileState } from './extras-model.js';
+import { appLocale } from '../../core/format.js';
 
 const KEY_TYPES = [
   ['ec384', 'ECDSA P-384 (ec384 · recommended)'],
@@ -28,9 +29,11 @@ const METHODS = [
 const NAME_RE = /^[A-Za-z0-9_]{1,32}$/;
 const DOMAIN_RE = /^(\*\.)?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
 
+// Survives the redraw of every poll: a running renew or abort and its outcome, and the open profile drawer.
 const acmeState = { busy: false, result: null, drawer: null, active: null };
 export const certsBusy = () => acmeState.busy || Boolean(acmeState.drawer?.isOpen());
 
+// Days left until expiry, red when expired or within a week, amber within 30 days.
 function expiryBadge(cert) {
   if (cert.expired) return badge(t('Expired'), 'danger');
   if (cert.days_left == null) return badge(t('Unknown'), '');
@@ -38,11 +41,13 @@ function expiryBadge(cert) {
   return badge(tn('{n} day left', '{n} days left', cert.days_left), tone);
 }
 
+// A validity date in the browser's format.
 function fmtDate(epoch) {
   if (!epoch) return '–';
-  return new Date(epoch * 1000).toLocaleDateString();
+  return new Date(epoch * 1000).toLocaleDateString(appLocale());
 }
 
+// Runs acme_renew or acme_abort and keeps its outcome under the ACME controls.
 async function runAcmeCmd(method, label, rerender, reload) {
   acmeState.busy = true;
   acmeState.result = null;
@@ -51,7 +56,7 @@ async function runAcmeCmd(method, label, rerender, reload) {
     const r = await ubus('flab.system', method, {});
     acmeState.result = {
       ok: Boolean(r?.ok),
-      text: r?.output || (r?.ok ? t('{action}: done.', { action: label }) : (r?.error || t('{action} failed.', { action: label }))),
+      text: r?.output || (r?.ok ? t('{action}: done.', { action: label }) : replyText(r, t('{action} failed.', { action: label }))),
     };
     if (r?.ok) reload?.();
   } catch (e) {
@@ -63,6 +68,7 @@ async function runAcmeCmd(method, label, rerender, reload) {
   }
 }
 
+// Confirms before starting a renewal.
 function confirmRenew(rerender, reload) {
   const cancel = button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
   const go = button('Renew now', 'arrow-clockwise', () => {
@@ -79,6 +85,7 @@ function confirmRenew(rerender, reload) {
   });
 }
 
+// The side editor of a certificate profile (`existing` null adds one); accepting puts it into the page's draft.
 function openCertDrawer(ctx, existing, acme) {
   const isNew = !existing;
   const origKeyType = existing?.key_type ?? 'ec384';
@@ -184,7 +191,7 @@ function openCertDrawer(ctx, existing, acme) {
       acme_server: serverIn.value.trim(),
       credential_names: existing?.credential_names ?? [],
       credentials: creds,
-      _new: isNew ? true : Boolean(existing._new),
+      _new: isNew || Boolean(existing._new),
       _removed: false,
     };
     drawer.close();
@@ -230,6 +237,7 @@ function openCertDrawer(ctx, existing, acme) {
   ctx.rerender();
 }
 
+// The section's body: the certificates found on the router, then the ACME account settings and certificate profiles.
 export function certsPanel(ctx) {
   const info = ctx.data.certs;
   if (!info) return h('div', { className: 'text-secondary' }, t('Certificate information is not available on this router.'));
@@ -276,16 +284,15 @@ export function certsPanel(ctx) {
       h('div', { className: 'd-flex flex-wrap justify-content-between align-items-center gap-2' },
         h('div', { className: 'subheader mb-0' }, t('ACME automation')),
         h('div', { className: 'btn-list align-items-center' },
-          canEditAcme ? button('Add certificate', 'plus-lg', () => openCertDrawer(ctx, null, acme), 'btn-outline-primary btn-sm', { disabled: acmeState.busy }) : null,
-          canRenew ? button(acmeState.busy ? t('Renewing…') : t('Renew now'), 'arrow-clockwise', () => confirmRenew(ctx.rerender, ctx.reload), 'btn-outline-secondary btn-sm', { disabled: acmeState.busy }) : null,
-          can('flab.system', 'acme_abort') ? button('Abort', 'power', () => runAcmeCmd('acme_abort', t('ACME abort'), ctx.rerender, ctx.reload), 'btn-outline-danger btn-sm', { disabled: acmeState.busy, title: t('Abort any running ACME certificate renewal') }) : null,
+          canEditAcme ? button('Add certificate', 'plus-lg', () => openCertDrawer(ctx, null, acme), 'btn-outline-primary', { disabled: acmeState.busy }) : null,
+          canRenew ? button(acmeState.busy ? t('Renewing…') : t('Renew now'), 'arrow-clockwise', () => confirmRenew(ctx.rerender, ctx.reload), 'btn-outline-secondary', { disabled: acmeState.busy }) : null,
+          can('flab.system', 'acme_abort') ? button('Abort', 'power', () => runAcmeCmd('acme_abort', t('ACME abort'), ctx.rerender, ctx.reload), 'btn-outline-danger', { disabled: acmeState.busy, title: t('Abort any running ACME certificate renewal') }) : null,
           acmeState.busy ? spinner(t('Running ACME operation')) : null)),
       h('div', { className: 'row g-2 align-items-end' },
         h('div', { className: 'col-md-5' }, h('label', { className: 'form-label' }, t('ACME account email')), emailIn),
         h('div', { className: 'col-md-4' }, h('label', { className: 'form-check form-switch mb-1' }, dbgCheck, h('span', { className: 'form-check-label' }, t('Debug logging'))))),
-      acmeState.result ? h('div', { className: `alert alert-${acmeState.result.ok ? 'success' : 'danger'} alert-dismissible mb-0`, role: 'status' },
-        h('div', { className: 'text-break' }, acmeState.result.text),
-        closeButton(() => { acmeState.result = null; ctx.rerender(); }, 'Dismiss')) : null,
+      acmeState.result ? dismissAlert(acmeState.result.ok ? 'success' : 'danger', h('div', { className: 'text-break' }, acmeState.result.text),
+        () => { acmeState.result = null; ctx.rerender(); }, 'status') : null,
       profiles.length ? h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter table-hover mb-0' },
         h('thead', {}, h('tr', {},
           h('th', {}, t('Profile')),
@@ -328,7 +335,7 @@ export function certsPanel(ctx) {
           canEditAcme ? h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' },
             !cfg._removed ? button('', 'gear', e => { e.stopPropagation(); openEdit(); }, 'btn-icon btn-ghost-secondary', { title: t('Edit profile'), ariaLabel: t('Edit profile') }) : null,
             cfg._removed
-              ? button(t('Undo'), 'arrow-counterclockwise', removeOrUndo, 'btn-outline-secondary btn-sm')
+              ? button(t('Undo'), 'arrow-counterclockwise', removeOrUndo)
               : button('', 'trash', removeOrUndo, 'btn-icon btn-ghost-danger', { title: t('Remove profile'), ariaLabel: t('Remove profile') }))) : null);
         })))) : null);
   }

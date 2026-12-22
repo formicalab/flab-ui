@@ -52,13 +52,12 @@ export function internetCards(network) {
 // One address family: its address (flagged when private), or why the family is not available. Only addresses that
 // came from a provider say "received"; a configured one says "static".
 function protocol(label, wan, unknown) {
-  const state = unknown ? [t('unknown'), ''] : !wan ? [t('unavailable'), ''] : !wan.address ? [t('no address'), 'warning']
-    : wan.static ? [t('static'), 'info'] : [t('received'), 'success'];
-  return datagridItem(label, unknown ? t('Not reported')
-    : wan ? [
-      h('div', {}, wan.address ? copyValue(`${wan.address}${wan.mask != null ? `/${wan.mask}` : ''}`, wan.address) : h('span', { className: 'font-monospace' }, t('no address')), ' ', badge(...state)),
-      h('div', { className: 'text-secondary small' }, `${wan.name} · ${wan.proto}${wan.private ? ` · ${t('private address')}` : ''}${wan.gateway ? ` · ${t('via {gw}', { gw: wan.gateway })}` : ''}${wan.uptime != null ? ` · ${t('up {dur}', { dur: fmtDur(wan.uptime) })}` : ''}`),
-    ] : t('No {label} default route', { label }));
+  if (unknown || !wan) return datagridItem(label, unknown ? t('Not reported') : t('No {label} default route', { label }));
+  const state = !wan.address ? [t('no address'), 'warning'] : wan.static ? [t('static'), 'info'] : [t('received'), 'success'];
+  return datagridItem(label, [
+    h('div', {}, wan.address ? copyValue(`${wan.address}${wan.mask != null ? `/${wan.mask}` : ''}`, wan.address) : h('span', { className: 'font-monospace' }, t('no address')), ' ', badge(...state)),
+    h('div', { className: 'text-secondary small' }, `${wan.name} · ${wan.proto}${wan.private ? ` · ${t('private address')}` : ''}${wan.gateway ? ` · ${t('via {gw}', { gw: wan.gateway })}` : ''}${wan.uptime != null ? ` · ${t('up {dur}', { dur: fmtDur(wan.uptime) })}` : ''}`),
+  ]);
 }
 
 // The DNS servers of one family, one per line in monospace, or why there are none. Servers that were received but are not used say why under the list.

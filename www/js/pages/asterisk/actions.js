@@ -22,7 +22,7 @@ function confirmReload(what, reload) {
     body: h('div', {}, h('p', {}, t(r.text)), h('p', { className: 'mb-0 small text-secondary' }, t('It runs'), ' ', mono(`asterisk -rx "${r.command}"`), '.')),
     footer: [],
   });
-  const close = button('Close', null, () => dialog.close(), 'btn-outline-secondary');
+  const close = button('Close', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
   const run = button('Reload', 'arrow-clockwise', async () => {
     dialog.setBody(h('div', {}, spinner(t('Running {cmd}…', { cmd: r.command }))));
     dialog.setFooter(close);
@@ -34,10 +34,10 @@ function confirmReload(what, reload) {
     }
     dialog.setBody(reply.ok
       ? h('div', {}, h('p', { className: 'text-success mb-1' }, t('Done: Asterisk reloaded.')), reply.output ? h('pre', { className: 'small mb-0' }, reply.output) : muted('Asterisk returned no output.'))
-      : h('div', { className: 'text-danger' }, reply.error ?? t('The reload failed.')));
+      : h('div', { className: 'text-danger' }, reply.error ? t(reply.error) : t('The reload failed.')));
     reload();
   }, 'btn-primary');
-  dialog.setFooter([button('Cancel', null, () => dialog.close(), 'btn-outline-secondary'), run]);
+  dialog.setFooter([button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary'), run]);
 }
 
 // The control for the command bar, or null when the login may not call `reload`. update(data) greys the buttons when Asterisk is not running.

@@ -10,6 +10,7 @@
 // bridge ports as the list `ports`. Sections the page does not know (routes, rules, WireGuard peers, switch VLANs) are never
 // read or written.
 import { differs, errorsOf, flag, normalize, show, valueOf } from '../../core/fields.js';
+import { t, tn } from '../../core/i18n.js';
 import { parseAddress } from '../../core/ip.js';
 import { VERIFY, parseCidr, overlaps, subnetOf, subnetText, contains } from './checks.js';
 import {
@@ -58,17 +59,17 @@ const netOf = data => ({ ports: data.net?.ports ?? [], bridges: data.net?.bridge
 // switch is one but not a place to attach a bridge port.
 export function runtimeDevices(data) {
   const { ports, bridges, vlans } = netOf(data);
-  const out = new Map([['lo', { kind: 'loopback', label: 'loopback' }]]);
-  for (const p of ports) if (p.type !== 'swconfig') out.set(p.name, { kind: p.role === 'conduit' ? 'conduit' : 'port', up: p.carrier, label: p.role === 'conduit' ? 'CPU link' : 'port' });
-  for (const v of vlans) out.set(v.name, { kind: 'vlan', up: v.up, label: `VLAN ${v.vid} on ${v.parent}` });
+  const out = new Map([['lo', { kind: 'loopback', label: t('loopback') }]]);
+  for (const p of ports) if (p.type !== 'swconfig') out.set(p.name, { kind: p.role === 'conduit' ? 'conduit' : 'port', up: p.carrier, label: p.role === 'conduit' ? t('CPU link') : t('port') });
+  for (const v of vlans) out.set(v.name, { kind: 'vlan', up: v.up, label: t('VLAN {vid} on {parent}', { vid: v.vid, parent: v.parent }) });
   for (const b of bridges) {
-    out.set(b.name, { kind: 'bridge', up: b.up, label: 'bridge' });
-    for (const m of b.members ?? []) if (!out.has(m.name)) out.set(m.name, { kind: m.kind === 'wifi' ? 'wifi' : 'port', up: m.carrier, label: m.kind === 'wifi' ? 'Wi-Fi' : 'port' });
+    out.set(b.name, { kind: 'bridge', up: b.up, label: t('bridge') });
+    for (const m of b.members ?? []) if (!out.has(m.name)) out.set(m.name, { kind: m.kind === 'wifi' ? 'wifi' : 'port', up: m.carrier, label: m.kind === 'wifi' ? 'Wi-Fi' : t('port') });
   }
   for (const i of data.ifs ?? []) {
-    if (i.device && !out.has(i.device)) out.set(i.device, { kind: 'device', label: 'device' });
+    if (i.device && !out.has(i.device)) out.set(i.device, { kind: 'device', label: t('device') });
     // The device a protocol creates (pppoe-wan, wg0) exists, but another interface reaches it with "@name", not by its name.
-    if (i.l3_device && !out.has(i.l3_device)) out.set(i.l3_device, { kind: 'protocol', label: `device of the interface ${i.interface}` });
+    if (i.l3_device && !out.has(i.l3_device)) out.set(i.l3_device, { kind: 'protocol', label: t('device of the interface {name}', { name: i.interface }) });
   }
   return out;
 }
@@ -134,7 +135,7 @@ export function setProto(data, draft, id, proto) {
 }
 
 // The names taken in the config by a section of any kind the page knows: logical interfaces and named device sections.
-const takenSections = (data, draft, exceptId) => new Set([...RESERVED, ...data.cfg.interfaces.map(s => s.section), ...data.cfg.devices.filter(s => !s.anonymous).map(s => s.section),
+export const takenSections = (data, draft, exceptId) => new Set([...RESERVED, ...data.cfg.interfaces.map(s => s.section), ...data.cfg.devices.filter(s => !s.anonymous).map(s => s.section),
   ...draft.ifaceAdded.filter(a => a.id !== exceptId).map(a => a.name.trim())]);
 
 // Adds an interface to the draft and returns its id. It starts as a static interface with the default settings.
@@ -163,11 +164,14 @@ export function restoreInterface(draft, id) {
   delete draft.ifaceRemoved[id];
 }
 
+// The names of every device the router has or the form holds.
+export const deviceNames = (data, draft) => new Set([...runtimeDevices(data).keys(), ...deviceList(data, draft).map(d => d.name.trim())]);
+
 // Adds a device of a type ('bridge', '8021q', '8021ad' or 'plain') to the draft and returns its id. A bridge gets a free name; a VLAN
 // device is named after its base device and ID once they are chosen (the name stays the user's to change).
 export function addDevice(data, draft, type) {
   const id = `new${draft.next++}`;
-  const taken = new Set([...runtimeDevices(data).keys(), ...deviceList(data, draft).map(d => d.name.trim())]);
+  const taken = deviceNames(data, draft);
   const stem = type === 'bridge' ? 'br-new' : type === 'plain' ? '' : 'vlan';
   let name = stem;
   if (stem) for (let n = 2; taken.has(name); n++) name = `${stem}${n}`;
@@ -205,8 +209,8 @@ export function deviceChoices(data, draft) {
   const out = new Map();
   // Adds one choice unless it is there or the form removes it.
   const put = (name, label) => { if (name && !out.has(name) && !removed.has(name)) out.set(name, label); };
-  for (const d of deviceList(data, draft)) if (d.type === 'bridge' && !d.removed && d.name.trim()) put(d.name.trim(), 'bridge');
-  for (const [name, d] of runtime) if (d.kind === 'bridge') put(name, 'bridge');
+  for (const d of deviceList(data, draft)) if (d.type === 'bridge' && !d.removed && d.name.trim()) put(d.name.trim(), t('bridge'));
+  for (const [name, d] of runtime) if (d.kind === 'bridge') put(name, t('bridge'));
   for (const [name, d] of runtime) if (d.kind === 'port') put(name, d.label);
   for (const d of deviceList(data, draft)) if ((d.type === '8021q' || d.type === '8021ad') && !d.removed && d.name.trim()) put(d.name.trim(), `VLAN ${draft.devices[d.id]?.vid || '?'}`);
   for (const [name, d] of runtime) if (!['bridge', 'port', 'loopback', 'wifi', 'conduit', 'protocol'].includes(d.kind)) put(name, d.label);
@@ -229,7 +233,7 @@ export function portChoices(data, draft, bridge = '') {
   for (const [name, d] of runtime) if (d.kind === 'vlan' && !removed.has(name) && parentOf.get(name) !== bridge) out.set(name, { name, label: d.label, up: d.up });
   for (const d of deviceList(data, draft)) {
     const v = draft.devices[d.id];
-    if ((d.type === '8021q' || d.type === '8021ad') && !d.removed && d.name.trim() && !out.has(d.name.trim()) && v?.ifname !== bridge) out.set(d.name.trim(), { name: d.name.trim(), label: `VLAN ${v?.vid || '?'} on ${v?.ifname || '?'} (new)`, up: null });
+    if ((d.type === '8021q' || d.type === '8021ad') && !d.removed && d.name.trim() && !out.has(d.name.trim()) && v?.ifname !== bridge) out.set(d.name.trim(), { name: d.name.trim(), label: t('VLAN {vid} on {parent} (new)', { vid: v?.vid || '?', parent: v?.ifname || '?' }), up: null });
   }
   return [...out.values()];
 }
@@ -253,9 +257,6 @@ export function setPort(data, draft, bridgeId, port, member) {
 
 //#region Comparing
 
-// The fields of an interface that apply to a protocol, as they read for it.
-const ifaceFieldsFor = proto => ifaceFields(proto);
-
 // The raw options an interface section has, with the secrets as a marker the option exists.
 const hasOption = (s, key) => s.raw[key] !== undefined || Boolean(s.secrets[key]);
 
@@ -266,16 +267,16 @@ function diffInterface(s, draft) {
   const values = draft.ifaces[s.id];
   const proto = values.proto;
   const oldProto = s.isNew ? proto : (s.raw.proto ?? '');
-  const fields = ifaceFieldsFor(proto);
+  const fields = ifaceFields(proto);
   const ids = new Set(fields.map(idOf));
   // The options that belonged to the old protocol only: they are removed, because they would mean something else (or nothing) now.
   const stale = new Set(s.isNew || oldProto === proto ? [] : IFACE_FIELDS.filter(f => (!f.protos || f.protos.includes(oldProto)) && !ids.has(idOf(f)) && f.key !== 'proto').map(f => f.key));
   const set = {}, del = [], lines = [];
   for (const f of fields) {
-    const label = `${s.name || 'New interface'}: ${f.label}`;
+    const label = t('{name}: {field}', { name: s.name || t('New interface'), field: t(f.label) });
     const to = normalize(f, values[idOf(f)]);
     if (f.secret) {
-      if (to !== '') { set[f.key] = to; lines.push({ key: `if:${s.id}:${idOf(f)}`, label, from: s.secrets[f.key] ? 'stored value (hidden)' : 'not set', to: 'new value (hidden)' }); }
+      if (to !== '') { set[f.key] = to; lines.push({ key: `if:${s.id}:${idOf(f)}`, label, from: s.secrets[f.key] ? t('stored value (hidden)') : t('not set'), to: t('new value (hidden)') }); }
       continue;
     }
     const from = normalize(f, stale.has(f.key) ? valueOf(f, undefined) : valueOf(f, s.raw[f.key]));
@@ -289,7 +290,7 @@ function diffInterface(s, draft) {
   for (const key of stale) if (hasOption(s, key)) del.push(key);
   if (stale.size) {
     const removed = [...stale].filter(k => hasOption(s, k));
-    if (removed.length) lines.push({ key: `if:${s.id}:proto`, label: `${s.name}: options of ${oldProto || 'the old protocol'}`, from: removed.join(', '), to: 'removed' });
+    if (removed.length) lines.push({ key: `if:${s.id}:proto`, label: t('{name}: options of {proto}', { name: s.name, proto: oldProto || t('the old protocol') }), from: removed.join(', '), to: t('removed') });
   }
   return { set, del, lines };
 }
@@ -303,7 +304,7 @@ function diffGlobals(data, draft) {
     const to = normalize(f, draft.globals[idOf(f)]);
     const from = normalize(f, valueOf(f, raw[f.key]));
     if (!differs(f, from, to)) continue;
-    lines.push({ key: `gl:${idOf(f)}`, label: `Network-wide: ${f.label}`, from: show(f, from), to: show(f, to) });
+    lines.push({ key: `gl:${idOf(f)}`, label: t('Network-wide: {field}', { field: t(f.label) }), from: show(f, from), to: show(f, to) });
     if (f.type === 'bool') set[f.key] = flag(to);
     else if (to.length === 0) { if (raw[f.key] !== undefined) del.push(f.key); }
     else set[f.key] = to;
@@ -317,7 +318,7 @@ function diffDevice(s, draft) {
   const fields = [...deviceFields(s.type), ...(s.type === 'bridge' ? [PORTS_FIELD] : [])];
   const set = {}, del = [], lines = [];
   for (const f of fields) {
-    const label = `${s.name || 'New device'}: ${f.label}`;
+    const label = t('{name}: {field}', { name: s.name || t('New device'), field: t(f.label) });
     const to = normalize(f, values[idOf(f)]);
     const from = normalize(f, valueOf(f, s.raw[f.key]));
     if (!differs(f, from, to)) continue;
@@ -334,16 +335,17 @@ function diffDevice(s, draft) {
 export function changesOf(data, draft) {
   const out = [];
   for (const d of deviceList(data, draft)) {
-    const kind = (DEVICE_TYPES.find(t => t.id === d.type)?.label ?? `${d.type} device`).toLowerCase();
+    const def = DEVICE_TYPES.find(x => x.id === d.type);
+    const kind = def ? t(def.label).toLowerCase() : t('{type} device', { type: String(d.type).toLowerCase() });
     // What the section is called in a sentence: "bridge br-guest", "settings of device lan1".
-    const what = d.type === 'plain' ? `settings of device ${d.name.trim() || '(unnamed)'}` : `${kind} ${d.name.trim() || '(unnamed)'}`;
-    if (d.removed) out.push({ key: `dev:${d.id}`, label: `Remove ${d.type === 'plain' ? `settings of device ${d.name}` : `${kind} ${d.name}`}`, from: d.type === 'bridge' ? `ports ${valueOf(PORTS_FIELD, d.raw.ports).join(', ') || 'none'}` : 'configured', to: 'removed' });
-    else if (d.isNew) out.push({ key: `dev:${d.id}`, label: `Add ${what}`, from: 'none', to: 'new' }, ...diffDevice(d, draft).lines);
+    const what = d.type === 'plain' ? t('settings of device {name}', { name: d.name.trim() || t('(unnamed)') }) : `${kind} ${d.name.trim() || t('(unnamed)')}`;
+    if (d.removed) out.push({ key: `dev:${d.id}`, label: t('Remove {item}', { item: d.type === 'plain' ? t('settings of device {name}', { name: d.name }) : `${kind} ${d.name}` }), from: d.type === 'bridge' ? t('ports {list}', { list: valueOf(PORTS_FIELD, d.raw.ports).join(', ') || t('none') }) : t('configured'), to: t('removed') });
+    else if (d.isNew) out.push({ key: `dev:${d.id}`, label: t('Add {item}', { item: what }), from: t('none'), to: t('new') }, ...diffDevice(d, draft).lines);
     else if (d.editable) out.push(...diffDevice(d, draft).lines);
   }
   for (const s of ifaceList(data, draft)) {
-    if (s.removed) out.push({ key: `if:${s.id}`, label: `Remove interface ${s.name}`, from: s.raw.proto ?? 'configured', to: 'removed' });
-    else if (s.isNew) out.push({ key: `if:${s.id}`, label: `Add interface ${s.name.trim() || '(unnamed)'}`, from: 'none', to: `new (${draft.ifaces[s.id].proto || 'no protocol'})` }, ...diffInterface(s, draft).lines);
+    if (s.removed) out.push({ key: `if:${s.id}`, label: t('Remove interface {name}', { name: s.name }), from: s.raw.proto ?? t('configured'), to: t('removed') });
+    else if (s.isNew) out.push({ key: `if:${s.id}`, label: t('Add interface {name}', { name: s.name.trim() || t('(unnamed)') }), from: t('none'), to: t('new ({proto})', { proto: draft.ifaces[s.id].proto || t('no protocol') }) }, ...diffInterface(s, draft).lines);
     else if (s.editable) out.push(...diffInterface(s, draft).lines);
   }
   out.push(...diffGlobals(data, draft).lines);
@@ -358,9 +360,9 @@ export const isDirty = (data, draft) => changesOf(data, draft).length > 0;
 //#region Validation
 
 // The words that name an interface for the person reading a message.
-const ifaceTitle = s => (s.name.trim() ? s.name.trim() : 'New interface');
+const ifaceTitle = s => (s.name.trim() ? s.name.trim() : t('New interface'));
 // The same for a device.
-const deviceTitle = d => (d.name.trim() ? d.name.trim() : 'New device');
+const deviceTitle = d => (d.name.trim() ? d.name.trim() : t('New device'));
 
 // The errors of one field's draft value, with the field's own check (checks.js) after the shared type checks (core/fields.js).
 // A field filled in from the router's lists (a device) has no fixed set of values for the shared check.
@@ -371,7 +373,7 @@ function fieldErrors(f, value, label) {
     const items = f.type === 'list' ? value.map((raw, index) => ({ v: raw.trim(), index })) : [{ v: normalize(f, value), index: undefined }];
     for (const { v, index } of items) {
       const bad = v ? check(v) : null;
-      if (bad) out.push({ index, text: f.type === 'list' ? `${label}: "${v}" ${bad}.` : `${label} ${bad}.` });
+      if (bad) out.push({ index, text: f.type === 'list' ? t('{label}: "{value}" {problem}.', { label, value: v, problem: t(bad) }) : t('{label} {problem}.', { label, problem: t(bad) }) });
     }
   }
   return out;
@@ -379,11 +381,11 @@ function fieldErrors(f, value, label) {
 
 // The valid name of a section or device: letters, digits, underscore (and dash, dot for a device) within the 15 characters a kernel interface name has.
 function nameErrors(name, kind) {
-  if (!name) return `give the ${kind} a name.`;
+  if (!name) return kind === 'interface' ? t('give the interface a name.') : t('give the device a name.');
   if (kind === 'interface' ? !/^[A-Za-z0-9_]+$/.test(name) : !/^[A-Za-z0-9_.:-]+$/.test(name)) {
-    return kind === 'interface' ? 'the name may only contain letters, digits and underscores.' : 'the name may only contain letters, digits and _ . : -.';
+    return kind === 'interface' ? t('the name may only contain letters, digits and underscores.') : t('the name may only contain letters, digits and _ . : -.');
   }
-  if (name.length > 15) return 'the name may have at most 15 characters (the limit of a Linux network device name).';
+  if (name.length > 15) return t('the name may have at most 15 characters (the limit of a Linux network device name).');
   return null;
 }
 
@@ -448,27 +450,27 @@ export function problems(data, draft) {
       const name = s.name.trim();
       const bad = nameErrors(name, 'interface');
       if (bad) err('name', bad);
-      else if (takenSections(data, draft, s.id).has(name)) err('name', `there is already a section called "${name}".`);
-      else if (v.proto === 'pppoe' && `pppoe-${name}`.length > 15) err('name', `the PPPoE device would be called pppoe-${name}, which is over the 15 characters of a device name; use a name of at most 9.`);
-    } else if (v.proto === 'pppoe' && `pppoe-${s.name}`.length > 15) warn(`the PPPoE device pppoe-${s.name} is over the 15 characters of a device name.`);
+      else if (takenSections(data, draft, s.id).has(name)) err('name', t('there is already a section called "{name}".', { name }));
+      else if (v.proto === 'pppoe' && `pppoe-${name}`.length > 15) err('name', t('the PPPoE device would be called pppoe-{name}, which is over the 15 characters of a device name; use a name of at most 9.', { name }));
+    } else if (v.proto === 'pppoe' && `pppoe-${s.name}`.length > 15) warn(t('the PPPoE device pppoe-{name} is over the 15 characters of a device name.', { name: s.name }));
 
     const proto = v.proto;
-    for (const f of ifaceFields(proto, v)) for (const e of fieldErrors(f, v[idOf(f)], `${title}: ${f.label}`)) errors.push({ ...e, key: `if:${s.id}:${idOf(f)}` });
-    if (proto === '') warn('no protocol is set, so netifd ignores this interface.');
+    for (const f of ifaceFields(proto, v)) for (const e of fieldErrors(f, v[idOf(f)], `${title}: ${t(f.label)}`)) errors.push({ ...e, key: `if:${s.id}:${idOf(f)}` });
+    if (proto === '') warn(t('no protocol is set, so netifd ignores this interface.'));
 
     // The device.
     const dev = v.device.trim();
     const wasDevice = (s.raw.device ?? '').trim();
     if (dev.startsWith('@')) {
-      if (!aliasChoices(data, draft, s.id).includes(dev.slice(1))) err('device', `the interface ${dev.slice(1)} does not exist (or is removed).`);
+      if (!aliasChoices(data, draft, s.id).includes(dev.slice(1))) err('device', t('the interface {name} does not exist (or is removed).', { name: dev.slice(1) }));
     } else if (dev && !deviceKnown(dev) && !removedDevices.has(dev)) {
-      if (dev === wasDevice) warn(`the device ${dev} does not exist on the router at the moment.`);
-      else err('device', `the device ${dev} does not exist on the router.`);
+      if (dev === wasDevice) warn(t('the device {device} does not exist on the router at the moment.', { device: dev }));
+      else err('device', t('the device {device} does not exist on the router.', { device: dev }));
     } else if (dev && runtime.get(dev)?.kind === 'port' && formBridges(data, draft).some(b => draft.devices[b.id].ports.some(p => p.trim() === dev))) {
-      warn(`the device ${dev} is a port of a bridge, so the interface would bypass the bridge; bind it to the bridge instead.`);
+      warn(t('the device {device} is a port of a bridge, so the interface would bypass the bridge; bind it to the bridge instead.', { device: dev }));
     }
-    if (proto === 'pppoe' && !dev) err('device', 'PPPoE needs the device (usually a port or VLAN device) that reaches the provider.');
-    if ((proto === 'dhcp' || proto === 'dhcpv6') && !dev) warn('no device is set; this is only right for an interface that a Wi-Fi network uses.');
+    if (proto === 'pppoe' && !dev) err('device', t('PPPoE needs the device (usually a port or VLAN device) that reaches the provider.'));
+    if ((proto === 'dhcp' || proto === 'dhcpv6') && !dev) warn(t('no device is set; this is only right for an interface that a Wi-Fi network uses.'));
 
     // The addresses of a static interface.
     if (proto === 'static') {
@@ -476,29 +478,29 @@ export function problems(data, draft) {
       const hasNetmask = v.netmask.trim() !== '' && VERIFY.netmask(v.netmask.trim()) === null;
       v.ipaddr.forEach((raw, index) => {
         const text = raw.trim(), cidr = text ? parseCidr(text) : null;
-        if (cidr?.family === 4 && !cidr.hasPrefix && !hasNetmask) err('ipaddr', `"${text}" has no prefix length and there is no netmask: write it as ${text}/24 or fill in the netmask.`, { index });
+        if (cidr?.family === 4 && !cidr.hasPrefix && !hasNetmask) err('ipaddr', t('"{address}" has no prefix length and there is no netmask: write it as {address}/24 or fill in the netmask.', { address: text }), { index });
       });
       const v4 = addrs.v4.filter(a => a.cidr.hasPrefix);
       const gateway = v.gateway.trim();
       if (gateway && VERIFY.ip4(gateway) === null && v4.length) {
         const g = parseAddress(gateway).value;
         const nets = v4.map(a => subnetOf(a.cidr));
-        if (v4.some(a => a.cidr.value === g)) err('gateway', `the gateway ${gateway} is the address of the interface itself.`);
-        else if (!nets.some(n => n.prefix === 32 || contains(n, g))) err('gateway', `the gateway ${gateway} is outside the interface's subnet (${nets.map(subnetText).join(', ')}), so the router could not reach it.`);
+        if (v4.some(a => a.cidr.value === g)) err('gateway', t('the gateway {gateway} is the address of the interface itself.', { gateway }));
+        else if (!nets.some(n => n.prefix === 32 || contains(n, g))) err('gateway', t('the gateway {gateway} is outside the interface\'s subnet ({subnets}), so the router could not reach it.', { gateway, subnets: nets.map(subnetText).join(', ') }));
       }
-      if (gateway && !addrs.v4.length) warn('a gateway needs an IPv4 address on the same subnet.');
-      if (v.ip6gw.trim() && !addrs.v6.length && v.ip6assign === '') warn('an IPv6 gateway is set but the interface has no IPv6 address.');
-      if (!v.ipaddr.some(x => x.trim()) && !v.ip6addr.some(x => x.trim()) && v.ip6assign === '') warn('a static interface needs an address (or an IPv6 prefix to delegate to it).');
+      if (gateway && !addrs.v4.length) warn(t('a gateway needs an IPv4 address on the same subnet.'));
+      if (v.ip6gw.trim() && !addrs.v6.length && v.ip6assign === '') warn(t('an IPv6 gateway is set but the interface has no IPv6 address.'));
+      if (!v.ipaddr.some(x => x.trim()) && !v.ip6addr.some(x => x.trim()) && v.ip6assign === '') warn(t('a static interface needs an address (or an IPv6 prefix to delegate to it).'));
     }
     // The MTU and IPv6.
     const mtu = v.mtu.trim();
-    if (mtu && /^\d+$/.test(mtu) && +mtu < 1280 && v.ipv6 !== '0') warn(`an MTU of ${mtu} is below the 1280 bytes IPv6 needs; disable IPv6 on the interface or raise the MTU.`);
+    if (mtu && /^\d+$/.test(mtu) && +mtu < 1280 && v.ipv6 !== '0') warn(t('an MTU of {mtu} is below the 1280 bytes IPv6 needs; disable IPv6 on the interface or raise the MTU.', { mtu }));
     if (proto === 'pppoe') {
-      if (!v.username.trim() && !s.raw.username) warn('PPPoE has no username.');
-      if (!v.password && !s.secrets.password) warn('no PPPoE password is stored; type one or the provider will refuse the login.');
-      if (mtu && /^\d+$/.test(mtu) && +mtu > 1492) warn(`a PPPoE link carries 8 bytes of overhead on a 1500 byte Ethernet frame, so an MTU above 1492 (${mtu}) will not pass.`);
+      if (!v.username.trim() && !s.raw.username) warn(t('PPPoE has no username.'));
+      if (!v.password && !s.secrets.password) warn(t('no PPPoE password is stored; type one or the provider will refuse the login.'));
+      if (mtu && /^\d+$/.test(mtu) && +mtu > 1492) warn(t('a PPPoE link carries 8 bytes of overhead on a 1500 byte Ethernet frame, so an MTU above 1492 ({mtu}) will not pass.', { mtu }));
     }
-    if (v.ip6assign !== '' && /^\d+$/.test(v.ip6assign) && +v.ip6assign > 64) warn(`a delegated prefix longer than /64 (${v.ip6assign}) cannot be used for SLAAC addressing by the clients.`);
+    if (v.ip6assign !== '' && /^\d+$/.test(v.ip6assign) && +v.ip6assign > 64) warn(t('a delegated prefix longer than /64 ({length}) cannot be used for SLAAC addressing by the clients.', { length: v.ip6assign }));
   }
 
   // Two interfaces on the same subnet or with the same address (static interfaces that are not disabled).
@@ -513,13 +515,13 @@ export function problems(data, draft) {
             // The error is on the row of the address in the second interface, and marks the first interface's field too.
             const at = { key: `if:${b.id}:${key}`, also: `if:${a.id}:${key}`, index: draft.ifaces[b.id][key].findIndex(t => t.trim() === y.text) };
             if (x.cidr.value === y.cidr.value) {
-              errors.push({ ...at, text: `${ifaceTitle(b)}: the address ${y.text} is also used by ${ifaceTitle(a)}.` });
+              errors.push({ ...at, text: t('{name}: the address {address} is also used by {other}.', { name: ifaceTitle(b), address: y.text, other: ifaceTitle(a) }) });
               continue;
             }
             const sx = subnetOf(x.cidr), sy = subnetOf(y.cidr);
             if (!sx || !sy) continue;
-            if (sx.network === sy.network && sx.prefix === sy.prefix) errors.push({ ...at, text: `${ifaceTitle(b)} and ${ifaceTitle(a)} are on the same subnet ${subnetText(sx)}; the router could not tell which one to use.` });
-            else if (overlaps(sx, sy)) warnings.push(`${ifaceTitle(b)} (${subnetText(sy)}) overlaps ${ifaceTitle(a)} (${subnetText(sx)}); routes to the smaller subnet win, and the larger one hides part of the network.`);
+            if (sx.network === sy.network && sx.prefix === sy.prefix) errors.push({ ...at, text: t('{name} and {other} are on the same subnet {subnet}; the router could not tell which one to use.', { name: ifaceTitle(b), other: ifaceTitle(a), subnet: subnetText(sx) }) });
+            else if (overlaps(sx, sy)) warnings.push(t('{name} ({subnet}) overlaps {other} ({otherSubnet}); routes to the smaller subnet win, and the larger one hides part of the network.', { name: ifaceTitle(b), subnet: subnetText(sy), other: ifaceTitle(a), otherSubnet: subnetText(sx) }));
           }
         }
       }
@@ -529,12 +531,12 @@ export function problems(data, draft) {
   const routes = keptIfaces.filter(s => s.editable).map(s => ({ s, metric: defaultRoute(draft.ifaces[s.id]) })).filter(r => r.metric !== null);
   const byMetric = new Map();
   for (const r of routes) byMetric.set(r.metric, [...(byMetric.get(r.metric) ?? []), r.s]);
-  for (const [metric, list] of byMetric) if (list.length > 1) warnings.push(`${list.map(ifaceTitle).join(' and ')} both install a default route with metric ${metric}; give them different metrics to choose which is used.`);
+  for (const [metric, list] of byMetric) if (list.length > 1) warnings.push(t('{names} both install a default route with metric {metric}; give them different metrics to choose which is used.', { names: list.map(ifaceTitle).join(` ${t('and')} `), metric }));
   // An interface that borrows the device of an interface the form removes.
   for (const s of keptIfaces) {
     const dev = draft.ifaces[s.id].device.trim();
     const target = dev.startsWith('@') ? ifaces.find(x => x.name === dev.slice(1)) : null;
-    if (target?.removed) errors.push({ key: `if:${s.id}:device`, text: `${ifaceTitle(s)}: the interface ${target.name} it borrows its device from is removed in this form.` });
+    if (target?.removed) errors.push({ key: `if:${s.id}:device`, text: t('{name}: the interface {other} it borrows its device from is removed in this form.', { name: ifaceTitle(s), other: target.name }) });
   }
   //#endregion
 
@@ -556,11 +558,11 @@ export function problems(data, draft) {
       // A plain device section names a device the router already has; a bridge or VLAN device creates a new one.
       const taken = d.type === 'plain' ? data.cfg.devices.some(x => x.name === name) : runtime.has(name) || data.cfg.devices.some(x => x.name === name);
       if (bad) err('name', bad);
-      else if (taken || byDeviceName.has(name)) err('name', `there is already a device called "${name}"${d.type === 'plain' ? ' with its own settings' : ''}.`);
+      else if (taken || byDeviceName.has(name)) err('name', d.type === 'plain' ? t('there is already a device called "{name}" with its own settings.', { name }) : t('there is already a device called "{name}".', { name }));
     }
     byDeviceName.set(name, d);
 
-    for (const f of deviceFields(d.type)) for (const e of fieldErrors(f, v[idOf(f)], `${title}: ${f.label}`)) errors.push({ ...e, key: `dev:${d.id}:${idOf(f)}` });
+    for (const f of deviceFields(d.type)) for (const e of fieldErrors(f, v[idOf(f)], `${title}: ${t(f.label)}`)) errors.push({ ...e, key: `dev:${d.id}:${idOf(f)}` });
 
     if (d.type === 'bridge') {
       const ports = v.ports.map(p => p.trim());
@@ -568,42 +570,42 @@ export function problems(data, draft) {
       v.ports.forEach((raw, index) => {
         const p = raw.trim();
         if (!p) return;
-        if (!/^[A-Za-z0-9_.:-]+$/.test(p) || p.length > 15) err('ports', `"${p}" is not a device name.`, { index });
-        else if (p === name) err('ports', `a bridge cannot be its own port.`, { index });
-        else if (seen.has(p)) err('ports', `${p} is listed twice.`, { index });
-        else if (removedDevices.has(p)) err('ports', `${p} is a device that this form removes.`, { index });
-        else if (runtime.get(p)?.kind === 'bridge' || (formBridges(data, draft).some(b => b.name.trim() === p))) err('ports', `${p} is a bridge; a bridge cannot be the port of another.`, { index });
-        else if (runtime.get(p)?.kind === 'conduit') warn(`${p} is the link between the CPU and the switch; it is not a port to bridge.`);
+        if (!/^[A-Za-z0-9_.:-]+$/.test(p) || p.length > 15) err('ports', t('"{port}" is not a device name.', { port: p }), { index });
+        else if (p === name) err('ports', t('a bridge cannot be its own port.'), { index });
+        else if (seen.has(p)) err('ports', t('{port} is listed twice.', { port: p }), { index });
+        else if (removedDevices.has(p)) err('ports', t('{port} is a device that this form removes.', { port: p }), { index });
+        else if (runtime.get(p)?.kind === 'bridge' || (formBridges(data, draft).some(b => b.name.trim() === p))) err('ports', t('{port} is a bridge; a bridge cannot be the port of another.', { port: p }), { index });
+        else if (runtime.get(p)?.kind === 'conduit') warn(t('{port} is the link between the CPU and the switch; it is not a port to bridge.', { port: p }));
         else if (!deviceKnown(p)) {
-          if (valueOf(PORTS_FIELD, d.raw.ports).includes(p)) warn(`the port ${p} does not exist on the router at the moment.`);
-          else err('ports', `${p} is not a device of the router.`, { index });
+          if (valueOf(PORTS_FIELD, d.raw.ports).includes(p)) warn(t('the port {port} does not exist on the router at the moment.', { port: p }));
+          else err('ports', t('{port} is not a device of the router.', { port: p }), { index });
         }
         seen.add(p);
       });
       // A port can be in one bridge only.
       for (const p of ports.filter(Boolean)) {
         const owners = portOwners(data, draft).get(p) ?? [];
-        if (owners.length > 1 && owners[0].id !== d.id) err('ports', `${p} is also a port of ${owners[0].name.trim() || 'another bridge'}; a port can be in one bridge only.`, { also: `dev:${owners[0].id}:ports` });
+        if (owners.length > 1 && owners[0].id !== d.id) err('ports', t('{port} is also a port of {bridge}; a port can be in one bridge only.', { port: p, bridge: owners[0].name.trim() || t('another bridge') }), { also: `dev:${owners[0].id}:ports` });
       }
-      if (!ports.some(Boolean) && !v.bridge_empty) warn('the bridge has no ports; unless Wi-Fi networks join it, it is not created (switch on "Keep the bridge without ports" to keep it).');
+      if (!ports.some(Boolean) && !v.bridge_empty) warn(t('the bridge has no ports; unless Wi-Fi networks join it, it is not created (switch on "Keep the bridge without ports" to keep it).'));
       const qi = v.query_interval.trim() === '' ? 12500 : +v.query_interval, qr = v.query_response_interval.trim() === '' ? 1000 : +v.query_response_interval;
-      if (/^\d+$/.test(String(qi)) && /^\d+$/.test(String(qr)) && qr >= qi && (v.query_interval.trim() || v.query_response_interval.trim())) err('query_response_interval', `the query response interval (${qr}) must be below the query interval (${qi}).`);
-      if (v.stp && /^\d+$/.test(v.forward_delay.trim()) && +v.forward_delay.trim() < 4) warn('with spanning tree on, a forward delay below 4 seconds is below the 802.1D minimum and other vendors\' switches ignore the protocol.');
+      if (/^\d+$/.test(String(qi)) && /^\d+$/.test(String(qr)) && qr >= qi && (v.query_interval.trim() || v.query_response_interval.trim())) err('query_response_interval', t('the query response interval ({response}) must be below the query interval ({query}).', { response: qr, query: qi }));
+      if (v.stp && /^\d+$/.test(v.forward_delay.trim()) && +v.forward_delay.trim() < 4) warn(t('with spanning tree on, a forward delay below 4 seconds is below the 802.1D minimum and other vendors\' switches ignore the protocol.'));
     }
     if (d.type === '8021q' || d.type === '8021ad') {
       const parent = v.ifname.trim();
-      if (!parent) err('ifname', 'choose the base device.');
-      else if (!deviceKnown(parent)) err('ifname', `the base device ${parent} does not exist on the router.`);
-      else if (parent === name) err('ifname', 'a VLAN device cannot sit on itself.');
-      if (!v.vid.trim()) err('vid', 'enter the VLAN ID.');
+      if (!parent) err('ifname', t('choose the base device.'));
+      else if (!deviceKnown(parent)) err('ifname', t('the base device {device} does not exist on the router.', { device: parent }));
+      else if (parent === name) err('ifname', t('a VLAN device cannot sit on itself.'));
+      if (!v.vid.trim()) err('vid', t('enter the VLAN ID.'));
       if (parent && v.vid.trim()) {
         const key = `${d.type}|${parent}|${+v.vid}`;
-        if (vlanKeys.has(key)) err('vid', `${vlanKeys.get(key)} already is VLAN ${+v.vid} on ${parent}.`);
+        if (vlanKeys.has(key)) err('vid', t('{name} already is VLAN {vid} on {parent}.', { name: vlanKeys.get(key), vid: +v.vid, parent }));
         else vlanKeys.set(key, title);
       }
     }
     if (d.type === 'plain' && d.isNew) {
-      if (name && !deviceKnown(name) && !data.cfg.devices.some(x => x.name === name)) warn(`the device ${name} does not exist on the router at the moment.`);
+      if (name && !deviceKnown(name) && !data.cfg.devices.some(x => x.name === name)) warn(t('the device {device} does not exist on the router at the moment.', { device: name }));
     }
   }
   // The same MAC address on two devices.
@@ -611,27 +613,27 @@ export function problems(data, draft) {
   for (const d of keptDevices.filter(x => x.editable)) {
     const mac = draft.devices[d.id].macaddr.trim().toLowerCase();
     if (!mac || VERIFY.mac(mac) !== null) continue;
-    if (macs.has(mac)) warnings.push(`${deviceTitle(d)} and ${deviceTitle(macs.get(mac))} have the same MAC address ${mac}.`);
+    if (macs.has(mac)) warnings.push(t('{name} and {other} have the same MAC address {mac}.', { name: deviceTitle(d), other: deviceTitle(macs.get(mac)), mac }));
     else macs.set(mac, d);
   }
   // A device the form removes must not be in use.
   for (const d of devices.filter(x => x.removed)) {
     for (const s of keptIfaces) {
-      if (deviceOfInterface(data, draft, s) === d.name) errors.push({ key: `if:${s.id}:device`, text: `${ifaceTitle(s)}: the device ${d.name} it runs on is removed in this form; bind the interface to another device or remove it too.` });
+      if (deviceOfInterface(data, draft, s) === d.name) errors.push({ key: `if:${s.id}:device`, text: t('{name}: the device {device} it runs on is removed in this form; bind the interface to another device or remove it too.', { name: ifaceTitle(s), device: d.name }) });
     }
     for (const o of keptDevices) {
-      if ((o.type === '8021q' || o.type === '8021ad') && draft.devices[o.id].ifname.trim() === d.name) errors.push({ key: `dev:${o.id}:ifname`, text: `${deviceTitle(o)}: the base device ${d.name} is removed in this form.` });
+      if ((o.type === '8021q' || o.type === '8021ad') && draft.devices[o.id].ifname.trim() === d.name) errors.push({ key: `dev:${o.id}:ifname`, text: t('{name}: the base device {device} is removed in this form.', { name: deviceTitle(o), device: d.name }) });
     }
   }
   //#endregion
 
   //#region Network-wide settings
   if (draft.globals) {
-    for (const f of GLOBALS_FIELDS) for (const e of fieldErrors(f, draft.globals[idOf(f)], `Network-wide: ${f.label}`)) errors.push({ ...e, key: `gl:${idOf(f)}` });
+    for (const f of GLOBALS_FIELDS) for (const e of fieldErrors(f, draft.globals[idOf(f)], t('Network-wide: {field}', { field: t(f.label) }))) errors.push({ ...e, key: `gl:${idOf(f)}` });
     const ula = GLOBALS_FIELDS.find(f => f.key === 'ula_prefix');
     const was = normalize(ula, valueOf(ula, data.cfg.globals?.values.ula_prefix)), now = normalize(ula, draft.globals.ula_prefix);
-    if (was !== now && was !== '' && now === '') warnings.push('Network-wide: without a ULA prefix, interfaces with a delegated prefix length (ip6assign) have only the prefix the provider delegates, so local IPv6 stops working when the provider\'s prefix is gone.');
-    else if (was !== now && was !== '' && VERIFY.ula(now) === null) warnings.push(`Network-wide: changing the ULA prefix from ${was} to ${now} renumbers the local IPv6 addresses of every interface that takes a part of it; clients get new addresses and anything that used the old ones (firewall rules, DNS records) stops matching.`);
+    if (was !== now && was !== '' && now === '') warnings.push(t('Network-wide: without a ULA prefix, interfaces with a delegated prefix length (ip6assign) have only the prefix the provider delegates, so local IPv6 stops working when the provider\'s prefix is gone.'));
+    else if (was !== now && was !== '' && VERIFY.ula(now) === null) warnings.push(t('Network-wide: changing the ULA prefix from {from} to {to} renumbers the local IPv6 addresses of every interface that takes a part of it; clients get new addresses and anything that used the old ones (firewall rules, DNS records) stops matching.', { from: was, to: now }));
   }
   //#endregion
 
@@ -663,9 +665,9 @@ function baseDevice(data, name, seen = new Set()) {
 // a sentence for the top of its panel, or null. Taken from the router's current state like risksOf().
 export function managementNote(data, kind, name) {
   const mgmt = managementInterfaces(data);
-  if (kind === 'interface') return mgmt.has(name) ? `${name} is the network this page is most likely reached through. Changing its protocol, device or address, or removing it, can cut your connection; saving asks you to confirm first.` : null;
+  if (kind === 'interface') return mgmt.has(name) ? t('{name} is the network this page is most likely reached through. Changing its protocol, device or address, or removing it, can cut your connection; saving asks you to confirm first.', { name }) : null;
   const devices = new Set([...mgmt].map(n => baseDevice(data, n)).filter(Boolean));
-  return kind === 'bridge' && devices.has(name) ? `${name} carries the management network. Taking a port off it, switching VLAN filtering or changing its MAC address or MTU can cut your connection; saving asks you to confirm first.` : null;
+  return kind === 'bridge' && devices.has(name) ? t('{name} carries the management network. Taking a port off it, switching VLAN filtering or changing its MAC address or MTU can cut your connection; saving asks you to confirm first.', { name }) : null;
 }
 
 // The changes that could cut the admin's connection or leave the router half configured, as sentences for the review banner and the
@@ -681,32 +683,38 @@ export function risksOf(data, draft, host = '') {
   for (const s of ifaceList(data, draft)) {
     if (s.isNew) continue;
     const likely = mgmt.has(s.name);
-    const where = likely ? `${s.name}, the network this page is most likely reached through` : s.name;
+    const where = likely ? t('{name}, the network this page is most likely reached through', { name: s.name }) : s.name;
     const connected = host && addressesNow(data.cfg.interfaces.find(x => x.section === s.id)).includes(host);
-    const reach = connected ? ` You are connected at ${host}, one of its addresses.` : '';
+    const reach = connected ? ` ${t('You are connected at {host}, one of its addresses.', { host })}` : '';
     if (s.removed) {
-      out.push(`Removing the interface ${where} deletes its addresses, and the firewall zones, DHCP pools and routes that name it keep pointing at nothing.${reach}`);
+      out.push(`${t('Removing the interface {where} deletes its addresses, and the firewall zones, DHCP pools and routes that name it keep pointing at nothing.', { where })}${reach}`);
       continue;
     }
     if (!s.editable) continue;
     const lines = diffInterface(s, draft).lines.map(l => l.key.split(':')[2]);
     const hit = ['proto', 'device', 'ipaddr', 'netmask', 'ip6addr', 'disabled', 'auto', 'mtu', 'macaddr', 'gateway'].filter(k => lines.includes(k));
-    if (hit.length && (likely || connected)) out.push(`Changing ${hit.map(k => ifaceFieldLabel(k)).join(', ')} of ${where} can cut your connection to the router, and you would have to reach it at its new address.${reach}`);
+    if (hit.length && (likely || connected)) out.push(`${t('Changing {fields} of {where} can cut your connection to the router, and you would have to reach it at its new address.', { fields: hit.map(k => t(ifaceFieldLabel(k))).join(', '), where })}${reach}`);
   }
   for (const d of deviceList(data, draft)) {
     if (d.isNew) continue;
     const carries = d.type === 'bridge' && mgmtDevices.has(d.name);
     if (d.removed) {
-      if (carries) out.push(`Removing the bridge ${d.name}, which carries the management network, takes every port and Wi-Fi network off it.`);
+      if (carries) out.push(t('Removing the bridge {name}, which carries the management network, takes every port and Wi-Fi network off it.', { name: d.name }));
       continue;
     }
     if (d.type !== 'bridge' || !d.editable) continue;
     const lines = diffDevice(d, draft).lines.map(l => l.key.split(':')[2]);
     const before = valueOf(PORTS_FIELD, d.raw.ports), after = draft.devices[d.id].ports.map(p => p.trim()).filter(Boolean);
     const gone = before.filter(p => !after.includes(p));
-    if (gone.length) out.push(`Removing ${gone.join(', ')} from ${d.name}${carries ? ', which carries the management network' : ''}: anything reached through ${gone.length > 1 ? 'those ports' : 'that port'} loses its connection${carries ? ', and a computer plugged into it cannot reach the router' : ''}.`);
-    if (lines.includes('vlan_filtering')) out.push(`Switching VLAN filtering ${draft.devices[d.id].vlan_filtering ? 'on' : 'off'} on ${d.name} changes how every port of the bridge forwards${carries ? ' and can cut your connection' : ''}; make sure the bridge VLAN table (the VLANs tab) lets the management network through.`);
-    else if (carries && lines.some(k => ['macaddr', 'mtu'].includes(k))) out.push(`Changing the MAC address or MTU of ${d.name}, which carries the management network, briefly drops its link.`);
+    if (gone.length) {
+      const vars = { ports: gone.join(', '), name: d.name };
+      if (gone.length > 1) out.push(carries ? t('Removing {ports} from {name}, which carries the management network: anything reached through those ports loses its connection, and a computer plugged into it cannot reach the router.', vars) : t('Removing {ports} from {name}: anything reached through those ports loses its connection.', vars));
+      else out.push(carries ? t('Removing {ports} from {name}, which carries the management network: anything reached through that port loses its connection, and a computer plugged into it cannot reach the router.', vars) : t('Removing {ports} from {name}: anything reached through that port loses its connection.', vars));
+    }
+    if (lines.includes('vlan_filtering')) {
+      const vars = { name: d.name, extra: carries ? ` ${t('and can cut your connection')}` : '' };
+      out.push(draft.devices[d.id].vlan_filtering ? t('Switching VLAN filtering on on {name} changes how every port of the bridge forwards{extra}; make sure the bridge VLAN table (the VLANs tab) lets the management network through.', vars) : t('Switching VLAN filtering off on {name} changes how every port of the bridge forwards{extra}; make sure the bridge VLAN table (the VLANs tab) lets the management network through.', vars));
+    } else if (carries && lines.some(k => ['macaddr', 'mtu'].includes(k))) out.push(t('Changing the MAC address or MTU of {name}, which carries the management network, briefly drops its link.', { name: d.name }));
   }
   return out;
 }
@@ -759,34 +767,37 @@ export function checkApplied(after, draft, base) {
   const have = new Map(cfg.interfaces.map(s => [s.name, s]));
   for (const s of ifaceList(base, draft)) {
     const found = have.get(s.name.trim());
-    if (s.removed) { if (found) left.push(`Interface ${s.name}`); continue; }
-    if (!found) { left.push(`Interface ${s.name.trim()}`); continue; }
+    if (s.removed) { if (found) left.push(t('Interface {name}', { name: s.name })); continue; }
+    if (!found) { left.push(t('Interface {name}', { name: s.name.trim() })); continue; }
     if (!s.editable) continue;
     const values = draft.ifaces[s.id];
-    for (const f of ifaceFieldsFor(values.proto)) {
-      if (f.secret) { if (normalize(f, values[idOf(f)]) !== '' && !found.secrets[f.key]) left.push(`${s.name.trim()}: ${f.label}`); continue; }
-      if (differs(f, normalize(f, valueOf(f, found.values[f.key])), normalize(f, values[idOf(f)]))) left.push(`${s.name.trim()}: ${f.label}`);
+    for (const f of ifaceFields(values.proto)) {
+      if (f.secret) { if (normalize(f, values[idOf(f)]) !== '' && !found.secrets[f.key]) left.push(t('{name}: {field}', { name: s.name.trim(), field: t(f.label) })); continue; }
+      if (differs(f, normalize(f, valueOf(f, found.values[f.key])), normalize(f, values[idOf(f)]))) left.push(t('{name}: {field}', { name: s.name.trim(), field: t(f.label) }));
     }
   }
   for (const d of deviceList(base, draft)) {
     const found = cfg.devices.find(x => x.name === d.name.trim() && (x.type === d.type || d.removed));
-    if (d.removed) { if (found) left.push(`Device ${d.name}`); continue; }
-    if (!found) { left.push(`Device ${d.name.trim()}`); continue; }
+    if (d.removed) { if (found) left.push(t('Device {name}', { name: d.name })); continue; }
+    if (!found) { left.push(t('Device {name}', { name: d.name.trim() })); continue; }
     if (!d.editable) continue;
     const values = draft.devices[d.id];
     for (const f of [...deviceFields(d.type), ...(d.type === 'bridge' ? [PORTS_FIELD] : [])]) {
-      if (differs(f, normalize(f, valueOf(f, found.values[f.key])), normalize(f, values[idOf(f)]))) left.push(`${d.name.trim()}: ${f.label}`);
+      if (differs(f, normalize(f, valueOf(f, found.values[f.key])), normalize(f, values[idOf(f)]))) left.push(t('{name}: {field}', { name: d.name.trim(), field: t(f.label) }));
     }
   }
   if (draft.globals) {
     const found = cfg.globals?.values ?? {};
     for (const f of GLOBALS_FIELDS) {
-      if (differs(f, normalize(f, valueOf(f, found[f.key])), normalize(f, draft.globals[idOf(f)]))) left.push(`Network-wide: ${f.label}`);
+      if (differs(f, normalize(f, valueOf(f, found[f.key])), normalize(f, draft.globals[idOf(f)]))) left.push(t('Network-wide: {field}', { field: t(f.label) }));
     }
   }
-  if (left.length) throw new Error(`${left.slice(0, 4).join(', ')}${left.length > 4 ? ` and ${left.length - 4} more` : ''} ${left.length > 1 ? 'were' : 'was'} not saved`);
+  if (left.length) {
+    const list = `${left.slice(0, 4).join(', ')}${left.length > 4 ? ` ${t('and {n} more', { n: left.length - 4 })}` : ''}`;
+    throw new Error(tn('{list} was not saved', '{list} were not saved', left.length, { list }));
+  }
   // Interfaces that carried an address before must still be up: the router answering is not enough when the change left the network dead.
-  if (after.down?.length) throw new Error(`${after.down.join(', ')} ${after.down.length > 1 ? 'are' : 'is'} not up after the change`);
+  if (after.down?.length) throw new Error(tn('{list} is not up after the change', '{list} are not up after the change', after.down.length, { list: after.down.join(', ') }));
 }
 
 // The static interfaces that were up on the router and that the draft keeps enabled but are not up in `ifsAfter` (netifd's interface dump
@@ -805,6 +816,9 @@ export function downAfter(data, draft, ifsAfter) {
 //#region Descriptions
 
 // A protocol's label.
-export const protoLabel = id => PROTOS.find(p => p.id === id)?.label ?? OTHER_PROTOS[id] ?? (id || 'no protocol');
+export const protoLabel = id => {
+  const label = PROTOS.find(p => p.id === id)?.label ?? OTHER_PROTOS[id];
+  return label ? t(label) : id || t('no protocol');
+};
 
 //#endregion

@@ -49,7 +49,7 @@ function agreement(st) {
   if (st.asking) return { kind: 'info', text: t('Asking Asterisk…') };
   const s = st.server;
   if (!s) return null;
-  if (s.failed || s.error) return { kind: 'warning', text: t('Asterisk could not be asked: {err}', { err: s.error }) };
+  if (s.failed || s.error) return { kind: 'warning', text: t('Asterisk could not be asked: {err}', { err: s.failed ? s.error : t(s.error) }) };
   const ours = st.local;
   if (!!ours !== s.found) {
     return {
@@ -65,6 +65,7 @@ function agreement(st) {
   return { kind: 'success', text: s.found ? t('Asterisk agrees: it chooses the same extension.') : t('Asterisk agrees: nothing matches.') };
 }
 
+// The icon of each agreement kind.
 const AGREEMENT_ICON = { success: 'check-circle', info: 'info-circle', warning: 'exclamation-triangle', danger: 'x-circle' };
 
 // What the call does after the match: the endpoints it can dial (with their live state), also through the subroutines and contexts it jumps to.

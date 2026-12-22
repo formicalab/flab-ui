@@ -9,12 +9,12 @@ import { openDrawer } from '../../core/drawer.js';
 import { alert, button } from '../../core/ui.js';
 import { fieldRow, note, warningNotes } from '../../core/forms.js';
 import { t } from '../../core/i18n.js';
-import { REDIRECT_GROUPS, RULE_GROUPS, ZONE_GROUPS, PROTOCOLS } from './schema.js';
+import { REDIRECT_GROUPS, RULE_GROUPS, ZONE_GROUPS } from './schema.js';
 import { KINDS, fieldFor, findItem, forwardLinks, isShown, live, newValues, zoneName } from './edit.js';
 import { redirectWords, ruleWords } from './describe.js';
 import { itemProblems } from './validate.js';
 import { checkField, weekdaysField } from './controls.js';
-import { fieldSection } from './parts.js';
+import { fieldSection, verdictPicker } from './parts.js';
 
 // The groups of each kind's panel.
 const GROUPS = { zones: ZONE_GROUPS, rules: RULE_GROUPS, redirects: REDIRECT_GROUPS };
@@ -100,7 +100,7 @@ export function openItemDrawer({ key, id, data, getDraft, onSave, onClose }) {
       return checkField(f, c, items);
     }
     if (f.control === 'zones') return checkField(f, c, zoneNames().map(value => ({ value })));
-    if (f.control === 'choices') return checkField(f, c, PROTOCOLS.map(value => ({ value })), { free: true });
+    if (f.control === 'choices') return checkField(f, c, f.items.map(value => ({ value })), { free: true });
     if (f.control === 'weekdays') return weekdaysField(f, c);
     let g = f;
     if (f.zone) {
@@ -114,27 +114,12 @@ export function openItemDrawer({ key, id, data, getDraft, onSave, onClose }) {
       }[f.zone];
       g = { ...f, options: [...(any ? ['*'] : []), ...names], labels: { '*': t('Any zone') }, blank };
     } else if (key === 'zones' && ['input', 'output', 'forward'].includes(f.key)) {
-      const defVal = (d.defaults[f.key] || 'DROP').toUpperCase();
-      const raw = (values[f.key] || '').toUpperCase();
-      const btnColor = { ACCEPT: 'btn-success', REJECT: 'btn-danger', DROP: 'btn-dark' };
-      const pick = val => {
-        if (raw === val) return;
-        values[f.key] = val;
-        touched();
-        render();
-      };
-      const group = h('div', { className: 'btn-group w-100', role: 'group', ariaLabel: t(f.label) },
-        h('button', {
-          type: 'button',
-          className: `btn btn-sm ${raw === '' ? 'btn-secondary fw-bold' : 'btn-outline-secondary'}`,
-          title: t('Default ({verdict}, from the global settings)', { verdict: defVal }),
-          onclick: () => pick(''),
-        }, t('Default')),
-        ...['ACCEPT', 'REJECT', 'DROP'].map(v => h('button', {
-          type: 'button',
-          className: `btn btn-sm fw-bold ${raw === v ? btnColor[v] : 'btn-outline-secondary'}`,
-          onclick: () => pick(v),
-        }, v)));
+      // A zone's policies are picked with buttons (Default or a verdict) instead of a drop-down.
+      const group = verdictPicker({
+        label: t(f.label), value: (values[f.key] || '').toUpperCase(),
+        defaultTitle: t('Default ({verdict}, from the global settings)', { verdict: (d.defaults[f.key] || 'DROP').toUpperCase() }),
+        onPick: val => { values[f.key] = val; touched(); render(); },
+      });
       inputs[f.key] = group;
       return h('div', { className: 'set-field' },
         h('label', { className: 'form-label' }, t(f.label)),

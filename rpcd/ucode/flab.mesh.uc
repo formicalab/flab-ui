@@ -21,7 +21,7 @@
 import { deferred } from 'flab.worker';
 
 import { connect } from 'ubus';
-import { run, ubus_call, uci_all, sysfs, safe_ifname, num, security_label, iw_channel_info } from 'flab.util';
+import { run, ubus_call, uci_all, sysfs, safe_ifname, num, as_list, security_label, iw_channel_info } from 'flab.util';
 
 // Mesh parameters worth showing, read with `iw dev <if> get mesh_param <name>`.
 const PARAMS = [
@@ -61,19 +61,14 @@ function parse_station(block) {
 		if (k == 'mesh plink') st.plink = v;
 		else if (k == 'mesh airtime link metric') st.airtime_metric = n ? +n[1] : null;
 		else if (k == 'mesh connected to gate') st.gate = yes(v);
-		else if (k == 'mesh local PS mode') st.ps_mode = v;
-		else if (k == 'authorized') st.authorized = yes(v);
-		else if (k == 'authenticated') st.authenticated = yes(v);
 		else if (k == 'MFP') st.mfp = yes(v);
 		else if (k == 'inactive time') st.inactive_ms = n ? +n[1] : null;
 		else if (k == 'connected time') st.connected_s = n ? +n[1] : null;
 		else if (k == 'rx bytes') st.rx_bytes = n ? +n[1] : null;
 		else if (k == 'tx bytes') st.tx_bytes = n ? +n[1] : null;
-		else if (k == 'rx packets') st.rx_packets = n ? +n[1] : null;
 		else if (k == 'tx packets') st.tx_packets = n ? +n[1] : null;
 		else if (k == 'tx retries') st.tx_retries = n ? +n[1] : null;
 		else if (k == 'tx failed') st.tx_failed = n ? +n[1] : null;
-		else if (k == 'rx drop misc') st.rx_drop_misc = n ? +n[1] : null;
 		else if (k == 'signal') st.signal = n ? +n[1] : null;
 		else if (k == 'signal avg') st.signal_avg = n ? +n[1] : null;
 		else if (k == 'expected throughput') st.expected_mbit = n ? +n[1] : null;
@@ -113,7 +108,7 @@ function paths(ifname) {
 		let flags = hex(replace(f[9], /^0x/, ''));
 		push(out, {
 			dest: lc(f[0]), next_hop: f[1] == NO_HOP ? null : lc(f[1]),
-			sn: +f[3], metric: +f[4], exptime_ms: +f[6], hop_count: +f[10], path_changes: +f[11],
+			metric: +f[4], exptime_ms: +f[6], hop_count: +f[10],
 			flags: map(filter(PATH_FLAGS, (p) => (flags & p[0]) != 0), (p) => p[1]),
 		});
 	}
@@ -157,18 +152,13 @@ function collect() {
 	let wl = ubus_call(conn, 'network.wireless', 'status') ?? {};
 
 	// Mesh sections in configuration order.
-	let sections = [];
-	for (let name in keys(all))
-		if (all[name]['.type'] == 'wifi-iface' && all[name].mode == 'mesh')
-			push(sections, all[name]);
-	sections = sort(sections, (a, b) => (a['.index'] ?? 0) - (b['.index'] ?? 0));
+	let sections = sort(filter(values(all), (s) => s['.type'] == 'wifi-iface' && s.mode == 'mesh'), (a, b) => (a['.index'] ?? 0) - (b['.index'] ?? 0));
 
 	let nodes = [];
 	for (let s in sections) {
 		// netifd knows the live interface name only for sections that are up; null means down.
 		let radio = wl[s.device] ?? {};
 		let ifname = filter(radio.interfaces ?? [], (i) => i.section == s['.name'])[0]?.ifname;
-		let nets = type(s.network) == 'array' ? s.network : split(s.network ?? '', /[[:space:]]+/);
 
 		let node = {
 			section: s['.name'], radio: s.device, ifname,
@@ -176,7 +166,7 @@ function collect() {
 			encryption: s.encryption ?? 'none', security: security_label(s.encryption),
 			enabled: s.disabled != '1',
 			up: ifname != null,
-			networks: filter(nets, (n) => n != ''),
+			networks: filter(as_list(s.network), (n) => n != ''),
 			config: { mesh_fwding: s.mesh_fwding, mesh_rssi_threshold: s.mesh_rssi_threshold },
 		};
 
@@ -199,10 +189,7 @@ function collect() {
 // rpcd registration: ubus object flab.mesh with the single method `status` (no arguments).
 return deferred({
 	'flab.mesh': {
-		status: {
-			call: function(request) {
-				return collect();
-			},
-		},
+		// Every configured mesh interface with its live peers and paths.
+		status: { call: collect },
 	},
 });

@@ -12,7 +12,7 @@
 // `items` are { id, title, iconName, blurb, group? }: a `group` names a heading above the first item of its run. `prefix` names the hooks: the
 // list entries are `<prefix>-tab` with the id `<prefix>-tab-<id>`, the cards `<prefix>-panel` with `<prefix>-panel-<id>`, the dots
 // `<prefix>-nav-error`. `footer` is a node under the list, for a button that adds a section. `current` is the id on show when the page is built and `onPick(id)` tells the page which one the user picked, so the
-// choice survives the redraw of the poll. `layout.current` is the id on show and `layout.panels` the panel elements by id, for a page that decorates or scrolls to them.
+// choice survives the redraw of the poll. `layout.panels` holds the panel elements by id, for a page that decorates or scrolls to them.
 import { h } from './dom.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
@@ -21,14 +21,18 @@ import { pushEntry } from './backnav.js';
 // Latest mounted `show(id)` per section prefix, so a backnav restore still hits the live DOM after auto-refresh redraws.
 const latest = new Map();
 
+// Builds the layout for one view (see above).
 export function createSections({ prefix, label, items, current, onPick = () => {}, footer = null }) {
   let on = items.some(i => i.id === current) ? current : items[0].id;
   const tabs = {};
   const panels = {};
   let rightPane = null;
 
-  const avatar = (active, iconName) => h('span', { className: `avatar avatar-sm flex-shrink-0 ${active ? 'bg-primary text-primary-fg' : 'bg-primary-lt'}` }, icon(iconName, 18));
+  // The icon of a list entry, filled for the section on show.
+  const avatarCls = active => `avatar avatar-sm flex-shrink-0 ${active ? 'bg-primary text-primary-fg' : 'bg-primary-lt'}`;
+  const avatar = (active, iconName) => h('span', { className: avatarCls(active) }, icon(iconName, 18));
 
+  // Puts section `id` on show (no history entry; see jump).
   const show = id => {
     if (!tabs[id]) return;
     on = id;
@@ -37,7 +41,7 @@ export function createSections({ prefix, label, items, current, onPick = () => {
       const active = key === id;
       el.classList.toggle('active', active);
       el.ariaSelected = String(active);
-      el.firstElementChild.className = `avatar avatar-sm flex-shrink-0 ${active ? 'bg-primary text-primary-fg' : 'bg-primary-lt'}`;
+      el.firstElementChild.className = avatarCls(active);
     }
     for (const [key, el] of Object.entries(panels)) el.hidden = key !== id;
   };
@@ -75,13 +79,14 @@ export function createSections({ prefix, label, items, current, onPick = () => {
     reveal(id);
   };
 
+  // The list entry of one section; `item.raw` keeps a title that is data (a file or context name) from being translated.
   const tab = item => {
     const el = h('button', {
       type: 'button', role: 'tab', ariaSelected: String(item.id === on), id: `${prefix}-tab-${item.id}`,
       className: `${prefix}-tab list-group-item list-group-item-action d-flex align-items-center gap-3 flex-fill flex-lg-grow-0${item.id === on ? ' active' : ''}`,
       onclick: () => jump(item.id),
     }, avatar(item.id === on, item.iconName),
-    h('span', { className: 'd-flex flex-column text-start min-width-0' }, h('span', { className: 'fw-medium' }, !item.raw && typeof item.title === 'string' ? t(item.title) : item.title), item.blurb ? h('span', { className: 'small text-secondary text-truncate d-none d-xl-block' }, typeof item.blurb === 'string' ? t(item.blurb) : item.blurb) : null),
+    h('span', { className: 'd-flex flex-column text-start min-w-0' }, h('span', { className: 'fw-medium' }, !item.raw && typeof item.title === 'string' ? t(item.title) : item.title), item.blurb ? h('span', { className: 'small text-secondary text-truncate d-none d-xl-block' }, typeof item.blurb === 'string' ? t(item.blurb) : item.blurb) : null),
     h('span', { className: `${prefix}-nav-error status-dot status-red ms-auto flex-shrink-0`, hidden: true, title: t('A value in this section must be fixed') }));
     tabs[item.id] = el;
     return el;
@@ -105,13 +110,11 @@ export function createSections({ prefix, label, items, current, onPick = () => {
       }
       rightPane = h('div', { className: 'col-lg-8 col-xl-9' }, items.map(i => panels[i.id]).filter(Boolean));
       return h('div', { className: 'row g-3' },
-        h('div', { className: 'col-lg-4 col-xl-3' }, h('div', { className: 'card fl-sections-nav' }, h('div', { className: 'list-group list-group-flush flex-row flex-wrap flex-lg-column', role: 'tablist', ariaLabel: label }, list), footer ? h('div', { className: 'card-footer' }, footer) : null)),
+        h('div', { className: 'col-lg-4 col-xl-3' }, h('div', { className: 'card fl-sections-nav' }, h('div', { className: 'list-group list-group-flush flex-row flex-wrap flex-lg-column', role: 'tablist', ariaLabel: t(label) }, list), footer ? h('div', { className: 'card-footer' }, footer) : null)),
         rightPane);
     },
     show,
     jump,
-    // The id of the section on show, and the elements by section id.
-    get current() { return on; },
     panels,
     setError(id, on) {
       const dot = tabs[id]?.querySelector(`.${prefix}-nav-error`);

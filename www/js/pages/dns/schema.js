@@ -2,9 +2,8 @@
 // https://github.com/openwrt/packages/blob/master/net/unbound/files/README.md#complete-uci) or in /etc/config/dhcp
 // (the dnsmasq section, https://openwrt.org/docs/guide-user/base-system/dhcp), described as data in the format of
 // core/fields.js (key, type, label, hint, default, min, max, options, labels, number). The page draws them with the
-// shared controls (core/forms.js), read only for now: a boolean is a checkbox, a fixed set of values a drop-down, a
-// number a number input, a name a text box and several values a list. Making them editable means a draft, a plan of UCI
-// operations and a save, as the System settings and DHCP pages have; the field tables below are already what those need.
+// shared controls (core/forms.js): a boolean is a checkbox, a fixed set of values a drop-down, a number a number input, a
+// name a text box and several values a list. The single-valued ones can be changed (edit.js); lists are read only.
 //
 // The options are shown in areas (UNBOUND_AREAS, DNSMASQ_AREAS), one panel each, with sections of options: General first
 // (listening, interfaces, the service and its monitoring), then Security and privacy (who may ask, rebind protection, query
@@ -12,6 +11,7 @@
 // a title and the keys in the order they appear; an option that is in no section lands in "Other options". A default is the one the
 // package applies when the option is absent (README column "Default"); an option without one has none worth showing.
 
+// The areas of each engine's options (see above), in the order the page lists them.
 export const UNBOUND_AREAS = [
   { id: 'general', title: 'General', legend: 'Where Unbound listens, how it runs and what it reports.',
     sections: [

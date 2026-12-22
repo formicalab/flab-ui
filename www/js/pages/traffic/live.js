@@ -23,9 +23,9 @@ function summary(rows, wan, status) {
   const wanRows = wan.map(w => rows.find(r => r.name === w.row)).filter(Boolean);
   let wrx = 0, wtx = 0, sinceRx = 0, sinceTx = 0;
   for (const r of wanRows) {
-    const t = traffic(r.name);
-    wrx += t.rxNow ?? 0;
-    wtx += t.txNow ?? 0;
+    const rate = traffic(r.name);
+    wrx += rate.rxNow ?? 0;
+    wtx += rate.txNow ?? 0;
     sinceRx += r.rxBytes ?? 0;
     sinceTx += r.txBytes ?? 0;
   }
@@ -34,18 +34,18 @@ function summary(rows, wan, status) {
   const tone = load.level === 'bad' ? 'danger' : load.level === 'warn' ? 'warning' : 'primary';
   return statCards(
     wanRows.length
-      ? statCard('WAN throughput', `↓ ${fmtLine(wrx)}`, `↑ ${fmtLine(wtx)} · ${wanName} (${wanRows.map(r => r.name).join(', ')})`, { iconName: 'globe2' })
-      : statCard('WAN throughput', wan.length ? 'not measured' : 'no WAN found', wan.length ? `${wanName}: its device has no counters here` : 'no interface has a default route', { iconName: 'globe2', tone: 'secondary' }),
-    statCard('All interfaces', `↓ ${fmtLine(totals.rx)}`, `↑ ${fmtLine(totals.tx)} · ${totals.n} ports (routed traffic counts on both sides)`, { iconName: 'ethernet' }),
-    statCard('Busiest interface', busy ? busy.row.name : 'idle', busy ? `↓ ${fmtLine(busy.rx)} · ↑ ${fmtLine(busy.tx)}` : 'no traffic right now', { iconName: 'activity' }),
-    statCard('Connections', status?.count != null ? fmtNum(status.count) : 'n/a', status?.max ? `of ${fmtNum(status.max)} · ${fmtPct(load.pct)}% used` : 'no connection tracking', { iconName: 'diagram-3', tone, valueClass: load.level === 'bad' ? 'text-danger' : load.level === 'warn' ? 'text-warning' : '' }),
-    statCard('WAN since boot', wanRows.length ? `↓ ${fmtBytes(sinceRx)}` : '–', wanRows.length ? `↑ ${fmtBytes(sinceTx)} · the counters of the WAN device` : 'no WAN counters', { iconName: 'download' }));
+      ? statCard(t('WAN throughput'), `↓ ${fmtLine(wrx)}`, `↑ ${fmtLine(wtx)} · ${wanName} (${wanRows.map(r => r.name).join(', ')})`, { iconName: 'globe2' })
+      : statCard(t('WAN throughput'), wan.length ? t('not measured') : t('no WAN found'), wan.length ? t('{name}: its device has no counters here', { name: wanName }) : t('no interface has a default route'), { iconName: 'globe2', tone: 'secondary' }),
+    statCard(t('All interfaces'), `↓ ${fmtLine(totals.rx)}`, t('↑ {rate} · {n} ports (routed traffic counts on both sides)', { rate: fmtLine(totals.tx), n: totals.n }), { iconName: 'ethernet' }),
+    statCard(t('Busiest interface'), busy ? busy.row.name : t('idle'), busy ? `↓ ${fmtLine(busy.rx)} · ↑ ${fmtLine(busy.tx)}` : t('no traffic right now'), { iconName: 'activity' }),
+    statCard(t('Connections'), status?.count != null ? fmtNum(status.count) : t('n/a'), status?.max ? t('of {max} · {pct}% used', { max: fmtNum(status.max), pct: fmtPct(load.pct) }) : t('no connection tracking'), { iconName: 'diagram-3', tone, valueClass: load.level === 'bad' ? 'text-danger' : load.level === 'warn' ? 'text-warning' : '' }),
+    statCard(t('WAN since boot'), wanRows.length ? `↓ ${fmtBytes(sinceRx)}` : '–', wanRows.length ? t('↑ {bytes} · the counters of the WAN device', { bytes: fmtBytes(sinceTx) }) : t('no WAN counters'), { iconName: 'download' }));
 }
 
 // The link cell of a row: a badge with the speed when the carrier is up, or a neutral "down" (an unplugged port is normal).
 function linkCell(r) {
-  if (r.kind === 'bridge' || r.kind === 'vlan') return badge(r.up ? 'up' : 'down', r.up ? 'success' : '');
-  return r.carrier ? h('span', {}, badge('up', 'success'), r.speed ? h('span', { className: 'text-secondary ms-2' }, fmtSpeed(r.speed)) : null) : badge('down', '');
+  if (r.kind === 'bridge' || r.kind === 'vlan') return badge(r.up ? t('up') : t('down'), r.up ? 'success' : '');
+  return r.carrier ? h('span', {}, badge(t('up'), 'success'), r.speed ? h('span', { className: 'text-secondary ms-2' }, fmtSpeed(r.speed)) : null) : badge(t('down'), '');
 }
 
 // The interface cell: its name, the logical interfaces that use it, and what it is.
@@ -75,12 +75,12 @@ function line(values, scale, color, label) {
 }
 
 // The history cell: the last minutes of download and of upload as two sparklines on one scale, so they can be compared.
-function historyCell(t) {
-  if (t.rx.length < 3 && t.tx.length < 3) return muted('measuring…');
-  const scale = { min: 0, max: Math.max(1, ...t.rx, ...t.tx), height: '1.1rem' };
+function historyCell(rate) {
+  if (rate.rx.length < 3 && rate.tx.length < 3) return muted(t('measuring…'));
+  const scale = { min: 0, max: Math.max(1, ...rate.rx, ...rate.tx), height: '1.1rem' };
   return h('div', { className: 'd-flex flex-column gap-1', style: 'width: 9rem' },
-    line(t.rx, scale, 'primary', 'Download history'),
-    line(t.tx, scale, 'success', 'Upload history'));
+    line(rate.rx, scale, 'primary', t('Download history')),
+    line(rate.tx, scale, 'success', t('Upload history')));
 }
 
 // The interface table. A bridge, a VLAN device and the CPU port repeat what their ports carry, so they are dimmed and
@@ -88,25 +88,25 @@ function historyCell(t) {
 function interfaceTable(rows, wanSet, state, rerender) {
   const shown = state.liveAll ? rows : rows.slice(0, ROW_LIMIT);
   const body = shown.map(r => {
-    const t = traffic(r.name);
+    const rate = traffic(r.name);
     return h('tr', { className: isLeaf(r) ? '' : 'tr-dim opacity-50' },
       h('td', {}, nameCell(r, wanSet)),
       h('td', {}, linkCell(r)),
-      h('td', { className: 'text-end num' }, h('span', { className: 'text-primary fw-semibold' }, t.rxNow == null ? '…' : fmtLine(t.rxNow))),
-      h('td', { className: 'text-end num' }, h('span', { className: 'text-success fw-semibold' }, t.txNow == null ? '…' : fmtLine(t.txNow))),
-      h('td', {}, historyCell(t)),
-      h('td', {}, loadCell(r, t)),
+      h('td', { className: 'text-end num' }, h('span', { className: 'text-primary fw-semibold' }, rate.rxNow == null ? '…' : fmtLine(rate.rxNow))),
+      h('td', { className: 'text-end num' }, h('span', { className: 'text-success fw-semibold' }, rate.txNow == null ? '…' : fmtLine(rate.txNow))),
+      h('td', {}, historyCell(rate)),
+      h('td', {}, loadCell(r, rate)),
       h('td', { className: 'text-end num text-nowrap' }, r.rxBytes == null ? muted('–') : h('span', {}, `↓ ${fmtBytes(r.rxBytes)}`, h('br'), h('span', { className: 'text-secondary' }, `↑ ${fmtBytes(r.txBytes)}`))));
   });
-  return h('div', { className: 'card' }, cardHead({ iconName: 'speedometer2', title: 'Interfaces', subtitle: `${rows.length} devices · refreshed every few seconds` }),
-    legend([['Rates are measured in this browser from the interface counters between polls: ',
-      h('span', { className: 'text-primary fw-semibold' }, '↓ download'), ' and ', h('span', { className: 'text-success fw-semibold' }, '↑ upload'), ' as the router sees them on that port. ',
-      'Dimmed rows (bridges, VLANs, the CPU port) repeat the traffic of the ports under them and are not added to the totals. The chart covers the last minutes the page was open.']]),
+  return h('div', { className: 'card' }, cardHead({ iconName: 'speedometer2', title: 'Interfaces', subtitle: t('{n} devices · refreshed every few seconds', { n: rows.length }) }),
+    legend([[t('Rates are measured in this browser from the interface counters between polls: '),
+      h('span', { className: 'text-primary fw-semibold' }, t('↓ download')), t(' and '), h('span', { className: 'text-success fw-semibold' }, t('↑ upload')), t(' as the router sees them on that port. '),
+      t('Dimmed rows (bridges, VLANs, the CPU port) repeat the traffic of the ports under them and are not added to the totals. The chart covers the last minutes the page was open.')]]),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover tr-live', style: 'min-width: 52rem' },
       h('thead', {}, h('tr', {}, ['Interface', 'Link', 'Download', 'Upload', 'History', 'Link load', 'Since boot'].map((c, i) => h('th', { className: i === 2 || i === 3 || i === 6 ? 'text-end' : '' }, t(c))))),
       h('tbody', {}, body.length ? body : h('tr', {}, h('td', { colSpan: 7, className: 'text-secondary' }, t('The router reports no network devices')))))),
-    rows.length > shown.length ? moreFooter(`Showing the first ${shown.length} of ${rows.length} devices.`,
-      button(`Show all ${rows.length}`, null, () => { state.liveAll = true; rerender(); })) : null);
+    rows.length > shown.length ? moreFooter(t('Showing the first {shown} of {total} devices.', { shown: shown.length, total: rows.length }),
+      button(t('Show all {n}', { n: rows.length }), null, () => { state.liveAll = true; rerender(); })) : null);
 }
 
 // The nodes of the Live tab for one poll: `wired` is { net, ifs } from loadWired(), `status` the flab.traffic status

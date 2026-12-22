@@ -9,6 +9,7 @@ import { t } from '../../core/i18n.js';
 import { DIRECTION_TEXT } from './callsmodel.js';
 import { state } from './state.js';
 
+// The status-dot color of each badge kind.
 const DOT = { success: 'status-green', warning: 'status-yellow', danger: 'status-red', info: 'status-azure' };
 
 // A colored dot for a badge kind (success | warning | danger | info, anything else is grey), with the text as its tooltip.
@@ -43,6 +44,7 @@ export function sectioned(key, label, items, build, { current = state.sec[key], 
   return h('div', { className: `ast-${key}-sections` }, layout.build());
 }
 
+// Arrow and color of each call direction.
 const DIRECTION_ICON = { in: 'arrow-down', out: 'arrow-up', internal: 'arrow-left-right' };
 const DIRECTION_CLASS = { in: 'text-success', out: 'text-azure', internal: 'text-secondary' };
 

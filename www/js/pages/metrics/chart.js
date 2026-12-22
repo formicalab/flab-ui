@@ -1,20 +1,14 @@
 // Pure-SVG responsive time-series chart component for collectd RRD metrics.
 // Uses Tabler theme CSS variables so light/dark mode works automatically without hard-coded colors.
-import { h } from '../../core/dom.js';
-import { t } from '../../core/i18n.js';
+import { h, svgEl } from '../../core/dom.js';
+import { getLocale, t } from '../../core/i18n.js';
 import { cardHead } from '../../core/ui.js';
-import { fmtBps, fmtBytes, fmtDur, fmtNum } from '../../core/format.js';
+import { appLocale, fmtBps, fmtBytes, fmtDur, fmtNum } from '../../core/format.js';
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const svgEl = (tag, attrs = {}, ...kids) => {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, String(v));
-  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(typeof k === 'string' ? document.createTextNode(k) : k);
-  return el;
-};
-
+// Line colors, one per series in order.
 const PALETTE = ['var(--tblr-primary)', 'var(--tblr-success)', 'var(--tblr-warning)', 'var(--tblr-danger)', 'var(--tblr-azure)', 'var(--tblr-purple)'];
 
+// A sample with the unit of its chart, for the axis, the hover readout and the summary table.
 export function fmtMetricValue(v, unit) {
   if (v == null || !Number.isFinite(v)) return '–';
   if (unit === 'bytes') return fmtBytes(v);
@@ -32,18 +26,22 @@ export function fmtMetricValue(v, unit) {
   return v >= 100 ? v.toFixed(1) : v.toFixed(2);
 }
 
+// An x axis label: the day for the week and month ranges, else the time of day.
 function fmtTimeTick(epoch, range) {
   const d = new Date(epoch * 1000);
-  if (range === '7d' || range === '30d') return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  // Month names follow the page's language; English keeps the browser's regional format.
+  if (range === '7d' || range === '30d') return d.toLocaleDateString(getLocale() === 'en-US' ? undefined : getLocale(), { month: 'short', day: 'numeric' });
   return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
+// One chart of the flab.metrics series reply as a card: the SVG with a hover crosshair, then last/average/min/max per series.
 export function chartCard(chart, range) {
   const ts = chart.timestamps ?? [];
   const series = (chart.series ?? []).filter(s => s.values.some(v => v != null));
+  const title = chart.key ? t(chart.key, chart.vars) : t(chart.title);
   if (!ts.length || !series.length) {
     return h('div', { className: 'card' },
-      cardHead({ iconName: 'activity', title: chart.title }),
+      cardHead({ iconName: 'activity', title }),
       h('div', { className: 'card-body text-secondary small' }, t('No samples recorded in this time range.')));
   }
 
@@ -65,7 +63,7 @@ export function chartCard(chart, range) {
     viewBox: `0 0 ${W} ${H}`,
     style: 'width: 100%; height: auto; display: block',
     role: 'img',
-    'aria-label': chart.title,
+    'aria-label': title,
   });
 
   // Horizontal grid lines + Y-axis labels (4 steps).
@@ -119,7 +117,7 @@ export function chartCard(chart, range) {
     cross.setAttribute('x1', cx);
     cross.setAttribute('x2', cx);
     cross.setAttribute('visibility', 'visible');
-    const when = new Date(ts[idx] * 1000).toLocaleString();
+    const when = new Date(ts[idx] * 1000).toLocaleString(appLocale());
     const vals = series.map(s => `${s.name}: ${fmtMetricValue(s.values[idx], chart.unit)}`).join(' · ');
     readout.textContent = `${when} — ${vals}`;
   });
@@ -147,7 +145,7 @@ export function chartCard(chart, range) {
         h('td', { className: 'text-end num text-secondary' }, fmtMetricValue(s.max, chart.unit)))))));
 
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'activity', title: chart.title, end: [readout] }),
+    cardHead({ iconName: 'activity', title, end: [readout] }),
     h('div', { className: 'card-body pb-2' }, svg),
     summaryTable);
 }

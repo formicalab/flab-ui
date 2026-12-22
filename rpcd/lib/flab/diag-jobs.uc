@@ -64,6 +64,7 @@ export function sweep_jobs(root, keep, max_jobs) {
 	return running;
 };
 
+// A fresh job directory `<root>/<random id>`; returns the id, or null when none could be created.
 export function new_job_id(root) {
 	for (let i = 0; i < 5; i++) {
 		let id = hexenc(readfile('/dev/urandom', 6) ?? '');
@@ -73,6 +74,8 @@ export function new_job_id(root) {
 	return null;
 };
 
+// The output of a job from byte `from` on, at most `max_read` bytes and cut at a line end while more follows, with the
+// job's state and limit flags. `max_output` is reported as the output budget.
 export function read_job(root, id, from, max_read, max_output) {
 	if (!valid_job_id(id) || stat(`${root}/${id}`) == null)
 		return { ok: false, error: 'There is no such job.' };
@@ -107,6 +110,7 @@ export function read_job(root, id, from, max_read, max_output) {
 	};
 };
 
+// A chunk of a capture job's cap.pcap from byte `from` on, as base64, with `done` when the end was reached.
 export function download_job(root, id, from, chunk_size) {
 	if (!valid_job_id(id) || stat(`${root}/${id}`) == null)
 		return { ok: false, error: 'There is no such job.' };
@@ -126,6 +130,8 @@ export function download_job(root, id, from, chunk_size) {
 		done: from + length(data) >= st.size, running: job_state(root, id).running };
 };
 
+// Stops a running job. The pid is only signalled when it still is the process the job started (start time) and its name is
+// in `allowed_processes` (or it is the sh running job.sh).
 export function stop_job(root, id, allowed_processes) {
 	let dir = `${root}/${id}`;
 	if (!valid_job_id(id) || stat(dir) == null)

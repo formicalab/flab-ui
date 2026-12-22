@@ -14,11 +14,11 @@ const HOT = 90;
 export function sensorLabel(s) {
   const name = s.name ?? '';
   let m = name.match(/^mt79\d+_phy(\d+)$/);
-  if (m) return { title: `Wi-Fi radio phy${m[1]}`, sub: `MediaTek ${name.split('_')[0].toUpperCase()} radio` };
-  if (/^ath\d+k_hwmon$/.test(name)) return { title: 'Wi-Fi radio (Qualcomm)', sub: [s.driver, s.id?.split('/')[0]].filter(Boolean).join(' · ') };
-  if (/^cpu[-_]thermal$/.test(name)) return { title: 'CPU (SoC)', sub: 'SoC thermal zone' };
+  if (m) return { title: t('Wi-Fi radio phy{n}', { n: m[1] }), sub: t('MediaTek {chip} radio', { chip: name.split('_')[0].toUpperCase() }) };
+  if (/^ath\d+k_hwmon$/.test(name)) return { title: t('Wi-Fi radio (Qualcomm)'), sub: [s.driver, s.id?.split('/')[0]].filter(Boolean).join(' · ') };
+  if (/^cpu[-_]thermal$/.test(name)) return { title: t('CPU (SoC)'), sub: t('SoC thermal zone') };
   m = name.match(/^mdio_bus:(\w+)$/);
-  if (m) return { title: `Ethernet PHY ${m[1]}`, sub: s.driver ? s.driver.replace(/\s*PHY$/, '') : 'MDIO PHY' };
+  if (m) return { title: t('Ethernet PHY {name}', { name: m[1] }), sub: s.driver ? s.driver.replace(/\s*PHY$/, '') : 'MDIO PHY' };
   return { title: s.label || name || s.id, sub: s.driver ?? s.kind };
 }
 

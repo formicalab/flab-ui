@@ -4,6 +4,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, datagrid, mono } from '../../core/ui.js';
+import { t, tn } from '../../core/i18n.js';
 import { latest } from '../../core/rates.js';
 import { fmtBytes, fmtLine, fmtNum } from '../../core/format.js';
 import { tracker } from './parts.js';
@@ -28,10 +29,10 @@ function networkLive(i) {
 // access point whose WPS push button is open, the time left (wps.js).
 function networkBadges(i, redraw, radio) {
   if (!i?.up) return [];
-  const clients = `${fmtNum(i.clients ?? 0)} client${i.clients === 1 ? '' : 's'}`;
+  const clients = tn('{n} client', '{n} clients', i.clients ?? 0, { n: fmtNum(i.clients ?? 0) });
   return [
     // The count is a link to the Connected devices view of Devices and Interfaces, filtered to this network.
-    i.mode === 'ap' ? clientsLink(radio, i.ifname, clients, 'badge bg-secondary-lt text-decoration-none', 'Show the devices connected to this network in Devices and Interfaces') : null,
+    i.mode === 'ap' ? clientsLink(radio, i.ifname, clients, 'badge bg-secondary-lt text-decoration-none', t('Show the devices connected to this network in Devices and Interfaces')) : null,
     i.bss_status && i.bss_status !== 'ENABLED' ? badge(i.bss_status, 'warning', i.bss_status === 'DFS' ? 'Radar channel availability check: clients cannot connect yet' : '') : null,
     ...wpsControls(i, redraw).badges,
   ].filter(Boolean);

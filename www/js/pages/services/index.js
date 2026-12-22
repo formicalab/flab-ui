@@ -6,11 +6,11 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { AuthError, can, optional, ubus } from '../../core/ubus.js';
-import { alert, badge, button, cardHead, mono, muted, sortHead, spinner, statCard, statCards } from '../../core/ui.js';
+import { alert, badge, button, cardHead, closeButton, mono, muted, sortHead, spinner, statCard, statCards } from '../../core/ui.js';
 import { pauseControl, searchControl, tabsControl } from '../../core/controls.js';
 import { fmtNum } from '../../core/format.js';
 import { t } from '../../core/i18n.js';
-import { LABELS, PROGRESS, actionsFor, buildRows, describeOutcome, filterRows, readProcd, riskOf, summarize } from './model.js';
+import { PROGRESS, actionName, actionsFor, buildRows, describeOutcome, filterRows, readProcd, riskOf, summarize } from './model.js';
 
 // What survives the redraw on every poll: the filter text, the call in progress ({ name, action }), the action
 // waiting for confirmation ({ name, action }), the outcome of the last call and whether Pause is on.
@@ -85,7 +85,7 @@ function confirmNote() {
   const risk = riskOf(p.name, p.action);
   return alert(risk.level === 'danger' ? 'danger' : 'warning', risk.level === 'danger' ? 'shield-exclamation' : 'exclamation-triangle',
     risk.title, risk.text,
-    [button(`${LABELS[p.action]} ${p.name}`, 'check2', () => perform(p.name, p.action), risk.level === 'danger' ? 'btn-danger' : 'btn-primary', { id: 'svc-confirm-yes', disabled: Boolean(state.busy) }),
+    [button(actionName(p.action, p.name), 'check2', () => perform(p.name, p.action), risk.level === 'danger' ? 'btn-danger' : 'btn-primary', { id: 'svc-confirm-yes', disabled: Boolean(state.busy) }),
       button('Cancel', 'x-lg', () => { state.pending = null; shell.rerender(); }, 'btn-outline-secondary', { id: 'svc-confirm-no' })],
     { id: 'svc-confirm', role: 'alertdialog' });
 }
@@ -95,9 +95,9 @@ function outcomeNote() {
   const o = state.outcome;
   if (!o) return null;
   return alert({ ok: 'success', bad: 'danger' }[o.kind] ?? 'info', o.kind === 'ok' ? 'check-circle' : o.kind === 'bad' ? 'x-circle' : 'info-circle',
-    null, [o.text, o.output ? h('pre', { className: 'mt-2 mb-0 small' }, o.output) : null],
-    [button('Dismiss', 'x-lg', () => { state.outcome = null; shell.rerender(); }, 'btn-outline-secondary', { id: 'svc-outcome-dismiss' })],
-    { id: 'svc-outcome', role: 'status' });
+    null, [o.text, o.output ? h('pre', { className: 'mt-2 mb-0 small' }, o.output) : null,
+      closeButton(() => { state.outcome = null; shell.rerender(); }, 'Dismiss', { id: 'svc-outcome-dismiss' })],
+    null, { className: 'mb-0 alert-dismissible', id: 'svc-outcome', role: 'status' });
 }
 
 // A Tabler status: a colored dot (it pulses while the service runs) and a word.
@@ -119,39 +119,41 @@ function stateBadge(row) {
 function bootCell(row, writable) {
   if (!row.installed) return muted('–');
   const toggle = actionsFor(row).find(a => a.action === 'enable' || a.action === 'disable');
-  const title = row.enabled ? `Starts at boot, position ${row.start}` : 'Does not start at boot';
-  if (!writable || !toggle) return row.enabled ? badge('enabled', 'info', title) : muted('disabled');
+  const title = row.enabled ? t('Starts at boot, position {n}', { n: row.start }) : t('Does not start at boot');
+  if (!writable || !toggle) return row.enabled ? badge(t('enabled'), 'info', title) : muted(t('disabled'));
   const on = row.enabled;
   return h('label', { className: 'form-check form-switch m-0 d-inline-flex align-items-center gap-2', title },
     h('input', {
       type: 'checkbox', className: 'form-check-input', id: `svc-${row.name}-${toggle.action}`, checked: on, disabled: toggle.disabled || Boolean(state.busy),
-      ariaLabel: `Start ${row.name} at boot`,
+      ariaLabel: t('Start {name} at boot', { name: row.name }),
       // The switch shows what the router has: it only moves when the call succeeded and the list was read again.
       onchange: e => { e.currentTarget.checked = on; request(row.name, toggle.action); },
     }),
-    h('span', { className: 'form-check-label small text-secondary' }, on ? `enabled · ${row.start}` : 'disabled'));
+    h('span', { className: 'form-check-label small text-secondary' }, on ? t('enabled · {start}', { start: row.start }) : t('disabled')));
 }
 
 // The Actions cell: Start, Stop and Restart as icon buttons, or the reason there are none. All buttons are disabled while a call runs.
 function actionCell(row) {
-  if (!row.installed) return muted('no init script');
-  if (row.protected) return muted('boot sequence');
+  if (!row.installed) return muted(t('no init script'));
+  if (row.protected) return muted(t('boot sequence'));
   const tone = { start: 'success', stop: 'danger', restart: 'secondary' };
-  return h('div', { className: 'svc-actions btn-list flex-nowrap' }, actionsFor(row).filter(a => tone[a.action]).map(a =>
-    h('button', {
+  return h('div', { className: 'svc-actions btn-list flex-nowrap' }, actionsFor(row).filter(a => tone[a.action]).map(a => {
+    const label = actionName(a.action, row.name);
+    return h('button', {
       type: 'button', className: `btn btn-icon btn-sm btn-ghost-${tone[a.action]}`, id: `svc-${row.name}-${a.action}`,
-      disabled: a.disabled || Boolean(state.busy), title: `${LABELS[a.action]} ${row.name}`, ariaLabel: `${LABELS[a.action]} ${row.name}`,
+      disabled: a.disabled || Boolean(state.busy), title: label, ariaLabel: label,
       onclick: () => request(row.name, a.action),
-    }, icon(ACTION_ICONS[a.action], 18))));
+    }, icon(ACTION_ICONS[a.action], 18));
+  }));
 }
 
 // The Listening cell: one outline badge per protocol and port the service's processes listen on. A port that is only open on
 // loopback is dimmed, and the tooltip names the addresses.
 function portsCell(row) {
   if (!row.ports.length) return muted('–');
-  const SCOPE = { all: 'every address', local: 'this router only (loopback)', some: 'specific addresses' };
+  const SCOPE = { all: t('every address'), local: t('this router only (loopback)'), some: t('specific addresses') };
   return h('div', { className: 'd-flex flex-wrap gap-1' }, row.ports.map(p =>
-    h('span', { className: `svc-port ${p.scope} badge badge-outline text-secondary font-monospace${p.scope === 'local' ? ' opacity-50' : ''}`, title: `${p.proto.toUpperCase()} port ${p.port}, listening on ${SCOPE[p.scope]}: ${p.addresses.join(', ')}` }, `${p.proto}/${p.port}`)));
+    h('span', { className: `svc-port ${p.scope} badge badge-outline text-secondary font-monospace${p.scope === 'local' ? ' opacity-50' : ''}`, title: t('{proto} port {port}, listening on {scope}: {addresses}', { proto: p.proto.toUpperCase(), port: p.port, scope: SCOPE[p.scope], addresses: p.addresses.join(', ') }) }, `${p.proto}/${p.port}`)));
 }
 
 // One table row per service.
@@ -203,12 +205,12 @@ function servicesCard(all, shown, writable) {
     const box = document.querySelector('.input-icon.search input');
     if (box) { box.value = ''; box.closest('.input-icon.search')?.classList.remove('has-value'); }
     shell.views?.go('all');
-    shell.rerender?.();
+    shell.rerender();
   }, 'btn-outline-secondary ms-2') : null;
   const head = cols.map(([key, label]) => {
     if (!key) return h('th', {}, t(label));
     const active = svcSort.key === key;
-    return sortHead(label, active ? svcSort.dir : 0, () => { svcSort.dir = active ? -svcSort.dir : (key === 'ports' ? -1 : 1); svcSort.key = key; shell.rerender?.(); });
+    return sortHead(label, active ? svcSort.dir : 0, () => { svcSort.dir = active ? -svcSort.dir : (key === 'ports' ? -1 : 1); svcSort.key = key; shell.rerender(); });
   });
   return h('div', { className: 'card overflow-hidden' },
     cardHead({ iconName: 'hdd-stack', title: 'Services', subtitle: t('{used} of {total}', { used: fmtNum(shown.length), total: fmtNum(all.length) }) }),
@@ -249,14 +251,14 @@ export default {
     const sum = summarize(rows);
     const writable = data.list != null && can('flab.services', 'control');
     return [
-      data.list == null ? alert('info', 'info-circle', null, 'The services plugin is not installed on the router, so services can only be listed.') : null,
-      data.list != null && !writable ? alert('info', 'info-circle', null, 'This login is not allowed to start or stop services, so the buttons are hidden.') : null,
+      data.list == null ? alert('info', 'info-circle', null, t('The services plugin is not installed on the router, so services can only be listed.')) : null,
+      data.list != null && !writable ? alert('info', 'info-circle', null, t('This login is not allowed to start or stop services, so the buttons are hidden.')) : null,
       confirmNote(),
       outcomeNote(),
       statCards(
-        statCard('Running', fmtNum(sum.running), 'procd services with every instance up', { iconName: 'check-circle', tone: 'success' }),
-        statCard('Not running', fmtNum(sum.notRunning), 'idle, or no procd instance', { iconName: 'hourglass-split', tone: 'secondary' }),
-        statCard('Init scripts', fmtNum(sum.scripts), `${fmtNum(sum.enabled)} start at boot`, { iconName: 'power', tone: 'primary' })),
+        statCard(t('Running'), fmtNum(sum.running), t('procd services with every instance up'), { iconName: 'check-circle', tone: 'success' }),
+        statCard(t('Not running'), fmtNum(sum.notRunning), t('idle, or no procd instance'), { iconName: 'hourglass-split', tone: 'secondary' }),
+        statCard(t('Init scripts'), fmtNum(sum.scripts), t('{n} start at boot', { n: fmtNum(sum.enabled) }), { iconName: 'power', tone: 'primary' })),
       servicesCard(rows, filterRows(rows, state.q).filter(VIEWS.find(([key]) => key === state.view)[2]), writable),
     ].filter(Boolean);
   },

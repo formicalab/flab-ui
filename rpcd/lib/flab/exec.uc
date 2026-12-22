@@ -27,6 +27,7 @@ function now() {
 	return t[0] + t[1] / 1000000000;
 }
 
+// Starts the per-request budget: every command_result() of this process then shares `seconds` and MAX_REQUEST_OUTPUT.
 export function begin_budget(seconds) {
 	budget = { end: now() + seconds, left: MAX_REQUEST_OUTPUT };
 };
@@ -37,9 +38,9 @@ export function stem(cmd) {
 };
 
 // A string as one single-quoted shell word.
-function quote(s) {
+export function quote(s) {
 	return "'" + replace(s, "'", "'\\''") + "'";
-}
+};
 
 // Synchronous by design, but called only in a deferred worker or a direct test harness.
 // close() preserves the real shell exit status, including negative signal numbers.

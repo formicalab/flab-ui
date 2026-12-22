@@ -132,16 +132,21 @@ function control_wait(name, action) {
 	let code = result.code, output = trim(result.output);
 	if (code == null)
 		return refuse(name, action, 'The service script did not report a result.');
-	return {
+	let reply = {
 		name,
 		action,
 		ok: result.ok,
 		code,
 		detached: false,
 		output,
-		truncated: result.truncated,
 		error: result.truncated ? 'The service script exceeded its output budget.' : (result.ok ? null : (result.timed_out ? `The service script did not finish within ${RUN_TIMEOUT} seconds.` : `The service script failed with exit code ${code}.`)),
 	};
+	// A sentence with a value also carries its template and values, so that the page can translate it.
+	if (!result.ok && !result.truncated) {
+		reply.key = result.timed_out ? 'The service script did not finish within {seconds} seconds.' : 'The service script failed with exit code {code}.';
+		reply.vars = result.timed_out ? { seconds: RUN_TIMEOUT } : { code };
+	}
+	return reply;
 }
 
 // The reply of `control`: validates the request and runs the init script.
@@ -161,16 +166,9 @@ function control(request) {
 
 return deferred({
 	'flab.services': {
-		list: {
-			call: function() {
-				return list();
-			},
-		},
-		control: {
-			args: { name: '', action: '' },
-			call: function(request) {
-				return control(request);
-			},
-		},
+		// Init scripts with their boot state, and listening sockets.
+		list: { call: list },
+		// Start, stop, restart, enable or disable one init script.
+		control: { args: { name: '', action: '' }, call: control },
 	},
 });

@@ -7,8 +7,10 @@ import { badge, cardHead, datagrid, emptyState, healthBanner, linkButton, mono, 
 import { fmtBytes, fmtNum } from '../../core/format.js';
 import { openClientDrawer } from '../../core/clientdrawer.js';
 
+// A share of a whole as a whole percentage ("0%" when the whole is empty).
 const pct = (part, total) => (total > 0 ? `${Math.round((part / total) * 100)}%` : '0%');
 
+// One endpoint of a flow: "ip:port" as a link to Client 360°, with the host name under it.
 function epNode(ip, port, names) {
   if (!ip) return muted('–');
   const label = port != null ? `${ip}:${port}` : ip;
@@ -18,6 +20,8 @@ function epNode(ip, port, names) {
     host ? h('div', { className: 'text-secondary small' }, host) : null);
 }
 
+// The nodes of the Hardware offload tab from the flab.traffic offload reply: stat cards, the engines, and the bound PPE
+// flows filtered by `state.oq`.
 export function offloadView(data, state) {
   const o = data?.offload;
   if (!o || !o.available) {

@@ -3,15 +3,16 @@
 
 import { h } from '../../../core/dom.js';
 import { icon } from '../../../core/icons.js';
-import { badge, card, muted } from '../../../core/ui.js';
+import { badge, cardHead, muted } from '../../../core/ui.js';
 import { fmtNum } from '../../../core/format.js';
-import { subtitle } from '../parts.js';
 import { peerDot, peerLabel, peerTitle, cmpPrefix, isUp, peerLabels } from './util.js';
+import { rich } from '../parts.js';
+import { t, tn } from '../../../core/i18n.js';
 
 // Matrix cell contents: a check mark when the prefix is announced to the peer, a dash otherwise.
-const yes = () => h('span', { className: 'd-inline-flex align-middle', title: 'Announced' }, icon('check-circle', 17, 'text-success'));
+const yes = () => h('span', { className: 'd-inline-flex align-middle', title: t('Announced') }, icon('check-circle', 17, 'text-success'));
 // Matrix cell for a prefix that is not announced to the peer.
-const no = () => h('span', { className: 'text-secondary', title: 'Not announced' }, '–');
+const no = () => h('span', { className: 'text-secondary', title: t('Not announced') }, '–');
 
 // Table with one row per announced prefix and one column per peer; a prefix appears once even when
 // several peers receive it. Rows come from each peer's `exported` list (routes passing its export filter).
@@ -28,13 +29,13 @@ function matrix(data) {
   const labels = peerLabels(data.peers);
 
   return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover' },
-    h('thead', {}, h('tr', {}, h('th', {}, 'Prefix'), h('th', {}, 'Origin'),
+    h('thead', {}, h('tr', {}, h('th', {}, t('Prefix')), h('th', {}, t('Origin')),
       data.peers.map(p => h('th', { className: 'text-center', title: peerTitle(p) }, h('span', { className: 'd-inline-flex align-items-center gap-2' }, peerDot(data, p.name), labels.get(p.name)))))),
     h('tbody', {}, rows.length ? rows.map(r => h('tr', {},
       h('td', {}, h('span', { className: 'font-monospace fw-semibold' }, r.prefix)),
       h('td', {}, badge(`${r.protocol} · ${r.kind}`, 'info')),
       data.peers.map(p => h('td', { className: 'text-center' }, r.peers.has(p.name) ? yes() : no())))) :
-      h('tr', {}, h('td', { colSpan: 2 + data.peers.length, className: 'text-secondary' }, 'Nothing is announced to any peer')))));
+      h('tr', {}, h('td', { colSpan: 2 + data.peers.length, className: 'text-secondary' }, t('Nothing is announced to any peer'))))));
 }
 
 // Export statistics shown per channel: [key in channel.stats.export_updates, column heading, what it counts].
@@ -52,21 +53,20 @@ function filterResults(data) {
   const rows = data.peers.flatMap(p => (p.channels.length ? p.channels : [null]).map(ch => ({ p, ch })));
   return [
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Peer'), h('th', {}, 'Export filter'),
-        h('th', { className: 'text-end', title: 'How many routes this peer is sent right now' }, 'Announced now'),
-        FILTER_COLS.map(([, l, tip]) => h('th', { className: 'text-end', title: tip }, l)))),
+      h('thead', {}, h('tr', {}, h('th', {}, t('Peer')), h('th', {}, t('Export filter')),
+        h('th', { className: 'text-end', title: t('How many routes this peer is sent right now') }, t('Announced now')),
+        FILTER_COLS.map(([, l, tip]) => h('th', { className: 'text-end', title: t(tip) }, t(l))))),
       h('tbody', {}, rows.map(({ p, ch }) => {
         const s = ch?.stats?.export_updates ?? {};
         const now = ch?.routes?.exported;
         return h('tr', {},
           h('td', {}, peerLabel(data, p.name, ch && p.channels.length > 1 ? h('small', { className: 'text-secondary' }, ch.afi) : null)),
-          h('td', {}, ch?.output_filter ? badge(ch.output_filter, 'info') : muted('none')),
+          h('td', {}, ch?.output_filter ? badge(ch.output_filter, 'info') : muted(t('none'))),
           h('td', { className: 'text-end fw-semibold' }, now == null ? '–' : fmtNum(now)),
           FILTER_COLS.map(([k]) => h('td', { className: 'text-end' }, s[k] == null ? '–' : fmtNum(s[k]))));
       })))),
     h('div', { className: 'card-body' }, h('p', { className: 'text-secondary small mb-0', id: 'bgp-export-note' },
-      '"Announced now" is the number of routes the peer is sent at this moment. The four columns after it are counters of export ',
-      h('i', {}, 'updates'), ' since the session came up: a route that is sent again (after a refresh, a change of its attributes or a refeed of the table) is counted again, and each session has its own age, so the figures differ from peer to peer and are larger than the number of routes.')),
+      rich(t('"Announced now" is the number of routes the peer is sent at this moment. The four columns after it are counters of export {updates} since the session came up: a route that is sent again (after a refresh, a change of its attributes or a refeed of the table) is counted again, and each session has its own age, so the figures differ from peer to peer and are larger than the number of routes.'), { updates: h('i', {}, t('updates')) }))),
   ];
 }
 
@@ -74,9 +74,10 @@ function filterResults(data) {
 // distinct announced prefixes against the peers whose session is established.
 export function announcedCard(data) {
   const total = new Set(data.peers.flatMap(p => p.exported.map(e => e.prefix))).size;
-  return card([icon('megaphone', 20), 'Announced routes', subtitle(`${total} prefix${total === 1 ? '' : 'es'} to ${data.peers.filter(isUp).length} established peers`)],
-    [matrix(data), h('div', { className: 'border-top' }, h('div', { className: 'card-body pb-0' }, h('div', { className: 'subheader mb-0' }, 'Export filter results')), filterResults(data))],
-    'h-100');
+  return h('div', { className: 'card h-100' },
+    cardHead({ iconName: 'megaphone', title: t('Announced routes'), subtitle: t('{prefixes} to {peers}', { prefixes: tn('{n} prefix', '{n} prefixes', total), peers: tn('{n} established peer', '{n} established peers', data.peers.filter(isUp).length) }) }),
+    matrix(data),
+    h('div', { className: 'border-top' }, h('div', { className: 'card-body pb-0' }, h('div', { className: 'subheader mb-0' }, t('Export filter results'))), filterResults(data)));
 }
 
 // The routes of one non-BGP protocol (direct, static, ...) as a small table: the prefix, its kind, the device it points at and whether
@@ -86,13 +87,13 @@ export function localRoutesTable(routes) {
     h('td', {}, h('span', { className: 'font-monospace fw-semibold' }, r.prefix)),
     h('td', {}, badge(r.kind, r.kind === 'blackhole' ? 'warning' : ''), ' ', r.source ? h('small', { className: 'text-secondary' }, r.source) : null),
     h('td', {}, r.dev ? h('span', { className: 'font-monospace' }, r.dev) : muted('–')),
-    h('td', {}, r.in_kernel ? h('span', { className: 'd-inline-flex align-middle', title: 'Installed in the Linux kernel\'s routing table by the kernel protocol: the system really forwards with this route' }, icon('check-circle', 17, 'text-success')) : muted('–'))));
+    h('td', {}, r.in_kernel ? h('span', { className: 'd-inline-flex align-middle', title: t('Installed in the Linux kernel\'s routing table by the kernel protocol: the system really forwards with this route') }, icon('check-circle', 17, 'text-success')) : muted('–'))));
   // The column headings explain themselves: what the kind and the source are, and what "Kernel" means.
   const heads = [
-    ['Prefix', 'The network the route is for', '28%'],
-    ['Type', 'The kind of route (unicast: forward; blackhole: discard) and where BIRD got it: device = from an interface, static = from the configuration', '30%'],
-    ['Device', 'The network interface the route points at', '24%'],
-    ['Kernel', 'Whether the route is also installed in the Linux kernel\'s routing table (BIRD\'s kernel protocol copies the table there). Only routes installed there are used to forward packets', '18%'],
+    [t('Prefix'), t('The network the route is for'), '28%'],
+    [t('Type'), t('The kind of route (unicast: forward; blackhole: discard) and where BIRD got it: device = from an interface, static = from the configuration'), '30%'],
+    [t('Device'), t('The network interface the route points at'), '24%'],
+    ['Kernel', t('Whether the route is also installed in the Linux kernel\'s routing table (BIRD\'s kernel protocol copies the table there). Only routes installed there are used to forward packets'), '18%'],
   ];
   // The width of the wrapper does not depend on the table, so a table nested in a table row cannot widen the columns of the outer one.
   return h('div', { className: 'table-responsive', style: 'width: 0; min-width: 100%' }, h('table', { className: 'table table-sm table-vcenter bgp-local mb-0', style: 'table-layout: fixed' },

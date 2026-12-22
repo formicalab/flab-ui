@@ -42,11 +42,14 @@ export function historyView(c, pjsip) {
       h('td', { className: 'text-nowrap num' }, call.duration != null ? fmtSpan(Math.max(0, call.duration - (call.billsec ?? 0))) : '–'),
       h('td', { className: 'text-nowrap num' }, call.billsec ? fmtSpan(call.billsec) : muted('–')));
   });
+  // Resets the filter and the command-bar controls that show it.
   const clearFilters = () => {
     state.cq = '';
     state.ckind = 'all';
-    const box = document.querySelector('.input-icon.search input');
-    if (box) { box.value = ''; box.closest('.input-icon.search')?.classList.remove('has-value'); }
+    const search = document.querySelector('.ast-calls-search');
+    if (search) { search.querySelector('input').value = ''; search.classList.remove('has-value'); }
+    const kind = document.querySelector('.ast-calls-kind');
+    if (kind) kind.value = 'all';
     rerender();
   };
   const note = h('div', { className: 'card-body border-bottom text-secondary vstack gap-1' },
@@ -61,7 +64,8 @@ export function historyView(c, pjsip) {
       t('It lives in RAM: it is emptied by a reboot and trimmed to the last 5000 lines every night.')));
   return [
     acard('clock-history', 'Recent calls', [note,
-      dataTable(['Start', 'End', 'Direction', 'From', 'To', 'Result', 'Duration', 'Ringing', 'Talking'],
+      // "Start" and "Ringing" are column headings here, not the button and the state, so they have keys of their own.
+      dataTable([t('Start{column}', { column: '' }), 'End', 'Direction', 'From', 'To', 'Result', 'Duration', t('Ringing{column}', { column: '' }), 'Talking'],
         h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colSpan: 9, className: 'text-secondary py-3' },
           h('span', { className: 'd-inline-flex flex-wrap align-items-center gap-2' }, t('No call matches the filter.'), button('Clear filters', 'x-lg', clearFilters))))), 'table-hover')], { subtitle: t('{shown} of {total} calls', { shown: shown.length, total: all.length }) }),
   ];

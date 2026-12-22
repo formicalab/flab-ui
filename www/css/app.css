@@ -1,5 +1,5 @@
 /* The few rules Tabler/Bootstrap has no class or widget behavior for: native <dialog> modals, custom picker validation,
-   tabular figures, flex truncation, responsive section tabs, non-scaling sparklines, the height-aware sticky header block
+   tabular figures, responsive section tabs, non-scaling sparklines, the height-aware sticky header block
    and the side panel (drawer). Everything else uses Tabler's own components and utility classes: see docs/frontend.md. */
 
 /* Dialogs (core/modal.js): a native <dialog> holding Tabler's .modal markup without Bootstrap's JS modal plugin. */
@@ -12,9 +12,6 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
 
 /* Aligned proportional digits for ticking table counters (Tabler has no tabular-nums utility). */
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-/* Allows a flex child to shrink below its intrinsic text width for .text-truncate (Bootstrap has no min-w-0 utility). */
-.min-width-0 { min-width: 0; }
 
 /* Section tabs (core/sections.js) wrap horizontally below lg instead of taking list-group-item-action's 100% width. */
 @media (max-width: 991.98px) { .list-group-item-action[role="tab"] { width: auto; } }

@@ -4,11 +4,11 @@
 
 import { h } from '../../../core/dom.js';
 import { AuthError, can, ubus } from '../../../core/ubus.js';
-import { alert, badge, button, card, closeButton, muted, mono } from '../../../core/ui.js';
-import { icon } from '../../../core/icons.js';
-import { fmtBytes } from '../../../core/format.js';
-import { badgeButton, block, facts, subtitle } from '../parts.js';
+import { alert, badge, button, cardHead, closeButton, muted, mono } from '../../../core/ui.js';
+import { appLocale, fmtBytes } from '../../../core/format.js';
+import { badgeButton, block, facts } from '../parts.js';
 import { configOf, findBlock, nameOf, protocolBlocks } from './configmodel.js';
+import { t, tn } from '../../../core/i18n.js';
 
 // Runs `configure check` on the router and remembers the answer in the page state (`state.cfgCheck`); the page redraws around it.
 async function runCheck(state, rerender) {
@@ -32,12 +32,12 @@ const codeText = text => h('pre', { className: 'font-monospace small text-body b
 function checkNote(state, rerender) {
   const check = state.cfgCheck;
   if (!check) return null;
-  if (check.busy) return h('div', { className: 'text-secondary small mb-3' }, 'Checking…');
-  const note = alert(check.ok ? 'success' : 'danger', check.ok ? 'check-circle' : 'x-circle', check.ok ? 'BIRD accepts this configuration.' : 'BIRD rejects this configuration.',
+  if (check.busy) return h('div', { className: 'text-secondary small mb-3' }, t('Checking…'));
+  const note = alert(check.ok ? 'success' : 'danger', check.ok ? 'check-circle' : 'x-circle', check.ok ? t('BIRD accepts this configuration.') : t('BIRD rejects this configuration.'),
     h('div', {}, check.output ? codeText(check.output) : null,
-      h('div', { className: 'text-secondary small mt-2' }, `Checked ${new Date(check.at).toLocaleTimeString()}; the check does not apply anything.`)),
+      h('div', { className: 'text-secondary small mt-2' }, t('Checked {time}; the check does not apply anything.', { time: new Date(check.at).toLocaleTimeString(appLocale()) }))),
     null, { className: `cfg-check ${check.ok ? 'ok' : 'bad'} alert-dismissible mb-3`, role: 'status', id: 'bgp-cfg-outcome' });
-  note.append(closeButton(() => { state.cfgCheck = null; rerender(); }, 'Close', { id: 'bgp-cfg-outcome-close' }));
+  note.append(closeButton(() => { state.cfgCheck = null; rerender(); }, t('Close'), { id: 'bgp-cfg-outcome-close' }));
   return note;
 }
 
@@ -55,7 +55,7 @@ function codeBox(config, state) {
   });
   const box = h('div', {
     className: 'cfg-code border rounded bg-surface font-monospace small overflow-auto py-2', style: 'max-height: 32rem; line-height: 1.5; white-space: pre',
-    tabIndex: 0, role: 'region', ariaLabel: 'BIRD configuration file, read only', onscroll: () => { state.cfgScroll = box.scrollTop; },
+    tabIndex: 0, role: 'region', ariaLabel: t('BIRD configuration file, read only'), onscroll: () => { state.cfgScroll = box.scrollTop; },
   }, rows);
   // The box is in the page only after this function returns: restore the scroll position of the last draw, or jump to the block that was clicked.
   requestAnimationFrame(() => {
@@ -71,10 +71,11 @@ function codeBox(config, state) {
 function blockIndex(config, state, rerender) {
   const blocks = config.blocks.filter(b => nameOf(b) && ['protocol', 'template', 'filter'].includes(b.kind));
   const label = b => b.kind === 'protocol' ? nameOf(b) : `${b.kind} ${b.name}`;
-  return h('div', { className: 'd-flex flex-wrap align-items-center gap-2 my-3' }, h('span', { className: 'text-secondary small' }, 'Jump to'),
+  return h('div', { className: 'd-flex flex-wrap align-items-center gap-2 my-3' }, h('span', { className: 'text-secondary small' }, t('Jump to')),
     blocks.map(b => {
       const selected = state.cfgBlock?.name === nameOf(b) && state.cfgBlock?.kind === b.kind;
-      const chip = badgeButton(label(b), `Lines ${b.startLine}-${b.endLine}${b.name ? '' : '; BIRD names this protocol itself, as the file does not'}`,
+      const lines = t('Lines {start}-{end}', { start: b.startLine, end: b.endLine });
+      const chip = badgeButton(label(b), b.name ? lines : t('{lines}; BIRD names this protocol itself, as the file does not', { lines }),
         () => { state.cfgBlock = { kind: b.kind, name: nameOf(b) }; state.cfgJump = b.firstLine; rerender(); }, selected ? 'success' : '');
       chip.classList.add('cfg-chip');
       return chip;
@@ -86,22 +87,23 @@ function blockIndex(config, state, rerender) {
 export function configCard(data, state, rerender) {
   const reply = data.config;
   if (!reply) return null;
-  // The card; `sub` is the grey text after its title.
-  const wrap = (sub, body) => card([icon('journal-text', 20), h('span', {}, 'BIRD configuration'), subtitle(sub)], h('div', { className: 'card-body' }, body));
-  if (!reply.available) return wrap(reply.path, h('div', { className: 'text-secondary' }, `${reply.path} does not exist on this router, so BIRD runs without a configuration file.`));
+  // The card; `sub` is the subtitle under its title.
+  const wrap = (sub, body) => h('div', { className: 'card' }, cardHead({ iconName: 'journal-text', title: t('BIRD configuration'), subtitle: sub }), h('div', { className: 'card-body' }, body));
+  if (!reply.available) return wrap(reply.path, h('div', { className: 'text-secondary' }, t('{path} does not exist on this router, so BIRD runs without a configuration file.', { path: reply.path })));
   const config = configOf(reply);
   const loaded = data.daemon?.reconfigured;
   const stale = loaded != null && reply.mtime > loaded;
   const meta = h('div', { className: 'd-flex flex-wrap align-items-center gap-2 mb-3' },
     mono(reply.path), badge(fmtBytes(reply.size), ''),
-    badge(`modified ${new Date(reply.mtime * 1000).toLocaleString()}`, stale ? 'warning' : ''),
+    badge(t('modified {time}', { time: new Date(reply.mtime * 1000).toLocaleString(appLocale()) }), stale ? 'warning' : ''),
     loaded == null ? null : stale
-      ? badge('changed after BIRD read it', 'warning', 'The running configuration may differ from the file: run "birdc configure" to apply it')
-      : badge('read by BIRD', 'success', `BIRD last reconfigured at ${new Date(loaded * 1000).toLocaleString()}, after the file was last changed`),
-    reply.redacted ? badge(`${reply.redacted} secret${reply.redacted === 1 ? '' : 's'} hidden`, 'info', 'Passwords and keys never leave the router') : null,
-    reply.truncated ? badge('shown truncated', 'warning', 'Only the first part of a very large file is shown') : null,
-    can('flab.bgp', 'check') ? button('Check', 'check2', () => runCheck(state, rerender), 'btn-outline-secondary btn-sm', { id: 'bgp-cfg-check', title: 'Ask BIRD to parse the file without applying it' }) : null);
-  return wrap(`${config.lines.length - (config.lines.at(-1) === '' ? 1 : 0)} lines · read only`,
+      ? badge(t('changed after BIRD read it'), 'warning', 'The running configuration may differ from the file: run "birdc configure" to apply it')
+      : badge(t('read by BIRD'), 'success', t('BIRD last reconfigured at {time}, after the file was last changed', { time: new Date(loaded * 1000).toLocaleString(appLocale()) })),
+    reply.redacted ? badge(tn('{n} secret hidden', '{n} secrets hidden', reply.redacted), 'info', 'Passwords and keys never leave the router') : null,
+    reply.truncated ? badge(t('shown truncated'), 'warning', 'Only the first part of a very large file is shown') : null,
+    can('flab.bgp', 'check') ? button(t('Check'), 'check2', () => runCheck(state, rerender), 'btn-outline-secondary', { id: 'bgp-cfg-check', title: t('Ask BIRD to parse the file without applying it') }) : null);
+  const count = config.lines.length - (config.lines.at(-1) === '' ? 1 : 0);
+  return wrap(tn('{n} line · read only', '{n} lines · read only', count),
     h('div', {}, meta, checkNote(state, rerender), blockIndex(config, state, rerender), codeBox(config, state)));
 }
 
@@ -121,23 +123,23 @@ export function peerConfigSection(p, data, state, rerender) {
   const config = configOf(data.config);
   if (!config) return null;
   const { own, template } = protocolBlocks(config, p.name);
-  if (!own) return block('Configuration', muted(`${p.name} is not defined in ${data.config.path} (for example, it was created dynamically).`));
+  if (!own) return block(t('Configuration'), muted(t('{name} is not defined in {path} (for example, it was created dynamically).', { name: p.name, path: data.config.path })));
   const names = [...new Set(p.channels.flatMap(c => [c.input_filter, c.output_filter]).filter(f => f && f !== 'ACCEPT' && f !== 'REJECT'))];
   const filters = names.map(n => findBlock(config, 'filter', n)).filter(Boolean);
-  return block('Configuration',
+  return block(t('Configuration'),
     facts([
-      ['Defined in', `${data.config.path}, lines ${own.startLine}–${own.endLine}`],
-      template ? ['Template', badge(template.name, 'info', `Settings inherited from the template, lines ${template.startLine}–${template.endLine}`)] : null,
+      [t('Defined in'), t('{path}, lines {start}–{end}', { path: data.config.path, start: own.startLine, end: own.endLine })],
+      template ? [t('Template'), badge(template.name, 'info', t('Settings inherited from the template, lines {start}–{end}', { start: template.startLine, end: template.endLine }))] : null,
     ]),
     // The blocks are in the Configuration section: a button puts it on show with the block highlighted.
     h('div', { className: 'btn-list' }, [
-      ['Protocol block', own],
-      template ? [`Template ${template.name}`, template] : null,
-      ...filters.map(f => [`Filter ${f.name}`, f]),
+      [t('Protocol block'), own],
+      template ? [t('Template {name}', { name: template.name }), template] : null,
+      ...filters.map(f => [t('Filter {name}', { name: f.name }), f]),
     ].filter(Boolean).map(([label, b]) => button(label, 'journal-text', () => {
       state.cfgBlock = { kind: b.kind, name: nameOf(b) };
       state.cfgJump = b.firstLine;
       state.showConfig?.();
       rerender?.();
-    }, 'btn-outline-secondary btn-sm', { title: 'Show this block in the configuration' }))));
+    }, 'btn-outline-secondary', { title: t('Show this block in the configuration') }))));
 }

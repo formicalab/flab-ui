@@ -78,5 +78,5 @@ export function stepsTable(dp, map, ext, here) {
         { title: t('Show this line in the configuration file') }, 'font-monospace') : null));
   });
   return h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm card-table mb-0' },
-    h('thead', {}, h('tr', {}, ['#', 'Label', 'Application', 'Arguments', 'Next', 'Source'].map(c => h('th', {}, t(c))))), h('tbody', {}, rows)));
+    h('thead', {}, h('tr', {}, ['#', 'Label', 'Application', 'Arguments', 'Next{column}', 'Source'].map(c => h('th', {}, t(c, { column: '' }))))), h('tbody', {}, rows)));
 }

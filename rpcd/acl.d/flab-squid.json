@@ -4,7 +4,7 @@
     "read": {
       "ubus": {
         "flab.squid": ["status"],
-        "uci": ["get", "changes"]
+        "uci": ["changes"]
       },
       "uci": ["squid"]
     },

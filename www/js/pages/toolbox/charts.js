@@ -4,6 +4,7 @@
 // light and dark theme; the `rt-ch-*` classes are only hooks.
 import { fmtMs } from './diagmodel.js';
 import { fmtBitrate } from './iperfmodel.js';
+import { t } from '../../core/i18n.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -69,7 +70,7 @@ export function pingChart(p, ended) {
   const { min, avg, max: slowest } = p.stats;
   root.append(
     svg('rect', { ...LOOK.band, x: plot.x0, width: plot.x1 - plot.x0, y: y(slowest), height: Math.max(1, y(min) - y(slowest)) }),
-    svg('line', { ...LOOK.avg, x1: plot.x0, x2: plot.x1, y1: y(avg), y2: y(avg) }, svg('title', {}, `average ${fmtMs(avg)}`)));
+    svg('line', { ...LOOK.avg, x1: plot.x0, x2: plot.x1, y1: y(avg), y2: y(avg) }, svg('title', {}, t('average {time}', { time: fmtMs(avg) }))));
   // A path through each run of consecutive replies; a lost ping breaks the line.
   let run = [];
   // Draws the run of replies collected so far as one line and starts a new run.
@@ -84,7 +85,7 @@ export function pingChart(p, ended) {
     if (r) root.append(svg('circle', { ...LOOK.point, cx: x(i).toFixed(1), cy: y(r.rtt).toFixed(1), r: 3.2 }, svg('title', {}, `#${i + 1}: ${fmtMs(r.rtt)}`)));
     else {
       const cx = x(i), cy = plot.y0 - 8;
-      root.append(svg('g', LOOK.lost, svg('title', {}, `#${i + 1}: no reply`),
+      root.append(svg('g', LOOK.lost, svg('title', {}, t('#{n}: no reply', { n: i + 1 })),
         svg('line', { ...LOOK.lostline, x1: cx, x2: cx, y1: plot.y1, y2: plot.y0 }),
         svg('path', { ...LOOK.cross, d: `M${cx - 4},${cy - 4} l8,8 M${cx - 4},${cy + 4} l8,-8` })));
     }
@@ -103,8 +104,8 @@ export function throughputChart(intervals, { duration = null, target = null, liv
   const span = Math.max(5, duration ?? 0, intervals.at(-1)?.t1 ?? 0);
   const { root, plot, y } = frame(width, height, { l: 78, r: 14, t: 12, b: 24 }, top, v => (v === 0 ? '0' : fmtBitrate(v)));
   // The horizontal position of a time (seconds from the start of the test).
-  const x = t => plot.x0 + (t / span) * (plot.x1 - plot.x0);
-  if (target) root.append(svg('line', { ...LOOK.avg, x1: plot.x0, x2: plot.x1, y1: y(target), y2: y(target) }, svg('title', {}, `target ${fmtBitrate(target)}`)));
+  const x = at => plot.x0 + (at / span) * (plot.x1 - plot.x0);
+  if (target) root.append(svg('line', { ...LOOK.avg, x1: plot.x0, x2: plot.x1, y1: y(target), y2: y(target) }, svg('title', {}, t('target {rate}', { rate: fmtBitrate(target) }))));
   if (intervals.length) {
     const pts = intervals.map(i => [x(i.t1), y(i.bps)]);
     const line = pts.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`);

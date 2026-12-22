@@ -2,29 +2,25 @@
 Diagnostic tools that run on the router and show their output as it arrives: a connectivity check, ping, traceroute / MTR (one entry of the tool list),
 DNS (lookups of one server, or of several to compare, or a trace from the root servers), a TLS certificate check, a packet capture, an iperf3 server and Wake-on-LAN.
 
-The page follows Tabler's settings layout: a list of the tools on the left, grouped under *Reachability*, *Names and certificates*,
-*Traffic* and *Wake* (it sits above the form on a narrow screen), and the chosen tool on the right. The tool's card opens with
-a short, always visible explanation of what the tool does, then the form and the Run button. The result is a card of its own below the form, with a
-coloured top bar for its state (running, done, failed, stopped), the command that ran, a *Result* / *Raw output* switch and a Copy output button; figures are
-small stat cards and tables sit in framed cards. A DNS lookup shows the status, the answer count, the time and the DNSSEC result as stat cards and the answers as a table.
-The longer results are built from cards the same way: the certificate check draws the chain and the expiry dates in one card and each
-certificate as a card of its own (a header with the name, the role and the days left, a grid of the details, the PEM text under a fold); the packet
-capture has cards for the protocols, the busiest conversations and the packets, with the download in the packets card; the iperf3 server has a status card with the
-countdown, a card with the addresses and commands to connect with, a card for the latest test and a table card for the earlier ones; the DNS trace opens with a card
-holding the question, the outcome and the bar of where the time went, and ends with a card for the router's own resolver; Wake-on-LAN shows the packet's details in a grid.
-The form has the host and the options of the tool:
-for ping the count
-(1 to 60), the packet size (0 to 1400), the address family and the interface to send from (a dropdown of the router's
-interfaces, "automatic" by default; the plugin also accepts an address); for traceroute the maximum hops (1 to 30), the probes per hop (1 to 3), UDP or ICMP
-probes, whether to look up host names and networks, family and source; for MTR (the other method of the same entry, offered when the router has `mtr`) the rounds (3 to 60), ICMP, UDP or TCP, a port, a
-packet size, whether to look up host names and networks, family and source; for
-DNS the method (ask servers, or trace from the root when the router has `kdig`), the record type (A, AAAA, MX, TXT, NS, CNAME, SOA, PTR, SRV, CAA; typing an IP address switches A/AAAA to PTR automatically), the protocol (UDP, TCP, and DNS-over-TLS / DNS-over-QUIC / DNS-over-HTTPS when `kdig` supports them) and the servers to ask (the router's resolver by default); for the trace the record type and the address family; for
-the certificate check the port, a server name and a STARTTLS
-protocol; for the connectivity check the port of its last step and an optional source interface (`From`, to test a specific WAN or tunnel); for the packet capture a known LAN device picker (by IP or by MAC `ether host`), the interface, a protocol, an address, a port, an advanced filter, the duration, the number of packets and how much of each to keep; for the iperf3 server the time to run, the port and the address to listen on. A tool is offered only when the router has what it needs (the certificate check needs `openssl`,
-MTR needs `mtr`, the DNS trace needs `kdig`, the packet capture needs `tcpdump`, the iperf3 server needs `iperf3`, the DNS tools
-and the check need a DNS tool). The form is checked in the browser
-first (a host with a space, a leading `-` or shell characters never reaches the router), and the plugin checks everything
-again. The form remembers its values while the page is open; Run is disabled for a login that may not start diagnostics.
+The page follows Tabler's settings layout: the tools are listed on the left under *Reachability*, *Names and certificates*,
+*Traffic* and *Wake*, and the chosen tool's card (an explanation, the form and Run) is on the right. The result is a card below
+the form with a status bar (running, done, failed, stopped), the command that ran, a *Result* / *Raw output* switch and Copy
+output; figures are stat cards and tables sit in cards. A tool is offered only when the router has what it needs (`openssl`,
+`mtr`, `kdig`, `tcpdump`, `iperf3`, a DNS tool). The form is checked in the browser first (a host with a space, a leading `-` or
+shell characters never reaches the router) and again by the plugin. It keeps its values while the page is open; Run is disabled
+for a login that may not start diagnostics.
+
+Form options per tool:
+- **Ping**: count (1 to 60), packet size (0 to 1400), address family, source interface.
+- **Traceroute / MTR** (one entry; MTR needs `mtr`): maximum hops (1 to 30) and probes per hop (1 to 3), or MTR rounds (3 to 60);
+  probe type (UDP, ICMP, TCP for MTR), port, packet size, host names, networks (AS), family, source.
+- **DNS**: ask servers or trace from the root (needs `kdig`); record type (A, AAAA, MX, TXT, NS, CNAME, SOA, PTR, SRV, CAA; an IP
+  address switches to PTR), protocol (UDP, TCP, and DoT / DoQ / DoH with `kdig`) and servers.
+- **TLS certificate**: port, server name, STARTTLS protocol, ALPN, key exchange preset.
+- **Connectivity check**: host, port, source interface.
+- **Packet capture**: device picker, interface, protocol, address, port, filter, duration, packets, bytes per packet.
+- **iperf3 server**: minutes, port, listening address.
+
 - **Connectivity check:** one click that walks down the stack and says where it breaks: the default route (or the route on a chosen `From` interface/tunnel), the next hop
   (found the way the kernel would route to 1.1.1.1, a PPP peer address when the link has no gateway, or skipped on a point-to-point tunnel) and a ping of it, two
   public addresses (1.1.1.1 and 8.8.8.8), a DNS lookup through the router's resolver and through 1.1.1.1, the IPv6
@@ -157,8 +153,11 @@ again. The form remembers its values while the page is open; Run is disabled for
   capture, and disabled with the reason for a session opened before the plugin offered the permission (sign out and in again).
   A capture sees everyone's traffic, including what is not encrypted, so the form warns about it and shows free `/tmp` RAM. Only one capture runs at a
   time; the file lives in memory (tmpfs, bounded by `ulimit -f` so at least 8 MiB of `/tmp` stays free), is removed when a newer capture starts and ten minutes after the job ends.
-- **Deep links from other pages:** `openTool(tool, host, options)` in `www/js/pages/index.js` opens `#toolbox` pre-filled (and auto-running unless `options.autorun === false`) from Routing (route lookup), DHCP (clients), Connected devices (device drawer Ping & Capture), WireGuard (peer endpoint Ping & full-tunnel Check), IPsec (remote gateway Ping & Traceroute), DNS / Dynamic DNS (Test in Toolbox & hostname Lookup) and Asterisk (PJSIP endpoint Ping & Traceroute) whenever `toolboxAvailable()` is true.
-- **Plain-text reports (`Copy report`):** MTR, Connectivity check, DNS comparison, DNS trace and TLS certificate checks each offer a **Copy report** button once finished, formatting a concise plain-text summary suitable for pasting into a ticket or chat.
+- **Links from other pages:** `openTool(tool, host, options)` (`www/js/pages/index.js`) opens `#toolbox` pre-filled, and runs
+  unless `options.autorun` is false: from the Routing lookup, DHCP clients, the Client 360° drawer, WireGuard (endpoint ping and
+  tunnel check), IPsec (gateway), DNS / Dynamic DNS (lookup) and Asterisk (endpoint), when the Toolbox is installed.
+- **Plain-text reports:** MTR, the connectivity check, the DNS comparison and trace and the certificate check offer **Copy report**
+  once finished, for a ticket or chat.
 - **iperf3 server:** starts `iperf3 -s` on the router for a chosen time (1, 2, 5, 15 or 30 minutes; 2 is the default) so a
   computer on the LAN can measure the path to the router. The server prints one JSON event per line (`--json-stream`,
   flushed as produced) and stops by itself when the time is up (the job's `timeout` ends it, code 124); Stop ends it
@@ -184,8 +183,6 @@ again. The form remembers its values while the page is open; Run is disabled for
   method, says the router cannot know whether the host woke up, and offers a ping of the host's address. The MAC is validated as six
   hex pairs and the interface must be a safe name of an existing device before either reaches a command. The permission is its own
   (`wake` under `write`).
-- **From other pages:** a forwarded answer of the Routing page's next-hop lookup offers Ping and Traceroute buttons, and a client of the DHCP page offers Ping and Wake-on-LAN; they open the
-  Toolbox with the host filled in and start the job.
 - **Jobs:** each run is a job. `flab.diag start` returns at once with a job id and `read` returns the output so far, which
   the page asks for every half second until the job ends; `stop` ends it. Nothing blocks rpcd, so the rest of the UI keeps
   working during a 60 second traceroute. The job and the form live in the page state: leaving the page stops the reading
@@ -193,36 +190,15 @@ again. The form remembers its values while the page is open; Run is disabled for
   poll (it re-reads what the router has once a minute, and not while the form has focus); Refresh redraws it and the job
   carries on.
 
-`flab.diag` runs the tools detached under `timeout -k 2`, with a bounded FIFO output pump and exit status file,
-under `/tmp/flab-diag/<id>/`: a ping may run its count plus 10 seconds, a traceroute 60 (with the AS lookups up to 108 more),
-MTR its rounds plus 15 (with AS lookups up to 108 more), a packet capture its seconds plus 20, a DNS trace 60, a DNS lookup of one server 15, a certificate check 25, a lookup of several servers
-(the plugin's `compare` tool) 60, the connectivity check 75 and the iperf3 server the minutes asked for. The check, the
-multi-server lookup, the certificate check,
-the DNS trace, the packet capture and a traceroute or MTR run with AS lookups are small shell scripts (`job.sh`,
-written with LF line endings only, because BusyBox sh rejects a carriage return) that print their output in blocks
-(`### BEGIN <step> <uptime> <detail>` … `### END <exit code> <uptime>`), which the page
-splits and reads; a block without an END line is still running. Every command in a script runs under its own `timeout`, and
-a TERM sent to the script (Stop) ends the command at once. `read` returns the output from a byte offset (`from`), cut at the last
-complete line while more is still being written, with `size` for the next call and `truncated` when more is pending, so a long
-iperf3 server's output is fetched in pieces. At most three jobs run at once,
-twelve finished directories are retained and old jobs are swept on a subsequent start request after ten minutes.
-Each output file is capped at 256 KiB; the producer is stopped when it reaches that budget and the page reports it.
-The browser independently caps retained text at 256 KiB, so an older or incompatible backend cannot grow it indefinitely.
-The capture script writes tcpdump's pcap into a FIFO; `tee` keeps it in `cap.pcap` and passes it to a second tcpdump that
-prints one line per packet, of which `awk` forwards the first 1000 (cut at 180 characters) and counts the rest, so the output
-stays under its cap while the file is complete; everything ends when the writer ends, and the TERM of a Stop is passed on to it.
-The job's file size limit is raised for it (`ulimit -f`, 35 MB, which holds 20,000 packets of 1514 bytes). tcpdump runs as root
-(`-Z root`) and its `dropped privs` note is left out of the summary.
+`flab.diag` runs the tools detached under `timeout -k 2` in `/tmp/flab-diag/<id>/`, with per-tool time limits and each output
+file capped at 256 KiB (the producer is stopped and the page says so). The check, the multi-server lookup, the certificate check,
+the DNS trace, the capture and the AS lookups are shell scripts (`job.sh`, LF only, as BusyBox sh rejects a carriage return) that
+print blocks (`### BEGIN <step> …` / `### END <exit code> …`), which the page splits. `read` returns output from a byte offset
+(`from`) with `size` and `truncated`. At most three jobs run at once; twelve finished ones are kept and old ones are swept on a
+later start, after ten minutes.
 
-Everything that reaches the shell is
-validated: a value must be a single line (a pattern with `^…$` would match only the first line of a string that contains a line break, so the checks compare the match with the whole string), the tool, the record type and the STARTTLS protocol come from allow-lists, the host, the server name and the DNS
-servers are made of letters, digits and `. : _ -` and do not start with `-` (they could be taken for an option), the port is
-clamped to 1 to 65535 (1024 to 65535 for the iperf3 server), the MTR method comes from an allow-list (a port needs UDP or TCP, a packet size
-does not go with TCP), a `compare` request takes one to six servers that are each such a name (or `router`), the source is such
-an address or an interface name, the iperf3 time must be one of the offered minutes and the address to listen on one of the router's own addresses, a capture's interface must be `any` or an existing device, its protocol and capture size come from lists, its address must be an IP address, its filter is checked as above and a port needs TCP, UDP or no protocol,
-the numbers are clamped to their ranges (a literal 0 is a number, not "absent"), the name-lookup and network-lookup switches must be real
-booleans, the argument list is built from those values
-only, the job id is generated from `/dev/urandom` and checked as exactly twelve hex digits whenever it comes back, and `stop`
-only kills a process whose name is one of the tools (including `mtr`, `mtr-packet`, `iperf3` and `tcpdump`) or the shell running one of its own `job.sh` scripts (so a recycled pid
-is never hit). The ACL fragment
-`rpcd/acl.d/flab-diag.json` grants `status` and `read` (read) and `start`, `stop`, `download` and `wake` (write).
+Every value that reaches the shell is validated: single-line and matched as a whole string, tool and record types from
+allow-lists, hosts and servers from a safe alphabet without a leading `-`, numbers clamped, interfaces that exist, and the
+capture filter from its restricted alphabet. Job IDs are random and checked on every use, and `stop` kills only the tool or
+`job.sh` shell it started. The ACL fragment `rpcd/acl.d/flab-diag.json` grants `status` and `read` (read) and `start`, `stop`,
+`download` and `wake` (write).

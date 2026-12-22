@@ -51,6 +51,7 @@ const MODE_LABEL = {
   none: ['Not configured', ''],
 };
 
+// The word and color for a UPS's state from its NUT status codes, the worst condition first.
 function statusLabel(u) {
   const codes = u.status_codes ?? [];
   if (u.timer_shutdown != null) return { text: t('Shutting down'), tone: 'danger' };
@@ -61,6 +62,7 @@ function statusLabel(u) {
   return { text: codes.length ? codes.join(' ') : t('Unknown'), tone: codes.length ? 'info' : 'secondary' };
 }
 
+// What needs attention, for the health banner.
 function findings(data) {
   const out = [];
   if (!data.installed) {
@@ -87,9 +89,9 @@ function findings(data) {
   return out;
 }
 
+// The stat cards, taken from the first UPS.
 function summary(data) {
-  const u = data.units?.[0];
-  if (!u) return null;
+  const u = data.units[0];
   const st = statusLabel(u);
   const chargeTone = u.battery_charge == null ? 'secondary' : u.battery_charge <= (u.battery_charge_low ?? 20) ? 'danger' : u.battery_charge < 60 ? 'warning' : 'success';
   const loadTone = u.load == null ? 'secondary' : u.load >= 85 ? 'danger' : u.load >= 65 ? 'warning' : 'success';
@@ -111,9 +113,9 @@ function summary(data) {
       { iconName: 'speedometer2' }));
 }
 
+// Confirms one safe instant command, runs it and shows upscmd's answer in the same dialog.
 function openCmdDialog(u, cmd) {
   const meta = SAFE_CMD_META[cmd];
-  if (!meta) return;
   const cancel = button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
   const go = button(t(meta.label), meta.icon, async () => {
     go.disabled = true;
@@ -131,7 +133,7 @@ function openCmdDialog(u, cmd) {
       ok ? t('{action}: done.', { action: t(meta.label) }) : t('{action} failed.', { action: t(meta.label) }),
       h('div', {},
         reply?.output ? h('pre', { className: 'font-monospace small text-body bg-body-secondary rounded p-2 mt-2 mb-0 overflow-auto' }, reply.output) : null,
-        !ok ? h('div', { className: 'mt-2' }, err ?? reply?.error ?? t('No answer from the router.')) : null),
+        !ok ? h('div', { className: 'mt-2' }, err ?? (reply?.error ? t(reply.error) : t('No answer from the router.'))) : null),
       null, { className: 'mb-0', role: 'status' }));
     dialog.setFooter(button('Close', 'x-lg', () => dialog.close(), 'btn-outline-secondary'));
     state.reload();
@@ -146,6 +148,7 @@ function openCmdDialog(u, cmd) {
   });
 }
 
+// Buttons for the commands on the allowlist that make sense in the beeper's current state.
 function safeActionButtons(u) {
   if (!can('flab.ups', 'command') || !u.safe_commands?.length) return [];
   const cmds = u.safe_commands.filter(c => {
@@ -154,9 +157,10 @@ function safeActionButtons(u) {
     if (c === 'beeper.mute' && u.beeper_status === 'disabled') return false;
     return Boolean(SAFE_CMD_META[c]);
   });
-  return cmds.map(c => button(t(SAFE_CMD_META[c].label), SAFE_CMD_META[c].icon, () => openCmdDialog(u, c), 'btn-outline-secondary btn-sm', { title: t(SAFE_CMD_META[c].desc) }));
+  return cmds.map(c => button(t(SAFE_CMD_META[c].label), SAFE_CMD_META[c].icon, () => openCmdDialog(u, c), 'btn-outline-secondary', { title: t(SAFE_CMD_META[c].desc) }));
 }
 
+// The NUT mode and the state of upsd and upsmon.
 function daemonCard(d) {
   if (!d) return null;
   const [mLabel, mTone] = MODE_LABEL[d.mode] ?? [d.mode, ''];
@@ -172,13 +176,17 @@ function daemonCard(d) {
     ].filter(Boolean))));
 }
 
+// The display name of a UPS: manufacturer and model when reported.
+const unitTitle = u => (u.model ? `${u.mfr ?? ''} ${u.model}`.trim() : u.name);
+
+// The cards of one UPS section: details and commands, the NUT service, outlets and the raw variables.
 function unitCards(u, daemon) {
   const statusBadges = (u.status_codes ?? []).map(code => {
     const [label, kind] = CODE_DESC[code] ?? [code, ''];
     return badge(`${code} · ${t(label)}`, kind);
   });
   const historyBtn = metricsAvailable()
-    ? button(t('History'), 'activity', () => openMetric(`nut-${u.name}`), 'btn-outline-secondary btn-sm', { title: t('Open historical telemetry for this UPS') })
+    ? button(t('History'), 'activity', () => openMetric(`nut-${u.name}`), 'btn-outline-secondary', { title: t('Open historical telemetry for this UPS') })
     : null;
   const powerDetail = [
     u.load != null ? `${u.load}%` : null,
@@ -191,9 +199,9 @@ function unitCards(u, daemon) {
     cardHead({
       iconName: 'lightning-charge-fill',
       tone: statusLabel(u).tone,
-      title: u.model ? `${u.mfr ?? ''} ${u.model}`.trim() : u.name,
+      title: unitTitle(u),
       subtitle: u.local ? t('Local NUT device {name}', { name: u.target }) : t('Remote NUT device {name}', { name: u.target }),
-      end: [...safeActionButtons(u), historyBtn, ...statusBadges],
+      end: [...safeActionButtons(u), historyBtn],
     }),
     h('div', { className: 'card-body' }, datagrid([
       ['Status', statusBadges.length ? h('div', { className: 'badge-list' }, statusBadges) : muted('–')],
@@ -202,12 +210,12 @@ function unitCards(u, daemon) {
       ['Battery charge', u.battery_charge != null ? `${u.battery_charge}%` : muted('–')],
       ['Estimated runtime', u.battery_runtime != null ? fmtDur(u.battery_runtime) : muted('–')],
       ['Low battery threshold', [u.battery_charge_low != null ? `${u.battery_charge_low}%` : null, u.battery_runtime_low != null ? fmtDur(u.battery_runtime_low) : null].filter(Boolean).join(' · ') || muted('–')],
-      ['Battery', [u.battery_type, u.battery_voltage != null ? `${u.battery_voltage} V` : null, u.battery_voltage_nominal != null ? `(${u.battery_voltage_nominal} V nom.)` : null].filter(Boolean).join(' · ') || muted('–')],
+      ['Battery', [u.battery_type, u.battery_voltage != null ? `${u.battery_voltage} V` : null, u.battery_voltage_nominal != null ? t('({v} V nom.)', { v: u.battery_voltage_nominal }) : null].filter(Boolean).join(' · ') || muted('–')],
       ['Load & power', powerDetail || muted('–')],
       u.power_nominal != null ? ['Nominal rating', `${u.power_nominal} VA`] : null,
       ['Input voltage', u.input_voltage != null ? `${u.input_voltage} V${u.input_frequency != null ? ` · ${u.input_frequency} Hz` : ''}` : muted('–')],
       ['Transfer range', (u.input_transfer_low != null || u.input_transfer_high != null) ? `${u.input_transfer_low ?? '?'} V – ${u.input_transfer_high ?? '?'} V` : muted('–')],
-      ['Output voltage', u.output_voltage != null ? `${u.output_voltage} V${u.output_voltage_nominal != null ? ` (${u.output_voltage_nominal} V nom.)` : ''}${u.output_frequency != null ? ` · ${u.output_frequency} Hz` : ''}` : muted('–')],
+      ['Output voltage', u.output_voltage != null ? `${u.output_voltage} V${u.output_voltage_nominal != null ? ` ${t('({v} V nom.)', { v: u.output_voltage_nominal })}` : ''}${u.output_frequency != null ? ` · ${u.output_frequency} Hz` : ''}` : muted('–')],
       u.temperature != null ? ['UPS temperature', `${u.temperature} °C`] : null,
       (u.delay_shutdown != null || u.delay_start != null) ? ['Shutdown / start delay', `${u.delay_shutdown ?? '–'}s / ${u.delay_start ?? '–'}s`] : null,
       ['Firmware & serial', [u.firmware ? `fw ${u.firmware}` : null, u.serial].filter(Boolean).join(' · ') || muted('–')],
@@ -241,7 +249,9 @@ function unitCards(u, daemon) {
     cardHead({ iconName: 'list-ul', title: 'NUT variables', subtitle: tn('{n} variable', '{n} variables', entries.length) }),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter card-table' },
       h('thead', {}, h('tr', {}, h('th', {}, t('Variable')), h('th', {}, t('Value')))),
-      h('tbody', {}, entries.map(([k, v]) => h('tr', {}, h('td', {}, mono(k)), h('td', { className: 'text-break' }, v)))))));
+      h('tbody', {}, entries.length
+        ? entries.map(([k, v]) => h('tr', {}, h('td', {}, mono(k)), h('td', { className: 'text-break' }, v)))
+        : h('tr', {}, h('td', { colSpan: 2, className: 'text-secondary' }, t('Nothing to show')))))));
 
   return [mainCard, daemonCard(daemon), outletsCard, varsCard].filter(Boolean);
 }
@@ -268,7 +278,7 @@ export default {
       const st = statusLabel(u);
       return {
         id: u.target,
-        title: u.model ? `${u.mfr ?? ''} ${u.model}`.trim() : u.name,
+        title: unitTitle(u),
         iconName: 'lightning-charge-fill',
         blurb: `${st.text}${u.battery_charge != null ? ` · ${u.battery_charge}%` : ''}${u.load != null ? ` · ${u.load}%` : ''}`,
         group: u.local ? 'Local UPS' : 'Remote UPS',
@@ -278,6 +288,6 @@ export default {
     state.section = current;
     const layout = createSections({ prefix: 'ups', label: 'UPS devices', items, current, onPick: id => { state.section = id; } });
     for (const u of data.units) layout.panelOf(u.target, ...unitCards(u, data.daemon));
-    return [summary(data), banner, layout.build()].filter(Boolean);
+    return [summary(data), banner, layout.build()];
   },
 };

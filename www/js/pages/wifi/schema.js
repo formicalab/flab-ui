@@ -5,7 +5,7 @@
 // `wifi-iface` sections of mode `ap` (an access point), `sta` (a client of another network) or `mesh` (an 802.11s mesh point).
 //
 // On top of the usual field keys, a field here has
-//   group      the collapsible group of the card it belongs to (RADIO_GROUPS, IFACE_GROUPS)
+//   group      the tab of the settings panel it belongs to (RADIO_GROUPS, IFACE_GROUPS)
 //   secret     a write-only value: the router never sends it to the page, which only shows whether one is stored
 //   dynamic    the list the page fills the options from: 'htmodes', 'countries' or 'encryptions'
 //   modes      (wifi-iface) the modes the option applies to; every mode but `mesh` when not given
@@ -15,8 +15,10 @@
 //   test       (value) => an error message or null, run on a non-empty value after the generic checks
 //   single     a list written as a plain option when it holds one value (as `network` is by convention)
 
-export const CONFIG = 'wireless';
+import { t } from '../../core/i18n.js';
 
+// The config the tables describe.
+export const CONFIG = 'wireless';
 //#region Encryption
 
 // The encryption values this page offers for a new or changed network, in order, with the hostapd feature each one needs
@@ -71,29 +73,29 @@ export function encryptionLabel(enc) {
 // The error for an SSID, or null: 1 to 32 bytes (a multi-byte character counts as several).
 export function ssidError(v) {
   const bytes = new TextEncoder().encode(v).length;
-  return bytes > 32 ? `is ${bytes} bytes long; an SSID is at most 32 bytes (a character outside ASCII takes several)` : null;
+  return bytes > 32 ? t('is {bytes} bytes long; an SSID is at most 32 bytes (a character outside ASCII takes several)', { bytes }) : null;
 }
 
 // The error for a WPA passphrase or SAE password, or null: 8 to 63 printable ASCII characters, or exactly 64 hexadecimal
 // digits, which are taken as the key itself.
 export function keyError(v) {
-  if (v.length === 64) return /^[0-9A-Fa-f]{64}$/.test(v) ? null : 'of 64 characters must be hexadecimal digits only (a passphrase is at most 63 characters)';
-  if (v.length < 8) return 'must be at least 8 characters';
-  if (v.length > 63) return 'must be at most 63 characters, or exactly 64 hexadecimal digits';
-  return /^[\x20-\x7e]+$/.test(v) ? null : 'may only contain printable ASCII characters';
+  if (v.length === 64) return /^[0-9A-Fa-f]{64}$/.test(v) ? null : t('of 64 characters must be hexadecimal digits only (a passphrase is at most 63 characters)');
+  if (v.length < 8) return t('must be at least 8 characters');
+  if (v.length > 63) return t('must be at most 63 characters, or exactly 64 hexadecimal digits');
+  return /^[\x20-\x7e]+$/.test(v) ? null : t('may only contain printable ASCII characters');
 }
 
 // The error for an htmode of a radio whose hardware did not report its modes, or null.
-const htmodeError = v => (/^(NOHT|NONE|HT20|HT40[+-]?|(VHT|HE)(20|40|80|160)|EHT(20|40|80|160|320))$/.test(v) ? null : 'must be a mode such as HT20, VHT80, HE160 or NOHT');
+const htmodeError = v => (/^(NOHT|NONE|HT20|HT40[+-]?|(VHT|HE)(20|40|80|160)|EHT(20|40|80|160|320))$/.test(v) ? null : t('must be a mode such as HT20, VHT80, HE160 or NOHT'));
 
 // The error for a country code, or null: two letters or digits (an ISO 3166 code, or 00 for the world domain).
-const countryError = v => (/^[A-Z0-9]{2}$/.test(v) ? null : 'must be a two-letter country code such as DE or IT');
+const countryError = v => (/^[A-Z0-9]{2}$/.test(v) ? null : t('must be a two-letter country code such as DE or IT'));
 
 //#endregion
 
 //#region Radios
 
-// The groups of a radio's settings, in order: id, title, whether the group starts open and an explanation.
+// The groups of a radio's settings, in order: id, title and an explanation.
 export const RADIO_GROUPS = [
   { id: 'general', title: 'Radio', legend: 'Whether the radio is on, the generation and width it runs, which channels automatic selection may use, where it is (the country decides the channels and the power) and how strong it transmits. The channel is chosen with the tiles under these options.' },
   { id: 'rates', title: 'Rates and coexistence', legend: 'Which data rates the radio offers and how it behaves next to neighbors. Prefer the cell density to the explicit rate lists.' },
@@ -280,7 +282,7 @@ export const IFACE_FIELDS = [
 
   { key: 'ieee80211r', type: 'bool', group: 'roaming', label: 'Fast transition (802.11r)', default: false,
     hint: 'Lets clients move to another access point of the same network in 15 to 75 ms instead of over 150 ms. It only matters for traffic that cannot pause, such as calls. Some older devices cannot connect to a network that has it on.' },
-  { key: 'mobility_domain', type: 'string', test: v => (/^[0-9A-Fa-f]{4}$/.test(v) ? null : 'must be four hexadecimal digits'), group: 'roaming', label: 'Mobility domain', placeholder: 'from the SSID', show: onFt,
+  { key: 'mobility_domain', type: 'string', test: v => (/^[0-9A-Fa-f]{4}$/.test(v) ? null : t('must be four hexadecimal digits')), group: 'roaming', label: 'Mobility domain', placeholder: 'from the SSID', show: onFt,
     hint: 'A 2-byte identifier, as four hexadecimal digits, shared by the access points a client may move between. Empty derives it from the SSID.' },
   { key: 'ft_over_ds', type: 'bool', group: 'roaming', label: 'Fast transition over the wired network', default: false, show: onFt,
     hint: 'Do the roaming exchange through the wired network instead of over the air. It is known to cause problems with Apple devices, so it is off by default.' },
@@ -288,9 +290,9 @@ export const IFACE_FIELDS = [
     hint: 'Create the fast transition keys of a WPA2-Personal network on the access point itself, so no key has to be pushed or pulled between access points. Do not enable it for WPA3 or WPA2/WPA3 mixed mode: it breaks fast transition there.' },
   { key: 'pmk_r1_push', type: 'bool', group: 'roaming', label: 'Push PMK-R1 keys', default: false, show: onFt,
     hint: 'Whether the first access point of a roam pushes the roaming key to the others. With WPA3 (SAE) it breaks fast transition.' },
-  { key: 'nasid', type: 'string', test: v => (v.length > 48 ? 'must be at most 48 characters' : null), group: 'roaming', label: 'NAS identifier', placeholder: 'the BSSID without colons', show: onFt,
+  { key: 'nasid', type: 'string', test: v => (v.length > 48 ? t('must be at most 48 characters') : null), group: 'roaming', label: 'NAS identifier', placeholder: 'the BSSID without colons', show: onFt,
     hint: 'The identifier of this access point as the first one of a roam (PMK-R0 key holder), 1 to 48 characters. It must be unique among the access points.' },
-  { key: 'r1_key_holder', type: 'string', test: v => (/^[0-9A-Fa-f]{12}$/.test(v) ? null : 'must be 12 hexadecimal digits'), group: 'roaming', label: 'R1 key holder', placeholder: 'the BSSID', show: onFt,
+  { key: 'r1_key_holder', type: 'string', test: v => (/^[0-9A-Fa-f]{12}$/.test(v) ? null : t('must be 12 hexadecimal digits')), group: 'roaming', label: 'R1 key holder', placeholder: 'the BSSID', show: onFt,
     hint: 'The identifier of this access point as the next one of a roam (PMK-R1 key holder): a 6-byte value as 12 hexadecimal digits.' },
   { key: 'reassociation_deadline', type: 'int', number: true, min: 1000, max: 65535, group: 'roaming', label: 'Reassociation deadline', default: 1000, show: onFt,
     hint: 'How long a client has to reassociate after authenticating, in time units of 1.024 ms (1000 to 65535). Some devices fail with 1000; 20000 is what Cisco equipment uses.' },

@@ -14,23 +14,25 @@ import { deferred } from 'flab.worker';
 import { command_result, one_line, run, uci_all } from 'flab.util';
 import { lsdir, realpath, stat } from 'fs';
 
+// The time ranges `series` offers, in seconds.
 const RANGES = { '1h': 3600, '6h': 21600, '24h': 86400, '7d': 604800, '30d': 2592000 };
+// Points per chart after downsampling.
 const MAX_BUCKETS = 140;
+// Host and plugin names (one directory level each).
 const SAFE_SEG = /^[A-Za-z0-9_.@+-]{1,96}$/;
+const RRD_FILE = /^[A-Za-z0-9_.+-]+\.rrd$/;
 
+// collectd's RRD directory (luci_statistics DataDir, else /tmp/rrd), resolved; null when it is missing or outside /tmp,
+// /var and /mnt.
 function rrd_root() {
-	let configured = null;
-	let ls = uci_all('luci_statistics');
-	if (ls.collectd_rrdtool?.DataDir)
-		configured = ls.collectd_rrdtool.DataDir;
-	let raw = configured ?? '/tmp/rrd';
-	let real = realpath(raw);
+	let real = realpath(uci_all('luci_statistics').collectd_rrdtool?.DataDir || '/tmp/rrd');
 	if (!real) return null;
 	if (index(real, '/tmp/') != 0 && real != '/tmp' && index(real, '/var/') != 0 && index(real, '/mnt/') != 0)
 		return null;
 	return real;
 }
 
+// The page group, kind and title of a collectd plugin directory such as "cpu-0" or "interface-br-lan".
 function classify_plugin(id) {
 	if (id == 'load') return { group: 'System', kind: 'load', title: 'System load' };
 	if (id == 'memory') return { group: 'System', kind: 'memory', title: 'Memory' };
@@ -42,6 +44,12 @@ function classify_plugin(id) {
 	return { group: 'Other', kind: 'other', title: id };
 }
 
+// The sorted .rrd files of a plugin directory.
+function rrd_files(pdir) {
+	return sort(filter(lsdir(pdir) ?? [], (f) => match(f, RRD_FILE) != null));
+}
+
+// The reply of `list`: every host and plugin directory that holds RRD files.
 function list_metrics() {
 	let has_rrd = trim(run('command -v rrdtool 2>/dev/null') ?? '') != '';
 	let root = rrd_root();
@@ -58,10 +66,10 @@ function list_metrics() {
 			if (!match(plug, SAFE_SEG)) continue;
 			let pdir = `${hdir}/${plug}`;
 			if (stat(pdir)?.type != 'directory') continue;
-			let files = sort(filter(lsdir(pdir) ?? [], (f) => match(f, /^[A-Za-z0-9_.+-]+\.rrd$/) != null));
+			let files = rrd_files(pdir);
 			if (!length(files)) continue;
 			let meta = classify_plugin(plug);
-			push(plugins, { id: plug, group: meta.group, kind: meta.kind, title: meta.title, files });
+			push(plugins, { id: plug, group: meta.group, title: meta.title, files });
 		}
 		if (length(plugins))
 			push(hosts, { host, plugins });
@@ -69,15 +77,13 @@ function list_metrics() {
 	return { generated: time(), installed: true, dir: root, hosts };
 }
 
+// One `rrdtool fetch` value as a number, or null for "nan" and anything unreadable.
 function parse_float(tok) {
-	if (tok == null || tok == '' || match(tok, /nan/i))
-		return null;
-	if (!match(tok, /^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/))
-		return null;
-	return +tok;
+	return tok != null && match(tok, /^-?[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?$/) ? +tok : null;
 }
 
-// Runs `rrdtool fetch` on one validated .rrd file and downsamples to at most MAX_BUCKETS points.
+// Runs `rrdtool fetch` on one validated .rrd file and downsamples to at most MAX_BUCKETS points. Returns
+// { timestamps, series: [{ name, values, min, avg, max, last }] }, or null without data.
 function fetch_rrd(file_path, seconds) {
 	let r = command_result(`rrdtool fetch '${file_path}' AVERAGE -s -${seconds} 2>/dev/null`, { timeout: 6, max_output: 262144 });
 	if (!r.ok || !r.output)
@@ -146,6 +152,7 @@ function fetch_rrd(file_path, seconds) {
 	return { timestamps: ts_out, series: series_out };
 }
 
+// The unit of the values of an RRD file, from collectd's type naming.
 function unit_of(file) {
 	if (match(file, /^percent-/)) return '%';
 	if (match(file, /^memory-/)) return 'bytes';
@@ -163,6 +170,7 @@ function unit_of(file) {
 	return '';
 }
 
+// The series name of an RRD file: its name without ".rrd" and the type prefix.
 function label_of(file) {
 	return replace(replace(file, /\.rrd$/, ''), /^percent-|^memory-|^temperature-/, '');
 }
@@ -183,7 +191,9 @@ function merge_single_series(pdir, files, seconds, title, unit) {
 	return (timestamps && length(series)) ? { title, unit, timestamps, series } : null;
 }
 
-function fetch_series(args) {
+// The reply of `series`: the charts of one plugin of one host over a range, picking and merging its files by kind.
+function fetch_series(request) {
+	let args = request?.args;
 	let range = args?.range ?? '6h';
 	let seconds = RANGES[range];
 	if (!one_line(range) || !seconds)
@@ -203,56 +213,48 @@ function fetch_series(args) {
 	if (index(lsdir(hdir) ?? [], plugin) < 0)
 		return { ok: false, error: 'Unknown plugin.' };
 	let pdir = `${hdir}/${plugin}`;
-	let files = sort(filter(lsdir(pdir) ?? [], (f) => match(f, /^[A-Za-z0-9_.+-]+\.rrd$/) != null));
+	let files = rrd_files(pdir);
 	let meta = classify_plugin(plugin);
+	// The files of `names` that exist, in that order.
+	let present = (names) => filter(names, (f) => index(files, f) >= 0);
 	let charts = [];
-
-	if (meta.kind == 'memory') {
-		let wanted = filter(['memory-used.rrd', 'memory-cached.rrd', 'memory-buffered.rrd', 'memory-free.rrd'], (f) => index(files, f) >= 0);
-		let c = merge_single_series(pdir, wanted, seconds, 'Memory usage', 'bytes');
-		if (c) push(charts, c);
-	} else if (meta.kind == 'cpu') {
-		let wanted = filter(['percent-user.rrd', 'percent-system.rrd', 'percent-softirq.rrd', 'percent-wait.rrd', 'percent-idle.rrd'], (f) => index(files, f) >= 0);
-		let c = merge_single_series(pdir, wanted, seconds, `${meta.title} utilization`, '%');
-		if (c) push(charts, c);
-	} else if (meta.kind == 'iwinfo') {
-		let sig = filter(['signal_power.rrd', 'signal_noise.rrd'], (f) => index(files, f) >= 0);
-		if (length(sig)) {
-			let c = merge_single_series(pdir, sig, seconds, 'Signal & noise', 'dBm');
-			if (c) push(charts, c);
-		}
-		for (let f in filter(['stations.rrd', 'bitrate.rrd'], (x) => index(files, x) >= 0)) {
+	// One chart merging several single-series files, or nothing when none has data.
+	let merged = (names, title, unit, extra) => {
+		let c = merge_single_series(pdir, present(names), seconds, title, unit);
+		if (c) push(charts, { ...c, ...(extra ?? {}) });
+	};
+	// One chart per file.
+	let single = (names) => {
+		for (let f in names) {
 			let d = fetch_rrd(`${pdir}/${f}`, seconds);
 			if (d) push(charts, { title: label_of(f), unit: unit_of(f), timestamps: d.timestamps, series: d.series });
 		}
-	} else {
-		let ordered = meta.kind == 'interface'
-			? filter(['if_octets.rrd', 'if_packets.rrd', 'if_errors.rrd', 'if_dropped.rrd'], (x) => index(files, x) >= 0)
-			: meta.kind == 'nut'
-				? filter(['percent-charge.rrd', 'percent-load.rrd', 'timeleft-battery.rrd', 'voltage-input.rrd', 'voltage-output.rrd', 'frequency-input.rrd'], (x) => index(files, x) >= 0)
-				: slice(files, 0, 6);
-		for (let f in ordered) {
-			let d = fetch_rrd(`${pdir}/${f}`, seconds);
-			if (d) push(charts, { title: label_of(f), unit: unit_of(f), timestamps: d.timestamps, series: d.series });
-		}
-	}
+	};
 
-	return { ok: true, generated: time(), host, plugin, range, title: meta.title, charts };
+	if (meta.kind == 'memory')
+		merged(['memory-used.rrd', 'memory-cached.rrd', 'memory-buffered.rrd', 'memory-free.rrd'], 'Memory usage', 'bytes');
+	else if (meta.kind == 'cpu')
+		merged(['percent-user.rrd', 'percent-system.rrd', 'percent-softirq.rrd', 'percent-wait.rrd', 'percent-idle.rrd'], `${meta.title} utilization`, '%',
+			{ key: '{name} utilization', vars: { name: meta.title } });
+	else if (meta.kind == 'iwinfo') {
+		merged(['signal_power.rrd', 'signal_noise.rrd'], 'Signal & noise', 'dBm');
+		single(present(['stations.rrd', 'bitrate.rrd']));
+	} else if (meta.kind == 'interface')
+		single(present(['if_octets.rrd', 'if_packets.rrd', 'if_errors.rrd', 'if_dropped.rrd']));
+	else if (meta.kind == 'nut')
+		single(present(['percent-charge.rrd', 'percent-load.rrd', 'timeleft-battery.rrd', 'voltage-input.rrd', 'voltage-output.rrd', 'frequency-input.rrd']));
+	else
+		single(slice(files, 0, 6));
+
+	return { ok: true, generated: time(), charts };
 }
 
 // rpcd registration: ubus object flab.metrics (`list` and `series`, both read-only).
 return deferred({
 	'flab.metrics': {
-		list: {
-			call: function() {
-				return list_metrics();
-			},
-		},
-		series: {
-			args: { host: '', plugin: '', range: '' },
-			call: function(request) {
-				return fetch_series(request?.args);
-			},
-		},
+		// Hosts and plugins with data.
+		list: { call: list_metrics },
+		// The charts of one plugin over a range.
+		series: { args: { host: '', plugin: '', range: '' }, call: fetch_series },
 	},
 });

@@ -9,8 +9,26 @@
 //   zone -> other zone allowed by a `forwarding` section (ACCEPT); otherwise falls through to the global `defaults.forward` verdict (REJECT, DROP or ACCEPT)
 // A rule or port forward can open a blocked path ("partial") or close part of an open one.
 
+import { t } from '../../core/i18n.js';
+
 // Pseudo-zone name for the router itself in matrix rows and columns.
 export const ROUTER = 'router';
+
+// Whether a rule or port forward covers traffic from `src` to `dest`: "*" is every zone of `zones` (their names), a missing side is the router itself.
+export function covers(r, src, dest, zones) {
+  // Whether one side of the rule (`value`) covers the matrix end `end`.
+  const side = (value, end) => (value === '*' ? zones.includes(end) : value ? value === end : end === ROUTER);
+  return side(r.src, src) && side(r.dest, dest);
+}
+
+// Whether a path's base verdict comes from the global `defaults.*` rather than an explicit zone policy or forwarding. `zoneByName` maps zone
+// names to the zones of the view (their form `values` and `forwards`).
+export function isFromDefault(src, dest, zoneByName) {
+  if (src === ROUTER) return !(zoneByName.get(dest)?.values?.output ?? '').trim();
+  if (dest === ROUTER) return !(zoneByName.get(src)?.values?.input ?? '').trim();
+  if (src === dest) return !(zoneByName.get(src)?.values?.forward ?? '').trim();
+  return !(zoneByName.get(src)?.forwards ?? []).includes(dest);
+}
 
 // Builds { ends, rows }: `ends` lists the router and the enabled zones; `rows[n].cells[m]` is
 // { src, dest, policy, state, accepts, blocks } for src -> dest, or null on the router/router diagonal.
@@ -48,7 +66,7 @@ export function buildMatrix(fw) {
   };
   for (const r of fw.rules) if (r.enabled) apply(r, r.name ?? r.key, r.target === 'ACCEPT');
   // A port forward lets traffic from the zone reach the destination zone (or the router, with no dest).
-  for (const r of fw.redirects) if (r.enabled && r.kind !== 'nat' && r.target === 'DNAT') apply({ src: r.src, dest: r.dest }, `${r.name ?? r.key} (port forward)`, true);
+  for (const r of fw.redirects) if (r.enabled && r.kind !== 'nat' && r.target === 'DNAT') apply({ src: r.src, dest: r.dest }, t('{name} (port forward)', { name: r.name ?? r.key }), true);
 
   // In fw4, forward_<src> only matches same-zone (oifname @<src>_devs) at its end; cross-zone packets with no
   // forwarding return to `chain forward` and hit the global `defaults.forward` verdict (REJECT, DROP or ACCEPT).

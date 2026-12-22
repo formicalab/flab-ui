@@ -7,8 +7,9 @@ import { icon } from '../../core/icons.js';
 import { openDrawer } from '../../core/drawer.js';
 import { button } from '../../core/ui.js';
 import { note, warningNotes } from '../../core/forms.js';
+import { t } from '../../core/i18n.js';
 import { generateKeyPair } from './keys.js';
-import { addInterface, addPeer, ifaceList, peerLabel, peerList, problems } from './model.js';
+import { addInterface, addPeer, ifaceList, overlapStart, peerLabel, peerList, peerTitle, problems } from './model.js';
 import { interfaceControls, peerControls } from './edit.js';
 
 // The ids a new interface and a new peer are checked under while their form is open (the real ones are made when the form is accepted).
@@ -26,7 +27,7 @@ function openFormDrawer({ data, canEdit, title, subtitle, isNew, keyPrefix, tria
 
   const errorsBox = h('div', { className: 'set-notes vstack gap-1' });
   const save = button(isNew ? 'Add to the changes' : 'Update the changes', 'check2', () => { onSave(); drawer.close(); }, 'btn-primary');
-  const cancel = button('Cancel', null, () => drawer.close());
+  const cancel = button('Cancel', 'x-lg', () => drawer.close());
 
   // Checks the form: the errors block the button, and show with the marked inputs once the user has started typing; the warnings always show.
   function validate() {
@@ -51,7 +52,7 @@ function openFormDrawer({ data, canEdit, title, subtitle, isNew, keyPrefix, tria
   // Draws the body again (a list changed its rows, a key was generated), then checks it.
   function render() {
     for (const k of Object.keys(inputs)) delete inputs[k];
-    drawer.setBody(h('div', { className: 'vstack gap-3' }, ...build(ctx).flat(Infinity).filter(Boolean)));
+    drawer.setBody(h('div', { className: 'vstack gap-3' }, build(ctx)));
     validate();
   }
 
@@ -75,11 +76,11 @@ export function openInterfaceDrawer({ data, getDraft, canEdit, id, onSave, onClo
     form.values = scratch.interfaces[made].values;
   } else form.values = structuredClone(getDraft().interfaces[id].values);
   const item = isNew ? { id: NEW, name: '', data: null, isNew: true, editable: true, removed: false } : ifaceList(data, getDraft()).find(i => i.id === id);
-  const title = () => (isNew ? form.name.trim() : item.name) || 'New interface';
+  const title = () => (isNew ? form.name.trim() : item.name) || t('New interface');
 
   const { drawer, ctx } = openFormDrawer({
     data, canEdit,
-    title: isNew ? 'Add a WireGuard interface' : `Settings of ${item.name}`,
+    title: isNew ? 'Add a WireGuard interface' : t('Settings of {name}', { name: item.name }),
     subtitle: 'WireGuard',
     isNew,
     keyPrefix: `if:${key}:`,
@@ -90,11 +91,11 @@ export function openInterfaceDrawer({ data, getDraft, canEdit, id, onSave, onClo
         : { ...d, interfaces: { ...d.interfaces, [id]: { ...d.interfaces[id], values: form.values } } };
     },
     // The warnings that start with the interface's name are about it, except those about one of its peers.
-    keepWarning: w => w.startsWith(title()) && !w.startsWith(`${title()} peer `),
+    keepWarning: w => w.startsWith(title()) && !w.startsWith(peerTitle(title(), '')),
     build: c => [
       intro(isNew
-        ? 'A new interface gets a key made in this browser. Give it an address and a port, add its peers after it is saved, and put it in a firewall zone on the Firewall page afterwards.'
-        : `The network section "${id}" of /etc/config/network.`),
+        ? t('A new interface gets a key made in this browser. Give it an address and a port, add its peers after it is saved, and put it in a firewall zone on the Firewall page afterwards.')
+        : t('The network section "{id}" of /etc/config/network.', { id })),
       ...interfaceControls(c, item, form, `if:${key}`),
     ],
     onSave: () => onSave({ name: form.name.trim(), values: form.values }),
@@ -126,11 +127,16 @@ export function openPeerDrawer({ data, getDraft, canEdit, ifId, peerId, seed = {
     values = scratch.interfaces[ifId].peers[addPeer(scratch, ifId, seed)];
   } else values = structuredClone(first.interfaces[ifId].peers[peerId]);
   const label = () => peerLabel(values, pe?.p?.public_key ?? '');
-  const owner = () => item.name.trim() || 'New interface';
+  const owner = () => item.name.trim() || t('New interface');
+  // The labels of the other peers, for the warnings about overlaps with them.
+  const others = () => {
+    const d = getDraft().interfaces[ifId];
+    return peerList(item, getDraft()).filter(p => p.id !== peerId && !p.removed && d.peers[p.id]).map(p => peerLabel(d.peers[p.id], p.p?.public_key ?? ''));
+  };
 
   return openFormDrawer({
     data, canEdit,
-    title: isNew ? `Add a peer to ${owner()}` : `Settings of peer ${label()}`,
+    title: isNew ? t('Add a peer to {name}', { name: owner() }) : t('Settings of peer {peer}', { peer: label() }),
     subtitle: `WireGuard · ${owner()}`,
     isNew,
     keyPrefix: `peer:${ifId}:${key}:`,
@@ -140,12 +146,12 @@ export function openPeerDrawer({ data, getDraft, canEdit, ifId, peerId, seed = {
       return { ...d, interfaces: { ...d.interfaces, [ifId]: { ...di, peers: { ...di.peers, [key]: values }, added: isNew ? [...di.added, NEW] : di.added } } };
     },
     // The warnings about this peer, and the ones about peers that overlap it.
-    keepWarning: w => w.startsWith(`${owner()} peer ${label()}: `)
-      || (w.startsWith(`${owner()}: the peers `) && (w.includes(`peers ${label()} and `) || w.includes(` and ${label()} overlap`))),
+    keepWarning: w => w.startsWith(`${peerTitle(owner(), label())}: `)
+      || others().some(other => w.startsWith(overlapStart(owner(), label(), other)) || w.startsWith(overlapStart(owner(), other, label()))),
     build: c => [
       intro(isNew
-        ? 'For a site-to-site link, enter the other router\'s public key, its endpoint and the networks behind it as the allowed IPs. A roaming client such as a phone is easier to set up with Add client.'
-        : 'The options of this peer in /etc/config/network. A key box left empty keeps the stored key.'),
+        ? t('For a site-to-site link, enter the other router\'s public key, its endpoint and the networks behind it as the allowed IPs. A roaming client such as a phone is easier to set up with Add client.')
+        : t('The options of this peer in /etc/config/network. A key box left empty keeps the stored key.')),
       ...peerControls(c, pe, values, `peer:${ifId}:${key}`),
     ],
     onSave: () => onSave(values),

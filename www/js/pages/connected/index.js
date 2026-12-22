@@ -4,29 +4,27 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { ubus, optional } from '../../core/ubus.js';
-import { alert, badge, button, card, emptyState, muted, sortHead, statCard, statCards, SECURITY_KIND } from '../../core/ui.js';
+import { alert, badge, button, cardHead, emptyState, muted, sortHead, statCard, statCards, SECURITY_KIND, SIGNAL_KIND } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
 import { searchControl, selectControl } from '../../core/controls.js';
-import { fmtBytes, fmtDur, ipNum } from '../../core/format.js';
-import { t } from '../../core/i18n.js';
+import { fmtBytes, fmtDur, fmtLinkSpeed, ipNum } from '../../core/format.js';
+import { t, tn } from '../../core/i18n.js';
 import { openClientDrawer } from '../../core/clientdrawer.js';
 
 //#region Signal
 
-// Badge color for a client's signal strength in dBm: >= -50 strong, >= -70 usable, below that weak.
-const SIGNAL_KIND = s => s == null ? '' : s >= -50 ? 'success' : s >= -70 ? 'warning' : 'danger';
-// The bars and the words use their own, finer steps (excellent / good / fair / weak): the usual rule of thumb for Wi-Fi RSSI.
+// The bars and the words use finer steps than the color (SIGNAL_KIND): the usual rule of thumb for Wi-Fi RSSI (excellent / good / fair / weak).
 const signalBars = s => s == null ? 0 : s >= -50 ? 4 : s >= -65 ? 3 : s >= -75 ? 2 : s >= -85 ? 1 : 0;
 const signalLabel = s => s == null ? 'Signal unavailable' : s >= -50 ? 'Excellent' : s >= -65 ? 'Good' : s >= -75 ? 'Fair' : s >= -85 ? 'Weak' : 'Very weak';
 // Four bars of growing height, lit up to the signal level in the color of its strength, and the value in dBm.
 const signalMeter = signal => {
   const count = signalBars(signal);
   const kind = SIGNAL_KIND(signal);
-  const text = `${signalLabel(signal)}${signal == null ? '' : `, ${signal} dBm`}`;
+  const text = `${t(signalLabel(signal))}${signal == null ? '' : `, ${signal} dBm`}`;
   return h('span', { className: `d-inline-flex align-items-center gap-2 text-nowrap ${kind ? `text-${kind}` : 'text-secondary'}`, title: text, ariaLabel: text },
     h('span', { className: 'd-inline-flex align-items-end gap-1', ariaHidden: 'true' },
       [1, 2, 3, 4].map(level => h('i', { className: `d-block rounded-1 ${level <= count ? `bg-${kind || 'secondary'}` : 'bg-secondary-lt'}`, style: `width: 3px; height: ${1 + 3 * level}px` }))),
-    signal == null ? 'N/A' : `${signal} dBm`);
+    signal == null ? t('N/A') : `${signal} dBm`);
 };
 
 //#endregion
@@ -39,6 +37,7 @@ const state = { q: '', radio: 'all', iface: null, sort: { key: 'name', dir: 1 } 
 
 // A jump from another page (the Wi-Fi radios page's client counts): the view shows one radio, or one network of it. `jumped` tells the page of the views to open this one, once.
 let jumped = false;
+// Sets what the view shows before the page navigates to it.
 function showClientsOf(radio, iface = null) {
   state.radio = radio ?? 'all';
   state.iface = iface;
@@ -49,7 +48,7 @@ export const takeJump = () => { const was = jumped; jumped = false; return was; 
 
 // The link that opens the Connected devices view for a radio or one of its networks; `label` is what it shows (a badge or text).
 export function clientsLink(radio, iface, label, cls = '', title = 'Show these devices in Devices and Interfaces') {
-  return h('a', { href: '#interfaces', className: cls, title, onclick: () => showClientsOf(radio, iface) }, label);
+  return h('a', { href: '#interfaces', className: cls, title: t(title), onclick: () => showClientsOf(radio, iface) }, label);
 }
 
 // The page's reload and redraw functions, handed over by the host.
@@ -68,7 +67,7 @@ function devicesOf(data) {
     for (const i of r.interfaces.filter(x => x.mode !== 'mesh'))
       for (const c of i.clients) out.push({ ...c, kind: 'wifi', key: `wifi:${c.mac}`, radio: r, iface: i });
   for (const w of data.wired?.clients ?? []) out.push({ ...w, kind: 'wired', key: `wired:${w.mac}` });
-  for (const d of out) { d.name = d.hostname || 'Unknown device'; d.ipv6_prefixes ??= []; }
+  for (const d of out) { d.name = d.hostname || t('Unknown device'); d.ipv6_prefixes ??= []; }
   return out;
 }
 
@@ -87,13 +86,10 @@ function shown(d) {
 const BAND_COLOR = { '2.4 GHz': 'orange', '5 GHz': 'azure', '6 GHz': 'purple' };
 const bandBadge = r => h('span', { className: `badge bg-${BAND_COLOR[r.band] ?? 'secondary'}-lt text-nowrap` }, `${r.name} · ${r.band ?? '?'}`);
 
-// The words of a link speed in Mbit/s.
-const speedText = mbit => (mbit == null ? null : mbit >= 1000 ? `${mbit / 1000} Gbit/s` : `${mbit} Mbit/s`);
-
 // The cell of a device, as in Tabler's users table: an avatar (azure for Wi-Fi) and the name over its MAC address.
 const deviceCell = d => h('div', { className: 'd-flex py-1 align-items-center' },
   h('span', { className: `avatar me-2 bg-${d.kind === 'wifi' ? 'azure' : 'secondary'}-lt` }, icon(d.kind === 'wifi' ? 'wifi' : 'ethernet', 20)),
-  h('div', { className: 'flex-fill', style: 'min-width: 0' },
+  h('div', { className: 'flex-fill min-w-0' },
     h('div', { className: 'fw-medium text-truncate', style: 'max-width: 16rem' }, d.hostname || muted('Unknown device')),
     h('div', { className: 'text-secondary small font-monospace' }, d.mac)));
 
@@ -102,13 +98,13 @@ const COLS = [
   { key: 'name', label: 'Device', sort: d => d.name.toLowerCase(), cell: deviceCell },
   { key: 'address', label: 'Address', sort: d => ipNum(d.ipv4), cell: d => h('div', {}, d.ipv4 ? copyValue(d.ipv4) : muted('no address'),
     d.ipv6.length || d.ipv6_prefixes.length ? h('div', { className: 'text-secondary small', title: [...d.ipv6, ...d.ipv6_prefixes].join('\n') },
-      [d.ipv6.length ? `${d.ipv6.length} IPv6` : null, d.ipv6_prefixes.length ? `${d.ipv6_prefixes.length} prefix${d.ipv6_prefixes.length === 1 ? '' : 'es'}` : null].filter(Boolean).join(' · ')) : null) },
+      [d.ipv6.length ? `${d.ipv6.length} IPv6` : null, d.ipv6_prefixes.length ? tn('{n} prefix', '{n} prefixes', d.ipv6_prefixes.length) : null].filter(Boolean).join(' · ')) : null) },
   { key: 'via', label: 'Connected through', sort: d => (d.kind === 'wifi' ? `1 ${d.radio.name}` : `0 ${d.port}`), cell: d => (d.kind === 'wifi'
-    ? h('div', {}, bandBadge(d.radio), h('div', { className: 'text-secondary small text-truncate', style: 'max-width: 14rem' }, d.iface.ssid || 'hidden network'))
+    ? h('div', {}, bandBadge(d.radio), h('div', { className: 'text-secondary small text-truncate', style: 'max-width: 14rem' }, d.iface.ssid || t('hidden network')))
     : h('div', {}, h('span', { className: 'badge bg-secondary-lt text-uppercase' }, d.port), h('div', { className: 'text-secondary small' }, d.bridge ?? ''))) },
   { key: 'link', label: 'Link', sort: d => (d.kind === 'wifi' ? d.signal ?? -999 : -1000), cell: d => (d.kind === 'wifi'
-    ? h('div', { className: 'num' }, signalMeter(d.signal), h('div', { className: 'text-secondary small' }, [d.standard, d.width ? `${d.width} MHz` : null].filter(Boolean).join(' · ') || 'unknown'))
-    : h('div', { className: 'num' }, speedText(d.speed) ?? muted('link unavailable'), d.duplex ? h('div', { className: 'text-secondary small' }, `${d.duplex} duplex`) : null)) },
+    ? h('div', { className: 'num' }, signalMeter(d.signal), h('div', { className: 'text-secondary small' }, [d.standard, d.width ? `${d.width} MHz` : null].filter(Boolean).join(' · ') || t('unknown')))
+    : h('div', { className: 'num' }, d.speed == null ? muted('link unavailable') : fmtLinkSpeed(d.speed), d.duplex ? h('div', { className: 'text-secondary small' }, t('{duplex} duplex', { duplex: d.duplex })) : null)) },
   { key: 'security', label: 'Security', sort: d => d.security ?? '', cell: d => (d.kind === 'wifi' && d.security ? badge(d.security, SECURITY_KIND(d.security)) : muted('–')) },
   { key: 'session', label: 'Connected', sort: d => d.connected ?? -1, cell: d => (d.kind === 'wifi' && d.connected != null
     ? h('div', { className: 'num' }, fmtDur(d.connected), h('div', { className: 'text-secondary small text-nowrap' }, `↓ ${fmtBytes(d.rx_bytes)} ↑ ${fmtBytes(d.tx_bytes)}`)) : muted('–')) },
@@ -133,7 +129,7 @@ function deviceTable(list) {
     const tip = t('Details of {name}', { name: d.name });
     const details = h('button', { type: 'button', className: 'btn btn-sm btn-icon btn-ghost-secondary cc-details-btn', title: tip, ariaLabel: tip, onclick: () => openDevice(d) },
       icon('chevron-right', 16));
-    return h('tr', { id: `dev-${d.key.replace(/[^a-z0-9]+/gi, '-')}`, style: 'cursor: pointer',
+    return h('tr', { id: `dev-${d.key.replace(/[^a-z0-9]+/gi, '-')}`, className: 'cursor-pointer',
       onclick: e => { if (!e.target.closest('button, a')) openDevice(d); } },
     COLS.map(col => h('td', {}, col.cell(d))), h('td', { className: 'text-end' }, details));
   });
@@ -153,11 +149,6 @@ function openDevice(d) {
     onChanged: reloadPage,
   });
 }
-
-// Kept for host view-switch cleanup; Client 360° closes automatically on hashchange.
-export function closePanel() {}
-
-//#endregion
 
 // The filter box and the selector of the view, built once (so a keystroke that redraws the view keeps the focus) and put in the line over the table.
 let filters = null;
@@ -179,9 +170,7 @@ export const connected = {
   // Builds the filter box and the selector (they are part of the view's content, see view).
   attach(rerender) {
     radioSelect = selectControl(state, 'radio', rerender, 'Show');
-    const search = searchControl(state, 'q', rerender, 'Filter devices…');
-    search.style.width = '20rem';
-    search.style.maxWidth = '100%';
+    const search = searchControl(state, 'q', rerender, 'Filter devices…', { style: 'width: 20rem; max-width: 100%' });
     filters = h('div', { className: 'cc-filters d-flex flex-wrap align-items-center gap-2' }, search, radioSelect.node);
   },
 
@@ -196,7 +185,7 @@ export const connected = {
     if (box) box.value = state.q;
   },
 
-  // Stat cards, the notices, the line with the filter, then the card with the table of the devices; the panel of the open device is drawn last.
+  // Stat cards, the notices, the line with the filter, then the card with the table of the devices (or an empty state).
   view(data, rerender) {
     redraw = rerender;
     const all = data.clients?.radios ?? null;
@@ -207,25 +196,25 @@ export const connected = {
     const signals = wifi.map(d => d.signal).filter(s => s != null);
     const avg = signals.length ? Math.round(signals.reduce((a, b) => a + b, 0) / signals.length) : null;
     const wpa3 = wifi.filter(d => /WPA3|OWE/.test(d.security)).length;
-    const perBand = (all ?? []).map(r => `${wifi.filter(d => d.radio.name === r.name).length} on ${r.band ?? r.name}`).join(' · ');
+    const perBand = (all ?? []).map(r => t('{n} on {band}', { n: wifi.filter(d => d.radio.name === r.name).length, band: r.band ?? r.name })).join(' · ');
     const summary = statCards(
-      statCard('Connected devices', devices.length, `${wifi.length} wireless · ${wired.length} Ethernet`, { iconName: 'laptop', tone: 'primary' }),
+      statCard('Connected devices', devices.length, t('{wifi} wireless · {wired} Ethernet', { wifi: wifi.length, wired: wired.length }), { iconName: 'laptop', tone: 'primary' }),
       statCard('Wi-Fi', wifi.length, perBand || 'no radio', { iconName: 'wifi', tone: 'azure' }),
-      statCard('Ethernet', wired.length, `${new Set(wired.map(d => d.port)).size} learned ports`, { iconName: 'ethernet', tone: 'secondary' }),
-      statCard('Average signal', avg == null ? '–' : `${avg} dBm`, avg == null ? 'no Wi-Fi client' : signalLabel(avg).toLowerCase(), { iconName: 'activity', tone: avg == null ? 'secondary' : SIGNAL_KIND(avg) || 'primary' }),
+      statCard('Ethernet', wired.length, t('{n} learned ports', { n: new Set(wired.map(d => d.port)).size }), { iconName: 'ethernet', tone: 'secondary' }),
+      statCard('Average signal', avg == null ? '–' : `${avg} dBm`, avg == null ? 'no Wi-Fi client' : t(signalLabel(avg)).toLowerCase(), { iconName: 'activity', tone: avg == null ? 'secondary' : SIGNAL_KIND(avg) || 'primary' }),
       statCard('WPA3 clients', `${wpa3} / ${wifi.length}`, 'SAE or OWE', { iconName: 'shield-lock', tone: 'success' }));
     // Five cards share one row from the extra-large breakpoint.
     summary.classList.remove('row-cols-xxl-6');
     summary.classList.add('row-cols-xl-5');
 
     const list = devices.filter(shown);
-    const only = state.iface ? alert('info', 'info-circle', null, `Showing only the devices of ${state.iface}.`,
-      button('Show all', 'x-lg', () => { state.iface = null; rerender(); }, 'btn-outline-secondary btn-sm')) : null;
-    const head = h('span', { className: 'd-flex flex-wrap align-items-center gap-2' }, icon('laptop', 20), h('span', {}, t('Devices')),
-      badge(list.length === devices.length ? String(devices.length) : `${list.length} of ${devices.length}`, 'info'));
+    const only = state.iface ? alert('info', 'info-circle', null, t('Showing only the devices of {iface}.', { iface: state.iface }),
+      button('Show all', 'x-lg', () => { state.iface = null; rerender(); })) : null;
+    const count = badge(list.length === devices.length ? String(devices.length) : t('{shown} of {total}', { shown: list.length, total: devices.length }), 'info');
     const tools = h('div', { className: 'cc-toolbar d-flex flex-wrap align-items-center justify-content-between gap-2' },
       h('div', { className: 'text-secondary' }, t('Click a device to see its addresses, link and security. A device on a port can be behind a switch attached to it.')), filters);
-    const body = list.length ? deviceTable(list)
+    const body = list.length
+      ? h('div', { className: 'card cc-card' }, cardHead({ iconName: 'laptop', title: 'Devices', end: count }), deviceTable(list))
       : emptyState(devices.length ? 'No matching devices' : 'No device is connected', devices.length ? button('Clear filters', 'x-lg', () => {
         state.q = '';
         state.radio = 'all';
@@ -234,6 +223,6 @@ export const connected = {
         if (radioSelect) radioSelect.node.value = 'all';
         rerender();
       }) : null);
-    return [summary, only, tools, card(head, body, 'cc-card')].filter(Boolean);
+    return [summary, only, tools, body].filter(Boolean);
   },
 };

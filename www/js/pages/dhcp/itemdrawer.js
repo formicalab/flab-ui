@@ -2,7 +2,7 @@
 // network boot entry. The form works on a copy and validates as the user types, with the same rules as the page (model.js problems, run on the
 // draft as it would be with the form accepted); "Add to the changes" puts it into the draft, and the review in the bell saves everything at once.
 //
-//   openItemDrawer({ data, getDraft, canEdit, title, subtitle, isNew, keyPrefix, trial, warnPrefix, blank, build, onSave, onClose })
+//   openItemDrawer({ data, canEdit, title, subtitle, isNew, keyPrefix, trial, warnPrefix, blank, build, onSave, onClose })
 //     trial()       the draft with the form applied, for problems()
 //     keyPrefix     the start of the control names of this item in problems() (`pool:lan:`, `host:h3:`)
 //     warnPrefix()  the start of the warnings that are about this item (they can change with the values)
@@ -15,14 +15,16 @@ import { openDrawer } from '../../core/drawer.js';
 import { button } from '../../core/ui.js';
 import { note, warningNotes } from '../../core/forms.js';
 import { problems } from './model.js';
+import { t } from '../../core/i18n.js';
 
-export function openItemDrawer({ data, getDraft, canEdit, title, subtitle, isNew, keyPrefix, trial, warnPrefix, blank = () => false, build, onSave, onClose }) {
+// Opens the panel (see above) and returns the drawer's handle.
+export function openItemDrawer({ data, canEdit, title, subtitle, isNew, keyPrefix, trial, warnPrefix, blank = () => false, build, onSave, onClose }) {
   const inputs = {};
   let touchedOnce = false;
 
   const errorsBox = h('div', { className: 'set-notes vstack gap-1' });
-  const save = button(isNew ? 'Add to the changes' : 'Update the changes', 'check2', () => { onSave(); shown.close(); }, 'btn-primary');
-  const cancel = button('Cancel', null, () => shown.close());
+  const save = button(isNew ? t('Add to the changes') : t('Update the changes'), 'check2', () => { onSave(); shown.close(); }, 'btn-primary');
+  const cancel = button(t('Cancel'), null, () => shown.close());
 
   // Checks the form: the errors block the button, and show with the marked inputs once the user has started typing; the warnings always show.
   function validate() {
@@ -51,7 +53,7 @@ export function openItemDrawer({ data, getDraft, canEdit, title, subtitle, isNew
     validate();
   }
 
-  const shown = openDrawer({ title, subtitle, icon: icon('gear', 20), body: h('div', {}), footer: [errorsBox, cancel, save], onClose: () => onClose?.() });
+  const shown = openDrawer({ title, subtitle, icon: icon('gear', 20), body: h('div', {}), footer: [errorsBox, cancel, save], onClose });
   // The messages take a row of their own above the buttons.
   errorsBox.style.flex = '1 0 100%';
   render();

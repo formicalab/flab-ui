@@ -3,7 +3,7 @@
 // interface counters are preferred because they keep counting across child SA rekeys; the SA's own byte
 // counters are the fallback. The tracker restarts a series after a gap (tunnel down, polling paused, tab in
 // the background) and drops series of connections that are gone.
-import { createTracker } from '../../core/rates.js';
+import { createTracker, latest as newest } from '../../core/rates.js';
 
 // A sample arriving more than this long after the previous one restarts the series (the tunnel was down or
 // the page not polling), so a stale counter delta is never turned into a rate. Exported for the tests.
@@ -42,5 +42,15 @@ export function series(conn, child) {
   return { rx: tracker.rates(key, 'rx'), tx: tracker.rates(key, 'tx') };
 }
 
+// The browser-measured rate of a connection, its tunnels added up ({ rx, tx } in bytes/s), or null before two samples exist.
+export function rateOf(conn) {
+  let rx = 0, tx = 0, any = false;
+  for (const child of conn.children) {
+    const r = latest(series(conn, child));
+    if (r.rx != null) { rx += r.rx; tx += r.tx; any = true; }
+  }
+  return any ? { rx, tx } : null;
+}
+
 // { rx, tx } with the most recent rate of a series (bytes/s); each is null while there is none yet.
-export const latest = s => ({ rx: s.rx.at(-1) ?? null, tx: s.tx.at(-1) ?? null });
+export const latest = s => ({ rx: newest(s.rx), tx: newest(s.tx) });

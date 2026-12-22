@@ -12,6 +12,8 @@
 //               with several configs must give it, since readBack only sees the first)
 //   model       { draftFrom(data), changesOf(base, draft), isDirty(base, draft), problems(base, draft), plan(base, draft) }
 //   verify      (base, draft, after) => void    throws when the data read back does not hold what was saved
+//   saveExtra   optional async (base, draft) => string|void    saves what uci does not hold (a text file), after the uci change was confirmed;
+//               a returned string is shown as a warning instead of the success message
 //   afterSave   optional (base, draft) => boolean    true when the page took over the refresh (otherwise it reloads)
 //   timeoutS    optional seconds of the rollback countdown for this page's changes (default: core/uci.js APPLY_TIMEOUT_S)
 //   settleMs    optional milliseconds to wait after the apply before verifying (default: core/uci.js SETTLE_MS)
@@ -79,10 +81,10 @@ export function createEditor(spec) {
       redraw();
       try {
         for (const config of (stagedHereConfigs.length ? stagedHereConfigs : configNames())) await uci.revert(config);
-        state.message = { kind: 'ok', text: "This page's staged changes were discarded; other configurations were left untouched." };
+        state.message = { kind: 'ok', text: t("This page's staged changes were discarded; other configurations were left untouched.") };
       } catch (e) {
         if (e instanceof AuthError) return location.reload();
-        state.message = { kind: 'bad', text: `Staged changes could not all be discarded; check them before saving again. ${e.message}` };
+        state.message = { kind: 'bad', text: t('Staged changes could not all be discarded; check them before saving again. {message}', { message: e.message }) };
       }
       await reloadPage();
     });
@@ -109,7 +111,7 @@ export function createEditor(spec) {
         if (spec.confirmSave && !(await spec.confirmSave(base, draft))) return;
         const configs = configNames();
         const ops = model.plan(base, draft);
-        state.message = { kind: 'info', text: 'Applying the change…' };
+        state.message = { kind: 'info', text: t('Applying the change…') };
         redraw();
         if (ops.length) {
           await applyChange(uci, configs,
@@ -117,8 +119,10 @@ export function createEditor(spec) {
             async () => spec.verify(base, draft, spec.readAfter ? await spec.readAfter() : spec.readBack(await uci.get(configs[0]))),
             { timeoutS: typeof spec.timeoutS === 'function' ? spec.timeoutS() : spec.timeoutS, settleMs: spec.settleMs });
         }
-        if (spec.saveExtra) await spec.saveExtra(base, draft);
-        state.message = { kind: 'ok', text: 'Saved: the router applied the change and it was confirmed.' };
+        const warning = spec.saveExtra ? await spec.saveExtra(base, draft) : null;
+        state.message = warning
+          ? { kind: 'warn', text: warning }
+          : { kind: 'ok', text: t('Saved: the router applied the change and it was confirmed.') };
         state.draft = null;
       } catch (e) {
         // An expired session needs a new sign-in: reloading lets the shell show the sign-in screen.

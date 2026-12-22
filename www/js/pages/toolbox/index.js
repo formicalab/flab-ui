@@ -8,6 +8,7 @@
 import { pauseControl } from '../../core/controls.js';
 import { diagView, loadDiag, newDiag, pauseDiag } from './diag.js';
 
+// The page's state: the pause flag and the tool form and job (diag.js).
 const state = {
   paused: false,
   diag: newDiag(),

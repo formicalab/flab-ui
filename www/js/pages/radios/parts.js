@@ -5,6 +5,7 @@
 // only: card header, datagrid, badges, progress bars and the sparkline.
 import { h } from '../../core/dom.js';
 import { badge, datagrid, datagridItem, trend, muted } from '../../core/ui.js';
+import { t } from '../../core/i18n.js';
 import { createTracker, latest } from '../../core/rates.js';
 import { runningBlock } from '../wifi/channels.js';
 
@@ -53,19 +54,24 @@ export function findings(r, reg) {
   const cfgCh = /^[0-9]+$/.test(r.config.channel ?? '') ? +r.config.channel : null;
   const air = airtime(r);
 
-  if (!r.enabled) out.push({ level: 'info', text: 'Radio is disabled in the configuration.' });
-  else if (r.retry_failed) out.push({ level: 'bad', text: 'Radio setup failed and netifd keeps retrying.' });
-  else if (r.pending) out.push({ level: 'warn', text: 'Radio is still being configured.' });
-  else if (!r.up) out.push({ level: 'bad', text: 'Radio is enabled but not running.' });
+  if (!r.enabled) out.push({ level: 'info', text: t('Radio is disabled in the configuration.') });
+  else if (r.retry_failed) out.push({ level: 'bad', text: t('Radio setup failed and netifd keeps retrying.') });
+  else if (r.pending) out.push({ level: 'warn', text: t('Radio is still being configured.') });
+  else if (!r.up) out.push({ level: 'bad', text: t('Radio is enabled but not running.') });
 
-  if (cfgCh != null && r.live?.channel != null && cfgCh !== r.live.channel) out.push({ level: 'warn', text: `Running on channel ${r.live.channel} but configured for ${cfgCh} (radar avoidance or a fallback).` });
-  if (r.survey?.noise != null && r.survey.noise > -80) out.push({ level: 'warn', text: `High noise floor: ${r.survey.noise} dBm.` });
-  if (air.busyNow != null && air.busyNow >= 70) out.push({ level: 'warn', text: `Channel is ${Math.round(air.busyNow)} % busy.` });
+  if (cfgCh != null && r.live?.channel != null && cfgCh !== r.live.channel) out.push({ level: 'warn', text: t('Running on channel {channel} but configured for {configured} (radar avoidance or a fallback).', { channel: r.live.channel, configured: cfgCh }) });
+  if (r.survey?.noise != null && r.survey.noise > -80) out.push({ level: 'warn', text: t('High noise floor: {noise} dBm.', { noise: r.survey.noise }) });
+  if (air.busyNow != null && air.busyNow >= 70) out.push({ level: 'warn', text: t('Channel is {pct} % busy.', { pct: Math.round(air.busyNow) }) });
   for (const i of r.interfaces) {
-    if (i.up && i.bss_status && i.bss_status !== 'ENABLED') out.push({ level: 'info', text: `${i.ssid ?? i.ifname} is ${i.bss_status}${i.bss_status === 'DFS' ? ' (radar channel availability check: clients cannot connect yet)' : ''}.` });
-    if (i.enabled && i.security === 'Open/None' && i.mode === 'ap') out.push({ level: 'warn', text: `${i.ssid ?? i.ifname} is an open network.` });
+    const name = i.ssid ?? i.ifname;
+    if (i.up && i.bss_status && i.bss_status !== 'ENABLED') {
+      out.push({ level: 'info', text: i.bss_status === 'DFS'
+        ? t('{name} is DFS (radar channel availability check: clients cannot connect yet).', { name })
+        : t('{name} is {status}.', { name, status: i.bss_status }) });
+    }
+    if (i.enabled && i.security === 'Open/None' && i.mode === 'ap') out.push({ level: 'warn', text: t('{name} is an open network.', { name }) });
   }
-  if (reg && r.config.country && r.config.country !== reg.country) out.push({ level: 'info', text: `Configured country ${r.config.country} differs from the active regulatory domain ${reg.country}.` });
+  if (reg && r.config.country && r.config.country !== reg.country) out.push({ level: 'info', text: t('Configured country {country} differs from the active regulatory domain {active}.', { country: r.config.country, active: reg.country }) });
   return out;
 }
 
@@ -82,7 +88,7 @@ export function hardwareText(r) {
   const hw = r.hardware ?? {};
   const name = chipName(r);
   if (!name && !hw.driver) return '';
-  const where = [hw.driver ? `driver ${hw.driver}` : null, hw.bus, hw.pci_id ?? hw.usb_id].filter(Boolean).join(' · ');
+  const where = [hw.driver ? t('driver {name}', { name: hw.driver }) : null, hw.bus, hw.pci_id ?? hw.usb_id].filter(Boolean).join(' · ');
   return [name, where].filter(Boolean).join(' · ');
 }
 
@@ -103,10 +109,10 @@ function figureList(r) {
   const asked = c.txpower != null ? +c.txpower : null;
   const powerDiffers = asked != null && live.txpower != null && asked !== live.txpower;
   return [
-    { label: 'Channel', value: live.channel ?? '–', subs: [live.freq ? `${live.freq} MHz` : 'not running', askedCh === 'auto' ? 'auto (ACS)' : null, chDiffers ? warn(`set to ${askedCh}`) : null] },
-    { label: 'Width', value: live.width ? `${live.width} MHz` : '–', subs: [c.htmode, widthDiffers ? warn(`set to ${modeOf(c.htmode)}`) : null] },
+    { label: 'Channel', value: live.channel ?? '–', subs: [live.freq ? `${live.freq} MHz` : t('not running'), askedCh === 'auto' ? t('auto (ACS)') : null, chDiffers ? warn(t('set to {value}', { value: askedCh })) : null] },
+    { label: 'Width', value: live.width ? `${live.width} MHz` : '–', subs: [c.htmode, widthDiffers ? warn(t('set to {value}', { value: modeOf(c.htmode) })) : null] },
     { label: 'TX power', value: live.txpower != null ? `${live.txpower} dBm` : '–', subs: [live.txpower != null ? `${Math.round(10 ** (live.txpower / 10))} mW` : null,
-      powerDiffers ? warn(`set to ${asked} dBm`) : null, allowed?.max_power != null ? `limit ${allowed.max_power} dBm` : null] },
+      powerDiffers ? warn(t('set to {n} dBm', { n: asked })) : null, allowed?.max_power != null ? t('limit {n} dBm', { n: allowed.max_power }) : null] },
     { label: 'Noise floor', value: r.survey?.noise != null ? `${r.survey.noise} dBm` : '–', subs: [] },
     { label: 'Antennas', value: r.antennas ? `${r.antennas.tx} × ${r.antennas.rx}` : '–', subs: ['TX × RX'] },
   ];
@@ -123,7 +129,7 @@ export function hero(r) {
 // A Tabler progress bar: `value` of `max`, coloured by `kind` (success | warning | danger).
 export const bar = (value, max, kind, label) => {
   const pct = Math.min(100, Math.max(0, max ? value / max * 100 : 0));
-  return h('div', { className: 'progress progress-sm', role: 'progressbar', ariaLabel: label, ariaValueMin: '0', ariaValueMax: '100', ariaValueNow: String(Math.round(pct)) },
+  return h('div', { className: 'progress progress-sm', role: 'progressbar', ariaLabel: t(label), ariaValueMin: '0', ariaValueMax: '100', ariaValueNow: String(Math.round(pct)) },
     h('div', { className: `progress-bar bg-${kind}`, style: `width:${pct}%` }));
 };
 
@@ -131,19 +137,19 @@ export const bar = (value, max, kind, label) => {
 // as a sparkline.
 export function airtimeBlock(r) {
   const a = airtime(r);
-  const title = h('div', { className: 'subheader' }, 'Channel utilization');
+  const title = h('div', { className: 'subheader' }, t('Channel utilization'));
   if (a.busyNow == null) return h('div', { className: 'rd-air vstack gap-2' }, title, muted('measuring…'));
   return h('div', { className: 'rd-air vstack gap-2' },
     title,
     h('div', { className: 'd-flex flex-wrap align-items-baseline gap-2' },
       h('b', { className: 'h2 mb-0' }, `${a.busyNow.toFixed(1)} %`),
-      h('span', { className: 'text-secondary small' }, `busy · this radio ↓ ${(a.rxNow ?? 0).toFixed(1)} % ↑ ${(a.txNow ?? 0).toFixed(1)} %`)),
+      h('span', { className: 'text-secondary small' }, t('busy · this radio ↓ {rx} % ↑ {tx} %', { rx: (a.rxNow ?? 0).toFixed(1), tx: (a.txNow ?? 0).toFixed(1) }))),
     bar(a.busyNow, 100, a.busyNow >= 70 ? 'danger' : a.busyNow >= 40 ? 'warning' : 'success', 'Channel busy share'),
-    trend(a.busy.map(v => v ?? 0), { min: 0, max: 100, label: 'Channel busy share over time', height: '3rem' }));
+    trend(a.busy.map(v => v ?? 0), { min: 0, max: 100, label: t('Channel busy share over time'), height: '3rem' }));
 }
 
 // The active regulatory domain as a caption under the channels (the country of the radio is a setting).
-export const regulatoryNote = reg => (reg?.country ? h('div', { className: 'text-secondary small mt-2' }, `Regulatory domain ${reg.country}${reg.dfs ? ` · ${reg.dfs}` : ''}`) : null);
+export const regulatoryNote = reg => (reg?.country ? h('div', { className: 'text-secondary small mt-2' }, `${t('Regulatory domain {country}', { country: reg.country })}${reg.dfs ? ` · ${reg.dfs}` : ''}`) : null);
 
 // Allowed channels with the running one and the 20 MHz channels of its block highlighted; radar (DFS) channels marked.
 export function channelStrip(r) {
@@ -151,14 +157,14 @@ export function channelStrip(r) {
   if (!r.channels?.length) return null;
   const running = runningBlock(r);
   return h('div', { className: 'rd-chan vstack gap-2' },
-    h('div', { className: 'subheader' }, `Channels allowed in this regulatory domain (${r.channels.filter(c => !c.disabled).length})`),
+    h('div', { className: 'subheader' }, t('Channels allowed in this regulatory domain ({n})', { n: r.channels.filter(c => !c.disabled).length })),
     h('div', { className: 'chans d-flex flex-wrap gap-1' }, r.channels.map(ch => {
       const covered = running.channels.includes(ch.channel) || running.inside.includes(ch.channel);
       const current = ch.freq === live?.freq;
       const look = current ? 'bg-primary text-primary-fg' : covered ? 'bg-info-lt' : 'badge-outline text-secondary';
       const cls = ['chn badge fs-5 px-2 ms-0', look, ch.dfs ? 'dfs border border-warning' : '', ch.disabled ? 'off text-decoration-line-through opacity-50' : '', covered ? 'span' : '', current ? 'cur' : ''].filter(Boolean).join(' ');
-      const tip = [`${ch.freq} MHz`, ch.disabled ? 'disabled by regulations' : `max ${ch.max_power} dBm`, ch.dfs ? 'DFS: radar detection required' : '', ch.no_ir ? 'no initiating radiation' : ''].filter(Boolean).join(' · ');
+      const tip = [`${ch.freq} MHz`, ch.disabled ? t('disabled by regulations') : t('max {n} dBm', { n: ch.max_power }), ch.dfs ? t('DFS: radar detection required') : '', ch.no_ir ? t('no initiating radiation') : ''].filter(Boolean).join(' · ');
       return h('span', { className: cls, title: tip }, ch.channel);
     })),
-    h('div', { className: 'text-secondary small' }, 'Highlighted: running channel and the span of its width · amber outline: radar (DFS) channel · struck: not allowed'));
+    h('div', { className: 'text-secondary small' }, t('Highlighted: running channel and the span of its width · amber outline: radar (DFS) channel · struck: not allowed')));
 }

@@ -68,11 +68,13 @@ export function hashDetail(name, role = 'prf') {
 
 // "ECP_384" -> "ECP-384 · group 20".
 export function keName(name) {
-  if (!name) return 'none';
+  if (!name) return t('none');
   const group = DH_GROUP[name];
-  return `${name.replace(/_/g, '-')}${group ? ` · group ${group}` : ''}`;
+  const plain = name.replace(/_/g, '-');
+  return group ? t('{name} · group {group}', { name: plain, group }) : plain;
 }
 
+// What each known key-exchange group offers.
 const KE_DETAIL = {
   MODP_768: '768-bit finite-field DH (~64-bit security) — broken, avoid',
   MODP_1024: '1024-bit finite-field DH (~80-bit security) — weak, avoid',
@@ -114,6 +116,9 @@ export function authDetail(cls) {
   if (/eap/i.test(cls)) return t('Extensible Authentication Protocol');
   return cls;
 }
+
+// The name a connection is listed under: a second IKE SA of the same connection carries its id.
+export const connTitle = conn => conn.instance != null ? `${conn.name} #${conn.instance}` : conn.name;
 
 // Badge kind for a connection's session or SA state (strongSwan state names).
 export const stateKind = s => s === 'ESTABLISHED' || s === 'INSTALLED' ? 'success'

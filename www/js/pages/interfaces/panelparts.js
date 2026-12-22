@@ -27,13 +27,13 @@ export function optionList({ name, items, value, disabled, onPick, none }) {
   const list = h('div', { className: 'form-selectgroup form-selectgroup-boxes d-flex flex-column flex-nowrap overflow-y-auto p-1', style: 'max-height: 26rem', role: 'radiogroup' }, all.map(item => {
     const on = item.value === value;
     const input = h('input', { className: 'form-selectgroup-input', type: 'radio', name, value: item.value, checked: on, disabled, onchange: () => onPick(item.value) });
-    return h('label', { className: `np-opt form-selectgroup-item flex-shrink-0${on ? ' on' : ''}${disabled ? ' off opacity-75' : ''}` }, input,
+    return h('label', { className: `np-opt form-selectgroup-item flex-shrink-0${on ? ' on' : ''}${disabled ? ' off' : ''}` }, input,
       h('div', { className: 'form-selectgroup-label d-flex align-items-start gap-3 p-2' },
         h('span', { className: 'form-selectgroup-check flex-shrink-0 mt-1' }),
         h('div', { className: 'vstack gap-1 text-break' },
           h('div', { className: 'd-flex flex-wrap align-items-center gap-1 column-gap-2' }, h('strong', { className: 'font-monospace' }, item.title),
             item.kind && item.kind !== 'none' ? badge(KIND_LABEL[item.kind] ?? item.kind, item.kind === 'unknown' ? 'warning' : '') : null,
-            item.up != null ? h('span', { className: `status-dot ${item.up ? 'status-green' : 'status-secondary'}`, title: item.up ? 'up' : 'down' }) : null),
+            item.up != null ? h('span', { className: `status-dot ${item.up ? 'status-green' : 'status-secondary'}`, title: item.up ? t('up') : t('down') }) : null),
           item.what ? h('div', { className: 'text-secondary small' }, tr(item.what)) : null,
           item.kind === 'none' || !item.usedBy.length ? null : h('div', { className: 'text-secondary small' }, t('Used by: {list}', { list: item.usedBy.join(', ') })),
           item.warn ? h('div', { className: 'text-warning small' }, tr(item.warn)) : null)));
@@ -56,7 +56,7 @@ export function protoCards({ current, disabled, onPick, dropped, cols }) {
       drops.length ? h('div', { className: 'text-warning small' }, t('Switching drops: {list}.', { list: drops.join(', ') })) : null);
     button.dataset.proto = c.id;
     return button;
-  }), 'Protocol', cols);
+  }), t('Protocol'), cols);
 }
 
 // A choice that is a small Tabler card and a radio button (`role="radio"`, `aria-checked`): the chosen one has the primary border and tint.

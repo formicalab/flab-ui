@@ -3,6 +3,7 @@
 // configuration fields are all worked out here; the view only draws them.
 import { fmtNum, fmtSpan } from '../../core/format.js';
 import { valueOf } from '../../core/fields.js';
+import { t, tn } from '../../core/i18n.js';
 import { DNSMASQ_AREAS, DNSMASQ_FIELDS, UNBOUND_AREAS, UNBOUND_FIELDS, ZONE_FIELDS } from './schema.js';
 
 // Display name of each engine.
@@ -97,10 +98,10 @@ function cacheShare(data) {
   const s = data.stats;
   if (data.engine === 'dnsmasq') {
     const p = s ? pct(s.local_answered, s.forwarded + s.local_answered) : null;
-    return { label: 'Answered locally', pct: p, sub: s ? `from the cache and local names · ${fmtNum(s.forwarded)} forwarded` : 'counters not available' };
+    return { label: t('Answered locally'), pct: p, sub: s ? t('from the cache and local names · {n} forwarded', { n: fmtNum(s.forwarded) }) : t('counters not available') };
   }
   const p = s ? pct(s.cache_hits, s.cache_hits + s.cache_misses) : null;
-  return { label: 'Answered from cache', pct: p, sub: s && s.cache_hits != null ? `${fmtNum(s.cache_hits)} hits · ${fmtNum(s.cache_misses)} misses` : (data.engine ? 'statistics not available' : 'no resolver is running') };
+  return { label: t('Answered from cache'), pct: p, sub: s && s.cache_hits != null ? t('{hits} hits · {misses} misses', { hits: fmtNum(s.cache_hits), misses: fmtNum(s.cache_misses) }) : (data.engine ? t('statistics not available') : t('no resolver is running')) };
 }
 
 // The default forwarders (the servers of the "." zone), without a "local only" marker.
@@ -133,18 +134,22 @@ export function wanResolvers(data) {
 // A sentence that says whether the resolver really asks the resolvers from the WAN, and why (see wanResolvers).
 export function wanNote(data) {
   const w = wanResolvers(data);
-  if (w.verdict === 'none') return 'The WAN connection (DHCP, PPP or router advertisements) gave no resolver, or the router has no WAN lease, so there is nothing to ask.';
+  if (w.verdict === 'none') return t('The WAN connection (DHCP, PPP or router advertisements) gave no resolver, or the router has no WAN lease, so there is nothing to ask.');
   if (subject(data) === 'dnsmasq') {
     return w.verdict === 'used'
-      ? 'dnsmasq asks them in addition to its own servers (option noresolv is not set).'
-      : 'dnsmasq ignores them: option noresolv is set, so it asks only its own servers.';
+      ? t('dnsmasq asks them in addition to its own servers (option noresolv is not set).')
+      : t('dnsmasq ignores them: option noresolv is set, so it asks only its own servers.');
   }
   if (w.verdict === 'unused') {
-    return `Unbound does not ask them: ${defaultForwarders(data).length ? 'it sends queries to its own forwarders' : 'it resolves names itself, from the root servers'}. To use them, set option resolv_conf '1' on a forward zone.`;
+    return defaultForwarders(data).length
+      ? t('Unbound does not ask them: it sends queries to its own forwarders. To use them, set option resolv_conf \'1\' on a forward zone.')
+      : t('Unbound does not ask them: it resolves names itself, from the root servers. To use them, set option resolv_conf \'1\' on a forward zone.');
   }
-  const names = w.zones.map(z => (z === '.' ? 'every name without a zone of its own' : z));
-  const shown = names.length > 3 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more` : names.join(', ');
-  return `Unbound asks ${w.verdict === 'used' ? 'them' : 'some of them'} through a forward zone with option resolv_conf '1', for ${shown}.`;
+  const names = w.zones.map(z => (z === '.' ? t('every name without a zone of its own') : z));
+  const shown = names.length > 3 ? t('{list} and {n} more', { list: names.slice(0, 3).join(', '), n: names.length - 3 }) : names.join(', ');
+  return w.verdict === 'used'
+    ? t('Unbound asks them through a forward zone with option resolv_conf \'1\', for {zones}.', { zones: shown })
+    : t('Unbound asks some of them through a forward zone with option resolv_conf \'1\', for {zones}.', { zones: shown });
 }
 
 // How many upstream servers the resolver can use: the default forwarders and the ones learned from the WAN that it really
@@ -159,10 +164,10 @@ function upstreamCounts(data) {
 // DNSSEC as { text, sub, kind } for its summary card: Validating, Off, Not supported, or unknown.
 function dnssecInfo(data) {
   const d = data.dnssec ?? {};
-  if (!subject(data) || d.supported == null) return { text: '–', sub: 'no resolver', kind: '' };
-  if (d.supported === false) return { text: 'Not supported', sub: 'this build of dnsmasq has no DNSSEC', kind: 'none' };
-  if (d.enabled) return { text: 'Validating', sub: 'answers are checked against their signatures', kind: 'on' };
-  return { text: 'Off', sub: 'answers are not checked', kind: 'off' };
+  if (!subject(data) || d.supported == null) return { text: '–', sub: t('no resolver'), kind: '' };
+  if (d.supported === false) return { text: t('Not supported'), sub: t('this build of dnsmasq has no DNSSEC'), kind: 'none' };
+  if (d.enabled) return { text: t('Validating'), sub: t('answers are checked against their signatures'), kind: 'on' };
+  return { text: t('Off'), sub: t('answers are not checked'), kind: 'off' };
 }
 
 // The six summary cards as [{ label, value, sub, cls }], from the reply (any engine, or none).
@@ -174,19 +179,19 @@ export function summary(data) {
   let resolver;
   if (e) {
     const other = e === 'unbound' ? 'dnsmasq' : 'unbound';
-    const also = data.engines?.[other]?.running ? ` · ${engineName(other)} also runs (port ${data.engines[other].port})` : '';
-    resolver = { label: 'Resolver', value: name, sub: [data.version, data.uptime != null ? `up ${fmtSpan(data.uptime)}` : null].filter(Boolean).join(' · ') + also, cls: '' };
+    const also = data.engines?.[other]?.running ? ` · ${t('{name} also runs (port {port})', { name: engineName(other), port: data.engines[other].port })}` : '';
+    resolver = { label: t('Resolver'), value: name, sub: [data.version, data.uptime != null ? t('up {dur}', { dur: fmtSpan(data.uptime) }) : null].filter(Boolean).join(' · ') + also, cls: '' };
   } else if (data.configured) {
-    resolver = { label: 'Resolver', value: 'Stopped', sub: `${name} is installed but not running`, cls: 'text-danger' };
+    resolver = { label: t('Resolver'), value: t('Stopped'), sub: t('{name} is installed but not running', { name }), cls: 'text-danger' };
   } else {
-    resolver = { label: 'Resolver', value: 'None', sub: 'no DNS resolver is installed', cls: 'text-danger' };
+    resolver = { label: t('Resolver'), value: t('None'), sub: t('no DNS resolver is installed'), cls: 'text-danger' };
   }
 
   const total = totalQueries(data);
   const rate = perMinute(total, s?.since);
   const queries = {
-    label: 'Queries', value: total == null ? '–' : fmtNum(total),
-    sub: total == null ? (e ? 'counters not available' : 'nothing is counting') : `since start${rate != null ? ` · ${rate < 10 ? rate.toFixed(1) : fmtNum(Math.round(rate))} per minute` : ''}`, cls: '',
+    label: t('Queries'), value: total == null ? '–' : fmtNum(total),
+    sub: total == null ? (e ? t('counters not available') : t('nothing is counting')) : `${t('since start')}${rate != null ? ` · ${t('{rate} per minute', { rate: rate < 10 ? rate.toFixed(1) : fmtNum(Math.round(rate)) })}` : ''}`, cls: '',
   };
 
   const cache = cacheShare(data);
@@ -194,20 +199,21 @@ export function summary(data) {
 
   let timing;
   if (e === 'dnsmasq') {
-    timing = { label: 'Forwarded upstream', value: s?.forwarded != null ? fmtNum(s.forwarded) : '–', sub: 'dnsmasq does not report resolution times', cls: '' };
+    timing = { label: t('Forwarded upstream'), value: s?.forwarded != null ? fmtNum(s.forwarded) : '–', sub: t('dnsmasq does not report resolution times'), cls: '' };
   } else {
     const avg = s?.recursion_avg_ms;
     timing = {
-      label: 'Resolution time', value: avg != null ? `${fmtMs(avg)} ms` : '–',
-      sub: avg != null ? `median ${fmtMs(s.recursion_median_ms)} ms · for answers that were not cached` : (e ? (s ? 'no upstream answer yet' : 'statistics not available') : 'no resolver is running'), cls: '',
+      label: t('Resolution time'), value: avg != null ? `${fmtMs(avg)} ms` : '–',
+      sub: avg != null ? t('median {ms} ms · for answers that were not cached', { ms: fmtMs(s.recursion_median_ms) }) : (e ? (s ? t('no upstream answer yet') : t('statistics not available')) : t('no resolver is running')), cls: '',
     };
   }
 
   const up = upstreamCounts(data);
+  const fromWan = () => t('{n} from the WAN', { n: up.wan });
   let upstream;
-  if (!subject(data)) upstream = { label: 'Upstream servers', value: '–', sub: 'no resolver', cls: '' };
-  else if (subject(data) === 'unbound' && !up.defaults) upstream = { label: 'Upstream servers', value: 'Recursive', sub: `asks the root servers itself${up.wan ? ` · ${up.wan} from the WAN` : ''}`, cls: '' };
-  else upstream = { label: 'Upstream servers', value: fmtNum(up.total), sub: `${up.defaults} default forwarder${up.defaults === 1 ? '' : 's'} · ${up.wan} from the WAN`, cls: up.total ? '' : 'text-danger' };
+  if (!subject(data)) upstream = { label: t('Upstream servers'), value: '–', sub: t('no resolver'), cls: '' };
+  else if (subject(data) === 'unbound' && !up.defaults) upstream = { label: t('Upstream servers'), value: t('Recursive'), sub: `${t('asks the root servers itself')}${up.wan ? ` · ${fromWan()}` : ''}`, cls: '' };
+  else upstream = { label: t('Upstream servers'), value: fmtNum(up.total), sub: `${tn('{n} default forwarder', '{n} default forwarders', up.defaults)} · ${fromWan()}`, cls: up.total ? '' : 'text-danger' };
 
   const d = dnssecInfo(data);
   const dnssec = { label: 'DNSSEC', value: d.text, sub: d.sub, cls: d.kind === 'off' ? 'text-warning' : '' };
@@ -235,45 +241,57 @@ export function findings(data) {
   const installed = ['unbound', 'dnsmasq'].filter(n => engines[n]?.installed);
 
   if (!e) {
-    if (installed.length) add('bad', 'stopped', `${installed.map(engineName).join(' and ')} ${installed.length > 1 ? 'are' : 'is'} installed but not running, so this router answers no DNS queries. Start the service from the Services page.`);
-    else add('bad', 'none', 'No DNS resolver is running or installed (neither Unbound nor dnsmasq), so clients cannot resolve names through this router.');
+    const stopped = installed.map(engineName);
+    if (stopped.length > 1) add('bad', 'stopped', t('{first} and {second} are installed but not running, so this router answers no DNS queries. Start the service from the Services page.', { first: stopped[0], second: stopped[1] }));
+    else if (stopped.length) add('bad', 'stopped', t('{name} is installed but not running, so this router answers no DNS queries. Start the service from the Services page.', { name: stopped[0] }));
+    else add('bad', 'none', t('No DNS resolver is running or installed (neither Unbound nor dnsmasq), so clients cannot resolve names through this router.'));
     return finish(list, data);
   }
 
   const other = e === 'unbound' ? 'dnsmasq' : 'unbound';
-  if (!data.listeners?.some(l => l.port === 53)) add('warn', 'no-port-53', `${engineName(e)} is running, but nothing listens on port 53, so clients cannot use it unless another rule redirects their queries.`);
+  if (!data.listeners?.some(l => l.port === 53)) add('warn', 'no-port-53', t('{name} is running, but nothing listens on port 53, so clients cannot use it unless another rule redirects their queries.', { name: engineName(e) }));
   if (engines[other]?.running) {
     const o = engines[other];
-    add('info', 'both', `${engineName(other)} also runs (port ${o.port}) next to ${engineName(e)}${e === 'unbound' && o.port !== 53 ? ', which answers on port 53; it only sees queries that are forwarded to it' : ''}.`);
+    const vars = { other: engineName(other), port: o.port, name: engineName(e) };
+    add('info', 'both', e === 'unbound' && o.port !== 53
+      ? t('{other} also runs (port {port}) next to {name}, which answers on port 53; it only sees queries that are forwarded to it.', vars)
+      : t('{other} also runs (port {port}) next to {name}.', vars));
   }
 
   const dn = data.dnssec ?? {};
-  if (dn.supported === false) add('info', 'dnssec-unsupported', `This build of ${engineName(e)} has no DNSSEC support, so answers are not validated.`);
-  else if (dn.supported && !dn.enabled) add('warn', 'dnssec-off', `DNSSEC validation is off: ${engineName(e)} cannot tell a forged answer from a real one${e === 'unbound' ? " (option validator '1' in /etc/config/unbound turns it on)" : " (option dnssec '1' in /etc/config/dhcp turns it on)"}.`);
+  if (dn.supported === false) add('info', 'dnssec-unsupported', t('This build of {name} has no DNSSEC support, so answers are not validated.', { name: engineName(e) }));
+  else if (dn.supported && !dn.enabled) add('warn', 'dnssec-off', e === 'unbound'
+    ? t('DNSSEC validation is off: {name} cannot tell a forged answer from a real one (option validator \'1\' in /etc/config/unbound turns it on).', { name: engineName(e) })
+    : t('DNSSEC validation is off: {name} cannot tell a forged answer from a real one (option dnssec \'1\' in /etc/config/dhcp turns it on).', { name: engineName(e) }));
 
-  if (String(effective(data, 'rebind_protection')) === '0') add('warn', 'rebind-off', 'Rebind protection is off: a public name can be made to resolve to a private address, which lets a web page reach devices on the LAN.');
+  if (String(effective(data, 'rebind_protection')) === '0') add('warn', 'rebind-off', t('Rebind protection is off: a public name can be made to resolve to a private address, which lets a web page reach devices on the LAN.'));
 
   const up = upstreamCounts(data);
-  if (e === 'dnsmasq' && !up.total) add('bad', 'no-upstream', 'dnsmasq has no upstream servers (no server option, and the WAN resolvers are ignored or missing), so it can only answer local names.');
+  if (e === 'dnsmasq' && !up.total) add('bad', 'no-upstream', t('dnsmasq has no upstream servers (no server option, and the WAN resolvers are ignored or missing), so it can only answer local names.'));
 
   const forwards = data.forwards ?? [];
   const clearDefault = forwards.find(f => f.zone === '.' && clearText(f, e));
-  if (clearDefault) add('info', 'clear-text', `Queries are forwarded in clear text to a public resolver (${clearDefault.servers.slice(0, 3).join(', ')}${clearDefault.servers.length > 3 ? ', …' : ''}): everyone on the path can read every name looked up${e === 'unbound' ? " (option tls_upstream '1' on the forward zone turns on DNS over TLS)" : ''}.`);
+  if (clearDefault) {
+    const servers = `${clearDefault.servers.slice(0, 3).join(', ')}${clearDefault.servers.length > 3 ? ', …' : ''}`;
+    add('info', 'clear-text', e === 'unbound'
+      ? t('Queries are forwarded in clear text to a public resolver ({servers}): everyone on the path can read every name looked up (option tls_upstream \'1\' on the forward zone turns on DNS over TLS).', { servers })
+      : t('Queries are forwarded in clear text to a public resolver ({servers}): everyone on the path can read every name looked up.', { servers }));
+  }
   const clearZones = forwards.filter(f => f.zone !== '.' && clearText(f, e));
-  if (clearZones.length) add('info', 'clear-text-zones', `${clearZones.length} conditional zone${clearZones.length === 1 ? '' : 's'} (${clearZones.slice(0, 3).map(z => z.zone).join(', ')}${clearZones.length > 3 ? ', …' : ''}) ${clearZones.length === 1 ? 'is' : 'are'} forwarded in clear text to public addresses.`);
+  if (clearZones.length) add('info', 'clear-text-zones', tn('{n} conditional zone ({zones}) is forwarded in clear text to public addresses.', '{n} conditional zones ({zones}) are forwarded in clear text to public addresses.', clearZones.length, { zones: `${clearZones.slice(0, 3).map(z => z.zone).join(', ')}${clearZones.length > 3 ? ', …' : ''}` }));
 
   const s = data.stats;
-  if (e === 'unbound' && engines.unbound?.control === false) add('warn', 'no-stats', "unbound-control is not enabled, so the counters, the forwarders and the local names cannot be read. Set option unbound_control '1' in /etc/config/unbound and restart unbound.");
-  if (e === 'dnsmasq' && !s) add('info', 'no-stats', 'dnsmasq reports no counters: its ubus object dnsmasq.metrics did not answer (dnsmasq must be built with UBus).');
+  if (e === 'unbound' && engines.unbound?.control === false) add('warn', 'no-stats', t('unbound-control is not enabled, so the counters, the forwarders and the local names cannot be read. Set option unbound_control \'1\' in /etc/config/unbound and restart unbound.'));
+  if (e === 'dnsmasq' && !s) add('info', 'no-stats', t('dnsmasq reports no counters: its ubus object dnsmasq.metrics did not answer (dnsmasq must be built with UBus).'));
 
   if (s && e === 'unbound') {
     const answers = Object.values(s.rcodes ?? {}).reduce((a, b) => a + b, 0);
-    if (s.rcodes?.SERVFAIL && answers >= MIN_SAMPLE && s.rcodes.SERVFAIL / answers > 0.05) add('warn', 'servfail', `${fmtPct(pct(s.rcodes.SERVFAIL, answers))} of the answers are SERVFAIL (${fmtNum(s.rcodes.SERVFAIL)} of ${fmtNum(answers)}): an upstream server fails or does not answer, or DNSSEC validation fails.`);
-    if (s.bogus > 0) add('warn', 'bogus', `${fmtNum(s.bogus)} answer${s.bogus === 1 ? '' : 's'} failed DNSSEC validation (bogus): a zone is misconfigured, the clock is wrong, or an answer was forged.`);
-    if (s.ratelimited > 0) add('warn', 'ratelimited', `${fmtNum(s.ratelimited)} quer${s.ratelimited === 1 ? 'y was' : 'ies were'} dropped by rate limiting (${clientRateLimit(effective(data, 'rate_limit')) ?? '?'} per second and client).`);
+    if (s.rcodes?.SERVFAIL && answers >= MIN_SAMPLE && s.rcodes.SERVFAIL / answers > 0.05) add('warn', 'servfail', t('{pct} of the answers are SERVFAIL ({count} of {total}): an upstream server fails or does not answer, or DNSSEC validation fails.', { pct: fmtPct(pct(s.rcodes.SERVFAIL, answers)), count: fmtNum(s.rcodes.SERVFAIL), total: fmtNum(answers) }));
+    if (s.bogus > 0) add('warn', 'bogus', tn('{n} answer failed DNSSEC validation (bogus): a zone is misconfigured, the clock is wrong, or an answer was forged.', '{n} answers failed DNSSEC validation (bogus): a zone is misconfigured, the clock is wrong, or an answer was forged.', s.bogus, { n: fmtNum(s.bogus) }));
+    if (s.ratelimited > 0) add('warn', 'ratelimited', tn('{n} query was dropped by rate limiting ({limit} per second and client).', '{n} queries were dropped by rate limiting ({limit} per second and client).', s.ratelimited, { n: fmtNum(s.ratelimited), limit: clientRateLimit(effective(data, 'rate_limit')) ?? '?' }));
   }
   if (s && e === 'dnsmasq' && s.forwarded >= MIN_SAMPLE && s.unanswered / s.forwarded > 0.02)
-    add('warn', 'unanswered', `${fmtNum(s.unanswered)} of ${fmtNum(s.forwarded)} forwarded queries (${fmtPct(pct(s.unanswered, s.forwarded))}) got no answer from the upstream servers.`);
+    add('warn', 'unanswered', t('{count} of {total} forwarded queries ({pct}) got no answer from the upstream servers.', { count: fmtNum(s.unanswered), total: fmtNum(s.forwarded), pct: fmtPct(pct(s.unanswered, s.forwarded)) }));
   return finish(list, data);
 }
 
@@ -282,7 +300,7 @@ export function findings(data) {
 function finish(list, data) {
   const covered = /unbound-control is not enabled|dnsmasq reported no counters/;
   for (const w of data.warnings ?? []) if (!covered.test(w)) list.push({ level: 'info', key: 'plugin', text: w });
-  if (data.truncated?.forwards) list.push({ level: 'info', key: 'truncated-forwards', text: 'The router has more forwarders than the page lists; only the first 500 are shown.' });
+  if (data.truncated?.forwards) list.push({ level: 'info', key: 'truncated-forwards', text: t('The router has more forwarders than the page lists; only the first 500 are shown.') });
   const rank = { bad: 0, warn: 1, info: 2 };
   return list.map((f, i) => [f, i]).sort((a, b) => rank[a[0].level] - rank[b[0].level] || a[1] - b[1]).map(x => x[0]);
 }
@@ -319,7 +337,7 @@ export const FLAG_WORDS = {
 };
 
 // The words for a list of flags (an unknown flag is shown as it is).
-export const flagWords = flags => flags.map(f => FLAG_WORDS[f] ?? f);
+export const flagWords = flags => flags.map(f => (FLAG_WORDS[f] ? t(FLAG_WORDS[f]) : f));
 
 // What each flag means to the person reading the table (the tooltip of its badge and a line of the legend).
 export const FLAG_HINTS = {
@@ -333,11 +351,11 @@ export const FLAG_HINTS = {
 // What "clear text" means, for the tooltip of the badge and the legend. A server counts as public when its address is not private
 // (not 10.x, 172.16 to 31.x, 192.168.x, loopback, link-local, shared 100.64.x or unique-local IPv6).
 export const clearTextHint = engine => (engine === 'dnsmasq'
-  ? 'This server has a public address and dnsmasq sends it the queries unencrypted: everyone on the path (your provider and anyone between) can read every name looked up. dnsmasq cannot encrypt them itself; forward to a local DNS over HTTPS or TLS proxy instead (a server on 127.0.0.1 is not flagged).'
-  : 'This server has a public address and the zone does not use TLS, so the queries are sent unencrypted: everyone on the path (your provider and anyone between) can read every name looked up. Turn on "Use TLS" in the zone (the server must support DNS over TLS). Servers on private addresses are not flagged, because that traffic stays inside your networks.');
+  ? t('This server has a public address and dnsmasq sends it the queries unencrypted: everyone on the path (your provider and anyone between) can read every name looked up. dnsmasq cannot encrypt them itself; forward to a local DNS over HTTPS or TLS proxy instead (a server on 127.0.0.1 is not flagged).')
+  : t('This server has a public address and the zone does not use TLS, so the queries are sent unencrypted: everyone on the path (your provider and anyone between) can read every name looked up. Turn on "Use TLS" in the zone (the server must support DNS over TLS). Servers on private addresses are not flagged, because that traffic stays inside your networks.'));
 
 // The values a form for one Unbound zone section starts from (the fields are ZONE_FIELDS in schema.js), from an entry of the
-// reply's `forward_uci`: one value per field as core/fields.js reads them. This is the draft an editing page would change.
+// reply's `forward_uci`: one value per field as core/fields.js reads them. zones.js builds its draft of the zones from it.
 export function zoneDraft(entry) {
   const raw = { zone_type: entry.type ?? '', enabled: entry.enabled ? '1' : '0', zone_name: entry.zones, server: entry.servers, ...(entry.options ?? {}) };
   return Object.fromEntries(ZONE_FIELDS.map(f => [f.key, valueOf(f, raw[f.key])]));
@@ -444,29 +462,48 @@ function areaSummary(engine, id, fields, draft) {
   // The value in force: the one set, else the package's default.
   const eff = key => (draft[key] === '' ? field(key)?.default : draft[key]);
   // The value in force as text: its label when the field has one for it, else the raw value.
-  const word = key => { const f = field(key); const v = eff(key); return f?.labels?.[v] ?? String(v ?? ''); };
-  // 'on' or 'off' for the value in force of a switch.
-  const on = key => (eff(key) ? 'on' : 'off');
+  const word = key => { const f = field(key); const v = eff(key); return f?.labels?.[v] ? t(f.labels[v]) : String(v ?? ''); };
+  // A switch of an area in words.
+  const dnssec = on => (on ? t('DNSSEC on') : t('DNSSEC off'));
+  const clients = local => (local ? t('local clients only') : t('any client'));
   if (engine === 'unbound' && id === 'general') {
     const lan = draft.iface_lan?.length ?? 0;
-    return `port ${eff('listen_port')} · ${lan ? `${lan} LAN interface${lan === 1 ? '' : 's'}` : 'LAN interfaces from DHCP'} · remote control: ${word('unbound_control').toLowerCase()} · ${eff('extended_stats') ? 'extended' : 'basic'} statistics`;
+    return [
+      t('port {port}', { port: eff('listen_port') }),
+      lan ? tn('{n} LAN interface', '{n} LAN interfaces', lan) : t('LAN interfaces from DHCP'),
+      t('remote control: {value}', { value: word('unbound_control').toLowerCase() }),
+      eff('extended_stats') ? t('extended statistics') : t('basic statistics'),
+    ].join(' · ');
   }
   if (engine === 'unbound' && id === 'security') {
-    return `DNSSEC ${on('validator')} · rebind protection: ${word('rebind_protection').toLowerCase()} · ${eff('localservice') ? 'local clients only' : 'any client'} · ${clientRateLimit(eff('rate_limit')) ? `${clientRateLimit(eff('rate_limit'))} queries/s per client` : 'no rate limit'}`;
+    const limit = clientRateLimit(eff('rate_limit'));
+    return [
+      dnssec(eff('validator')),
+      t('rebind protection: {value}', { value: word('rebind_protection').toLowerCase() }),
+      clients(eff('localservice')),
+      limit ? t('{n} queries/s per client', { n: limit }) : t('no rate limit'),
+    ].join(' · ');
   }
   if (engine === 'dnsmasq' && id === 'general') {
     const n = draft.interface?.length ?? 0;
-    return `port ${eff('port')} · ${n ? `${n} interface${n === 1 ? '' : 's'}` : 'every interface'} · ${eff('noresolv') ? 'its own servers only' : 'WAN resolvers used'}`;
+    return [
+      t('port {port}', { port: eff('port') }),
+      n ? tn('{n} interface', '{n} interfaces', n) : t('every interface'),
+      eff('noresolv') ? t('its own servers only') : t('WAN resolvers used'),
+    ].join(' · ');
   }
   if (engine === 'dnsmasq' && id === 'security') {
-    return `DNSSEC ${on('dnssec')} · rebind protection ${on('rebind_protection')} · ${eff('localservice') ? 'local clients only' : 'any client'}`;
+    return [
+      dnssec(eff('dnssec')),
+      eff('rebind_protection') ? t('rebind protection on') : t('rebind protection off'),
+      clients(eff('localservice')),
+    ].join(' · ');
   }
   return '';
 }
 
 // The values the controls start from: one per field, as core/fields.js reads them (a boolean with the package's default
-// when the option is absent, a list, or a string that is '' when the option is not set). This is the draft an editing
-// page would change; here it is only displayed.
+// when the option is absent, a list, or a string that is '' when the option is not set). edit.js keeps them as the draft.
 export function configDraft(data) {
   return Object.fromEntries(configFields(data).map(f => [f.key, valueOf(f, data.config?.[f.key])]));
 }

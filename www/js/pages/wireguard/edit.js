@@ -5,8 +5,9 @@
 import { h } from '../../core/dom.js';
 import { copyButton } from '../../core/clipboard.js';
 import { openDialog } from '../../core/modal.js';
-import { button, datagrid, mono } from '../../core/ui.js';
+import { button, extraOptions } from '../../core/ui.js';
 import { fieldRow } from '../../core/forms.js';
+import { t } from '../../core/i18n.js';
 import { generateKeyPair, generatePresharedKey, isKey, keySupport, publicKeyOf } from './keys.js';
 import { IFACE_FIELDS, PEER_FIELDS } from './schema.js';
 
@@ -33,7 +34,7 @@ function derivedKey(values) {
   const text = values.private_key.trim();
   if (isKey(text)) {
     publicKeyOf(text).then(pub => out.replaceChildren(
-      h('span', { className: 'text-secondary' }, 'The public key that goes with this private key: '), h('span', { className: 'font-monospace text-break wg-key' }, pub), copyButton(pub)))
+      h('span', { className: 'text-secondary' }, t('The public key that goes with this private key: ')), h('span', { className: 'font-monospace text-break wg-key' }, pub), copyButton(pub)))
       .catch(() => {});
   }
   return out;
@@ -56,7 +57,7 @@ function keyControl(ctx, f, id, values, stored, label, make) {
   keySupport().then(support => {
     if (support) return;
     generate.disabled = true;
-    message.textContent = 'This browser cannot make keys (it needs a secure connection and a secure random number generator), so paste a key made with wg genkey.';
+    message.textContent = t('This browser cannot make keys (it needs a secure connection and a secure random number generator), so paste a key made with wg genkey.');
   });
   return h('div', { className: 'set-field wg-keyfield' }, control(ctx, field, id, values),
     h('div', { className: 'd-flex align-items-center flex-wrap gap-2 mt-2' }, generate, message),
@@ -68,10 +69,7 @@ function keyControl(ctx, f, id, values, stored, label, make) {
 function otherOptions(values, fields, skip = []) {
   const known = new Set([...fields.map(f => f.key), ...skip]);
   const rows = Object.entries(values).filter(([k]) => !known.has(k)).map(([k, v]) => [k, [].concat(v).join(' ')]);
-  if (!rows.length) return null;
-  return h('div', { className: 'wg-extra border-top pt-3' },
-    h('p', { className: 'text-secondary mb-2' }, 'Other options of this section in /etc/config/network. This page has no control for them; change them in the file or on the Devices and Interfaces page.'),
-    datagrid(rows.map(([k, v]) => [mono(k), mono(v)])));
+  return extraOptions(rows, '/etc/config/network', 'wg-extra');
 }
 
 //#endregion
@@ -83,8 +81,8 @@ function nameControl(ctx, id, form) {
   const input = h('input', { className: 'form-control form-control-sm', value: form.name, placeholder: 'wg0', spellcheck: false, autocomplete: 'off', disabled: !ctx.canEdit,
     oninput: e => { form.name = e.target.value; ctx.touched(); } });
   ctx.inputs[`${id}:name`] = input;
-  return h('div', { className: 'set-field' }, h('label', { className: 'form-label' }, 'Interface name'), input,
-    h('div', { className: 'text-secondary set-hint' }, 'The name of the interface in /etc/config/network and of the network device. Letters, digits and underscores, at most 15; it cannot be changed once saved.'));
+  return h('div', { className: 'set-field' }, h('label', { className: 'form-label' }, t('Interface name')), input,
+    h('div', { className: 'text-secondary set-hint' }, t('The name of the interface in /etc/config/network and of the network device. Letters, digits and underscores, at most 15; it cannot be changed once saved.')));
 }
 
 // The controls of an interface's settings, one under the other. `form` is { name?, values } (the copy the panel edits), `key` the control name of the

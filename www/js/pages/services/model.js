@@ -1,14 +1,19 @@
 // Pure model of the Services page: merges the init scripts with procd's service list, decides which actions a row
 // offers, which ones need a confirmation (and what to tell the user), and describes the outcome of a call.
 // No DOM access, so it is unit-tested on its own.
+import { t } from '../../core/i18n.js';
 
 // The actions a service can be given, and how they read in a button and in a sentence. enable and disable change whether
 // the service starts at boot; they do not start or stop it.
 export const ACTIONS = ['start', 'stop', 'restart', 'enable', 'disable'];
 export const LABELS = { start: 'Start', stop: 'Stop', restart: 'Restart', enable: 'Enable', disable: 'Disable' };
-const PAST = { start: 'started', stop: 'stopped', restart: 'restarted', enable: 'enabled at boot', disable: 'disabled at boot' };
+// The sentence after a successful call.
+const DONE = { start: '{name} started.', stop: '{name} stopped.', restart: '{name} restarted.', enable: '{name} enabled at boot.', disable: '{name} disabled at boot.' };
 // The same while the call runs.
 export const PROGRESS = { start: 'Starting', stop: 'Stopping', restart: 'Restarting', enable: 'Enabling', disable: 'Disabling' };
+
+// "Restart dnsmasq": an action and the service it is for.
+export const actionName = (action, name) => t('{action} {name}', { action: t(LABELS[action]), name });
 
 // Services whose stop, restart or disabling at boot can lock the user out or cut the connection, and what to tell the user first.
 // `end: true` marks the calls that end the signed-in session (rpcd keeps the sessions in memory).
@@ -64,7 +69,7 @@ const RISKS = {
 // The warning to show before `action` runs on `name`: { level, end, title, text }, or null when it needs none.
 export function riskOf(name, action) {
   const r = RISKS[name]?.[action];
-  return r ? { level: r.level, end: Boolean(r.end), title: `${LABELS[action]} ${name}?`, text: r.text } : null;
+  return r ? { level: r.level, end: Boolean(r.end), title: t('{action} {name}?', { action: t(LABELS[action]), name }), text: t(r.text) } : null;
 }
 
 // procd's `service list` reply as { name: { running, pids } }. A service is running when it has instances and all
@@ -150,16 +155,17 @@ export function actionsFor(row) {
 // { kind: 'ok' | 'bad' | 'info', text, output, end }. `end` is true when the call ends the signed-in session.
 export function describeOutcome(name, action, reply, error) {
   const risk = riskOf(name, action);
-  if (error) return { kind: 'bad', text: `${LABELS[action]} ${name} failed: ${error}`, output: '', end: false };
+  const failed = why => ({ kind: 'bad', text: t('{action} {name} failed: {error}', { action: t(LABELS[action]), name, error: why }), end: false });
+  if (error) return { ...failed(error), output: '' };
   if (reply?.detached) {
     return {
       kind: 'info',
-      text: `${LABELS[action]} ${name} was requested. It runs in the background, so its result is not reported; the list refreshes in a moment.`
-        + (risk?.end ? ' This ends your session: sign in again when the page asks.' : ''),
+      text: t('{action} {name} was requested. It runs in the background, so its result is not reported; the list refreshes in a moment.', { action: t(LABELS[action]), name })
+        + (risk?.end ? ` ${t('This ends your session: sign in again when the page asks.')}` : ''),
       output: '',
       end: Boolean(risk?.end),
     };
   }
-  if (reply?.ok) return { kind: 'ok', text: `${name} ${PAST[action]}.`, output: reply.output ?? '', end: false };
-  return { kind: 'bad', text: `${LABELS[action]} ${name} failed: ${reply?.error ?? 'no reason was given'}`, output: reply?.output ?? '', end: false };
+  if (reply?.ok) return { kind: 'ok', text: t(DONE[action], { name }), output: reply.output ?? '', end: false };
+  return { ...failed(reply?.key ? t(reply.key, reply.vars) : reply?.error ? t(reply.error) : t('no reason was given')), output: reply?.output ?? '' };
 }

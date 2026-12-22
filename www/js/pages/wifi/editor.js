@@ -5,6 +5,7 @@
 import { ubus, optional } from '../../core/ubus.js';
 import { sleep } from '../../core/dom.js';
 import { createEditor } from '../../core/editpage.js';
+import { t } from '../../core/i18n.js';
 import { CONFIG, changesOf, checkApplied, draftFrom, isDirty, plan, problems, upTargets } from './model.js';
 // How long to wait, after a change is applied, for the radios to come back up (the router undoes the change by itself 30
 // seconds after the apply, so this must stay well below that), and how often to look.
@@ -18,12 +19,12 @@ async function waitForRadios(targets) {
   const deadline = Date.now() + RADIO_WAIT_MS;
   for (;;) {
     const hw = await optional(ubus('flab.radio', 'status'));
-    const down = targets.filter(t => {
-      const r = hw?.radios?.find(x => x.name === t.radio);
-      return !(r?.up && !r.pending && !r.retry_failed && t.sections.every(s => r.interfaces.find(i => i.section === s)?.up));
+    const down = targets.filter(target => {
+      const r = hw?.radios?.find(x => x.name === target.radio);
+      return !(r?.up && !r.pending && !r.retry_failed && target.sections.every(s => r.interfaces.find(i => i.section === s)?.up));
     });
     if (!down.length) return;
-    if (Date.now() > deadline) throw new Error(`${down.map(t => t.radio).join(', ')} did not come back up after the change, so it was undone.`);
+    if (Date.now() > deadline) throw new Error(t('{radios} did not come back up after the change, so it was undone.', { radios: down.map(target => target.radio).join(', ') }));
     await sleep(RADIO_POLL_MS);
   }
 }

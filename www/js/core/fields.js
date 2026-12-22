@@ -12,6 +12,7 @@
 // checkbox, with the OpenWrt default when the option is absent) or an array of strings (a list).
 
 import { parseAddress, parseCidr } from './ip.js';
+import { t } from './i18n.js';
 
 //#region Reading UCI
 
@@ -58,9 +59,9 @@ export function normalize(field, v) {
 
 // A value for the review list: on/off, a comma list, the text, or "default" when empty.
 export function show(field, v) {
-  if (field.type === 'bool') return v ? 'on' : 'off';
-  if (field.type === 'list') return v.length ? v.join(', ') : 'none';
-  return v === '' ? 'default' : v.length > 60 ? `${v.slice(0, 57)}…` : v;
+  if (field.type === 'bool') return v ? t('on') : t('off');
+  if (field.type === 'list') return v.length ? v.join(', ') : t('none');
+  return v === '' ? t('default') : v.length > 60 ? `${v.slice(0, 57)}…` : v;
 }
 
 // Whether two normalized values differ.
@@ -71,6 +72,36 @@ export const hasBlankRows = (field, v) => field.type === 'list' && v.length !== 
 
 // UCI booleans are written as '1' / '0'.
 export const flag = b => (b ? '1' : '0');
+
+//#endregion
+
+//#region Free-text options
+// The editors of one section's text options (Squid, Cloudflare Tunnel) compare them as trimmed strings; `fields` are [key, label] pairs.
+
+// A value as a trimmed string; '' when absent.
+export const trimmed = v => (v == null ? '' : String(v).trim());
+
+// Review entries [{ key, label, from, to }] for the options that differ between the router's values and the draft.
+export const textChanges = (fields, before, draft) => fields.flatMap(([key, label]) => {
+  const a = trimmed(before[key]), b = trimmed(draft[key]);
+  return a === b ? [] : [{ key, label, from: a || t('(default)'), to: b || t('(default)') }];
+});
+
+// The values to set and the options to delete (emptied ones) to turn `before` into `draft`.
+export function textPlan(fields, before, draft) {
+  const values = {};
+  const options = [];
+  for (const [key] of fields) {
+    const next = trimmed(draft[key]);
+    if (trimmed(before[key]) === next) continue;
+    if (next) values[key] = next;
+    else options.push(key);
+  }
+  return { values, options };
+}
+
+// The label of the first changed option that `after`, read back once applied, does not hold; null when all were kept.
+export const textNotKept = (fields, before, draft, after) => fields.find(([key]) => trimmed(before[key]) !== trimmed(draft[key]) && trimmed(after[key]) !== trimmed(draft[key]))?.[1] ?? null;
 
 //#endregion
 
@@ -90,47 +121,47 @@ export const validServer = s => HOSTNAME.test(s) || isIp6(s);
 // The checks a field's `check` names: each returns an error message, or null when the value is fine.
 // They run on non-empty values only (an empty value means "not set").
 export const CHECKS = {
-  label: v => (LABEL.test(v) ? null : 'must be one name of letters, digits and hyphens, without dots or spaces'),
-  host: v => (validServer(v) ? null : 'is not a valid host name or IP address'),
-  domain: v => (HOSTNAME.test(v) ? null : 'is not a valid domain name'),
-  ip: v => (parseAddress(v) ? null : 'is not an IP address'),
-  ip4: v => (isIp4(v) ? null : 'is not an IPv4 address'),
-  ip6: v => (isIp6(v) ? null : 'is not an IPv6 address'),
-  ip4ignore: v => (v === 'ignore' || isIp4(v) ? null : 'must be an IPv4 address, or "ignore"'),
-  prefix6: v => (parseCidr(v, { family: 6, bare: 'refuse' }) ? null : 'must be an IPv6 prefix such as 2001:db8::/32'),
-  mac: v => (MAC.test(v) ? null : 'is not a MAC address such as 00:11:22:33:44:55'),
-  duid: v => (/^([0-9A-Fa-f]{2})+(%[0-9A-Fa-f]+)?$/.test(v) ? null : 'must be hexadecimal digits in pairs, optionally followed by %IAID'),
-  hostid: v => (v === 'ignore' || /^[0-9A-Fa-f]{1,16}$/.test(v) ? null : 'must be up to 16 hexadecimal digits, or "ignore"'),
-  duration: v => (v === 'infinite' || /^\d+[smhdw]?$/.test(v) ? null : 'must be a time such as 12h, 30m, 3600 or infinite'),
-  uri: v => (/^https?:\/\/\S+$/.test(v) ? null : 'must be an http or https address'),
-  url: v => (/^[A-Za-z][A-Za-z0-9+.-]*:\/\/\S+$/.test(v) ? null : 'must be an address such as tftp://[fd11::1]/pxe.efi'),
-  dnr: v => (/^\d{1,5}\s+[A-Za-z0-9.-]+(\s+\S+)*$/.test(v) && +v.split(/\s+/)[0] <= 65535 ? null : 'must be "priority domain-name [addresses] [parameters]", for example 1 dns.example.com 192.0.2.1 alpn=h2'),
-  path: v => (/^\/\S+$/.test(v) ? null : 'must be an absolute path without spaces'),
-  seed: v => (v === '0' || /^\/\S+$/.test(v) ? null : 'must be 0 or an absolute path without spaces'),
-  ifname: v => (/^[A-Za-z0-9_.-]+$/.test(v) ? null : 'must be a network interface name (letters, digits, _ . -)'),
+  label: v => (LABEL.test(v) ? null : t('must be one name of letters, digits and hyphens, without dots or spaces')),
+  host: v => (validServer(v) ? null : t('is not a valid host name or IP address')),
+  domain: v => (HOSTNAME.test(v) ? null : t('is not a valid domain name')),
+  ip: v => (parseAddress(v) ? null : t('is not an IP address')),
+  ip4: v => (isIp4(v) ? null : t('is not an IPv4 address')),
+  ip6: v => (isIp6(v) ? null : t('is not an IPv6 address')),
+  ip4ignore: v => (v === 'ignore' || isIp4(v) ? null : t('must be an IPv4 address, or "ignore"')),
+  prefix6: v => (parseCidr(v, { family: 6, bare: 'refuse' }) ? null : t('must be an IPv6 prefix such as 2001:db8::/32')),
+  mac: v => (MAC.test(v) ? null : t('is not a MAC address such as 00:11:22:33:44:55')),
+  duid: v => (/^([0-9A-Fa-f]{2})+(%[0-9A-Fa-f]+)?$/.test(v) ? null : t('must be hexadecimal digits in pairs, optionally followed by %IAID')),
+  hostid: v => (v === 'ignore' || /^[0-9A-Fa-f]{1,16}$/.test(v) ? null : t('must be up to 16 hexadecimal digits, or "ignore"')),
+  duration: v => (v === 'infinite' || /^\d+[smhdw]?$/.test(v) ? null : t('must be a time such as 12h, 30m, 3600 or infinite')),
+  uri: v => (/^https?:\/\/\S+$/.test(v) ? null : t('must be an http or https address')),
+  url: v => (/^[A-Za-z][A-Za-z0-9+.-]*:\/\/\S+$/.test(v) ? null : t('must be an address such as tftp://[fd11::1]/pxe.efi')),
+  dnr: v => (/^\d{1,5}\s+[A-Za-z0-9.-]+(\s+\S+)*$/.test(v) && +v.split(/\s+/)[0] <= 65535 ? null : t('must be "priority domain-name [addresses] [parameters]", for example 1 dns.example.com 192.0.2.1 alpn=h2')),
+  path: v => (/^\/\S+$/.test(v) ? null : t('must be an absolute path without spaces')),
+  seed: v => (v === '0' || /^\/\S+$/.test(v) ? null : t('must be 0 or an absolute path without spaces')),
+  ifname: v => (/^[A-Za-z0-9_.-]+$/.test(v) ? null : t('must be a network interface name (letters, digits, _ . -)')),
   // Wireless radio options: a channel or a range of channels, a data rate in kb/s, a high throughput capability.
-  wifichannels: v => { const m = /^(\d{1,3})(?:-(\d{1,3}))?$/.exec(v); return m && (!m[2] || +m[1] <= +m[2]) ? null : 'must be a channel or a range such as 36 or 1-11'; },
-  wifirate: v => (/^\d+$/.test(v) && +v > 0 ? null : 'must be a rate in kb/s, such as 6000'),
-  htcapab: v => (/^\[?[A-Za-z0-9+-]+\]?$/.test(v) ? null : 'must be a capability such as SHORT-GI-40 or LDPC'),
+  wifichannels: v => { const m = /^(\d{1,3})(?:-(\d{1,3}))?$/.exec(v); return m && (!m[2] || +m[1] <= +m[2]) ? null : t('must be a channel or a range such as 36 or 1-11'); },
+  wifirate: v => (/^\d+$/.test(v) && +v > 0 ? null : t('must be a rate in kb/s, such as 6000')),
+  htcapab: v => (/^\[?[A-Za-z0-9+-]+\]?$/.test(v) ? null : t('must be a capability such as SHORT-GI-40 or LDPC')),
   // The characters ddns-scripts accepts in a host name or DNS server (it also allows "@") and in a domain (which may also hold "*").
-  ddnshost: v => (/^[@A-Za-z0-9.:_-]+$/.test(v) ? null : 'may only contain letters, digits and @ . : _ -'),
-  ddnsdomain: v => (/^[@A-Za-z0-9._*-]+$/.test(v) ? null : 'may only contain letters, digits and @ . _ * -'),
+  ddnshost: v => (/^[@A-Za-z0-9.:_-]+$/.test(v) ? null : t('may only contain letters, digits and @ . : _ -')),
+  ddnsdomain: v => (/^[@A-Za-z0-9._*-]+$/.test(v) ? null : t('may only contain letters, digits and @ . _ * -')),
   // A proxy as [user:password@]host:port, the port being required (an IPv6 host goes in square brackets).
-  proxy: v => (/^([^@\s/]*:[^@\s/]*@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+):\d{1,5}$/.test(v) ? null : 'must be [user:password@]host:port, with the port'),
+  proxy: v => (/^([^@\s/]*:[^@\s/]*@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._-]+):\d{1,5}$/.test(v) ? null : t('must be [user:password@]host:port, with the port')),
 };
 
 // The error for one non-empty value of a field, or null.
 function fieldError(field, v) {
   if (field.type === 'int') {
-    if (!/^\d+$/.test(v)) return 'must be a whole number';
+    if (!/^\d+$/.test(v)) return t('must be a whole number');
     const n = +v;
-    if (field.min != null && n < field.min) return `must be at least ${field.min}`;
-    if (field.max != null && n > field.max) return `must be at most ${field.max}`;
+    if (field.min != null && n < field.min) return t('must be at least {min}', { min: field.min });
+    if (field.max != null && n > field.max) return t('must be at most {max}', { max: field.max });
     return null;
   }
-  if (field.type === 'enum') return field.options.includes(v) ? null : `must be one of ${field.options.join(', ')}`;
-  if (field.items && !field.items.includes(v)) return `must be one of ${field.items.join(', ')}`;
-  if (field.type === 'string' && /[\r\n]/.test(v)) return 'must be a single line';
+  if (field.type === 'enum') return field.options.includes(v) ? null : t('must be one of {list}', { list: field.options.join(', ') });
+  if (field.items && !field.items.includes(v)) return t('must be one of {list}', { list: field.items.join(', ') });
+  if (field.type === 'string' && /[\r\n]/.test(v)) return t('must be a single line');
   return field.check ? CHECKS[field.check](v) : null;
 }
 
@@ -145,15 +176,15 @@ export function errorsOf(field, draftValue, label = field.label) {
       const v = raw.trim();
       if (!v) return;
       const bad = fieldError(field, v);
-      if (bad) out.push({ index, text: `${label}: "${v}" ${bad}.` });
-      else if (seen.has(v.toLowerCase())) out.push({ index, text: `${label}: "${v}" is listed twice.` });
+      if (bad) out.push({ index, text: t('{label}: "{value}" {problem}.', { label: t(label), value: v, problem: bad }) });
+      else if (seen.has(v.toLowerCase())) out.push({ index, text: t('{label}: "{value}" is listed twice.', { label: t(label), value: v }) });
       seen.add(v.toLowerCase());
     });
     return out;
   }
   const v = normalize(field, draftValue);
   const bad = v ? fieldError(field, v) : null;
-  if (bad) out.push({ text: `${label} ${bad}.` });
+  if (bad) out.push({ text: t('{label} {problem}.', { label: t(label), problem: bad }) });
   return out;
 }
 

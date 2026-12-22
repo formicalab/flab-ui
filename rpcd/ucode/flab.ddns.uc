@@ -32,7 +32,7 @@ import { deferred } from 'flab.worker';
 
 import { connect } from 'ubus';
 import { lstat, realpath, unlink } from 'fs';
-import { run, command_result, sysfs, sysfs_raw, ubus_call, uci_all, safe_ifname } from 'flab.util';
+import { run, command_result, sysfs, sysfs_raw, ubus_call, uci_all, safe_ifname, whole, installed_commands } from 'flab.util';
 
 // The uci config of the ddns client.
 const CONFIG = 'ddns';
@@ -63,19 +63,8 @@ const PROBLEM_LINES = 60;
 // How long `control` waits for the init script, in seconds, and the most output it returns.
 const RUN_TIMEOUT = 20;
 const MAX_OUTPUT = 4096;
-// Process-local memo lifetime. Fresh production workers still read the providers on every status request.
-const PROVIDER_TTL = 60;
-// The providers read last and when; worker changes are not merged into rpcd's module state.
-let provider_cache = { at: 0, list: null };
 
 //#region Helpers
-
-// Whether `s` is a string that matches `re` as a whole (`^` and `$` also match at line breaks, so the match must cover the
-// entire string).
-function whole(s, re) {
-	let m = type(s) == 'string' ? match(s, re) : null;
-	return m != null && m[0] == s;
-}
 
 // Whether `p` is a directory path that may reach a command line.
 function valid_dir(p) {
@@ -119,7 +108,8 @@ function config_dir(glob, key, fallback) {
 		return { dir: fallback, error: null };
 	if (valid_dir(value) && allowed_dir(value) && resolved_allowed_dir(value))
 		return { dir: value, error: null };
-	return { dir: null, error: `The ${key} option of the ddns config is not a path below /var/log, /var/run or /tmp, so it is not used.` };
+	return { dir: null, error: `The ${key} option of the ddns config is not a path below /var/log, /var/run or /tmp, so it is not used.`,
+		key: 'The {option} option of the ddns config is not a path below /var/log, /var/run or /tmp, so it is not used.', vars: { option: key } };
 }
 
 // An option value as a plain string ('' when absent).
@@ -323,7 +313,7 @@ function runtime(sec, ctx) {
 // PASSWORD, PARAMENC and PARAMOPT the provider's update address contains (null for a provider that is a script, which reads
 // the options itself); `script` is the name of the provider's script and `available` whether it is installed. A provider in the
 // user's own directory replaces one of the same name.
-function read_providers() {
+function providers() {
 	let script = '[ -f "$f" ] && { printf "%s\\t" "$f"; tr -d "\\n\\t" < "$f"; echo; }';
 	let out = run(`for f in ${join(' ', map(PROVIDER_DIRS, (d) => d + '/*.json'))}; do ${script}; done 2>/dev/null`);
 	let installed = {};
@@ -368,14 +358,6 @@ function read_providers() {
 	return sort(map(keys(by_name), (k) => by_name[k]), (a, b) => a.name < b.name ? -1 : (a.name > b.name ? 1 : 0));
 }
 
-// The providers, reused within one worker or a repeated direct-call harness until PROVIDER_TTL expires.
-function providers() {
-	let now = time();
-	if (provider_cache.list == null || now - provider_cache.at >= PROVIDER_TTL || now < provider_cache.at)
-		provider_cache = { at: now, list: read_providers() };
-	return provider_cache.list;
-}
-
 // The logical interfaces (the uci network sections of type interface and the ones netifd reports, without loopback), sorted.
 function networks(dump) {
 	let seen = {};
@@ -396,10 +378,8 @@ function devices() {
 // The download and lookup tools that decide which options work: curl and wget carry the updates, and `host` (bind-host) is
 // what forcing an IP version, DNS over TCP or a glue-record check need.
 function tools() {
-	let found = {};
-	for (let t in split(run('for t in curl wget uclient-fetch host; do command -v $t >/dev/null 2>&1 && echo $t; done') ?? '', '\n'))
-		found[trim(t)] = true;
-	return { curl: found.curl == true, wget: found.wget == true, uclient_fetch: found['uclient-fetch'] == true, host: found.host == true };
+	let found = installed_commands([ 'curl', 'wget', 'uclient-fetch', 'host' ]);
+	return { curl: found.curl, wget: found.wget, uclient_fetch: found['uclient-fetch'], host: found.host };
 }
 
 // The CA certificates the router has for HTTPS: the bundle file when it exists, else the directory, else ''. A new service starts
@@ -457,7 +437,7 @@ function read_log(request) {
 		return { ok: false, error: 'There is no such service.' };
 	let logdir = config_dir(global_section(), 'ddns_logdir', DEFAULT_LOGDIR);
 	if (logdir.error)
-		return { ok: false, error: logdir.error };
+		return { ok: false, error: logdir.error, key: logdir.key, vars: logdir.vars };
 	let log_path = `${logdir.dir}/${name}.log`;
 	if (!regular_or_absent(log_path))
 		return { ok: false, error: 'The log file is a symbolic link or special file, so it is not read.' };
@@ -470,9 +450,9 @@ function read_log(request) {
 	return { ok: true, section: name, exists: true, truncated: cut, text: redact(replace(raw, /\r/g, ''), secret_strings(sec.values)) };
 }
 
-// A failed reply of `control`.
-function refuse(section, action, error) {
-	return { ok: false, section, action, code: null, output: '', error };
+// A failed reply of `control`; `key` and `vars` when the sentence holds values.
+function refuse(section, action, error, key, vars) {
+	return { ok: false, section, action, code: null, output: '', error, ...(key ? { key, vars } : {}) };
 }
 
 // The reply of `control`: validates the request and restarts the updater of one service. The updater is stopped and started
@@ -493,7 +473,7 @@ function control(request) {
 		return refuse(name, action, 'This service is disabled. Enable it and save first.');
 	let rundir = config_dir(global_section(), 'ddns_rundir', DEFAULT_RUNDIR);
 	if (action == 'force' && rundir.error)
-		return refuse(name, action, rundir.error);
+		return refuse(name, action, rundir.error, rundir.key, rundir.vars);
 	if (action == 'force') {
 		let stamp = `${rundir.dir}/${name}.update`;
 		if (!regular_or_absent(stamp))
@@ -505,36 +485,29 @@ function control(request) {
 	let code = result.code, output = trim(result.output);
 	if (code == null)
 		return refuse(name, action, 'The init script did not report a result.');
+	// The sentence of a failure that holds a value, as a template and its values.
+	let template = result.truncated || result.ok ? {} : result.timed_out
+		? { key: 'The init script did not finish within {n} seconds.', vars: { n: RUN_TIMEOUT } }
+		: { key: 'The init script failed with exit code {code}.', vars: { code } };
 	return {
 		ok: result.ok,
 		section: name,
 		action,
 		code,
 		output,
-		truncated: result.truncated,
 		error: result.truncated ? 'The init script exceeded its output budget.' : (result.ok ? null : (result.timed_out ? `The init script did not finish within ${RUN_TIMEOUT} seconds.` : `The init script failed with exit code ${code}.`)),
+		...template,
 	};
 }
 
 // rpcd registration: ubus object flab.ddns.
 return deferred({
 	'flab.ddns': {
-		status: {
-			call: function() {
-				return status();
-			},
-		},
-		log: {
-			args: { section: '' },
-			call: function(request) {
-				return read_log(request);
-			},
-		},
-		control: {
-			args: { section: '', action: '' },
-			call: function(request) {
-				return control(request);
-			},
-		},
+		// Settings without secrets, runtime state, providers.
+		status: { call: status },
+		// One service's redacted log.
+		log: { args: { section: '' }, call: read_log },
+		// Check or force one service.
+		control: { args: { section: '', action: '' }, call: control },
 	},
 });

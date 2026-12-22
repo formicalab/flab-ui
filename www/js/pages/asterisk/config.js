@@ -3,7 +3,7 @@
 import { h } from '../../core/dom.js';
 import { ubus } from '../../core/ubus.js';
 import { badge, emptyState, muted, button } from '../../core/ui.js';
-import { fmtBytes } from '../../core/format.js';
+import { appLocale, fmtBytes } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
 import { readLines, sections, splitOption } from './configmodel.js';
 import { acard, sectioned } from './parts.js';
@@ -51,14 +51,14 @@ export function configView(cfg) {
     onPick: id => { state.file = id; state.line = null; state.lineScrolled = false; reload(); },
   })];
   const doc = cfg.file;
-  if (!doc || doc.error) return filesLayout(acard('journal-text', 'The file cannot be read', h('div', { className: 'card-body text-danger' }, doc?.error ?? t('The file cannot be read.'))));
+  if (!doc || doc.error) return filesLayout(acard('journal-text', 'The file cannot be read', h('div', { className: 'card-body text-danger' }, doc?.error ? t(doc.error) : t('The file cannot be read.'))));
 
   const lines = readLines(doc.text);
   const secs = sections(lines);
   const jump = h('select', { className: 'form-select form-select-sm w-auto mw-100', title: t('Jump to a section'), onchange: e => { document.getElementById(`ast-line-${e.target.value}`)?.scrollIntoView({ block: 'start' }); e.target.value = ''; } },
     h('option', { value: '' }, t('Jump to a section ({n})…', { n: secs.length })), secs.map(s => h('option', { value: s.line }, `${s.name}${s.type ? ` · ${s.type}` : ''}  (${t('line {n}', { n: s.line })})`)));
   const head = h('div', { className: 'card-body border-bottom vstack gap-2' },
-    h('div', { className: 'd-flex flex-wrap align-items-center gap-2' }, muted(t('{size} · modified {when}', { size: fmtBytes(doc.size), when: new Date(doc.mtime * 1000).toLocaleString() })),
+    h('div', { className: 'd-flex flex-wrap align-items-center gap-2' }, muted(t('{size} · modified {when}', { size: fmtBytes(doc.size), when: new Date(doc.mtime * 1000).toLocaleString(appLocale()) })),
       doc.changed ? badge('changed after Asterisk loaded it', 'warning') : null,
       doc.redacted ? badge(tn('{n} secret hidden', '{n} secrets hidden', doc.redacted), 'info') : null,
       doc.truncated ? badge('shown in part', 'warning') : null),

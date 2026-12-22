@@ -256,8 +256,10 @@ const dchoice = text => dlg().locator(`label[data-value="${text}"]`).or(dlg().lo
 const dnotes = () => dlg().locator('.set-note').allInnerTexts().then(t => t.join(' | '));
 // The accept button of the side panel.
 const dsave = () => dlg().locator('.fl-drawer-foot button.btn-primary');
-// The headings of the groups of the side panel.
+// The groups of the headings of the side panel.
 const dgroups = () => dlg().locator('.subheader').allInnerTexts().then(t => t.map(x => x.trim().toLowerCase()));
+// Picks a verdict in one of a zone panel's policy button groups.
+const pickPolicy = (label, verdict) => dlg().locator(`[role=group][aria-label="${label}"] button:text-is("${verdict}")`).click();
 // The notes at the top (errors, warnings and the outcome of a save), and the bell of the top row that holds the pending edits with their buttons.
 const bar = () => page.locator('.set-bar').last();
 const bell = () => page.locator('a[aria-label^="Show pending changes"]');
@@ -276,11 +278,18 @@ const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, 
 // A cell of the zone matrix: the row of `from`, the column of `to`.
 const cellAt = async (from, to) => {
   const heads = (await page.locator('.fwm thead th').allInnerTexts()).map(t => t.trim().toLowerCase());
-  return page.locator('.fwm tbody tr').filter({ has: page.locator(`th:text-is("${from}")`) }).locator('td').nth(heads.indexOf(to.toLowerCase()) - 1);
+  return page.locator('.fwm tbody tr').filter({ has: page.locator('th', { hasText: new RegExp(`^\\s*${esc(from)}\\s*$`) }) }).locator('td').nth(heads.indexOf(to.toLowerCase()) - 1);
 };
 // Clicks a matrix cell, and reads its text.
 const clickCell = async (from, to) => (await cellAt(from, to)).click();
 const cellText = async (from, to) => (await cellAt(from, to)).innerText();
+// Toggles the "May forward to" box of zone `to` in the side panel of zone `from`, and accepts the panel.
+const toggleForward = async (from, to) => {
+  await page.locator(`button[title="Settings of zone ${from}"]`).click();
+  await dfield('May forward to').locator('label.form-check-inline', { hasText: new RegExp(`^\\s*${esc(to)}`) }).locator('input').click();
+  await dsave().click();
+  await settle();
+};
 // Saves a full-page screenshot named after `label`, when a screenshot folder is set.
 const shot = async label => { if (shots) await page.screenshot({ path: path.join(shots, `fw-${label.replace(/\W+/g, '-')}.png`), fullPage: true }); };
 // Waits a moment for a redraw.
@@ -306,7 +315,7 @@ if (!dev) {
   check(await page.locator('button:has-text("Add zone")').isEnabled() && await page.locator('button:has-text("Add rule")').isEnabled() && await page.locator('button:has-text("Add port forward")').isEnabled(), 'the editing controls are there');
   check(await clean() && await saveBtn().isDisabled(), 'nothing is pending');
   check(await page.locator('.fwm-click[role=button]').count() >= 2, 'cells between two zones are switches');
-  check(await page.locator('.fw-panel[id^="fw-panel-"]').count() === 5 && (await page.locator('.fw-panel:not([hidden])').evaluateAll(n => n.map(x => x.id))).join() === 'fw-panel-matrix', 'the sections are listed at the left and only the first is on show');
+  check(await page.locator('.fw-panel[id^="fw-panel-"]').count() === 5 && (await page.locator('.fw-panel:not([hidden])').evaluateAll(n => n.map(x => x.id))).join() === 'fw-panel-zones', 'the sections are listed at the left and only the first is on show');
   check((await page.locator('.fw-defaults .subheader').allInnerTexts()).length === 4 && await page.locator('main details, main .accordion').count() === 0, 'the global settings are a panel of four groups, with no fold anywhere');
   await shot('real');
   // The side panel is opened and cancelled against the real router: nothing is sent.
@@ -338,11 +347,11 @@ const rules0 = await rowTexts('Traffic rules');
 check(rules0.length === 4 && /Allow-Ping/.test(rules0[0]) && /Allows ICMP echo-request from zone wan to the router itself, IPv4 only/.test(rules0[0]) && /40 packets/.test(rules0[0]), 'a rule has its words and its counters', rules0[0]);
 check(/@rule\[3\]/.test(rules0[3]) && /Rejects TCP port 3128 from zone vpn to the router itself/.test(rules0[3]), 'an unnamed rule is listed by its position and in words', rules0[3]);
 check(/Forwards TCP port 8080 arriving from zone wan to 192\.168\.1\.10 port 80 in zone lan/.test((await rowTexts('Port forwards and NAT'))[0]), 'a port forward says what it does');
-check(await (await cellAt('lan', 'wan')).getAttribute('role') === 'button' && /accept/.test(await cellText('lan', 'wan')) && /blocked/.test(await cellText('vpn', 'wan')), 'the matrix shows what is allowed and what is blocked', `${await cellText('lan', 'wan')} / ${await cellText('vpn', 'wan')}`);
+check(await (await cellAt('lan', 'wan')).getAttribute('role') === 'button' && /ACCEPT/.test(await cellText('lan', 'wan')) && /REJECT/.test(await cellText('vpn', 'wan')), 'the matrix shows the verdict of each path', `${await cellText('lan', 'wan')} / ${await cellText('vpn', 'wan')}`);
 check(await page.locator('.fw-forwardings').count() === 0 && !/Reachable from the Internet/.test(await page.locator('.card-header').allInnerTexts().then(t => t.join(' '))), 'there is no separate list of forwardings and no "Reachable from the Internet" table');
 check(await clean(), 'nothing is pending while nothing is edited');
 const tabs = (await page.locator('.fw-tab').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim());
-check(tabs.join(' | ') === 'Who can reach whom 3 zones and the router | Zones lan, wan, vpn | Traffic rules 4 of 4 rules enabled | Port forwards and NAT 1 configured | Global settings input reject · forward reject'
+check(tabs.join(' | ') === 'Zones lan, wan, vpn | Who can reach whom 3 zones and the router | Traffic rules 4 of 4 rules enabled | Port forwards and NAT 1 configured | Global settings input reject · forward reject'
   && (await page.locator('.list-group-header').allInnerTexts()).map(t => t.trim().toLowerCase()).join() === 'zones,traffic,settings', 'the sections are listed at the left in three groups', tabs.join(' | '));
 check((await page.locator('.page-title').innerText()).trim() === 'Firewall', 'the page title says Firewall');
 await shot('mock-base');
@@ -351,16 +360,20 @@ await shot('mock-base');
 //#region The matrix
 console.log('\n== the matrix ==');
 await clickCell('vpn', 'wan');
-check(/1 unsaved change/.test(await openBell().then(summaryText)), 'clicking a closed cell adds a forwarding and shows it in the bell');
-check(/forwarding added, not saved/.test(await cellText('vpn', 'wan')) && /accept/.test(await cellText('vpn', 'wan')), 'and the cell shows it: open, not saved', await cellText('vpn', 'wan'));
+check(await dlg().isVisible() && /vpn → wan/.test(await dlg().innerText()) && await clean(), 'clicking a cell opens the path inspector and changes nothing');
+await dlg().locator('.btn-close').click();
+await dlg().waitFor({ state: 'detached' });
+await toggleForward('vpn', 'wan');
+check(/1 unsaved change/.test(await openBell().then(summaryText)), 'a forwarding added in the zone panel shows in the bell');
+check(/forwarding added, not saved/.test(await cellText('vpn', 'wan')) && /ACCEPT/.test(await cellText('vpn', 'wan')), 'and the cell shows it: open, not saved', await cellText('vpn', 'wan'));
 check(/New forwarding/.test(await changes()) && /Lets zone vpn send traffic to zone wan/.test(await changes()), 'the review says what it does', await changes());
-await clickCell('vpn', 'wan');
-check(await clean(), 'clicking again takes it back: nothing is pending');
-await clickCell('lan', 'vpn');
-check(/forwarding removed, not saved/.test(await cellText('lan', 'vpn')) && /Remove forwarding lan › vpn/.test(await changes()), 'clicking an open cell removes its forwarding', await changes());
+await toggleForward('vpn', 'wan');
+check(await clean(), 'clearing the box takes it back: nothing is pending');
+await toggleForward('lan', 'vpn');
+check(/forwarding removed, not saved/.test(await cellText('lan', 'vpn')) && /Remove forwarding lan › vpn/.test(await changes()), 'clearing an existing forwarding removes it', await changes());
 await discard();
 check(await clean(), 'Discard edits brings it back');
-check(await (await cellAt('lan', 'lan')).getAttribute('role') === null && await (await cellAt('Router itself', 'wan')).getAttribute('role') === null, 'the diagonal and the router are not switches');
+check(await (await cellAt('lan', 'lan')).getAttribute('role') === 'button' && await (await cellAt('Router', 'wan')).getAttribute('role') === 'button', 'every path, the diagonal and the router\'s included, can be inspected');
 // The same forwardings in the zone's side panel: one box per other zone and direction.
 await row('Zones', /^vpn/).locator('button[title="Settings of zone vpn"]').click();
 const fwdTo = () => dfield('May forward to').locator('label.form-check-inline');
@@ -396,7 +409,7 @@ check(/no interface, device or subnet/.test(await dnotes()), 'a zone with nothin
 await dchoice('guest').check();
 await dchoice('lan100').check();
 check(/now in zone lan: choosing it moves it here/.test(await dfield('Interfaces').innerText()), 'an interface of another zone says it will move');
-await dinput('Input policy').selectOption('DROP');
+await pickPolicy('Input policy', 'DROP');
 await dcheck('Masquerade IPv4').check();
 check(await dfield('Masquerade only these sources').isVisible(), 'masquerading shows its limits');
 await dcheck('Masquerade IPv4').uncheck();
@@ -412,14 +425,14 @@ const zones1 = await rowTexts('Zones');
 check(zones1.length === 4 && /^guest/.test(zones1[3]) && /new/.test(zones1[3]) && !/lan100/.test(zones1[0]), 'the zone is listed as new, and lan100 left lan', zones1.join(' / '));
 check(/2 unsaved changes/.test(await page.locator('.set-bar-summary').innerText()) && /New zone guest/.test(await changes()) && /Zone lan: Interfaces/.test(await changes()), 'the banner lists the new zone and the interface that moved', await changes());
 check(await tile(0) === '4', 'the tile counts the new zone');
-await clickCell('guest', 'wan');
-check(/accept/.test(await cellText('guest', 'wan')), 'the new zone is in the matrix and can be given a forwarding');
+await toggleForward('guest', 'wan');
+check(/ACCEPT/.test(await cellText('guest', 'wan')), 'the new zone is in the matrix and can be given a forwarding');
 await discard();
 check(await clean() && (await rowTexts('Zones')).length === 3, 'Discard edits forgets the zones');
 
 // A zone that is not the one the page was opened through: the generic warning names the zone.
 await row('Zones', /^vpn/).locator('button[title="Settings of zone vpn"]').click();
-await dinput('Input policy').selectOption('REJECT');
+await pickPolicy('Input policy', 'REJECT');
 await dsave().click();
 const w1 = await bnotes();
 check(/Zone vpn lets its hosts reach the web interface \(port \d+\) today and would not after this change/.test(w1) && !/Lock-out risk/.test(w1), 'closing the input of a zone that accepts warns, naming the zone', w1);
@@ -533,7 +546,7 @@ await discard();
 //#region Global settings
 console.log('\n== global settings ==');
 const defaults = card('Global settings');
-check(await defaults.locator('.fw-defaults').isVisible() && await defaults.locator('.fw-defaults .subheader').count() === 4, 'the global settings are a panel of their own, in four groups with no fold');
+check(await defaults.locator('.fw-defaults').isVisible() && await defaults.locator('.fw-defaults .subheader').count() === 3, 'the global settings are a panel of their own, in three groups with no fold', `${await defaults.locator('.fw-defaults').count()} panel(s), groups: ${(await defaults.locator('.fw-defaults .subheader').allInnerTexts()).join(' | ')}`);
 // A switch of the defaults card by the start of its label.
 const dswitch = label => defaults.locator('label.set-check', { hasText: new RegExp(`^\\s*${esc(label)}`) }).locator('input');
 check(await defaults.locator('.set-field', { hasText: 'SYN rate' }).count() === 1 && await defaults.locator('.set-field', { hasText: 'Hardware flow offloading' }).count() === 0 && await dswitch('Hardware flow offloading').count() === 1, 'options that depend on a switch show when it is on', `${await defaults.locator('.set-field', { hasText: 'SYN rate' }).count()}`);
@@ -563,7 +576,7 @@ await row('Traffic rules', /Allow-SSH/).locator('button[title^="Move up"]').clic
 await flip(row('Traffic rules', /Allow-Ping/).locator('.form-switch input'));
 await row('Traffic rules', /Allow-IPSec/).locator('button[title^="Move up"]').click();
 await row('Traffic rules', /@rule\[3\]/).locator('button[title^="Remove"]').click();
-await clickCell('vpn', 'wan');
+await toggleForward('vpn', 'wan');
 await page.locator('button:has-text("Add zone")').click();
 await dinput('Name').fill('guest');
 await dchoice('guest').check();
@@ -656,7 +669,7 @@ check(mock.staged.length === 0 && !/already staged/.test(await page.locator('mai
 //#region Lock-out
 console.log('\n== lock-out ==');
 await row('Zones', /^lan/).locator('button[title="Settings of zone lan"]').click();
-await dinput('Input policy').selectOption('DROP');
+await pickPolicy('Input policy', 'DROP');
 await dsave().click();
 const lock = await bnotes();
 check(/Lock-out risk: you are reaching the router at/.test(lock) && new RegExp(esc(HOST)).test(lock) && /interface lan, zone lan/.test(lock), 'the zone you are in is recognized by the address you used, and named', lock);
@@ -674,12 +687,12 @@ await confirm.locator('button:has-text("Apply anyway")').click();
 check(/^Saved/.test(await outcome()) && mock.calls.includes('uci.apply') && ordered(mock.cfg).find(s => s.name === 'lan').input === 'DROP', 'Apply anyway goes ahead');
 // Back to accepting, then closing the input again with a rule that keeps HTTPS reachable.
 await row('Zones', /^lan/).locator('button[title="Settings of zone lan"]').click();
-await dinput('Input policy').selectOption('ACCEPT');
+await pickPolicy('Input policy', 'ACCEPT');
 await dsave().click();
 await save();
 check(/^Saved/.test(await outcome()), 'opening the zone again needs no question');
 await row('Zones', /^lan/).locator('button[title="Settings of zone lan"]').click();
-await dinput('Input policy').selectOption('REJECT');
+await pickPolicy('Input policy', 'REJECT');
 await dsave().click();
 await page.locator('button:has-text("Add rule")').click();
 await dinput('Name').fill('Allow-HTTPS-LAN');
@@ -697,7 +710,7 @@ await discard();
 console.log('\n== a login that may not write ==');
 const ro = await open({ ubus: { system: ['board'], 'flab.firewall': ['status'], uci: ['get', 'changes'] } });
 check(/not allowed to change the configuration/.test(await ro.locator('main').innerText()) && await ro.locator('button:has-text("Add zone")').isDisabled() && await ro.locator('button:has-text("Add rule")').isDisabled(), 'the controls are disabled and the page says why');
-check(await ro.locator('.fwm-click[role=button]').count() === 0 && await ro.locator('button[title^="Settings of"]').first().isDisabled(), 'the matrix is not clickable and rows cannot be edited');
+check(await ro.locator('button[title^="Settings of"]').first().isDisabled(), 'rows cannot be edited (the matrix still opens the read-only path inspector)');
 await ro.close();
 
 console.log('\n== a login that cannot read the config ==');
@@ -719,7 +732,7 @@ console.log('\n== the plugin is missing ==');
 mock.noPlugin = true;
 await page.click('button:has-text("Refresh")');
 await page.waitForTimeout(700);
-check(/flab\.firewall\.status failed/.test(await page.locator('main').innerText()), 'a router without the plugin shows the error');
+check(/flab\.firewall\.status failed/.test(await page.locator('body').innerText()), 'a router without the plugin shows the error');
 mock.noPlugin = false;
 await page.click('button:has-text("Refresh")');
 await page.waitForSelector('.fwm');

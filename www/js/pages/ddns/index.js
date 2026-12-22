@@ -17,9 +17,10 @@ import { button, statCard, statCards } from '../../core/ui.js';
 import { createSections } from '../../core/sections.js';
 import { note } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
+import { t, tn } from '../../core/i18n.js';
 import { fetchLog, globalBody, globalHead, openLogs, serviceBody, serviceHead, stateWords } from './cards.js';
 import { openServiceDrawer } from './servicedrawer.js';
-import { CONFIG, addService, ago, changesOf, checkApplied, draftFrom, isDirty, plan, problems, readDdns, serviceList, summarize } from './model.js';
+import { CONFIG, addService, ago, changesOf, checkApplied, draftFrom, isDirty, isEnabled, plan, problems, readDdns, serviceList, summarize } from './model.js';
 
 // The draft, the review banner, saving and discarding, shared with the other editing pages (core/editpage.js). The check after
 // a save reads the config through the plugin, which is also where the page gets its data.
@@ -42,8 +43,8 @@ const { state } = editor;
 const ui = { section: null, drawer: null };
 let shown = null;
 
-// The shell's redraw and reload functions, handed over by controls().
-const shell = { rerender: () => {}, reload: () => {} };
+// The shell's reload function, handed over by controls().
+const shell = { reload: () => {} };
 
 // Reads the status, the logs that are open, and how many changes are already staged in this session (applying would commit
 // those too). A router without the plugin gives an empty page with a note.
@@ -60,15 +61,14 @@ async function load() {
 // The summary cards: whether the updater runs, how many services are up to date, and when the last update and the next check are.
 function summary(data) {
   const s = summarize(data, data.generated);
-  // "1 service" or "N services".
-  const noun = n => `${n} service${n === 1 ? '' : 's'}`;
+  const configured = data.services.length;
   return statCards(
-    statCard('Updater', data.running ? 'Running' : 'Stopped', `${s.running} of ${noun(s.enabled)} enabled running · ${data.atBoot ? 'starts at boot' : 'does not start at boot'}`,
+    statCard('Updater', data.running ? t('Running') : t('Stopped'), `${tn('{running} of {n} service enabled running', '{running} of {n} services enabled running', s.enabled, { running: s.running })} · ${data.atBoot ? t('starts at boot') : t('does not start at boot')}`,
       { iconName: 'activity', tone: !data.running && s.enabled ? 'danger' : 'success', valueClass: !data.running && s.enabled ? 'text-danger' : '' }),
-    statCard('Up to date', s.enabled ? `${s.upToDate} of ${s.enabled}` : '–', s.enabled ? (s.problems ? `${noun(s.problems)} with a problem` : 'the name points at the router') : 'no service is enabled',
+    statCard('Up to date', s.enabled ? t('{n} of {total}', { n: s.upToDate, total: s.enabled }) : '–', s.enabled ? (s.problems ? tn('{n} service with a problem', '{n} services with a problem', s.problems) : t('the name points at the router')) : t('no service is enabled'),
       { iconName: 'check-circle', tone: s.problems ? 'danger' : 'success', valueClass: s.problems ? 'text-danger' : '' }),
-    statCard('Last update', s.lastUpdate ? ago(s.lastUpdate, data.generated) : 'none', s.lastUpdateName ? `sent for ${s.lastUpdateName}` : 'no update sent since the updater started', { iconName: 'upload' }),
-    statCard('Next check', s.nextCheck ? ago(s.nextCheck, data.generated) : '–', s.enabled ? `${noun(data.services.length)} configured` : `${noun(data.services.length)} configured, none enabled`, { iconName: 'clock' }));
+    statCard('Last update', s.lastUpdate ? ago(s.lastUpdate, data.generated) : t('none'), s.lastUpdateName ? t('sent for {name}', { name: s.lastUpdateName }) : t('no update sent since the updater started'), { iconName: 'upload' }),
+    statCard('Next check', s.nextCheck ? ago(s.nextCheck, data.generated) : '–', s.enabled ? tn('{n} service configured', '{n} services configured', configured) : tn('{n} service configured, none enabled', '{n} services configured, none enabled', configured), { iconName: 'clock' }));
 }
 //#endregion
 
@@ -80,29 +80,27 @@ export default {
 
   load,
 
-  controls({ rerender, reload }) {
-    shell.rerender = rerender;
+  controls({ reload }) {
     shell.reload = reload;
     return { nodes: [editor.attach(reload)] };
   },
 
   view(data, rerender) {
-    shell.rerender = rerender;
-    if (data.unavailable) return [note('bad', 'The Dynamic DNS plugin (flab.ddns) is not available on the router, so this page cannot show or change anything. Install or reinstall the flab-ui package and reload rpcd.')];
-    if (!data.installed) return [note('bad', 'ddns-scripts is not installed on the router. Install it (apk add ddns-scripts, and ddns-scripts-services or a provider package) and reload this page.')];
+    if (data.unavailable) return [note('bad', t('The Dynamic DNS plugin (flab.ddns) is not available on the router, so this page cannot show or change anything. Install or reinstall the flab-ui package and reload rpcd.'))];
+    if (!data.installed) return [note('bad', t('ddns-scripts is not installed on the router. Install it (apk add ddns-scripts, and ddns-scripts-services or a provider package) and reload this page.'))];
     const canEdit = editor.begin(data, rerender);
-    const ctx = { data, draft: state.draft, canEdit, now: data.generated, inputs: {}, rerender, reload: () => shell.reload(), redraw: () => editor.redraw(), touched: () => {}, sync: () => {}, openSettings: () => {} };
+    const ctx = { data, draft: state.draft, canEdit, now: data.generated, inputs: {}, rerender, reload: () => shell.reload(), redraw: () => editor.redraw() };
     ctx.touched = editor.touched(ctx);
 
     const list = serviceList(data, state.draft);
     const items = [
-      ...list.map(s => ({ id: `svc-${s.id}`, title: s.name || 'New service', iconName: s.removed ? 'trash' : 'cloud', blurb: stateWords(s), group: 'Services' })),
-      { id: 'global', title: 'Global settings', iconName: 'gear', blurb: data.running ? 'updater running' : 'updater not running', group: 'Updater' },
+      ...list.map(s => ({ id: `svc-${s.id}`, title: s.name || t('New service'), raw: true, iconName: s.removed ? 'trash' : 'cloud', blurb: stateWords(s), group: 'Services' })),
+      { id: 'global', title: 'Global settings', iconName: 'gear', blurb: data.running ? t('updater running') : t('updater not running'), group: 'Updater' },
     ];
     const add = button('Add service', 'plus-lg', () => ctx.openSettings(null), 'btn-outline-primary w-100', { disabled: !canEdit, title: 'Add a service' });
     const layout = createSections({
       prefix: 'ddns', label: 'Dynamic DNS sections', items, current: ui.section, onPick: id => { ui.section = id; },
-      footer: h('div', { className: 'vstack gap-2' }, add, h('span', { className: 'text-secondary small' }, 'One service updates one name at one provider, for IPv4 or for IPv6. To update both families, or several names, add a service for each.')),
+      footer: h('div', { className: 'vstack gap-2' }, add, h('span', { className: 'text-secondary small' }, t('One service updates one name at one provider, for IPv4 or for IPv6. To update both families, or several names, add a service for each.'))),
     });
 
     // Opens the side panel for a service (null: a new one). Accepting it changes the draft: the options of a service, or a service added; a new one is shown
@@ -140,7 +138,7 @@ export default {
     const page = [
       summary(data),
       ...editor.notes(data),
-      !data.running && data.services.some(s => !['0', 'false', 'no', 'off'].includes(String(s.values.enabled ?? '0'))) ? note('bad', 'The ddns updater is not running although a service is enabled, so no address is being updated. Start it on the Services page, or save a change here to reload it.') : null,
+      !data.running && data.services.some(s => isEnabled(s.values)) ? note('bad', t('The ddns updater is not running although a service is enabled, so no address is being updated. Start it on the Services page, or save a change here to reload it.')) : null,
       h('div', { className: 'ddns-form' }, layout.build()),
     ];
     ctx.sync();

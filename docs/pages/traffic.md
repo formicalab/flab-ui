@@ -1,12 +1,13 @@
 # Traffic (route `#traffic`)
-Where the bandwidth goes, in four tabs on one page (the view drop-down sits beside the title). Connections is offered when
-the router has connection tracking, Usage only when it has `nlbw`, and Settings whenever `flab.traffic` answers (it says so when
-nlbwmon is not installed); `flab.traffic status` reports which features exist.
-Only the open tab is polled, every 3 s. The connection table, nlbwmon and the settings cost the router more than reading a counter, so
-those three tabs reuse their last answer until it is 10 s (Connections, Settings) or 30 s (Usage) old, unless the request changed or
-Refresh was pressed (the shell's Refresh button calls the page's `onRefresh()`, which drops the cached answers). The state (open tab, filters, sorts, the section on show) lives in the page, so it survives the redraw on every poll.
+Where the bandwidth goes, in up to five tabs beside the title. Connections is offered when the router has connection tracking,
+Hardware offload when it has PPE or WED engines or software flow offloading is on, Usage only when it has `nlbw`, and Settings
+whenever `flab.traffic` answers; `flab.traffic status` reports which features exist. Only the open tab is polled, every 3 s; the
+heavier tabs reuse their last answer until it is 5 s (Hardware offload), 10 s (Connections, Settings) or 30 s (Usage) old, unless
+the request changed or Refresh was pressed. View state (tab, filters, sorts, section) survives the redraws.
 
-Each tab has stat cards and the banner on top, then, where a tab has several parts, Tabler's settings layout (`core/sections.js`) with the parts listed on the left and one on show. The Live tab is one table and has no sections; Connections has Connections, Busiest sources and Busiest destinations (prefix `cn`); Usage has Hosts and Protocols (prefix `us`); Settings has one section per option group (prefix `nlbw`).
+Each tab has stat cards and the banner on top and, where it has several parts, Tabler's settings layout (`core/sections.js`):
+Connections has Connections, Busiest sources and Busiest destinations; Usage has Hosts and Protocols; Settings has one section per
+option group.
 
 ## Live tab
 Reads `flab.network status` and netifd's interface dump, the same calls and the same rate tracker as the Ethernet ports page
@@ -52,6 +53,16 @@ The connection tracking table (`flab.traffic connections`).
   draws the first 100 fetched rows and a "Show all" button for the rest. "Internal" means that all four addresses of the entry
   (both directions) are private, loopback, link-local, unique-local, multicast or shared (CGNAT) addresses; "Internet" is everything else.
   A filter the plugin would refuse is not sent: the page shows why.
+
+## Hardware offload tab
+The state of packet offload (`flab.traffic offload`):
+- **Stat cards**: WED (enabled, disabled or unsupported), flows bound in the PPE, and the share of tracked connections that are
+  hardware offloaded, software offloaded or processed by the CPU.
+- **Offload engines**: firewall4 flow offloading (off, software, software and hardware), bridger, and the WED frame counters. A
+  banner warns when WED is on but neither hardware offloading nor bridger is active.
+- **PPE hardware-bound flows** (MediaTek): original and translated endpoints, packets and bytes, the 200 heaviest, filtered by IP,
+  port or VLAN. A click on an address opens the **Client 360°** drawer. Tunnels, local connections and short-lived flows stay on
+  the CPU by design.
 
 ## Usage tab
 nlbwmon's counters per host (`flab.traffic usage_periods` and `usage`); the tab exists only when `nlbw` is installed.
@@ -129,49 +140,26 @@ table) and `settings-model.js` (pure: draft, validation, effects, the UCI plan, 
   unsaved edit survives a change of tab. The Settings tab also uses `service list`, `network.interface dump` and `system info`, which `flab-base.json` grants.
 
 ## The plugin
-`flab.traffic` only reads the router; it writes nothing. The ACL fragment
-(`rpcd/acl.d/flab-traffic.json`) grants its five methods and `uci get` and `changes` on the `nlbwmon` config under `read`, and
-`set`, `add`, `delete`, `revert`, `apply`, `confirm` and `rollback` on the `nlbwmon` config under `write`; there is no generic `file`
-or exec grant. Live throughput is not here: it is the counters `flab.network` already reads.
-- `status`: `conntrack` (the tracker is loaded: its count file exists), `count`, `max`, `acct`, `nlbw` (`command -v nlbw`),
-  `nlbwmon_running` (`pidof nlbwmon`). It never reads the table itself.
-- `connections` (`q`, `limit`, `sort`, `proto`, `scope`): parses `/proc/net/nf_conntrack` (streamed in 64 KiB chunks, of which only the first 20000 lines are kept and the rest are counted, so a huge table is never held in memory; the tests replay it through `sysfs_raw`), at most 20000 lines, and stops earlier when the call has used 3 s (a huge table on a small router must not hold
-  up rpcd). `total` is the number of lines, `parsed` the entries analyzed, `truncated` says some were not, `matched` how many pass the
-  filters, `entries` the first `limit` of them sorted, `names` the names of the addresses the reply mentions and `aggregates` the
-  counts per protocol and TCP state, the unanswered and translated entries and the ten busiest sources and destinations by
-  connections and by bytes (and the five sources with the most unanswered connections). The aggregates cover everything analyzed, not
-  only what passed the filters. Each entry has `family`, `proto`, `state`, `timeout` (null for an offloaded flow), `flags`, `src`,
-  `dst`, `sport`, `dport` (the original tuple), `icmp` (the ICMP type), `nat` (the original tuple as the other side of a
-  translation sees it, only when the reply is not the mirror image of the original) and `bytes` / `packets` as [original, reply]
-  (absent without counters). IPv6 addresses (zero-padded in the kernel's file) are compressed the way `ip` prints them; names come
-  from uci dhcp `host` sections, odhcpd's `dhcp ipv4leases` and `ipv6leases`, `/tmp/dhcp.leases`, `/tmp/hosts/*`, `/etc/ethers` and the
-  ARP and IPv6 neighbor tables (a SLAAC address takes the name of its MAC), with the domain removed, never from reverse DNS.
-- `usage_periods`: `present`, `running`, the periods (only plain dates `nlbw -c list` printed, newest first; none while nlbwmon
-  is stopped), `current` (the start date of the running period) and `today`, both worked out from `database_interval` and the
-  router's date.
-- `usage` (`period`, `group`): `period` is `current` or a date that `nlbw -c list` printed, `group` one of `fam`, `mac`, `ip`,
-  `mac,ip`, `layer7`, `ip,layer7`, `mac,layer7` (nlbwmon's own columns follow: `family` for `fam`, `proto`, `port` and `layer7` for
-  `layer7`). The reply has `columns`, `rows` (objects, largest total first, at most 3000, with `total_rows` and `truncated`), `totals`
-  over every row, `names` by MAC and by IP and `window` (`start`, `end` (the first day of the next period), `today`, `ongoing`, `days`).
-  Without nlbw, with nlbwmon stopped, for an unlisted period or when `nlbw` prints no data (or text that is not valid JSON)
-  the reply is `{ ok: false, error }`.
-- `nlbwmon_paths` (`dir`, `protocols`, each optional): describes the paths nlbwmon's settings name. `dir`: `path`, `linked` (a symbolic
-  link is part of the path; the real path itself is not returned, so a read-only session cannot learn where a link points), `exists`, `is_dir`, `blocked` (not a
-  directory, or below a file), `mount`, `fstype`, `device`, `readonly` (from `/proc/mounts`, longest mount point that is a prefix),
-  `kind` (`volatile`: tmpfs or ramfs; `readonly`: mounted read-only or squashfs; `flash`: overlay, jffs2, ubifs, `/overlay` or a
-  `/dev/mtd`, `/dev/ubi` or `/dev/loop` device; `storage`: anything else; `unknown`: no mount found), and `files` and `total`: the
-  database files in it (`<YYYYMMDD>.db` or `.db.gz`, newest first, at most 100) with their size and last write. `protocols`: `path`,
-  `exists`, `file`, `size`, `readable`. Each path is checked before any filesystem function sees it (an absolute path of at most 126
-  characters for `dir` and 255 for `protocols`, only letters, digits and `. _ + @ : = , / -`, no `..`, no newline); one that fails
-  comes back as `{ ok: false, error }` with no data. It uses only `stat`, `lsdir`, `realpath` and `open` of ucode and `/proc/mounts`,
-  never a shell, so the rule about the only `run()` calls below still holds.
-- **Validation**: every argument is checked before anything is built, and a request that fails comes back as `{ ok: false, error }`
-  without entries. `q`: a string of at most 64 characters from letters, digits and `. : - _ /` and space (a newline is refused too); `limit`: an
-  integer from 1 to 2000 (default 300); `sort`: `bytes`, `packets` or `timeout`; `proto`: `all` or 1 to 12 lowercase letters and digits; `scope`: `all`,
-  `internet` or `internal`; `period` and `group` as above. `connections` never reaches a shell. The only commands the plugin runs are
-  the fixed strings `command -v nlbw`, `pidof nlbwmon`, `ls /tmp/hosts`, `ip -6 neigh show`, `nlbw -c list` and the `nlbw -c json`
-  command, whose group is the allow-list's own string and whose period is the date taken from nlbw's own list, never the request's text; a test
-  reads the plugin's source and fails if any other `run()` call appears or one is built from a template.
-- **Speed**: ucode runs a few hundred thousand operations per second on a small router (5 to 7 s for 20000 entries on a GL-X3000
-  with the time limit off, which is why the limit exists), so the loop cuts each line at its `src=` markers with string functions (regular expressions cost
-  far more), reads TCP and UDP lines by position and builds the full entry only for the lines it returns.
+`flab.traffic` only reads the router. Its ACL fragment (`rpcd/acl.d/flab-traffic.json`) grants its six methods and `uci get` and
+`changes` on `nlbwmon` under `read`, and the `uci` write methods on `nlbwmon` under `write`. Live throughput is not here: it is the
+counters `flab.network` already reads.
+- `status`: `conntrack`, `count`, `max`, `acct`, `nlbw`, `nlbwmon_running`, `offload`.
+- `connections` (`q`, `limit`, `sort`, `proto`, `scope`): streams `/proc/net/nf_conntrack`, analyzing at most 20000 lines and
+  stopping after 3 s so a huge table does not hold up rpcd. `total`, `parsed`, `truncated` and `matched` say what was covered,
+  `entries` are the first `limit` sorted matches, `names` the addresses they mention, `aggregates` the counts per protocol and
+  state and the busiest sources and destinations over everything analyzed. An entry has `family`, `proto`, `state`, `timeout`
+  (null when offloaded), `flags`, the original `src`, `dst`, `sport`, `dport` (`icmp` for ICMP), `nat` (only when translated) and
+  `bytes` / `packets` as [original, reply] (absent without counters). Names come from DHCP leases and hosts, `/etc/ethers` and the
+  neighbor tables, never from reverse DNS.
+- `offload`: PPE and WED state, firewall4 offload settings, bridger, the conntrack offload counts and up to 200 bound PPE flows.
+- `usage_periods`: `present`, `running`, the stored periods `nlbw -c list` printed (newest first), `current` and `today`.
+- `usage` (`period`, `group`): `period` is `current` or a listed date; `group` one of `fam`, `mac`, `ip`, `mac,ip`, `layer7`,
+  `ip,layer7`, `mac,layer7`. Replies with `columns`, `rows` (largest first, at most 3000, with `total_rows` and `truncated`),
+  `totals`, `names` and `window`, or `{ ok: false, error }`.
+- `nlbwmon_paths` (`dir`, `protocols`): what the paths in nlbwmon's settings are: existence, mount, filesystem and `kind`
+  (`volatile`, `readonly`, `flash`, `storage`, `unknown`), the database files, and whether the protocol file is readable. A link's
+  target is not returned. Only `stat`, `lsdir`, `realpath`, `open` and `/proc/mounts` are used, never a shell.
+- **Validation**: every argument is checked before anything is built; a refused request returns `{ ok: false, error }`. `q`: at
+  most 64 of letters, digits and `. : - _ /` and space; `limit` 1 to 2000 (default 300); `sort` `bytes`, `packets` or `timeout`;
+  `scope` `all`, `internet` or `internal`. The programs the plugin runs are fixed strings, except the `nlbw -c json` command,
+  whose group comes from the allow-list and whose period from nlbw's own list; a test reads the source and fails otherwise.

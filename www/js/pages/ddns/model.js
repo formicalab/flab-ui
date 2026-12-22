@@ -5,9 +5,10 @@
 // The config is edited through rpcd's `uci` object, but it is read through the flab.ddns plugin, which leaves out the
 // secrets: the password or token is never in the data, only whether it is set (`secrets`). A secret field of the draft is
 // therefore empty until the user types a value; empty means "keep what is stored".
-import { differs, errorsOf, flag, normalize, show, valueOf } from '../../core/fields.js';
+import { differs, errorsOf, flag, normalize, show, uciBool, valueOf } from '../../core/fields.js';
 import { parseAddress } from '../../core/ip.js';
 import { fmtSpan } from '../../core/format.js';
+import { t, tn } from '../../core/i18n.js';
 import { CHECK_FLOOR_SECONDS, CONFIG, GLOBAL_FIELDS, GLOBAL_SECTION, SERVICE_FIELDS, UNIT_SECONDS } from './schema.js';
 
 export { CONFIG };
@@ -18,13 +19,11 @@ export { CONFIG };
 export function readDdns(s) {
   return {
     generated: s?.generated ?? 0,
-    uptime: s?.uptime ?? null,
     installed: s?.installed !== false,
     version: s?.version ?? null,
     running: Boolean(s?.running),
     atBoot: Boolean(s?.at_boot),
     rundir: s?.rundir ?? '/var/run/ddns',
-    logdir: s?.logdir ?? '/var/log/ddns',
     ca: s?.ca ?? '',
     global: { section: s?.global?.section ?? null, values: s?.global?.values ?? {} },
     services: (s?.services ?? []).map(x => ({ section: x.section, values: x.values ?? {}, secrets: x.secrets ?? {}, runtime: x.runtime ?? {} })),
@@ -39,7 +38,7 @@ export function readDdns(s) {
 export const providerOf = (data, name) => data.providers.find(p => p.name === name) ?? null;
 
 // The words shown for a provider in the drop-down: its name, and what is wrong with it.
-export const providerLabel = p => (p.available ? p.name : `${p.name} (its script is not installed)`);
+export const providerLabel = p => (p.available ? p.name : t('{name} (its script is not installed)', { name: p.name }));
 
 //#endregion
 
@@ -83,10 +82,10 @@ const takenNames = (data, draft, exceptId) => new Set([GLOBAL_SECTION, ...data.s
 // The error for a new service's name, or null. ddns-scripts allows letters, digits and underscores only.
 export function nameError(data, draft, id) {
   const name = draft.added.find(a => a.id === id)?.name.trim() ?? '';
-  if (!name) return 'Give the service a name.';
-  if (!/^[A-Za-z0-9_]+$/.test(name)) return 'The name may only contain letters, digits and underscores (ddns-scripts does not allow a dash).';
-  if (name.length > 32) return 'The name may be at most 32 characters.';
-  if (takenNames(data, draft, id).has(name)) return `There is already a section called "${name}".`;
+  if (!name) return t('Give the service a name.');
+  if (!/^[A-Za-z0-9_]+$/.test(name)) return t('The name may only contain letters, digits and underscores (ddns-scripts does not allow a dash).');
+  if (name.length > 32) return t('The name may be at most 32 characters.');
+  if (takenNames(data, draft, id).has(name)) return t('There is already a section called "{name}".', { name });
   return null;
 }
 
@@ -114,6 +113,7 @@ export function addService(data, draft, init = null) {
   draft.services[id] = init?.values ?? newServiceValues(data);
   return id;
 }
+
 // Marks a service for removal, or drops it when it was only added in the form.
 export function removeService(draft, id) {
   const i = draft.added.findIndex(a => a.id === id);
@@ -138,10 +138,10 @@ const unitSeconds = (v, fallback) => UNIT_SECONDS[v === '' || v == null ? fallba
 
 // A number of seconds in words that keep the unit it was written in: "5 minutes", "72 hours", "30 seconds", "1 day".
 export function spanWords(seconds) {
-  for (const [n, word] of [[86400, 'day'], [3600, 'hour'], [60, 'minute'], [1, 'second']]) {
-    if (seconds >= n && seconds % n === 0) { const k = seconds / n; return `${k} ${word}${k === 1 ? '' : 's'}`; }
+  for (const [n, one, other] of [[86400, '{n} day', '{n} days'], [3600, '{n} hour', '{n} hours'], [60, '{n} minute', '{n} minutes'], [1, '{n} second', '{n} seconds']]) {
+    if (seconds >= n && seconds % n === 0) return tn(one, other, seconds / n);
   }
-  return '0 seconds';
+  return t('0 seconds');
 }
 
 // The intervals of a service in seconds as ddns-scripts works them out, from its raw options or from a form's values:
@@ -166,7 +166,7 @@ export function timing(values) {
 // A service in one line for the review list: provider (or custom), the names and the interval.
 function serviceLine(values) {
   const v = effective(values);
-  return [v.service_name || (v.update_url ? 'custom provider' : 'no provider'), v.lookup_host || v.domain, v.enabled ? 'enabled' : 'disabled'].filter(Boolean).join(' · ');
+  return [v.service_name || (v.update_url ? t('custom provider') : t('no provider')), v.lookup_host || v.domain, v.enabled ? t('enabled') : t('disabled')].filter(Boolean).join(' · ');
 }
 
 // The differences between the router's values and the draft for the review list: [{ key, label, from, to }]. A secret is never
@@ -177,18 +177,18 @@ export function changesOf(data, draft) {
   const diffFields = (fields, raw, values, keyPrefix, labelPrefix, secrets = {}) => {
     for (const f of fields) {
       if (f.secret) {
-        if (normalize(f, values[f.key]) !== '') out.push({ key: `${keyPrefix}:${f.key}`, label: `${labelPrefix}: ${f.label}`, from: secrets[f.key] ? 'set (hidden)' : 'not set', to: 'new value (hidden)' });
+        if (normalize(f, values[f.key]) !== '') out.push({ key: `${keyPrefix}:${f.key}`, label: `${labelPrefix}: ${t(f.label)}`, from: secrets[f.key] ? t('set (hidden)') : t('not set'), to: t('new value (hidden)') });
         continue;
       }
       const from = normalize(f, valueOf(f, raw[f.key]));
       const to = normalize(f, values[f.key]);
-      if (differs(f, from, to)) out.push({ key: `${keyPrefix}:${f.key}`, label: `${labelPrefix}: ${f.label}`, from: show(f, from), to: show(f, to) });
+      if (differs(f, from, to)) out.push({ key: `${keyPrefix}:${f.key}`, label: `${labelPrefix}: ${t(f.label)}`, from: show(f, from), to: show(f, to) });
     }
   };
-  diffFields(GLOBAL_FIELDS, data.global.values, draft.global, 'global', 'Global');
+  diffFields(GLOBAL_FIELDS, data.global.values, draft.global, 'global', t('Global'));
   for (const s of serviceList(data, draft)) {
-    if (s.isNew) out.push({ key: `svc:${s.id}`, label: `New service ${s.name.trim() || '(unnamed)'}`, from: 'none', to: serviceLine(draft.services[s.id]) });
-    else if (s.removed) out.push({ key: `svc:${s.id}`, label: `Remove service ${s.name}`, from: serviceLine(valuesOf(SERVICE_FIELDS, s.values)), to: 'removed' });
+    if (s.isNew) out.push({ key: `svc:${s.id}`, label: t('New service {name}', { name: s.name.trim() || t('(unnamed)') }), from: t('none'), to: serviceLine(draft.services[s.id]) });
+    else if (s.removed) out.push({ key: `svc:${s.id}`, label: t('Remove service {name}', { name: s.name }), from: serviceLine(valuesOf(SERVICE_FIELDS, s.values)), to: t('removed') });
     else diffFields(SERVICE_FIELDS, valuesOf(SERVICE_FIELDS, s.values), effective(draft.services[s.id]), `svc:${s.id}`, s.name, s.secrets);
   }
   return out;
@@ -212,14 +212,14 @@ function requiredTags(data, v) {
 // holds the mistake (the same name the page registers it under), so the page can mark it and open the group it is in.
 export function problems(data, draft) {
   const errors = [], warnings = [];
-  for (const f of GLOBAL_FIELDS) for (const e of errorsOf(f, draft.global[f.key], `Global: ${f.label}`)) errors.push({ ...e, key: `global:${f.key}` });
+  for (const f of GLOBAL_FIELDS) for (const e of errorsOf(f, draft.global[f.key], `${t('Global')}: ${t(f.label)}`)) errors.push({ ...e, key: `global:${f.key}` });
 
   const enabledNames = new Map();
   for (const s of serviceList(data, draft)) {
     if (s.removed) continue;
     const raw = draft.services[s.id];
     const v = effective(raw);
-    const title = s.name.trim() || 'New service';
+    const title = s.name.trim() || t('New service');
     // Adds an error against the control of field `key`.
     const err = (key, text) => errors.push({ key: `svc:${s.id}:${key}`, text: `${title}: ${text}` });
     // Records a warning on the service being checked, prefixed with its title.
@@ -232,39 +232,39 @@ export function problems(data, draft) {
     for (const f of SERVICE_FIELDS) {
       // A drop-down filled in from the router (providers, networks, devices) has no fixed set of values to check against.
       if (f.dynamic || !isShown(f, raw)) continue;
-      for (const e of errorsOf(f, v[f.key], `${title}: ${f.label}`)) errors.push({ ...e, key: `svc:${s.id}:${f.key}` });
+      for (const e of errorsOf(f, v[f.key], `${title}: ${t(f.label)}`)) errors.push({ ...e, key: `svc:${s.id}:${f.key}` });
     }
-    if (v.proxy.includes(':***@') && v.proxy !== (s.values.proxy ?? '')) err('proxy', 'the password of the proxy is hidden (***) and cannot be saved; type the whole address again.');
+    if (v.proxy.includes(':***@') && v.proxy !== (s.values.proxy ?? '')) err('proxy', t('the password of the proxy is hidden (***) and cannot be saved; type the whole address again.'));
 
     const provider = providerOf(data, v.service_name);
-    if (v.service_name !== '' && !provider) warn(`the provider "${v.service_name}" is not in the router's list of providers.`);
+    if (v.service_name !== '' && !provider) warn(t('the provider "{name}" is not in the router\'s list of providers.', { name: v.service_name }));
     if (v.enabled) {
       const needs = requiredTags(data, v);
-      if (v.service_name === '' && !v.update_url && !v.update_script) err('service_name', 'choose a provider, or enter an update address or script for a custom one.');
-      if (provider && !provider.available) err('service_name', `the script of this provider (${provider.script}) is not installed. Install the ddns-scripts package that provides it.`);
-      if (!v.lookup_host && !v.domain) err('lookup_host', 'enter the name to keep up to date.');
-      if (needs?.includes('DOMAIN') && !v.domain) err('domain', 'the provider needs a domain.');
-      if (needs?.includes('USERNAME') && !v.username) err('username', 'the provider needs a username (enter "X" if it is not used).');
-      if (needs?.includes('PASSWORD') && !raw.password && !s.secrets.password) err('password', 'the provider needs a password or token.');
-      if (v.ip_source === 'interface' && !v.ip_interface) err('ip_interface', 'choose the device whose address is sent.');
-      if (v.ip_source === 'script' && !v.ip_script) err('ip_script', 'enter the script that prints the address.');
-      if (!v.interface) warn('no interface is set, so the updater is not restarted when a network comes up.');
-      if (v.use_ipv6 && provider && !provider.ipv6) warn(`${provider.name} does not support IPv6; the update will fail.`);
-      const t = timing(v);
-      if (t.requested < CHECK_FLOOR_SECONDS && t.check !== t.requested) warn(`a check every ${spanWords(t.requested)} is replaced by the shortest check interval, so it runs every ${spanWords(t.check)}. Lower the shortest check interval to check more often.`);
-      if (t.force > 0 && t.force === t.check && numberOr(v.force_interval, 72) * unitSeconds(v.force_unit, 'hours') < t.check) warn('the forced update interval is shorter than the check interval and is raised to it.');
-      if (v.use_https && !v.cacert) warn('HTTPS is on without CA certificates, so the provider\'s certificate cannot be checked.');
-      if (v.use_https && v.cacert === 'IGNORE') warn('the provider\'s certificate is not checked (CA certificates: IGNORE), which is insecure.');
-      if (/^https:/i.test(v.update_url)) warn('write "http:" in the update address; HTTPS is switched on with "Use HTTPS".');
-      if (/['\\]|[^\x00-\x7f]/.test(raw.password)) warn('ddns-scripts does not pass a single quote, a backslash or a non-ASCII character in a password through unchanged (its URL encoding and the Cloudflare script), so the provider could reject it. Choose a password or token without them; a $ is fine.');
-      if ((v.force_ipversion || v.force_dnstcp || v.is_glue) && data.tools.host === false) warn('forcing the IP version, DNS over TCP and glue records need the host command (the bind-host package), which the router does not have.');
-      if (v.is_glue && !v.dns_server) warn('a glue record needs a DNS server to compare against.');
+      if (v.service_name === '' && !v.update_url && !v.update_script) err('service_name', t('choose a provider, or enter an update address or script for a custom one.'));
+      if (provider && !provider.available) err('service_name', t('the script of this provider ({script}) is not installed. Install the ddns-scripts package that provides it.', { script: provider.script }));
+      if (!v.lookup_host && !v.domain) err('lookup_host', t('enter the name to keep up to date.'));
+      if (needs?.includes('DOMAIN') && !v.domain) err('domain', t('the provider needs a domain.'));
+      if (needs?.includes('USERNAME') && !v.username) err('username', t('the provider needs a username (enter "X" if it is not used).'));
+      if (needs?.includes('PASSWORD') && !raw.password && !s.secrets.password) err('password', t('the provider needs a password or token.'));
+      if (v.ip_source === 'interface' && !v.ip_interface) err('ip_interface', t('choose the device whose address is sent.'));
+      if (v.ip_source === 'script' && !v.ip_script) err('ip_script', t('enter the script that prints the address.'));
+      if (!v.interface) warn(t('no interface is set, so the updater is not restarted when a network comes up.'));
+      if (v.use_ipv6 && provider && !provider.ipv6) warn(t('{name} does not support IPv6; the update will fail.', { name: provider.name }));
+      const times = timing(v);
+      if (times.requested < CHECK_FLOOR_SECONDS && times.check !== times.requested) warn(t('a check every {requested} is replaced by the shortest check interval, so it runs every {check}. Lower the shortest check interval to check more often.', { requested: spanWords(times.requested), check: spanWords(times.check) }));
+      if (times.force > 0 && times.force === times.check && numberOr(v.force_interval, 72) * unitSeconds(v.force_unit, 'hours') < times.check) warn(t('the forced update interval is shorter than the check interval and is raised to it.'));
+      if (v.use_https && !v.cacert) warn(t('HTTPS is on without CA certificates, so the provider\'s certificate cannot be checked.'));
+      if (v.use_https && v.cacert === 'IGNORE') warn(t('the provider\'s certificate is not checked (CA certificates: IGNORE), which is insecure.'));
+      if (/^https:/i.test(v.update_url)) warn(t('write "http:" in the update address; HTTPS is switched on with "Use HTTPS".'));
+      if (/['\\]|[^\x00-\x7f]/.test(raw.password)) warn(t('ddns-scripts does not pass a single quote, a backslash or a non-ASCII character in a password through unchanged (its URL encoding and the Cloudflare script), so the provider could reject it. Choose a password or token without them; a $ is fine.'));
+      if ((v.force_ipversion || v.force_dnstcp || v.is_glue) && data.tools.host === false) warn(t('forcing the IP version, DNS over TCP and glue records need the host command (the bind-host package), which the router does not have.'));
+      if (v.is_glue && !v.dns_server) warn(t('a glue record needs a DNS server to compare against.'));
       for (const [key, label] of [['interface', 'Interface'], ['ip_network', 'Network'], ['bind_network', 'Send from network']]) {
-        if (v[key] && !data.networks.includes(v[key])) warn(`${label} "${v[key]}" is not a network of the router.`);
+        if (v[key] && !data.networks.includes(v[key])) warn(t('{label} "{value}" is not a network of the router.', { label: t(label), value: v[key] }));
       }
       const family = v.use_ipv6 ? '6' : '4';
       const same = enabledNames.get(`${(v.lookup_host || v.domain).toLowerCase()}/${family}`);
-      if ((v.lookup_host || v.domain) && same) warn(`${same} also updates ${v.lookup_host || v.domain} (${v.use_ipv6 ? 'IPv6' : 'IPv4'}); two services should not feed the same record.`);
+      if ((v.lookup_host || v.domain) && same) warn(t('{other} also updates {name} ({family}); two services should not feed the same record.', { other: same, name: v.lookup_host || v.domain, family: v.use_ipv6 ? 'IPv6' : 'IPv4' }));
       else if (v.lookup_host || v.domain) enabledNames.set(`${(v.lookup_host || v.domain).toLowerCase()}/${family}`, title);
     }
   }
@@ -323,20 +323,24 @@ export function checkApplied(after, draft) {
   // Records every field whose applied value differs from the draft as "label: field".
   const compare = (fields, raw, values, label, secrets = {}) => {
     for (const f of fields) {
-      if (f.secret) { if (normalize(f, values[f.key]) !== '' && !secrets[f.key]) left.push(`${label}: ${f.label}`); continue; }
-      if (differs(f, normalize(f, valueOf(f, raw[f.key])), normalize(f, values[f.key]))) left.push(`${label}: ${f.label}`);
+      if (f.secret) { if (normalize(f, values[f.key]) !== '' && !secrets[f.key]) left.push(`${label}: ${t(f.label)}`); continue; }
+      if (differs(f, normalize(f, valueOf(f, raw[f.key])), normalize(f, values[f.key]))) left.push(`${label}: ${t(f.label)}`);
     }
   };
-  compare(GLOBAL_FIELDS, after.global.values, draft.global, 'Global');
+  compare(GLOBAL_FIELDS, after.global.values, draft.global, t('Global'));
   const have = new Map(after.services.map(s => [s.section, s]));
   for (const [id, values] of Object.entries(draft.services)) {
     const name = draft.added.find(a => a.id === id)?.name.trim() ?? id;
     const found = have.get(name);
-    if (draft.removed[id]) { if (found) left.push(`Service ${name}`); continue; }
-    if (!found) left.push(`Service ${name}`);
+    if (draft.removed[id]) { if (found) left.push(t('Service {name}', { name })); continue; }
+    if (!found) left.push(t('Service {name}', { name }));
     else compare(SERVICE_FIELDS, valuesOf(SERVICE_FIELDS, found.values), effective(values), name, found.secrets);
   }
-  if (left.length) throw new Error(`${left.slice(0, 4).join(', ')}${left.length > 4 ? ` and ${left.length - 4} more` : ''} ${left.length > 1 ? 'were' : 'was'} not saved`);
+  if (left.length) {
+    let list = left.slice(0, 4).join(', ');
+    if (left.length > 4) list = t('{list} and {n} more', { list, n: left.length - 4 });
+    throw new Error(left.length > 1 ? t('{list} were not saved', { list }) : t('{list} was not saved', { list }));
+  }
 }
 
 //#endregion
@@ -357,6 +361,9 @@ export const currentIp = rt => rt?.local_ip ?? rt?.detected_ip ?? null;
 // A time of day from the log's "HHMMSS".
 export const clock = t => (/^\d{6}$/.test(t ?? '') ? `${t.slice(0, 2)}:${t.slice(2, 4)}:${t.slice(4)}` : '');
 
+// Whether a service's section (its raw options) is switched on.
+export const isEnabled = values => uciBool(values.enabled, false);
+
 // What a service is doing, for its badge and the line below it: { kind, text, detail } where kind is
 //   disabled | stopped | error | ok | pending | unknown
 // and `detail` the sentence that explains it. `svc` is a service of the data.
@@ -364,25 +371,25 @@ export function verdictOf(svc) {
   const rt = svc.runtime ?? {};
   const v = svc.values;
   const name = v.lookup_host || v.domain || svc.section;
-  if (!['1', 'true', 'yes', 'on'].includes(String(v.enabled ?? '0'))) return { kind: 'disabled', text: 'Disabled', detail: 'Not updating. Enable it and save to start the updater.' };
+  if (!isEnabled(v)) return { kind: 'disabled', text: t('Disabled'), detail: t('Not updating. Enable it and save to start the updater.') };
   if (!rt.running) {
-    return { kind: 'stopped', text: 'Not running', detail: rt.terminated ? `The updater stopped: ${rt.terminated}.` : 'The updater is not running. Use "Check now" to start it.' };
+    return { kind: 'stopped', text: t('Not running'), detail: rt.terminated ? t('The updater stopped: {reason}.', { reason: rt.terminated }) : t('The updater is not running. Use "Check now" to start it.') };
   }
-  if (rt.problem) return { kind: 'error', text: rt.problem.level === 'WARN' ? 'Warning' : 'Problem', detail: `${clock(rt.problem.time) ? `${clock(rt.problem.time)} · ` : ''}${rt.problem.text}` };
+  if (rt.problem) return { kind: 'error', text: rt.problem.level === 'WARN' ? t('Warning') : t('Problem'), detail: `${clock(rt.problem.time) ? `${clock(rt.problem.time)} · ` : ''}${rt.problem.text}` };
   const now = currentIp(rt);
-  if (!rt.registered_ip || !now) return { kind: 'unknown', text: 'Checking', detail: 'Waiting for the first check to read the address and the registered one.' };
-  if (sameIp(rt.registered_ip, now)) return { kind: 'ok', text: 'Up to date', detail: `${name} resolves to ${rt.registered_ip}, the address of the router.` };
-  return { kind: 'pending', text: 'Update pending', detail: `The router has ${now}, but ${name} resolves to ${rt.registered_ip}. The updater sends the new address at its next check.` };
+  if (!rt.registered_ip || !now) return { kind: 'unknown', text: t('Checking'), detail: t('Waiting for the first check to read the address and the registered one.') };
+  if (sameIp(rt.registered_ip, now)) return { kind: 'ok', text: t('Up to date'), detail: t('{name} resolves to {ip}, the address of the router.', { name, ip: rt.registered_ip }) };
+  return { kind: 'pending', text: t('Update pending'), detail: t('The router has {now}, but {name} resolves to {ip}. The updater sends the new address at its next check.', { now, name, ip: rt.registered_ip }) };
 }
 
 // A time that was `seconds` ago or is `seconds` ahead, in words ("12m 3s ago", "in 40s").
-export const ago = (ts, now) => (ts == null ? 'never' : ts <= now ? `${fmtSpan(now - ts)} ago` : `in ${fmtSpan(ts - now)}`);
+export const ago = (ts, now) => (ts == null ? t('never') : ts <= now ? t('{time} ago', { time: fmtSpan(now - ts) }) : t('in {time}', { time: fmtSpan(ts - now) }));
 
 // The figures of the summary cards over the enabled services:
 //   { enabled, total, running, upToDate, lastUpdate, nextCheck, ... }
 // `now` is the epoch time to count from.
 export function summarize(data, now) {
-  const enabled = data.services.filter(s => !['0', 'false', 'no', 'off'].includes(String(s.values.enabled ?? '0')));
+  const enabled = data.services.filter(s => isEnabled(s.values));
   const verdicts = enabled.map(verdictOf);
   const lastUpdate = Math.max(0, ...enabled.map(s => s.runtime?.last_update ?? 0)) || null;
   const next = enabled.map(s => s.runtime?.next_check).filter(t => t != null && t > now);

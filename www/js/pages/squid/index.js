@@ -9,7 +9,8 @@ import { copyValue } from '../../core/clipboard.js';
 import { pauseControl } from '../../core/controls.js';
 import { createSections } from '../../core/sections.js';
 import { createEditor } from '../../core/editpage.js';
-import { CONFIG, changesOf, checkApplied, draftFrom, isDirty, plan, problems } from './model.js';
+import { fmtRss } from '../../core/format.js';
+import { CONFIG, changesOf, checkApplied, confStr, draftFrom, isDirty, plan, problems } from './model.js';
 
 const live = { paused: false, section: 'overview' };
 let shown = null;
@@ -20,11 +21,12 @@ const editor = createEditor({
   model: { draftFrom, changesOf, isDirty, problems, plan },
   verify: (base, draft, after) => checkApplied(base, after, draft),
   saveExtra: async (base, draft) => {
-    const orig = (base?.squid_conf ?? '').replace(/\r\n/g, '\n');
-    const next = (draft?.squid_conf ?? '').replace(/\r\n/g, '\n');
-    if (orig === next) return;
+    const next = confStr(draft?.squid_conf);
+    if (confStr(base?.squid_conf) === next) return;
     const r = await ubus('flab.squid', 'config_save', { content: next });
     if (!r?.ok) throw new Error(r?.error || t('Could not save squid.conf.'));
+    // Saved, but squid did not take it on reload.
+    return r.warning;
   },
   jump: key => {
     shown?.layout.jump(key === 'squid_conf' ? 'conf' : 'uci');
@@ -34,11 +36,7 @@ const editor = createEditor({
   },
 });
 
-function fmtRss(kb) {
-  if (kb == null) return '–';
-  return kb >= 1024 ? `${(kb / 1024).toFixed(1)} MiB` : `${kb} KiB`;
-}
-
+// The read-only section: service facts, connected clients, and the access rules and ACLs parsed from squid.conf.
 function overviewPanel(data) {
   const acls = data.parsed?.acls ?? [];
   const rules = data.parsed?.http_access ?? [];
@@ -80,6 +78,7 @@ function overviewPanel(data) {
           h('td', { className: 'font-monospace small text-break' }, a.value))))))) : null);
 }
 
+// The form of /etc/config/squid.
 function uciPanel(ctx) {
   const dv = ctx.draft;
   if (!dv?.section) return h('div', { className: 'text-secondary' }, t('No /etc/config/squid section found.'));
@@ -96,7 +95,7 @@ function uciPanel(ctx) {
     ...editor.notes(ctx.data),
     h('div', { className: 'row g-3' },
       h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('HTTP port')), txt('http_port', '3128', { type: 'number', min: 1, max: 65535 })),
-      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('HTTP port options')), txt('http_port_options', 'intercept (optional)')),
+      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('HTTP port options')), txt('http_port_options', t('intercept (optional)'))),
       h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('Visible hostname')), txt('visible_hostname', 'OpenWrt')),
       h('div', { className: 'col-md-6' }, h('label', { className: 'form-label' }, t('Config file')), txt('config_file', '/etc/squid/squid.conf')),
       h('div', { className: 'col-md-6' }, h('label', { className: 'form-label' }, t('Coredump directory')), txt('coredump_dir', '/tmp/squid')),
@@ -105,6 +104,7 @@ function uciPanel(ctx) {
       h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('SSL DB options')), txt('ssldb_options', '-M 4MB'))));
 }
 
+// The squid.conf text editor.
 function confPanel(ctx) {
   const canSave = can('flab.squid', 'config_save') && ctx.canEdit;
   const ta = h('textarea', {

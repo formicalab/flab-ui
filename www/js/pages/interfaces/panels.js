@@ -29,6 +29,7 @@ import {
   usedByDevice, usedByInterface, vlanName, zoneText,
 } from './panelmodel.js';
 import { advancedSection, fieldRows, infoList, nowBox, optionList, pageLink, protoCards, section, topicFold, topicItem } from './panelparts.js';
+import { t, tn } from '../../core/i18n.js';
 
 export { openWizard } from './wizard.js';
 
@@ -45,7 +46,7 @@ const panelBody = (...sections) => h('div', { className: 'ne-form vstack gap-4' 
 const advancedBlock = (groups, controlOf, values, extra, cols) => advancedSection({ groups, controlOf, isSetField: f => isSet(f, values[idOf(f)]), extra, cols });
 
 // The "Used by" rows of a panel as a section, or a muted line when nothing uses the item.
-const usedSection = (num, rows, empty) => section(num, 'Used by', null, rows.filter(Boolean).length ? infoList(rows) : muted(empty));
+const usedSection = (rows, empty) => section(null, t('Used by'), null, rows.filter(Boolean).length ? infoList(rows) : muted(empty));
 
 // A footer button that removes (or discards) the item; `warn` is a sentence shown above it when other things depend on the item.
 function removeFooter(ctx, label, tip, onRemove, warn) {
@@ -54,31 +55,34 @@ function removeFooter(ctx, label, tip, onRemove, warn) {
 }
 
 // The notice and Undo button of an item the form removes.
-const removedBody = (what, undo) => panelBody(note('warn', `${what} is removed when you save.`), h('div', {}, button('Undo', 'arrow-counterclockwise', undo)));
+const removedBody = (what, undo) => panelBody(note('warn', t('{item} is removed when you save.', { item: what })), h('div', {}, button(t('Undo'), 'arrow-counterclockwise', undo)));
 
 // The options of a section as read-only rows for infoList().
 const rawRows = raw => Object.entries(raw).map(([k, v]) => [mono(k), mono(Array.isArray(v) ? v.join(', ') : String(v))]);
 
 // A list of values, one per line, that wraps.
-const lines = list => h('span', { className: 'd-block text-break' }, list.map(t => h('div', {}, mono(t))));
+const lines = list => h('span', { className: 'd-block text-break' }, list.map(v => h('div', {}, mono(v))));
 
 //#endregion
 
 //#region Interface panel
 
+// The addresses netifd reports for an interface, as "address/prefix".
+const liveAddresses = live => [...(live?.['ipv4-address'] ?? []), ...(live?.['ipv6-address'] ?? [])].map(a => `${a.address}/${a.mask}`);
+
 // The live facts of an interface as rows: its state, the device it runs on now (and the one its protocol creates), addresses, gateway and DNS.
 function liveRows(s, v, live) {
-  if (!live) return [['State', muted('netifd has no running interface of this name.')]];
-  const addrs = [...(live['ipv4-address'] ?? []), ...(live['ipv6-address'] ?? [])].map(a => `${a.address}/${a.mask}`);
+  if (!live) return [[t('State'), muted(t('netifd has no running interface of this name.'))]];
+  const addrs = liveAddresses(live);
   const prefixes = (live['ipv6-prefix-assignment'] ?? []).map(p => `${p.address}/${p.mask}`);
   const gateway = (live.route ?? []).find(r => r.mask === 0 && String(r.target).includes('.'))?.nexthop;
   const created = live.l3_device && live.l3_device !== live.device ? live.l3_device : v.proto === 'pppoe' ? effectiveDevice('pppoe', s.name) : null;
   return [
-    ['State', h('span', {}, stateBadge(live), live.up && live.uptime != null ? muted(` up ${fmtDur(live.uptime)}`) : null)],
-    live.device || created ? ['Device now', h('span', {}, mono(live.device ?? '–'), created ? h('span', {}, ' → creates ', mono(created)) : null)] : null,
-    addrs.length ? ['Addresses', lines(addrs)] : null,
-    prefixes.length ? ['Prefixes', lines(prefixes)] : null,
-    gateway ? ['Gateway', mono(gateway)] : null,
+    [t('State'), h('span', {}, stateBadge(live), live.up && live.uptime != null ? muted(` ${t('up {time}', { time: fmtDur(live.uptime) })}`) : null)],
+    live.device || created ? [t('Device now'), h('span', {}, mono(live.device ?? '–'), created ? h('span', {}, ` → ${t('creates')} `, mono(created)) : null)] : null,
+    addrs.length ? [t('Addresses'), lines(addrs)] : null,
+    prefixes.length ? [t('Prefixes'), lines(prefixes)] : null,
+    gateway ? [t('Gateway'), mono(gateway)] : null,
     (live['dns-server'] ?? []).length ? ['DNS', lines(live['dns-server'])] : null,
   ];
 }
@@ -87,30 +91,31 @@ function liveRows(s, v, live) {
 function interfaceUses(data, draft, s) {
   const u = usedByInterface(data, draft, s.id);
   const rows = [
-    ['Firewall zone', u.zone ? h('span', {}, badge(u.zone.name, u.zone.input === 'ACCEPT' ? 'success' : 'info'), ' ', h('span', { className: 'text-secondary small' }, zoneText(u.zone)), ' ', pageLink('#firewall', 'Firewall page'))
-      : h('span', {}, badge('no zone', '', 'Not in any firewall zone'), ' ', pageLink('#firewall', 'Firewall page'))],
-    ['Services', u.services.length ? h('span', {}, u.services.map(t => h('div', {}, t)), pageLink('#dhcp', 'DHCP page')) : h('span', {}, muted('none '), pageLink('#dhcp', 'DHCP page'))],
-    ['Routes', h('span', {}, muted('Static routes that name this interface are on the '), pageLink('#routing', 'Routing page'))],
-    u.riders.length ? ['Others on it', h('span', {}, u.riders.map(r => h('div', {}, mono(r.name), muted(` ${r.how}`))))] : null,
+    [t('Firewall zone'), u.zone ? h('span', {}, badge(u.zone.name, u.zone.input === 'ACCEPT' ? 'success' : 'info'), ' ', h('span', { className: 'text-secondary small' }, zoneText(u.zone)), ' ', pageLink('#firewall', t('Firewall page')))
+      : h('span', {}, badge(t('no zone'), '', 'Not in any firewall zone'), ' ', pageLink('#firewall', t('Firewall page')))],
+    [t('Services'), u.services.length ? h('span', {}, u.services.map(line => h('div', {}, line)), pageLink('#dhcp', t('DHCP page'))) : h('span', {}, muted(`${t('none')} `), pageLink('#dhcp', t('DHCP page')))],
+    [t('Routes'), h('span', {}, muted(t('Static routes that name this interface are on the ')), pageLink('#routing', t('Routing page')))],
+    u.riders.length ? [t('Others on it'), h('span', {}, u.riders.map(r => h('div', {}, mono(r.name), muted(` ${r.how}`))))] : null,
   ];
-  return { section: s.isNew ? null : usedSection(4, rows, ''), rows: s.isNew ? [] : rows, zone: u.zone, services: u.services, riders: u.riders };
+  return { rows, zone: u.zone, services: u.services, riders: u.riders };
 }
 
 // The read-only panel of an interface whose protocol this page does not edit: the options as they are in the file and the page that owns it.
 function readOnlyInterface(ctx, s) {
   const proto = s.raw.proto ?? '';
   const owner = OWNER_PAGES[proto];
-  const rows = [...rawRows(s.raw), ...Object.keys(s.secrets ?? {}).map(k => [mono(k), muted('hidden (a secret)')])];
+  const rows = [...rawRows(s.raw), ...Object.keys(s.secrets ?? {}).map(k => [mono(k), muted(t('hidden (a secret)'))])];
   const live = ctx.live.ifs.find(i => i.interface === s.name);
+  // Only sections of the file are read only, so there is always something to list under "Used by".
   const uses = interfaceUses(ctx.base, ctx.draft, s);
   return {
-    title: s.name, subtitle: `Interface · ${protoLabel(proto)}`,
+    title: s.name, subtitle: t('Interface · {proto}', { proto: protoLabel(proto) }),
     body: panelBody(
-      section(null, protoLabel(proto), `${otherProtoText(proto)}. This page does not edit this protocol: its options are shown as they are in the file, and it cannot be removed here.`,
-        owner ? h('div', {}, h('a', { href: owner.href, className: 'btn btn-sm btn-outline-secondary' }, icon('arrow-right'), owner.label)) : null),
-      section(null, 'State', null, infoList(liveRows(s, { proto }, live))),
-      section(null, 'Options in the file', null, rows.length ? infoList(rows) : muted('No options.')),
-      uses.section ?? null),
+      section(null, protoLabel(proto), t('{description}. This page does not edit this protocol: its options are shown as they are in the file, and it cannot be removed here.', { description: otherProtoText(proto) }),
+        owner ? h('div', {}, h('a', { href: owner.href, className: 'btn btn-sm btn-outline-secondary' }, icon('arrow-right'), t(owner.label))) : null),
+      section(null, t('State'), null, infoList(liveRows(s, { proto }, live))),
+      section(null, t('Options in the file'), null, rows.length ? infoList(rows) : muted(t('No options.'))),
+      usedSection(uses.rows, '')),
     footer: [],
   };
 }
@@ -118,8 +123,8 @@ function readOnlyInterface(ctx, s) {
 // The panel of an interface: where it connects, the protocol, its settings, and what uses it.
 export function interfacePanel(ctx, id) {
   const s = ifaceList(ctx.base, ctx.draft).find(x => x.id === id);
-  if (!s) return gone('Interface', 'This interface is gone.');
-  if (s.removed) return { title: s.name, subtitle: 'Interface · to be removed', body: removedBody(`The interface ${s.name}`, () => { restoreInterface(ctx.draft, id); ctx.touched(); ctx.redraw(); }), footer: [] };
+  if (!s) return gone(t('Interface'), t('This interface is gone.'));
+  if (s.removed) return { title: s.name, subtitle: t('Interface · to be removed'), body: removedBody(t('The interface {name}', { name: s.name }), () => { restoreInterface(ctx.draft, id); ctx.touched(); ctx.redraw(); }), footer: [] };
   if (!s.editable) return readOnlyInterface(ctx, s);
 
   const v = ctx.draft.ifaces[id];
@@ -136,9 +141,9 @@ export function interfacePanel(ctx, id) {
   // The device the interface sits on, as a list with what each device is and what already uses it.
   const items = deviceItems(ctx.base, ctx.draft, id);
   const current = v.device.trim();
-  if (current && !items.some(i => i.value === current)) items.push({ value: current, title: current, kind: 'unknown', what: 'The router has no device of this name at the moment.', usedBy: [] });
+  if (current && !items.some(i => i.value === current)) items.push({ value: current, title: current, kind: 'unknown', what: t('The router has no device of this name at the moment.'), usedBy: [] });
   const connects = optionList({ name: `np-dev-${id}`, items, value: current, disabled: !ctx.canEdit,
-    none: { value: '', title: 'No device', what: 'The protocol creates its own device, or only Wi-Fi networks use this interface.' },
+    none: { value: '', title: t('No device'), what: t('The protocol creates its own device, or only Wi-Fi networks use this interface.') },
     onPick: value => { v.device = value; ctx.touched(); ctx.redraw(); } });
 
   // The protocol cards; what a switch drops is announced before the click and stays visible after it.
@@ -147,10 +152,10 @@ export function interfacePanel(ctx, id) {
   const protocol = [
     protoCards({ current: v.proto, disabled: !ctx.canEdit, cols: 'col-12', onPick: proto => { setProto(ctx.base, ctx.draft, id, proto); ctx.touched(); ctx.redraw(); },
       dropped: proto => droppedBy(v, v.proto, proto, stored) }),
-    v.proto === '' ? note('warn', 'This interface has no protocol, so netifd ignores it and its device stays down, even with a cable plugged in. Pick one.') : null,
-    v.proto === 'none' ? muted('Protocol "none" brings the device up without any IP configuration.') : null,
-    switched.length ? note('info', `Changed from ${protoLabel(was)}: saving removes ${switched.join(', ')} from the file (the review lists it).`) : null,
-    v.proto === 'pppoe' ? muted(`The PPP session is a device of its own called ${effectiveDevice('pppoe', s.name.trim() || '<name>')}; another interface can ride on it with @${s.name.trim() || '<name>'}.`) : null,
+    v.proto === '' ? note('warn', t('This interface has no protocol, so netifd ignores it and its device stays down, even with a cable plugged in. Pick one.')) : null,
+    v.proto === 'none' ? muted(t('Protocol "none" brings the device up without any IP configuration.')) : null,
+    switched.length ? note('info', t('Changed from {proto}: saving removes {list} from the file (the review lists it).', { proto: protoLabel(was), list: switched.join(', ') })) : null,
+    v.proto === 'pppoe' ? muted(t('The PPP session is a device of its own called {device}; another interface can ride on it with @{name}.', { device: effectiveDevice('pppoe', s.name.trim() || '<name>'), name: s.name.trim() || '<name>' })) : null,
   ];
 
   // The essential options, then the Advanced options block.
@@ -160,35 +165,36 @@ export function interfacePanel(ctx, id) {
     advancedBlock(settings.groups, control, v, extra),
   ];
 
-  const nameBox = s.isNew ? nameControl(ctx, entry, `if:${id}:name`, 'Interface name',
-    `How the interface is called in /etc/config/network, by the firewall and the DHCP server: letters, digits and underscores, at most ${nameMax} characters for this protocol (the kernel limits a device name to ${DEVICE_NAME_MAX} characters including prefixes such as pppoe-). It cannot be changed once saved.`, 'guest') : null;
+  const nameBox = s.isNew ? nameControl(ctx, entry, `if:${id}:name`, t('Interface name'),
+    t('How the interface is called in /etc/config/network, by the firewall and the DHCP server: letters, digits and underscores, at most {max} characters for this protocol (the kernel limits a device name to {limit} characters including prefixes such as pppoe-). It cannot be changed once saved.', { max: nameMax, limit: DEVICE_NAME_MAX }), 'guest') : null;
 
   const uses = interfaceUses(ctx.base, ctx.draft, s);
   const rows = s.isNew ? [] : liveRows(s, v, live);
-  const addrs = live ? [...(live['ipv4-address'] ?? []), ...(live['ipv6-address'] ?? [])].map(a => `${a.address}/${a.mask}`) : [];
+  const addrs = liveAddresses(live);
+  const mgmtNote = managementNote(ctx.base, 'interface', s.name);
   const deviceWhat = items.find(i => i.value === current)?.what ?? '';
-  const dependants = uses.riders.filter(r => r.how === 'borrows its device').map(r => r.name);
+  const dependants = uses.riders.filter(r => r.how === t('borrows its device')).map(r => r.name);
   const removable = s.name !== 'loopback';
   return {
-    title: s.name.trim() || 'New interface',
-    subtitle: `Interface · ${protoLabel(v.proto)}${s.isNew ? ' · not saved yet' : ''}`,
-    body: panelBody(managementNote(ctx.base, 'interface', s.name) ? note('warn', managementNote(ctx.base, 'interface', s.name)) : null, rows.length ? nowBox(rows) : null, nameBox ? fieldRows([nameBox]) : null, topicFold([
-      topicItem({ iconName: 'ethernet', title: 'Connects through',
-        badges: [current ? badge(current, '', deviceWhat) : badge('no device', '')],
-        lead: 'An interface holds the IP configuration of one network (a "logical network") and sits on one device: a network device (a port or NIC), a bridge device that groups ports, or a VLAN device that carries one tag. It can also borrow the device of another interface (@name). A device section is optional: an interface can sit on a port directly.',
+    title: s.name.trim() || t('New interface'),
+    subtitle: s.isNew ? t('Interface · {proto} · not saved yet', { proto: protoLabel(v.proto) }) : t('Interface · {proto}', { proto: protoLabel(v.proto) }),
+    body: panelBody(mgmtNote ? note('warn', mgmtNote) : null, rows.length ? nowBox(rows) : null, nameBox ? fieldRows([nameBox]) : null, topicFold([
+      topicItem({ iconName: 'ethernet', title: t('Connects through'),
+        badges: [current ? badge(current, '', deviceWhat) : badge(t('no device'), '')],
+        lead: t('An interface holds the IP configuration of one network (a "logical network") and sits on one device: a network device (a port or NIC), a bridge device that groups ports, or a VLAN device that carries one tag. It can also borrow the device of another interface (@name). A device section is optional: an interface can sit on a port directly.'),
         body: connects }),
-      topicItem({ iconName: 'diagram-3', title: 'Protocol',
-        badges: [v.proto === '' ? badge('none set', 'warning') : badge(protoLabel(v.proto), 'info')], lead: 'The protocol is what the interface speaks on its device. It decides which settings apply.', body: protocol }),
-      topicItem({ iconName: 'gear', title: 'Settings',
-        badges: addrs.slice(0, 2).map(a => badge(a, '', 'Address now')), lead: SETTINGS_LEAD[v.proto] ?? 'This interface has no protocol yet.', body: settingsBody }),
-      s.isNew ? null : topicItem({ iconName: 'shield-check', title: 'Used by',
-        badges: [uses.zone ? badge(uses.zone.name, uses.zone.input === 'ACCEPT' ? 'success' : 'info') : badge('no zone'), uses.services.length ? badge(`${uses.services.length} service${uses.services.length === 1 ? '' : 's'}`) : null],
+      topicItem({ iconName: 'diagram-3', title: t('Protocol'),
+        badges: [v.proto === '' ? badge(t('none set'), 'warning') : badge(protoLabel(v.proto), 'info')], lead: t('The protocol is what the interface speaks on its device. It decides which settings apply.'), body: protocol }),
+      topicItem({ iconName: 'gear', title: t('Settings'),
+        badges: addrs.slice(0, 2).map(a => badge(a, '', 'Address now')), lead: SETTINGS_LEAD[v.proto] ?? t('This interface has no protocol yet.'), body: settingsBody }),
+      s.isNew ? null : topicItem({ iconName: 'shield-check', title: t('Used by'),
+        badges: [uses.zone ? badge(uses.zone.name, uses.zone.input === 'ACCEPT' ? 'success' : 'info') : badge(t('no zone')), uses.services.length ? badge(tn('{n} service', '{n} services', uses.services.length)) : null],
         body: infoList(uses.rows) }),
     ].filter(Boolean))),
-    footer: removable ? removeFooter(ctx, s.isNew ? 'Discard interface' : 'Remove interface', `Delete the interface ${s.name || ''}`,
+    footer: removable ? removeFooter(ctx, s.isNew ? t('Discard interface') : t('Remove interface'), t('Delete the interface {name}', { name: s.name || '' }),
       () => { removeInterface(ctx.draft, id); ctx.touched(); ctx.redraw(); },
-      dependants.length ? `${dependants.join(', ')} ${dependants.length > 1 ? 'depend' : 'depends'} on this interface: removing it is refused until ${dependants.length > 1 ? 'they are' : 'it is'} rebound or removed.` : null)
-      : [muted('The loopback interface cannot be removed here.')],
+      dependants.length ? tn('{list} depends on this interface: removing it is refused until it is rebound or removed.', '{list} depend on this interface: removing it is refused until they are rebound or removed.', dependants.length, { list: dependants.join(', ') }) : null)
+      : [muted(t('The loopback interface cannot be removed here.'))],
   };
 }
 
@@ -202,27 +208,27 @@ function deviceUses(ctx, name, kind) {
   const port = kind === 'port' ? (ctx.live.net?.ports ?? []).find(p => p.name === name) : null;
   const vlans = port ? u.vlans.filter(v => !(port.vlans ?? []).some(x => x.name === v)) : u.vlans;
   const rows = [
-    u.interfaces.length ? ['Interfaces', lines(u.interfaces)] : null,
-    vlans.length ? ['VLAN devices', lines(vlans)] : null,
-    u.bridge && !(port && port.bridge === u.bridge) ? ['Port of', mono(u.bridge)] : null,
-    u.wifi.length ? ['Wi-Fi interfaces', h('span', {}, u.wifi.map(n => h('div', {}, mono(n))), pageLink('#radios', 'Wi-Fi radios page'))] : null,
+    u.interfaces.length ? [t('Interfaces'), lines(u.interfaces)] : null,
+    vlans.length ? [t('VLAN devices'), lines(vlans)] : null,
+    u.bridge && !(port && port.bridge === u.bridge) ? [t('Port of'), mono(u.bridge)] : null,
+    u.wifi.length ? [t('Wi-Fi interfaces'), h('span', {}, u.wifi.map(n => h('div', {}, mono(n))), pageLink('#radios', t('Wi-Fi radios page')))] : null,
   ];
   const shownAbove = port && (port.bridge || (port.vlans ?? []).length);
-  return { node: usedSection(null, rows, kind === 'port' ? (shownAbove ? 'No interface runs on this port itself.' : 'No interface, VLAN device or bridge uses this port.') : 'Nothing uses this device yet.'), names: [...u.interfaces, ...u.vlans] };
+  return { node: usedSection(rows, kind === 'port' ? (shownAbove ? t('No interface runs on this port itself.') : t('No interface, VLAN device or bridge uses this port.')) : t('Nothing uses this device yet.')), names: [...u.interfaces, ...u.vlans] };
 }
 
 // The panel of a device section: a bridge, a VLAN device, or the settings of an existing port. A device of another type is shown read only.
 function sectionPanel(ctx, d) {
   const v = ctx.draft.devices[d.id];
-  const type = DEVICE_TYPES.find(t => t.id === d.type);
+  const type = DEVICE_TYPES.find(x => x.id === d.type);
   const live = d.type === 'bridge' ? (ctx.live.net?.bridges ?? []).find(b => b.name === d.name) : (ctx.live.net?.vlans ?? []).find(x => x.name === d.name);
   const port = d.type === 'plain' ? (ctx.live.net?.ports ?? []).find(p => p.name === d.name) : null;
-  const state = d.isNew ? 'not saved yet' : d.type === 'plain' ? (port ? (port.carrier ? 'link up' : 'no link') : 'not present') : live ? (live.up ? 'up' : 'down') : 'not present';
-  const subtitle = `${d.type === 'bridge' ? 'Bridge device' : d.type === 'plain' ? 'Network device settings' : 'VLAN device'} · ${state}`;
-  if (d.removed) return { title: d.name, subtitle, body: removedBody(`The device section for ${d.name}`, () => { restoreDevice(ctx.draft, d.id); ctx.touched(); ctx.redraw(); }), footer: [] };
+  const state = d.isNew ? t('not saved yet') : d.type === 'plain' ? (port ? (port.carrier ? t('link up') : t('no link')) : t('not present')) : live ? (live.up ? t('up') : t('down')) : t('not present');
+  const subtitle = `${d.type === 'bridge' ? t('Bridge device') : d.type === 'plain' ? t('Network device settings') : t('VLAN device')} · ${state}`;
+  if (d.removed) return { title: d.name, subtitle, body: removedBody(t('The device section for {name}', { name: d.name }), () => { restoreDevice(ctx.draft, d.id); ctx.touched(); ctx.redraw(); }), footer: [] };
   if (!d.editable) {
-    return { title: d.name, subtitle: `Device · ${d.type}`, footer: [],
-      body: panelBody(section(null, `A ${d.type} device`, 'This page does not edit this type of device: its options are shown as they are in the file.',
+    return { title: d.name, subtitle: t('Device · {type}', { type: d.type }), footer: [],
+      body: panelBody(section(null, t('A {type} device', { type: d.type }), t('This page does not edit this type of device: its options are shown as they are in the file.'),
         infoList(rawRows(d.raw)))) };
   }
   const known = new Set([...DEVICE_FIELDS.map(f => f.key), 'name', 'type', 'ports']);
@@ -242,25 +248,25 @@ function sectionPanel(ctx, d) {
   // The control of one option of this device.
   const control = f => controlFor(ctx, deviceField(ctx, d, f), `dev:${d.id}:${idOf(f)}`, v, false, vlan && tagIds.includes(idOf(f)) ? onVlanSet(f) : undefined);
   const hints = {
-    bridge: [`The name of the bridge device, usually br-<something>. At most ${DEVICE_NAME_MAX} characters; it cannot be changed once saved.`, 'br-guest'],
-    plain: ['The name of the port or device the settings are for (for example lan1 or eth1). It cannot be changed once saved.', 'lan1'],
+    bridge: [t('The name of the bridge device, usually br-<something>. At most {max} characters; it cannot be changed once saved.', { max: DEVICE_NAME_MAX }), 'br-guest'],
+    plain: [t('The name of the port or device the settings are for (for example lan1 or eth1). It cannot be changed once saved.'), 'lan1'],
   };
-  const [hint, placeholder] = hints[d.type] ?? [`The name of the VLAN device, usually base.id (eth1.200). At most ${DEVICE_NAME_MAX} characters; it cannot be changed once saved.`, 'eth1.200'];
-  const nameBox = d.isNew ? nameControl(ctx, entry, `dev:${d.id}:name`, 'Device name', hint, placeholder, d.type === 'plain' ? (ctx.base.net?.ports ?? []).map(p => p.name) : []) : null;
+  const [hint, placeholder] = hints[d.type] ?? [t('The name of the VLAN device, usually base.id (eth1.200). At most {max} characters; it cannot be changed once saved.', { max: DEVICE_NAME_MAX }), 'eth1.200'];
+  const nameBox = d.isNew ? nameControl(ctx, entry, `dev:${d.id}:name`, t('Device name'), hint, placeholder, d.type === 'plain' ? (ctx.base.net?.ports ?? []).map(p => p.name) : []) : null;
 
   // A new VLAN device can still be 802.1Q or 802.1ad; an existing section's type is not rewritten by a save.
-  const typeBox = vlan ? h('div', { className: 'set-field' }, h('label', { className: 'form-label' }, 'VLAN type'),
+  const typeBox = vlan ? h('div', { className: 'set-field' }, h('label', { className: 'form-label' }, t('VLAN type')),
     d.isNew ? h('select', { className: 'form-select form-select-sm', disabled: !ctx.canEdit, onchange: e => { entry.type = e.target.value; ctx.touched(); ctx.redraw(); } },
-      ['8021q', '8021ad'].map(t => h('option', { value: t, selected: t === d.type }, DEVICE_TYPES.find(x => x.id === t).label))) : h('div', {}, badge(type.label, 'info')),
-    h('div', { className: 'text-secondary small set-hint' }, type.hint)) : null;
+      ['8021q', '8021ad'].map(kind => h('option', { value: kind, selected: kind === d.type }, t(DEVICE_TYPES.find(x => x.id === kind).label)))) : h('div', {}, badge(t(type.label), 'info')),
+    h('div', { className: 'text-secondary small set-hint' }, t(type.hint))) : null;
 
   const main = vlan
-    ? [section(1, 'VLAN tag', 'A VLAN device carries only the frames of one VLAN tag of its base device (a port or a bridge), as a device of its own. An interface can then sit on it.',
+    ? [section(1, t('VLAN tag'), t('A VLAN device carries only the frames of one VLAN tag of its base device (a port or a bridge), as a device of its own. An interface can then sit on it.'),
       fieldRows([typeBox, ...tagIds.map(id => control(settings.essential.find(f => idOf(f) === id)))]))]
     : [];
   const rest = vlan ? settings.essential.filter(f => !tagIds.includes(idOf(f))) : settings.essential;
   const groups = settings.groups.map(g => ({ group: g.group, fields: g.fields.filter(f => !vlan || !tagIds.includes(idOf(f))) })).filter(g => g.fields.length);
-  const settingsSection = () => section(2, 'Settings', d.type === 'plain' ? 'Settings here change how the network device itself behaves. The device section is optional: without one the port works with its defaults.' : null,
+  const settingsSection = () => section(2, t('Settings'), d.type === 'plain' ? t('Settings here change how the network device itself behaves. The device section is optional: without one the port works with its defaults.') : null,
     rest.length ? fieldRows(rest.map(control)) : null,
     advancedBlock(groups, control, v, extraOptions(d.raw, d.secrets, known, 'device section')));
   const uses = deviceUses(ctx, d.name.trim(), d.type === 'plain' ? 'port' : d.type);
@@ -268,12 +274,13 @@ function sectionPanel(ctx, d) {
   const body = d.type === 'bridge'
     ? [bridgeBody(ctx, { name: d.name.trim(), d, control, values: v, extra: extraOptions(d.raw, d.secrets, known, 'device section') })]
     : [...main, settingsSection()];
+  const mgmtNote = d.type === 'bridge' ? managementNote(ctx.base, 'bridge', d.name.trim()) : null;
   return {
-    title: d.name.trim() || 'New device', subtitle,
-    body: panelBody(d.type === 'bridge' && managementNote(ctx.base, 'bridge', d.name.trim()) ? note('warn', managementNote(ctx.base, 'bridge', d.name.trim())) : null, nameBox ? fieldRows([nameBox]) : null, ...body, uses.node),
-    footer: removeFooter(ctx, d.isNew ? 'Discard device' : d.type === 'plain' ? 'Remove the settings' : d.type === 'bridge' ? 'Remove bridge' : 'Remove VLAN device',
-      `Delete the device section ${d.name || ''}`, () => { removeDevice(ctx.draft, d.id); ctx.touched(); ctx.redraw(); },
-      uses.names.length ? `${uses.names.join(', ')} run${uses.names.length > 1 ? '' : 's'} on this device: removing it is refused until ${uses.names.length > 1 ? 'they are' : 'it is'} rebound or removed.` : null),
+    title: d.name.trim() || t('New device'), subtitle,
+    body: panelBody(mgmtNote ? note('warn', mgmtNote) : null, nameBox ? fieldRows([nameBox]) : null, ...body, uses.node),
+    footer: removeFooter(ctx, d.isNew ? t('Discard device') : d.type === 'plain' ? t('Remove the settings') : d.type === 'bridge' ? t('Remove bridge') : t('Remove VLAN device'),
+      t('Delete the device section {name}', { name: d.name || '' }), () => { removeDevice(ctx.draft, d.id); ctx.touched(); ctx.redraw(); },
+      uses.names.length ? tn('{list} runs on this device: removing it is refused until it is rebound or removed.', '{list} run on this device: removing it is refused until they are rebound or removed.', uses.names.length, { list: uses.names.join(', ') }) : null),
   };
 }
 
@@ -283,33 +290,37 @@ function livePanel(ctx, name) {
   const bridge = (net?.bridges ?? []).find(b => b.name === name);
   const vlan = (net?.vlans ?? []).find(v => v.name === name);
   const port = (net?.ports ?? []).find(p => p.name === name);
-  const kind = bridge ? 'Bridge device' : vlan ? 'VLAN device' : 'Network device';
-  const rows = bridge ? [['State', badge(bridge.up ? 'up' : 'down', bridge.up ? 'success' : 'danger')], ['Members', lines(bridge.members.map(m => m.name))]]
-    : vlan ? [['State', badge(vlan.up ? 'up' : 'down', vlan.up ? 'success' : 'danger')], ['Tag', `VLAN ${vlan.vid} on ${vlan.parent}`]]
-      : port ? [['State', port.carrier ? badge(`up${port.speed ? `, ${fmtSpeed(port.speed)}` : ''}`, 'success') : badge('no link')]] : [];
+  const kind = bridge ? t('Bridge device') : vlan ? t('VLAN device') : t('Network device');
+  const rows = bridge ? [[t('State'), badge(bridge.up ? t('up') : t('down'), bridge.up ? 'success' : 'danger')], [t('Members'), lines(bridge.members.map(m => m.name))]]
+    : vlan ? [[t('State'), badge(vlan.up ? t('up') : t('down'), vlan.up ? 'success' : 'danger')], [t('Tag'), t('VLAN {vid} on {parent}', { vid: vlan.vid, parent: vlan.parent })]]
+      : port ? [[t('State'), port.carrier ? badge(port.speed ? t('up, {speed}', { speed: fmtSpeed(port.speed) }) : t('up'), 'success') : badge(t('no link'))]] : [];
   const uses = deviceUses(ctx, name, 'device');
-  const add = button('Add settings for this device', 'plus-lg', () => {
+  const add = button(t('Add settings for this device'), 'plus-lg', () => {
     const id = addDevice(ctx.base, ctx.draft, 'plain');
     ctx.draft.devAdded.find(a => a.id === id).name = name;
     ctx.touched();
     ctx.redraw();
   }, 'btn-outline-secondary', { disabled: !ctx.canEdit });
   if (bridge) {
+    const mgmtNote = managementNote(ctx.base, 'bridge', name);
     return {
       title: name, subtitle: kind,
       body: panelBody(
-        managementNote(ctx.base, 'bridge', name) ? note('warn', managementNote(ctx.base, 'bridge', name)) : null,
-        section(null, 'Settings', 'The router runs this bridge, but the configuration has no device section for it, which is normal: it works with its defaults, and an interface can sit on it directly. Add a section to give it settings of its own.', h('div', {}, add)),
+        mgmtNote ? note('warn', mgmtNote) : null,
+        section(null, t('Settings'), t('The router runs this bridge, but the configuration has no device section for it, which is normal: it works with its defaults, and an interface can sit on it directly. Add a section to give it settings of its own.'), h('div', {}, add)),
         bridgeBody(ctx, { name, d: null, control: null, values: null, extra: null }),
         uses.node),
       footer: [],
     };
   }
+  const about = bridge ? t('A bridge device the router reports. It has no device section in the configuration, which is normal: it works with its defaults, and an interface can sit on it directly.')
+    : vlan ? t('A VLAN device the router reports. It has no device section in the configuration, which is normal: it works with its defaults, and an interface can sit on it directly.')
+      : t('A network device the router reports. It has no device section in the configuration, which is normal: it works with its defaults, and an interface can sit on it directly.');
   return {
     title: name, subtitle: kind,
     body: panelBody(
-      section(null, 'Now', `A ${kind.toLowerCase()} the router reports. It has no device section in the configuration, which is normal: it works with its defaults, and an interface can sit on it directly.`, infoList(rows)),
-      section(null, 'Settings', 'Give the device settings of its own (MTU, MAC address, link speed, flow control) by adding a device section for it.', h('div', {}, add)),
+      section(null, t('Now'), about, infoList(rows)),
+      section(null, t('Settings'), t('Give the device settings of its own (MTU, MAC address, link speed, flow control) by adding a device section for it.'), h('div', {}, add)),
       uses.node),
     footer: [],
   };
@@ -320,7 +331,7 @@ export function devicePanel(ctx, ref) {
   const all = deviceList(ctx.base, ctx.draft);
   const d = ref.id ? all.find(x => x.id === ref.id) : all.find(x => x.name === ref.name);
   if (d) return sectionPanel(ctx, d);
-  if (ref.id) return gone('Device', 'This device is gone.');
+  if (ref.id) return gone(t('Device'), t('This device is gone.'));
   return livePanel(ctx, ref.name ?? '');
 }
 
@@ -357,24 +368,24 @@ function pendingValues(ctx, name, onAdd) {
 // It edits the one shared draft of editor.js through `ctx`.
 export function portSettings(ctx, name) {
   const d = deviceList(ctx.base, ctx.draft).find(x => x.type === 'plain' && x.name.trim() === name);
-  if (d?.removed) return removedBody(`The device section for ${name}`, () => { restoreDevice(ctx.draft, d.id); ctx.touched(); ctx.redraw(); });
-  if (d && !d.editable) return panelBody(section(null, 'Settings', 'This page does not edit this device section: its options are shown as they are in the file.', infoList(rawRows(d.raw))));
+  if (d?.removed) return removedBody(t('The device section for {name}', { name }), () => { restoreDevice(ctx.draft, d.id); ctx.touched(); ctx.redraw(); });
+  if (d && !d.editable) return panelBody(section(null, t('Settings'), t('This page does not edit this device section: its options are shown as they are in the file.'), infoList(rawRows(d.raw))));
   const foot = h('div', { className: 'd-flex flex-wrap align-items-center gap-2' });
   // The reset button of the section `id`, with a note on what it does and on what still runs on the device.
   const fill = (id, isNew) => {
     const uses = deviceUses(ctx, name, 'port');
-    const what = isNew ? 'This section is not saved yet: dropping it keeps the port as it is now, with its defaults.' : 'Resets the port to its defaults: the device section is deleted from the configuration when you save.';
-    foot.replaceChildren(...removeFooter(ctx, isNew ? 'Drop the new settings' : 'Reset to defaults', `Delete the device section ${name}`,
+    const what = isNew ? t('This section is not saved yet: dropping it keeps the port as it is now, with its defaults.') : t('Resets the port to its defaults: the device section is deleted from the configuration when you save.');
+    foot.replaceChildren(...removeFooter(ctx, isNew ? t('Drop the new settings') : t('Reset to defaults'), t('Delete the device section {name}', { name }),
       () => { removeDevice(ctx.draft, id); ctx.touched(); ctx.redraw(); },
-      uses.names.length ? `${what} ${uses.names.join(', ')} run${uses.names.length > 1 ? '' : 's'} on this device: this is refused until ${uses.names.length > 1 ? 'they are' : 'it is'} rebound or removed.` : what));
+      uses.names.length ? `${what} ${tn('{list} runs on this device: this is refused until it is rebound or removed.', '{list} run on this device: this is refused until they are rebound or removed.', uses.names.length, { list: uses.names.join(', ') })}` : what));
   };
   if (d) fill(d.id, d.isNew);
   const v = d ? ctx.draft.devices[d.id] : pendingValues(ctx, name, id => fill(id, true));
   const settings = deviceSettings('plain');
   const known = new Set([...DEVICE_FIELDS.map(f => f.key), 'name', 'type', 'ports']);
   const control = f => controlFor(ctx, deviceField(ctx, { name }, f), `dev:${d ? d.id : name}:${idOf(f)}`, v, false);
-  const text = d ? 'These change how the network device itself behaves. The device section is optional: without one the port works with its defaults.'
-    : 'The port works with its defaults, which is normal. Change a value to give it settings of its own (MTU, MAC address, link speed, flow control): the first change adds a device section for it.';
+  const text = d ? t('These change how the network device itself behaves. The device section is optional: without one the port works with its defaults.')
+    : t('The port works with its defaults, which is normal. Change a value to give it settings of its own (MTU, MAC address, link speed, flow control): the first change adds a device section for it.');
   // The form is in a side panel at most 34 rem wide: its text and number fields take two columns once the screen is wider than a phone; the check boxes are a row
   // of their own, one per line.
   const cols = 'col-12 col-sm-6';
@@ -385,7 +396,7 @@ export function portSettings(ctx, name) {
     controls.some(isCheck) ? h('div', { className: 'row g-3' }, controls.filter(isCheck).map(n => h('div', { className: 'col-12' }, n))) : null,
   ];
   // Every option is in the form: the common ones first, then the rest in their groups (packet handling, ...).
-  const sec = section(null, d ? (d.isNew ? 'Device section (not saved yet)' : 'Device section') : 'Defaults', text, ...fieldsOf(settings.essential.map(control)));
+  const sec = section(null, d ? (d.isNew ? t('Device section (not saved yet)') : t('Device section')) : t('Defaults'), text, ...fieldsOf(settings.essential.map(control)));
   const more = settings.groups.map(({ group, fields }) => section(null, group.title, group.legend, ...fieldsOf(fields.map(control))));
   const extra = d ? extraOptions(d.raw, d.secrets, known, 'device section') : null;
   return panelBody(sec, ...more, extra, foot);
@@ -399,26 +410,26 @@ export function portSettings(ctx, name) {
 // section gets the same options as a description, so the panel never pretends to know the values.
 export function globalsPanel(ctx) {
   const g = ctx.base.cfg?.globals;
-  const lead = 'The globals section of /etc/config/network holds options that belong to no interface and affect the whole network stack.';
+  const lead = t('The globals section of /etc/config/network holds options that belong to no interface and affect the whole network stack.');
   if (g === undefined || !ctx.draft?.globals) {
     return {
-      title: 'Network-wide settings', subtitle: 'The globals section', footer: [],
+      title: t('Network-wide settings'), subtitle: t('The globals section'), footer: [],
       body: panelBody(
-        section(null, 'What it is', lead, note('info', 'This router does not report the globals section to this page (the flab.network plugin is out of date), so its values are not shown and it is not edited here.')),
-        section(null, 'Options', null, infoList([...GLOBALS_FIELDS, ...GLOBALS_READONLY].map(f => [mono(f.key), f.hint])))),
+        section(null, t('What it is'), lead, note('info', t('This router does not report the globals section to this page (the flab.network plugin is out of date), so its values are not shown and it is not edited here.'))),
+        section(null, t('Options'), null, infoList([...GLOBALS_FIELDS, ...GLOBALS_READONLY].map(f => [mono(f.key), t(f.hint)])))),
     };
   }
   const values = ctx.draft.globals;
   const control = f => controlFor(ctx, f, `gl:${idOf(f)}`, values, false);
   const known = new Set([...GLOBALS_FIELDS, ...GLOBALS_READONLY].map(f => f.key));
   const extra = extraOptions(g?.values ?? {}, g?.secrets, known, 'globals section');
-  const readOnly = GLOBALS_READONLY.map(f => [f.label, g?.values[f.key] != null ? mono(String(g.values[f.key])) : muted('not set'), f.hint]);
+  const readOnly = GLOBALS_READONLY.map(f => [t(f.label), g?.values[f.key] != null ? mono(String(g.values[f.key])) : muted(t('not set')), t(f.hint)]);
   return {
-    title: 'Network-wide settings', subtitle: g ? 'The globals section' : 'The globals section · not in the file yet',
+    title: t('Network-wide settings'), subtitle: g ? t('The globals section') : t('The globals section · not in the file yet'),
     body: panelBody(
-      section(null, 'What it is', lead, g ? null : note('info', 'The router has no globals section yet; saving a change creates it.')),
-      section(1, 'Settings', 'Nothing is written until you press "Save and apply".', fieldRows(GLOBALS_FIELDS.map(control))),
-      section(2, 'Read only', 'Options of the section this page shows but does not edit.', infoList(readOnly.map(([label, value, hint]) => [label, h('span', {}, value, h('div', { className: 'text-secondary small' }, hint))])), extra)),
+      section(null, t('What it is'), lead, g ? null : note('info', t('The router has no globals section yet; saving a change creates it.'))),
+      section(1, t('Settings'), t('Nothing is written until you press "Save and apply".'), fieldRows(GLOBALS_FIELDS.map(control))),
+      section(2, t('Read only'), t('Options of the section this page shows but does not edit.'), infoList(readOnly.map(([label, value, hint]) => [label, h('span', {}, value, h('div', { className: 'text-secondary small' }, hint))])), extra)),
     footer: [],
   };
 }

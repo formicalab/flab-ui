@@ -11,7 +11,7 @@ import { pushEntry } from './backnav.js';
 // Text filter bound to state[key]; calls onchange after every edit. Tabler's input with an icon (https://docs.tabler.io/ui/forms/elements).
 export function searchControl(state, key, onchange, placeholder = 'Filter…', { cls = '', inputCls = '', small = false, ariaLabel = null, style = '' } = {}) {
   const ph = t(placeholder);
-  const wrap = h('div', { className: `input-icon search${state[key] ? ' has-value' : ''}${cls ? ` ${cls}` : ''}`, ...(style ? { style } : {}) });
+  const wrap = h('div', { className: `input-icon search${cls ? ` ${cls}` : ''}${state[key] ? ' has-value' : ''}`, ...(style ? { style } : {}) });
   const input = h('input', {
     className: `form-control${small ? ' form-control-sm' : ''}${inputCls ? ` ${inputCls}` : ''}`,
     type: 'search', placeholder: ph, value: state[key] ?? '', autocomplete: 'off', spellcheck: false,
@@ -59,13 +59,14 @@ export function pauseControl(state) {
 export function tabsControl(state, key, onchange) {
   let options = [];
   const node = h('select', {
-    className: 'form-select w-auto cmd-view', ariaLabel: 'View', title: 'View',
+    className: 'form-select w-auto cmd-view', ariaLabel: t('View'), title: t('View'),
     onchange: e => choose(e.target.value),
   });
   const viewTabs = h('div', { className: 'nav nav-segmented cmd-view-tabs d-none', role: 'tablist' });
   viewTabs.setAttribute('aria-label', t('View'));
   node.viewTabs = viewTabs;
-  const choose = (value, { record = true } = {}) => {
+  // Switches to view `value` and redraws the choices.
+  const choose = value => {
     if (state[key] === value) return;
     const prev = state[key];
     const prevHash = typeof location !== 'undefined' ? location.hash : null;
@@ -74,7 +75,7 @@ export function tabsControl(state, key, onchange) {
     draw();
     onchange(value);
     // If switching views did not change the URL hash (unlike DNS), record a backnav entry so Back restores the previous view.
-    if (record && typeof history !== 'undefined' && typeof location !== 'undefined' && location.hash === prevHash) {
+    if (typeof history !== 'undefined' && typeof location !== 'undefined' && location.hash === prevHash) {
       pushEntry(() => {
         state[key] = prev;
         draw();
@@ -127,7 +128,7 @@ export function toggleControl(state, key, [offLabel, onLabel], onchange) {
   // The button re-labels itself in place, so no page redraw is needed beyond what onchange does.
   const btn = button(state[key] ? onLabel : offLabel, null, () => {
     state[key] = !state[key];
-    btn.textContent = state[key] ? onLabel : offLabel;
+    btn.textContent = t(state[key] ? onLabel : offLabel);
     onchange();
   });
   return btn;

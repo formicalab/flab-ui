@@ -31,6 +31,7 @@ import { announcedCard } from './announced.js';
 import { healthCard, protocolsCard, daemonCard, memoryCard } from './system.js';
 import { configCard } from './config.js';
 import { ipsecAvailable } from '../../index.js';
+import { t, tn } from '../../../core/i18n.js';
 
 // Reads the BIRD state (flab.bgp status), configuration file, and optional IPsec status (for tunnel cross-links).
 export async function loadBgp() {
@@ -43,7 +44,7 @@ export async function loadBgp() {
 }
 
 // The options of the peer selector for the peers in `data`.
-export const peerOptions = data => [['all', 'All peers'], ...data.peers.map(p => [p.name, p.name])];
+export const peerOptions = data => [['all', t('All peers')], ...data.peers.map(p => [p.name, p.name])];
 
 /**
  * Builds the row of summary cards at the top of the tab.
@@ -65,12 +66,12 @@ function summary(data) {
   const d = data.daemon;
 
   return statCards(
-    statCard('BGP sessions', `${up} / ${data.peers.length}`, up === data.peers.length ? 'all established' : `${data.peers.length - up} not established`, { iconName: 'arrow-left-right', tone: up === data.peers.length ? 'success' : 'danger', valueClass: up === data.peers.length ? 'text-success' : 'text-danger' }),
-    statCard('Prefixes learned', fmtNum(prefixes.size), `${fmtNum(data.paths.length)} paths from ${data.peers.length} peers`, { iconName: 'download' }),
-    statCard('Prefixes announced', fmtNum(announced), `to ${up} established peer${up === 1 ? '' : 's'}`, { iconName: 'upload' }),
-    statCard('Multipath (ECMP)', `${multipath} / ${best.length}`, 'best routes load-shared', { iconName: 'activity', tone: multipath === best.length && best.length ? 'success' : 'primary', valueClass: multipath === best.length && best.length ? 'text-success' : '' }),
-    statCard('Kernel sync', missing ? `${missing} missing` : 'In sync', `${fmtNum(d.routes)} routes in BIRD`, { iconName: 'check-circle', tone: missing ? 'danger' : 'success', valueClass: missing ? 'text-danger' : 'text-success' }),
-    statCard('BIRD', d.version ?? '?', `up ${d.uptime ? fmtSpan(d.uptime) : '–'}`, { iconName: 'router' }));
+    statCard(t('BGP sessions'), `${up} / ${data.peers.length}`, up === data.peers.length ? t('all established') : t('{n} not established', { n: data.peers.length - up }), { iconName: 'arrow-left-right', tone: up === data.peers.length ? 'success' : 'danger', valueClass: up === data.peers.length ? 'text-success' : 'text-danger' }),
+    statCard(t('Prefixes learned'), fmtNum(prefixes.size), t('{paths} from {peers}', { paths: tn('{n} path', '{n} paths', data.paths.length, { n: fmtNum(data.paths.length) }), peers: tn('{n} peer', '{n} peers', data.peers.length) }), { iconName: 'download' }),
+    statCard(t('Prefixes announced'), fmtNum(announced), tn('to {n} established peer', 'to {n} established peers', up), { iconName: 'upload' }),
+    statCard('Multipath (ECMP)', `${multipath} / ${best.length}`, t('best routes load-shared'), { iconName: 'activity', tone: multipath === best.length && best.length ? 'success' : 'primary', valueClass: multipath === best.length && best.length ? 'text-success' : '' }),
+    statCard(t('Kernel sync'), missing ? t('{n} missing', { n: missing }) : t('In sync'), t('{n} routes in BIRD', { n: fmtNum(d.routes) }), { iconName: 'check-circle', tone: missing ? 'danger' : 'success', valueClass: missing ? 'text-danger' : 'text-success' }),
+    statCard('BIRD', d.version ?? '?', t('up {time}', { time: d.uptime ? fmtSpan(d.uptime) : '–' }), { iconName: 'router' }));
 }
 
 // The nodes of the tab. `state` is the page's view state; `rerender` redraws from the cached data (used by the
@@ -79,18 +80,18 @@ function summary(data) {
 export function bgpView(data, state, rerender) {
   if (!data.daemon.running) {
     // The file is shown when BIRD is down too: it is the first place to look for the reason.
-    return [emptyState(`BIRD is not running or its control socket is unreachable${data.daemon.error ? ': ' + data.daemon.error : '.'}`), configCard(data, state, rerender)].filter(Boolean);
+    return [emptyState(data.daemon.error ? t('BIRD is not running or its control socket is unreachable: {error}', { error: data.daemon.error }) : t('BIRD is not running or its control socket is unreachable.')), configCard(data, state, rerender)].filter(Boolean);
   }
   const config = configCard(data, state, rerender);
   const items = [
-    { id: 'overview', title: 'Overview', iconName: 'speedometer2', blurb: 'The daemon, the diagram and the findings', group: 'BIRD' },
-    { id: 'protocols', title: 'Protocols', iconName: 'list-ul', blurb: `${data.protocols?.length ?? '–'} protocols`, group: 'BIRD' },
-    ...(config ? [{ id: 'config', title: 'Configuration', iconName: 'journal-text', blurb: 'The file, read only', group: 'BIRD' }] : []),
-    ...data.peers.map(p => ({ id: `peer-${p.name}`, title: p.name, iconName: 'arrow-left-right', blurb: isUp(p) ? 'established' : (p.state ?? 'not established'), group: 'Peers' })),
-    { id: 'routes', title: 'Learned routes', iconName: 'download', blurb: `${fmtNum(data.paths.length)} paths`, group: 'Routes' },
-    { id: 'announced', title: 'Announced routes', iconName: 'upload', blurb: 'What each peer is sent', group: 'Routes' },
+    { id: 'overview', title: t('Overview'), iconName: 'speedometer2', blurb: t('The daemon, the diagram and the findings'), group: 'BIRD' },
+    { id: 'protocols', title: t('Protocols'), iconName: 'list-ul', blurb: data.protocols ? tn('{n} protocol', '{n} protocols', data.protocols.length) : '–', group: 'BIRD' },
+    ...(config ? [{ id: 'config', title: t('Configuration'), iconName: 'journal-text', blurb: t('The file, read only'), group: 'BIRD' }] : []),
+    ...data.peers.map(p => ({ id: `peer-${p.name}`, title: p.name, iconName: 'arrow-left-right', blurb: isUp(p) ? t('established') : (p.state ?? t('not established')), group: 'Peers' })),
+    { id: 'routes', title: t('Learned routes'), iconName: 'download', blurb: tn('{n} path', '{n} paths', data.paths.length, { n: fmtNum(data.paths.length) }), group: 'Routes' },
+    { id: 'announced', title: t('Announced routes'), iconName: 'upload', blurb: t('What each peer is sent'), group: 'Routes' },
   ];
-  const layout = createSections({ prefix: 'bgp', label: 'BGP sections', items, current: state.bsec, onPick: id => { state.bsec = id; } });
+  const layout = createSections({ prefix: 'bgp', label: t('BGP sections'), items, current: state.bsec, onPick: id => { state.bsec = id; } });
   // The configuration card's links (a filter's source) put its section on show and record a Back step.
   state.showConfig = () => layout.jump('config');
   layout.panelOf('overview',

@@ -3,8 +3,10 @@
 // of protocol drops, what an interface or device is used by, and suggestions (a free private /24, names). No DOM and no network, so they are
 // unit-tested on their own (tests/netpanels/panelmodel.test.mjs). The rules and the draft are in model.js, the option tables in schema.js.
 import { parseCidr, overlaps, subnetOf, subnetText } from './checks.js';
+import { fmtLinkSpeed } from '../../core/format.js';
 import { DEVICE_GROUPS, IFACE_FIELDS, IFACE_GROUPS, OTHER_PROTOS, PROTOS, deviceFields, idOf, ifaceFields } from './schema.js';
-import { aliasChoices, deviceChoices, deviceList, ifaceList, portOwners, protoLabel, runtimeDevices } from './model.js';
+import { aliasChoices, deviceChoices, deviceList, deviceNames, ifaceList, portOwners, protoLabel, runtimeDevices, takenSections } from './model.js';
+import { t, tn } from '../../core/i18n.js';
 
 //#region Protocols and essential options
 
@@ -98,7 +100,7 @@ export function isSet(f, value) {
 // or are stored in the config (`stored` lists the option names the section has, secrets included).
 export function droppedBy(values, from, to, stored = []) {
   const keep = new Set(ifaceFields(to).map(idOf));
-  const labels = IFACE_FIELDS.filter(f => f.key !== 'proto' && f.protos?.includes(from) && !keep.has(idOf(f)) && (isSet(f, values[idOf(f)]) || stored.includes(f.key))).map(f => f.label);
+  const labels = IFACE_FIELDS.filter(f => f.key !== 'proto' && f.protos?.includes(from) && !keep.has(idOf(f)) && (isSet(f, values[idOf(f)]) || stored.includes(f.key))).map(f => t(f.label));
   return [...new Set(labels)];
 }
 
@@ -106,21 +108,18 @@ export function droppedBy(values, from, to, stored = []) {
 export const OWNER_PAGES = { wireguard: { href: '#wireguard', label: 'WireGuard page' }, xfrm: { href: '#ipsec', label: 'IPsec page' } };
 
 // The words for a protocol the page does not edit.
-export const otherProtoText = proto => OTHER_PROTOS[proto] ?? protoLabel(proto);
+export const otherProtoText = proto => (OTHER_PROTOS[proto] ? t(OTHER_PROTOS[proto]) : protoLabel(proto));
 
 //#endregion
 
 //#region The device chooser
 
-// The speed of a link in words.
-const speedText = mbit => (mbit >= 1000 ? `${mbit / 1000} Gbit/s` : `${mbit} Mbit/s`);
-
 // Up to four names, then "+N more".
-const nameList = names => (names.length > 4 ? `${names.slice(0, 4).join(', ')} +${names.length - 4} more` : names.join(', '));
+const nameList = names => (names.length > 4 ? t('{names} +{n} more', { names: names.slice(0, 4).join(', '), n: names.length - 4 }) : names.join(', '));
 
 // The interfaces (names) of the form that run on the device `value` ("br-lan" or "@wan"), other than the interface `exceptId`.
 const interfacesOn = (data, draft, value, exceptId = null) => ifaceList(data, draft)
-  .filter(s => !s.removed && s.editable && s.id !== exceptId && draft.ifaces[s.id]?.device.trim() === value).map(s => s.name.trim() || 'a new interface');
+  .filter(s => !s.removed && s.editable && s.id !== exceptId && draft.ifaces[s.id]?.device.trim() === value).map(s => s.name.trim() || t('a new interface'));
 
 // The items of the device chooser for an interface (`ifaceId`, or null for a network about to be created): every device an interface may sit on and
 // the interfaces whose device it may borrow, as { value, title, kind, what, usedBy, up?, warn? }. `what` says in words what the device is; `usedBy` names
@@ -138,29 +137,31 @@ export function deviceItems(data, draft, ifaceId = null) {
     if (section?.type === 'bridge' || r?.kind === 'bridge') {
       const listed = section ? draft.devices[section.id].ports.map(p => p.trim()).filter(Boolean) : (data.net?.bridges ?? []).find(b => b.name === name)?.members.filter(m => m.kind !== 'wifi').map(m => m.name) ?? [];
       const wifi = (data.net?.bridges ?? []).find(b => b.name === name)?.members.filter(m => m.kind === 'wifi').length ?? 0;
-      const parts = [listed.length ? `joins ${listed.length === 1 ? 'the port' : 'the ports'} ${nameList(listed)}` : 'has no ports yet', wifi ? `and ${wifi} Wi-Fi network${wifi === 1 ? '' : 's'}` : null].filter(Boolean);
-      return { ...item, kind: 'bridge', what: `A bridge: a software switch that ${parts.join(' ')}.` };
+      const parts = [listed.length ? (listed.length === 1 ? t('joins the port {names}', { names: nameList(listed) }) : t('joins the ports {names}', { names: nameList(listed) })) : t('has no ports yet'), wifi ? tn('and {n} Wi-Fi network', 'and {n} Wi-Fi networks', wifi) : null].filter(Boolean);
+      return { ...item, kind: 'bridge', what: t('A bridge: a software switch that {parts}.', { parts: parts.join(' ') }) };
     }
     if (section?.type === '8021q' || section?.type === '8021ad' || r?.kind === 'vlan') {
       const v = section ? draft.devices[section.id] : null;
       const live = (data.net?.vlans ?? []).find(x => x.name === name);
-      return { ...item, kind: 'vlan', what: `A VLAN device: only the frames tagged with VLAN ${v?.vid || live?.vid || '?'} of ${v?.ifname || live?.parent || 'its base device'}.` };
+      return { ...item, kind: 'vlan', what: t('A VLAN device: only the frames tagged with VLAN {vid} of {base}.', { vid: v?.vid || live?.vid || '?', base: v?.ifname || live?.parent || t('its base device') }) };
     }
     if (r?.kind === 'port') {
       const p = ports.find(x => x.name === name);
       const bridge = owners.get(name)?.[0]?.name.trim() ?? (data.net?.bridges ?? []).find(b => b.members.some(m => m.name === name))?.name;
-      const link = p?.carrier ? `link up${p.speed ? ` at ${speedText(p.speed)}` : ''}` : 'no link';
-      return { ...item, kind: 'port', what: `An Ethernet port, ${link}.`,
-        ...(bridge ? { warn: `Port of ${bridge}: an interface here would bypass the bridge.` } : {}) };
+      const link = p?.carrier ? (p.speed ? t('link up at {speed}', { speed: fmtLinkSpeed(p.speed) }) : t('link up')) : t('no link');
+      return { ...item, kind: 'port', what: t('An Ethernet port, {link}.', { link }),
+        ...(bridge ? { warn: t('Port of {bridge}: an interface here would bypass the bridge.', { bridge }) } : {}) };
     }
-    if (r?.kind === 'conduit') return { ...item, kind: 'conduit', what: 'The link between the CPU and the switch chip. It is not normally used directly.' };
-    return { ...item, kind: 'device', what: `${r?.label ? r.label[0].toUpperCase() + r.label.slice(1) : 'A device'} the router reports.` };
+    if (r?.kind === 'conduit') return { ...item, kind: 'conduit', what: t('The link between the CPU and the switch chip. It is not normally used directly.') };
+    return { ...item, kind: 'device', what: r?.label ? t('{label} the router reports.', { label: r.label[0].toUpperCase() + r.label.slice(1) }) : t('A device the router reports.') };
   });
   for (const name of aliasChoices(data, draft, ifaceId)) {
     const other = ifaceList(data, draft).find(s => s.name.trim() === name);
     const dev = other && draft.ifaces[other.id] ? draft.ifaces[other.id].device.trim() : String(other?.raw.device ?? '');
     items.push({ value: `@${name}`, title: `@${name}`, kind: 'alias', usedBy: interfacesOn(data, draft, `@${name}`, ifaceId),
-      what: `The device of the interface ${name}${dev && !dev.startsWith('@') ? ` (${dev})` : ''}, whatever its protocol makes of it: a PPPoE session, a tunnel. Use it to put a second protocol on the same link.` });
+      what: dev && !dev.startsWith('@')
+        ? t('The device of the interface {name} ({device}), whatever its protocol makes of it: a PPPoE session, a tunnel. Use it to put a second protocol on the same link.', { name, device: dev })
+        : t('The device of the interface {name}, whatever its protocol makes of it: a PPPoE session, a tunnel. Use it to put a second protocol on the same link.', { name }) });
   }
   return items;
 }
@@ -170,7 +171,7 @@ export function deviceItems(data, draft, ifaceId = null) {
 //#region What uses an interface or a device
 
 // The sentence for a firewall zone's policy.
-export const zoneText = z => `input ${String(z.input ?? '?').toLowerCase()}, output ${String(z.output ?? '?').toLowerCase()}, forward ${String(z.forward ?? '?').toLowerCase()}${z.masq ? ', NAT' : ''}`;
+export const zoneText = z => `${t('input {input}, output {output}, forward {forward}', { input: String(z.input ?? '?').toLowerCase(), output: String(z.output ?? '?').toLowerCase(), forward: String(z.forward ?? '?').toLowerCase() })}${z.masq ? ', NAT' : ''}`;
 
 // The DHCP address range of a server record (flab.network `dhcp`: `start` is the offset of the first address, `limit` the count) as ".128–.247", or null
 // when the server has none.
@@ -180,11 +181,11 @@ export const poolText = d => (d.start != null && d.limit ? `.${d.start}–.${d.s
 function serviceLines(d) {
   if (!d) return [];
   const range = poolText(d);
-  const pool = range ? `pool ${range}` : null;
+  const pool = range ? t('pool {range}', { range }) : null;
   return [
     d.v4 && d.v4 !== 'disabled' ? `DHCPv4 ${pool ?? d.v4}${d.leasetime ? ` · ${d.leasetime}` : ''}` : null,
     d.v6 && d.v6 !== 'disabled' ? `DHCPv6 ${d.v6}` : null,
-    d.ra && d.ra !== 'disabled' ? `Router advertisements ${d.ra}` : null,
+    d.ra && d.ra !== 'disabled' ? t('Router advertisements {mode}', { mode: d.ra }) : null,
   ].filter(Boolean);
 }
 
@@ -196,7 +197,7 @@ export function usedByInterface(data, draft, id) {
   const zone = name ? (data.net?.zones ?? []).find(z => (z.networks ?? []).includes(name)) ?? null : null;
   const riders = ifaceList(data, draft).filter(x => !x.removed && x.id !== id && name).flatMap(x => {
     const dev = x.editable ? draft.ifaces[x.id].device.trim() : String(x.raw.device ?? '');
-    return [dev === `@${name}` ? { name: x.name.trim(), how: 'borrows its device' } : null, String(x.raw.tunlink ?? '') === name ? { name: x.name.trim(), how: 'runs over it' } : null].filter(Boolean);
+    return [dev === `@${name}` ? { name: x.name.trim(), how: t('borrows its device') } : null, String(x.raw.tunlink ?? '') === name ? { name: x.name.trim(), how: t('runs over it') } : null].filter(Boolean);
   });
   return { zone, services: name ? serviceLines(data.net?.dhcp?.[name]) : [], riders };
 }
@@ -262,12 +263,6 @@ export function suggestSubnet(data, draft) {
   return null;
 }
 
-// The names taken by a section of the config or the form: the ones a new interface must not use.
-function takenNames(data, draft) {
-  return new Set(['loopback', 'globals', ...(data.cfg?.interfaces ?? []).map(s => s.section), ...(data.cfg?.devices ?? []).filter(s => !s.anonymous).map(s => s.section),
-    ...(draft.ifaceAdded ?? []).map(a => a.name.trim())]);
-}
-
 // A name made of the letters, digits and underscores an interface name may hold, at most `max` long.
 const cleanName = (text, max) => String(text ?? '').replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '').slice(0, max);
 
@@ -285,16 +280,13 @@ export const interfaceNameMax = proto => DEVICE_NAME_MAX - (PROTO_PREFIX[proto]?
 // A free interface name: the first of the `hints` that is valid and free, then `network`, `network2`, ... `max` is the longest the name may be (8 for PPPoE,
 // whose device is called pppoe-<name>).
 export function suggestInterfaceName(data, draft, hints = [], max = DEVICE_NAME_MAX) {
-  const taken = takenNames(data, draft);
+  const taken = takenSections(data, draft, null);
   for (const hint of hints.map(x => cleanName(x, max)).filter(Boolean)) if (!taken.has(hint)) return hint;
   for (let n = 1; ; n++) {
     const name = n === 1 ? 'network' : `network${n}`;
     if (!taken.has(name)) return name;
   }
 }
-
-// The names of every device the router has or the form adds.
-const deviceNames = (data, draft) => new Set([...runtimeDevices(data).keys(), ...deviceList(data, draft).map(d => d.name.trim())]);
 
 // A free bridge name: br-<stem> (or br-new), with a number when that is taken; never over DEVICE_NAME_MAX characters.
 export function suggestBridgeName(data, draft, stem = '') {

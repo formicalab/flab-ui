@@ -1,19 +1,16 @@
 // The zone matrix card: who may talk to whom by default (green), what only works through rules (amber) and what
 // is closed. Rows are the source, columns the destination; the router itself is both a source and a destination.
-// With editing on, a cell between two different zones is a switch for the forwarding from the row's zone to the column's (the zone's own side panel
-// has the same switches, with the forwarding's other options left as they are). A Tabler bordered table whose cells are tinted with the
-// light background colors, and a Tabler legend under the header.
+// A click on a cell opens the path inspector (pathdrawer.js); with editing on, the zone's own panel holds the forwarding switches, which leave the
+// forwarding's other options as they are. A Tabler bordered table whose cells are tinted with the light background colors, and a Tabler legend under
+// the header.
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, button, cardHead, mono, rollbackBadge } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
-import { buildMatrix, ROUTER } from './model.js';
+import { buildMatrix, isFromDefault, ROUTER } from './model.js';
 import { trafficMap } from './diagram.js';
 import { simulatePacket, protoHasPort, normalizeProto } from './simulate.js';
-
-const VERDICTS = ['ACCEPT', 'REJECT', 'DROP'];
-const VERDICT_BTN = { ACCEPT: 'btn-success', REJECT: 'btn-danger', DROP: 'btn-dark' };
-const VERDICT_BADGE = { ACCEPT: 'success', REJECT: 'danger', DROP: '', DNAT: 'info' };
+import { endLabel, verdictPicker, VERDICT_BADGE } from './parts.js';
 
 // Persistent state for the 1-row "Test a packet" simulator so values survive 10 s polls.
 const simState = { src: 'wan', dest: ROUTER, proto: 'tcp', customProto: '', port: '443' };
@@ -30,8 +27,7 @@ const BASE_PROTOS = [
   { value: 'sctp', label: 'SCTP (132)' },
 ];
 
-// Label of a matrix end: the router pseudo-zone reads "Router" (with its icon in headers); zone names are clickable links to open zone settings.
-const label = end => end === ROUTER ? t('Router') : end;
+// A matrix row or column heading: the router with its icon; a zone name that opens its settings when editing is on.
 const endHeading = (end, zoneByName, ctx) => {
   if (end === ROUTER) return h('span', { className: 'd-inline-flex align-items-center gap-1' }, icon('router', 15, 'icon-inline text-primary'), t('Router'));
   const z = zoneByName?.get(end);
@@ -46,14 +42,6 @@ const endHeading = (end, zoneByName, ctx) => {
   }
   return end;
 };
-
-// True when a path's base verdict comes from global `defaults.*` rather than an explicit zone policy or forwarding.
-function isFromDefault(src, dest, zoneByName) {
-  if (src === ROUTER) return !(zoneByName.get(dest)?.values?.output ?? '').trim();
-  if (dest === ROUTER) return !(zoneByName.get(src)?.values?.input ?? '').trim();
-  if (src === dest) return !(zoneByName.get(src)?.values?.forward ?? '').trim();
-  return !(zoneByName.get(src)?.forwards ?? []).includes(dest);
-}
 
 // The Tabler classes that tint a cell by its state.
 const STATE_CLASS = { open: 'bg-success-lt text-success-emphasis', partial: 'bg-warning-lt text-warning-emphasis', closed: 'bg-danger-lt text-danger-emphasis' };
@@ -71,7 +59,7 @@ function cell(c, ctx, pending, zoneByName, onHover) {
     ? t('Controlled by inter-zone forwarding (without one, uses global Forward policy)')
     : t('Controlled by zone "{zone}" {dir} policy', { zone: zName, dir: t(zDir) });
   const detail = [
-    `${label(c.src)} › ${label(c.dest)}: ${c.policy}${fromDef ? ` (${t('global default')})` : ''}`,
+    `${endLabel(c.src)} › ${endLabel(c.dest)}: ${c.policy}${fromDef ? ` (${t('global default')})` : ''}`,
     sourceNote,
     c.accepts.length ? `${t('Allowed by:')} ${c.accepts.join(', ')}` : null,
     c.blocks.length ? `${t('Blocked by:')} ${c.blocks.join(', ')}` : null,
@@ -81,7 +69,7 @@ function cell(c, ctx, pending, zoneByName, onHover) {
   const sub = changed ? t({ added: 'forwarding added, not saved', removed: 'forwarding removed, not saved', edited: 'forwarding changed, not saved' }[changed])
     : exceptions ? tn('except {n} rule', 'except {n} rules', exceptions) : null;
   const clickable = Boolean(ctx?.inspectPath);
-  const actionLabel = clickable ? t('Inspect or change {src} → {dest}', { src: label(c.src), dest: label(c.dest) }) : null;
+  const actionLabel = clickable ? t('Inspect or change {src} → {dest}', { src: endLabel(c.src), dest: endLabel(c.dest) }) : null;
   if (actionLabel) detail.push(`${t('Click:')} ${actionLabel}`);
   const closedCls = c.policy === 'DROP' ? 'bg-dark-lt text-body' : STATE_CLASS.closed;
   const cellCls = c.state === 'closed' ? closedCls : STATE_CLASS[c.state];
@@ -122,32 +110,17 @@ function focusedZonePanel(fw, focus, ctx) {
   const rawValues = zone.values ?? {};
   const canEdit = Boolean(ctx?.canEdit && zone.id != null);
 
-  const policyControl = (field, title, hint, defVal) => {
-    const raw = (rawValues[field] ?? '').toUpperCase();
-    const defUpper = (defVal || 'DROP').toUpperCase();
-    const pick = val => {
-      if (!canEdit || raw === val) return;
-      ctx.setZonePolicy(zone.id, field, val);
-    };
-    return h('div', { className: 'col-md-4' },
-      h('label', { className: 'form-label mb-1' }, t(title)),
-      h('div', { className: 'btn-group w-100', role: 'group', ariaLabel: t(title) },
-        h('button', {
-          type: 'button',
-          className: `btn btn-sm ${raw === '' ? 'btn-secondary fw-bold' : 'btn-outline-secondary'}`,
-          disabled: !canEdit,
-          title: t('Use global default ({verdict})', { verdict: defUpper }),
-          onclick: () => pick(''),
-        }, t('Default')),
-        ...VERDICTS.map(v => h('button', {
-          type: 'button',
-          className: `btn btn-sm fw-bold ${raw === v ? VERDICT_BTN[v] : 'btn-outline-secondary'}`,
-          disabled: !canEdit,
-          onclick: () => pick(v),
-        }, v))),
-      h('div', { className: 'text-secondary small mt-1' }, t(hint)));
-  };
+  // One policy of the zone: Default (the global verdict `defVal`) or an explicit verdict.
+  const policyControl = (field, title, hint, defVal) => h('div', { className: 'col-md-4' },
+    h('label', { className: 'form-label mb-1' }, t(title)),
+    verdictPicker({
+      label: t(title), value: (rawValues[field] ?? '').toUpperCase(), disabled: !canEdit,
+      defaultTitle: t('Use global default ({verdict})', { verdict: (defVal || 'DROP').toUpperCase() }),
+      onPick: val => ctx.setZonePolicy(zone.id, field, val),
+    }),
+    h('div', { className: 'text-secondary small mt-1' }, t(hint)));
 
+  // One direction of forwardings: a check box per other zone.
   const forwardChecks = (title, hint, isChecked, onToggle) => h('div', { className: 'col-md-6' },
     h('div', { className: 'form-label mb-1' }, t(title)),
     others.length
@@ -188,6 +161,7 @@ function packetSimulator(fw, ends, onHighlight, onJump) {
   if (!ends.includes(simState.dest)) simState.dest = ROUTER;
   const resultHost = h('span', { className: 'd-inline-flex align-items-center flex-wrap gap-2' });
 
+  // The name of the matched rule or port forward, linking to its row when `onJump` can show it.
   const itemLink = (kind, res) => {
     const text = res.num ? `#${res.num} ${res.name}` : res.name;
     if (!onJump || !res.id) return h('strong', { className: 'text-body' }, text);
@@ -198,7 +172,9 @@ function packetSimulator(fw, ends, onHighlight, onJump) {
     }, text);
   };
 
+  // The protocol being tested: the picked one, or the typed one with "Other…".
   const activeProto = () => (simState.proto === '__other__' ? simState.customProto.trim() : simState.proto);
+  // Simulates the packet and shows the verdict and what decided it.
   const renderResult = () => {
     const proto = activeProto();
     const res = simulatePacket(fw, { src: simState.src, dest: simState.dest, proto, port: protoHasPort(proto) ? simState.port : null });
@@ -232,15 +208,18 @@ function packetSimulator(fw, ends, onHighlight, onJump) {
   const protoChoices = [...BASE_PROTOS, ...extraProtos, { value: '__other__', label: t('Other…') }];
 
   let hovering = false;
+  // Moves the highlight to the newly picked path while the pointer is over the bar.
   const syncHighlight = () => { if (onHighlight && hovering) onHighlight(`${simState.src}>${simState.dest}`); };
+  // The free-form protocol box shows only for "Other…", the port only for protocols that have ports.
   const syncInputs = () => {
     const isOther = simState.proto === '__other__';
     customProtoInput.hidden = !isOther;
     portInput.disabled = !protoHasPort(activeProto());
   };
+  // The drop-down of the source or destination end (`key` of simState).
   const endSelect = (key, title) => {
     const sel = h('select', { className: 'form-select form-select-sm w-auto', ariaLabel: t(title), title: t(title), onchange: e => { simState[key] = e.target.value; renderResult(); syncHighlight(); } },
-      ends.map(e => h('option', { value: e }, label(e))));
+      ends.map(e => h('option', { value: e }, endLabel(e))));
     sel.value = simState[key];
     return sel;
   };
@@ -282,6 +261,7 @@ export function matrixCard(fw, ctx = null, { focus = null, onFocus = () => {} } 
   const pending = fw.forwardPending ?? {};
   const zoneByName = new Map((fw.zones ?? []).map(z => [z.name, z]));
   let tableEl = null;
+  // Outlines the matrix cell of a "src>dest" path (null clears it), when the diagram or the simulator points at it.
   const highlightCell = pathKey => {
     if (!tableEl) return;
     for (const td of tableEl.querySelectorAll('td[data-fw-path]')) {
@@ -297,6 +277,7 @@ export function matrixCard(fw, ctx = null, { focus = null, onFocus = () => {} } 
     onHover: highlightCell,
   });
   const headStyle = 'text-transform: none; font-size: inherit';
+  // A column heading of the matrix.
   const head = end => h('th', { className: 'text-center fw-bold text-body', style: headStyle }, endHeading(end, zoneByName, ctx));
   tableEl = h('table', { className: 'table table-bordered table-vcenter fwm mb-0' },
     h('thead', {}, h('tr', {}, h('th', { className: 'fw-bold text-secondary', style: headStyle }, t('from ↓  to →')), m.ends.map(head))),
