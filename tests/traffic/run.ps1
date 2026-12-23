@@ -102,14 +102,25 @@ cap usage '{"period":"current","group":"fam"}'
     Invoke-Remote @"
 set -e
 cd $remote
-while read -r name scenario method; do
+# Three cases at a time; each writes its own files. A failed one leaves the file "failed".
+run_case() {
+  name="`$1" scenario="`$2" method="`$3"
   args=''
   [ -f cases/`$name.json ] && args="`$(cat cases/`$name.json)"
   budget=0
   case `$name in budget-*) budget=50;; esac
-  FLAB_TRAFFIC_TODAY=2026-11-12 FLAB_TRAFFIC_BUDGET_MS=`$budget FLAB_PLUGIN=$remote/flab.traffic.uc FLAB_FIXTURES=$remote/`$scenario FLAB_METHOD=`$method FLAB_ARGS="`$args" FLAB_TIME_FILE=out/`$name.ms ucode -L "$remote/*.uc" harness.uc > out/`$name.json 2> err.txt || { echo "`$name failed:"; cat err.txt; exit 1; }
-  if [ -s err.txt ]; then echo "`$name wrote to stderr:"; cat err.txt; exit 1; fi
+  FLAB_TRAFFIC_TODAY=2026-11-12 FLAB_TRAFFIC_BUDGET_MS=`$budget FLAB_PLUGIN=$remote/flab.traffic.uc FLAB_FIXTURES=$remote/`$scenario FLAB_METHOD=`$method FLAB_ARGS="`$args" FLAB_TIME_FILE=out/`$name.ms ucode -L "$remote/*.uc" harness.uc > out/`$name.json 2> err-`$name.txt < /dev/null || { echo "`$name failed:"; cat err-`$name.txt; : > failed; return; }
+  if [ -s err-`$name.txt ]; then echo "`$name wrote to stderr:"; cat err-`$name.txt; : > failed; fi
+}
+rm -f failed
+n=0
+while read -r name scenario method; do
+  run_case "`$name" "`$scenario" "`$method" &
+  n=`$((n + 1))
+  if [ `$((n % 3)) -eq 0 ]; then wait; fi
 done < cases.txt
+wait
+[ ! -e failed ]
 "@
     Invoke-Native 'scp' @('-O', '-r', "${Router}:$remote/out", $work)
 

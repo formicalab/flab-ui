@@ -7,7 +7,7 @@
 //    an expired session are exercised - WITHOUT touching the router's configuration.
 // Usage: node live.mjs   (env: FLAB_SID and FLAB_ACLS from tests/TestSession.ps1, FLAB_URL, FLAB_SHOTS; FLAB_DEV=1 answers everything from the
 // mock, for developing the test against a local copy of the UI without a router)
-import { chromium } from 'playwright-core';
+import { launchBrowser } from '../pw-helpers.mjs';
 import path from 'node:path';
 
 const baseUrl = process.env.FLAB_URL ?? 'https://openwrt.lab.formicalab.casa/flab/';
@@ -206,7 +206,7 @@ function answer(body) {
 }
 //#endregion
 
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await launchBrowser();
 const ctx = await browser.newContext({ viewport: { width: 1920, height: 1300 }, colorScheme: 'light', ignoreHTTPSErrors: true });
 const errors = [];
 await ctx.route('**/ubus', async route => {

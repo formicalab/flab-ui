@@ -8,19 +8,24 @@ whenever a browser test talks to the real router.
 ```powershell
 node tests/run-pure.mjs                                    # pure tests and syntax checks, no router
 pwsh -File tests/<suite>/run.ps1 [-Browser]                # one suite
-pwsh -File tests/run-all.ps1 [-Suites dhcp,routing] [-Browser] [-ThrottleLimit 4] [-SkipPure]
+pwsh -File tests/run-all.ps1 [-Suites dhcp,routing] [-Browser] [-ThrottleLimit 6] [-SkipPure]
 ```
 
 Suites take `-Router` and `-Url` (except `netpanels`, which needs no router). Some keep their work folder with `-KeepWork` (`bgp`, `routing`,
 `toolbox`, `traffic`; `-Keep` for `asterisk`), and `dhcp -Browser -MockOnly` serves `www/` locally (`tests/local-server.mjs`) and needs no router.
-`run-all.ps1` runs the pure tests once, warms the Playwright cache, creates one shared rpcd session for `-Browser`, runs the suites in parallel and
-prints a timing summary.
+`run-all.ps1` runs the pure tests once, warms the Playwright cache, creates one shared rpcd session for `-Browser`, runs the suites in parallel
+(longest first, from the times of the last run) and prints a timing summary. The `-Url` must be the name in the router's certificate, not its address.
 
 `-Browser` drives Edge through `playwright-core` (cached once in `%LOCALAPPDATA%\flab-ui-playwright`) against the installed UI
 (`tools/package.ps1 -Action Deploy` or `-Action Sync -Backend`; `netpanels` and `dhcp -MockOnly` need none). `tests/TestSession.ps1` creates a
 temporary rpcd session over ssh, grants what the ACL fragments grant and destroys it afterwards, so no password is needed. Suites remove their local
 temporary folders and `/tmp/flab-*-test` folders on the router. Do not run two suites of the same name at once on one router, and do not run
 `tools/package.ps1` while a browser suite is running.
+
+A browser script opens Edge with `launchBrowser()` (`tests/pw-helpers.mjs`), which keeps runs short without changing what is checked:
+- the page's apply-and-verify sleeps of 500 ms or more take a tenth of the time (polls, request deadlines and UI timers keep theirs);
+- `page.waitForTimeout()` of 500 ms or more ends once the page has been idle for 450 ms. Use `page.realWait()` where a check is that something
+  does **not** happen for that long, or `launchBrowser({ idle: false })` for a whole script (the Toolbox does).
 
 ## What these tests do not establish
 

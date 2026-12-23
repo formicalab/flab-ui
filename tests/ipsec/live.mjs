@@ -2,7 +2,7 @@
 // intercepted and answered with the scenario JSON produced by the backend run, so the page can be driven
 // through "tunnel down", "second IKE SA", "SA without configuration", IPv6 and a stopped daemon WITHOUT
 // touching the router's tunnels. Usage: node live.mjs <dir with scenario JSON>   (env: FLAB_SID, FLAB_URL, FLAB_SHOTS)
-import { chromium } from 'playwright-core';
+import { launchBrowser } from '../pw-helpers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -22,7 +22,7 @@ const check = (cond, msg, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'
 
 let current = null;   // null = pass through to the real router
 let tick = null;      // optional per-poll mutation, used to simulate traffic
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await launchBrowser();
 const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, colorScheme: 'light' });
 const page = await ctx.newPage();
 const errors = [];

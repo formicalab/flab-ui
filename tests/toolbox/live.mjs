@@ -4,7 +4,7 @@
 // WITHOUT running anything on a router. Everything else (login, system board) goes to the real router; the page only
 // reads.
 // Usage: node live.mjs   (env: FLAB_SID, FLAB_ACLS, FLAB_URL, FLAB_SHOTS)
-import { chromium } from 'playwright-core';
+import { launchBrowser } from '../pw-helpers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DRILL, KDIG, KDIG_NX, NSLOOKUP, PING_DOWN, PING_LOSSY, PING_OK, PING_V6, PING_BAD, TRACE, TRACE6, TRACE6_NAMES, TRACE_NAMES } from './samples.mjs';
@@ -224,7 +224,8 @@ function answer(body) {
 }
 //#endregion
 
-const browser = await chromium.launch({ channel: 'msedge' });
+// Whole waits: several checks are that the page reads nothing during one.
+const browser = await launchBrowser({ idle: false });
 const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, colorScheme: 'light' });
 // Certificates are judged by the date: it is held at the day the samples were captured so "days left" does not drift.
 await ctx.clock.setFixedTime('2026-11-12T08:00:00Z');

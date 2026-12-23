@@ -3,7 +3,7 @@
 // for both together, for a stopped and for a missing resolver WITHOUT depending on or touching the router's resolver.
 // Everything else (login, system board) goes to the real router; the page only ever reads.
 // Usage: node live.mjs <work dir with out/<scenario>.json>   (env: FLAB_SID, FLAB_ACLS, FLAB_URL, FLAB_SHOTS)
-import { chromium } from 'playwright-core';
+import { launchBrowser } from '../pw-helpers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -165,7 +165,7 @@ function answer(body) {
 }
 //#endregion
 
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await launchBrowser();
 const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, colorScheme: 'light', locale: 'en-US' });
 const errors = [];
 await ctx.route('**/ubus', async route => {

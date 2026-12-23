@@ -19,7 +19,10 @@ function Invoke-Native {
     .SYNOPSIS
     Runs a native command and throws on a nonzero exit code.
     .DESCRIPTION
-    Arguments are passed as an array so options such as scp's -O are not parsed as PowerShell parameters.
+    Arguments are passed as an array so options such as scp's -O are not parsed as PowerShell parameters. A failed
+    connection is tried again, up to three more times: with several suites running, dropbear refuses a new connection
+    while too many others are still signing in. ssh (also through cmd) then ends with 255; scp -O only says 1, so any
+    failed copy is repeated (copying twice does no harm).
     .PARAMETER Command
     Executable name.
     .PARAMETER Arguments
@@ -27,7 +30,12 @@ function Invoke-Native {
     #>
     param([string]$Command, [string[]]$Arguments)
 
-    & $Command @Arguments
+    for ($attempt = 1; ; $attempt++) {
+        & $Command @Arguments
+        $refused = ($Command -eq 'scp' -and $LASTEXITCODE -ne 0) -or ($Command -in 'ssh', 'cmd' -and $LASTEXITCODE -eq 255)
+        if (-not $refused -or $attempt -ge 4) { break }
+        Start-Sleep -Seconds $attempt
+    }
     if ($LASTEXITCODE -ne 0) { throw "$Command failed with exit code $LASTEXITCODE" }
 }
 #endregion
@@ -196,7 +204,11 @@ function Copy-ToRouter {
         [Parameter(Mandatory)][ValidatePattern('^/tmp/[A-Za-z0-9._/-]+$')][string]$RemoteDir
     )
 
-    & tar -cf - -C $SourceDir @Items | & ssh $Router "mkdir -p '$RemoteDir' && tar -xf - -C '$RemoteDir'"
+    for ($attempt = 1; ; $attempt++) {
+        & tar -cf - -C $SourceDir @Items | & ssh $Router "mkdir -p '$RemoteDir' && tar -xf - -C '$RemoteDir'"
+        if ($LASTEXITCODE -ne 255 -or $attempt -ge 3) { break }
+        Start-Sleep -Seconds $attempt
+    }
     if ($LASTEXITCODE -ne 0) { throw "Copy-ToRouter failed (exit $LASTEXITCODE) for ${Router}:$RemoteDir" }
 }
 
@@ -224,7 +236,11 @@ function Copy-FromRouter {
     )
 
     New-Item -ItemType Directory $Destination -Force | Out-Null
-    & ssh $Router "cd '$RemoteDir' && tar -cf - $Pattern" | & tar -xf - -C $Destination
+    for ($attempt = 1; ; $attempt++) {
+        & ssh $Router "cd '$RemoteDir' && tar -cf - $Pattern" | & tar -xf - -C $Destination
+        if ($LASTEXITCODE -eq 0 -or $attempt -ge 3) { break }
+        Start-Sleep -Seconds $attempt
+    }
     if ($LASTEXITCODE -ne 0) { throw "Copy-FromRouter failed (exit $LASTEXITCODE) for ${Router}:$RemoteDir/$Pattern" }
 }
 #endregion

@@ -92,7 +92,12 @@ function Invoke-Remote {
 
     # The script goes in on stdin: a long command line is refused by some SSH servers. PowerShell ends the piped text with CR LF, so the
     # last line is a comment that swallows the CR.
-    (($Script -replace "`r`n", "`n") + "`n# end") | & ssh $Router 'sh -s'
+    # 255 is "no connection" (dropbear refuses one while too many others are signing in): try again, as Invoke-Native does.
+    for ($attempt = 1; ; $attempt++) {
+        (($Script -replace "`r`n", "`n") + "`n# end") | & ssh $Router 'sh -s'
+        if ($LASTEXITCODE -ne 255 -or $attempt -ge 3) { break }
+        Start-Sleep -Seconds $attempt
+    }
     if ($LASTEXITCODE -ne 0) { throw "ssh failed with exit code $LASTEXITCODE" }
 }
 
@@ -132,16 +137,26 @@ run endpoint '{"name":"Vodafone"}'
 
     Write-Host '4/5 Running flab.asterisk against each scenario on the router'
     Invoke-Native 'scp' (@('-O', '-r') + @($scenarios | ForEach-Object { Join-Path $work $_ }) + "${Router}:$remote/")
-    $lines = foreach ($sc in $scenarios) {
+    # One shell function per scenario (its calls in order, with its own error file); three scenarios run at a time.
+    $functions = for ($i = 0; $i -lt $scenarios.Count; $i++) {
+        $sc = $scenarios[$i]
         $set = @($methods.GetEnumerator())
         if ($sc -eq 'base') { $set += @($baseOnly.GetEnumerator()) }
+        "run_$i() {"
         foreach ($entry in $set) {
             $method, $json = $entry.Value
-            "FLAB_FIXTURES=$remote/$sc FLAB_METHOD=$method FLAB_ARGS='$json' ucode -L `"$remote/*.uc`" h.uc > out-$sc.$($entry.Key).json 2> err.txt || { echo `"$sc $($entry.Key) failed:`"; cat err.txt; exit 1; }"
-            "[ -s err.txt ] && { echo `"$sc $($entry.Key) wrote to stderr:`"; cat err.txt; exit 1; }"
+            "  FLAB_FIXTURES=$remote/$sc FLAB_METHOD=$method FLAB_ARGS='$json' ucode -L `"$remote/*.uc`" h.uc > out-$sc.$($entry.Key).json 2> err-$sc.txt || { echo `"$sc $($entry.Key) failed:`"; cat err-$sc.txt; return 1; }"
+            "  if [ -s err-$sc.txt ]; then echo `"$sc $($entry.Key) wrote to stderr:`"; cat err-$sc.txt; return 1; fi"
         }
+        '}'
     }
-    Invoke-Remote ("set -e`ncd $remote`nfor sc in $($scenarios -join ' '); do for f in `$sc/*; do tr -d '\r' < `$f > `$f.l && mv `$f.l `$f; done; done`n" + ($lines -join "`n") + "`ntrue")
+    $calls = for ($i = 0; $i -lt $scenarios.Count; $i += 3) {
+        $batch = $i..([Math]::Min($i + 2, $scenarios.Count - 1))
+        'pids=""'
+        foreach ($b in $batch) { "run_$b & pids=`"`$pids `$!`"" }
+        'for pid in $pids; do wait "$pid" || exit 1; done'
+    }
+    Invoke-Remote ("set -e`ncd $remote`nfor sc in $($scenarios -join ' '); do for f in `$sc/*; do tr -d '\r' < `$f > `$f.l && mv `$f.l `$f; done; done`n" + ($functions -join "`n") + "`n" + ($calls -join "`n"))
     Invoke-Native 'scp' @('-O', "${Router}:$remote/out-*.json", (Join-Path $work 'out'))
     Get-ChildItem (Join-Path $work 'out') -Filter 'out-*.json' | Rename-Item -NewName { $_.Name -replace '^out-', '' }
 

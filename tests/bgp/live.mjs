@@ -2,7 +2,7 @@
 // intercepted and answered with the scenario JSON produced by the backend run, so the page can be driven
 // through "peer down", IPv6, changed announcements and peer add/remove WITHOUT touching the router's BGP.
 // Usage: node live.mjs <dir with scenario JSON>   (env: FLAB_SID, FLAB_URL, FLAB_SHOTS)
-import { chromium } from 'playwright-core';
+import { launchBrowser } from '../pw-helpers.mjs';
 import { firePolls, installPollHook, selectView, waitRefresh } from '../pw-helpers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,7 +42,7 @@ let current = null;   // null = pass through to the real router
 const actions = [];
 let actionReply = null;
 let fileModified = null;
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await launchBrowser();
 const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, colorScheme: 'light' });
 const page = await ctx.newPage();
 const errors = [];

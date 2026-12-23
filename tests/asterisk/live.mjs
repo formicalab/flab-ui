@@ -2,7 +2,7 @@
 // scenario JSON produced by the backend run (see run.ps1, mkfx.mjs), so the page can be driven through a rejected registration, a call in
 // progress, an unreachable daemon and secrets in the dialplan without touching the PBX. `resolve` goes to the real router so the number
 // tester can be compared with Asterisk itself. Usage: node live.mjs <dir with <scenario>.<name>.json files>   (env: FLAB_SID, FLAB_ACLS, FLAB_URL, FLAB_SHOTS)
-import { chromium } from 'playwright-core';
+import { launchBrowser } from '../pw-helpers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -18,7 +18,7 @@ const check = (cond, msg, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'
 
 // The scenario that answers the page's calls; null passes everything to the router.
 let current = null;
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await launchBrowser();
 const ctx = await browser.newContext({ viewport: { width: 1600, height: 1100 }, colorScheme: 'light', ignoreHTTPSErrors: true });
 const page = await ctx.newPage();
 const errors = [];

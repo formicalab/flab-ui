@@ -4,7 +4,7 @@
 // reads them back through the model's own check. The page is served by a tiny local web server; no request ever goes to a router, and the test fails if the
 // page tries to reach /ubus or any other host.
 // Usage: node live.mjs   (env: FLAB_ROOT the flab-ui folder, FLAB_SHOTS a folder for screenshots)
-import { chromium } from 'playwright-core';
+import { launchBrowser } from '../pw-helpers.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -31,7 +31,7 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 //#endregion
 
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await launchBrowser();
 const bctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: 'light' });
 const errors = [], outside = [];
 // Everything that is not the local server is refused; a call to a router's ubus fails the test.

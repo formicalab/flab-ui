@@ -5,7 +5,7 @@
 // new bridges, radios going down, DFS, a stale VPN peer, a stopped firewall, secret-looking log lines and so on
 // WITHOUT touching the router. Everything else (login, the netifd interface dump) goes to the real router.
 // Usage: node live.mjs <dir with scenario JSON>   (env: FLAB_SID, FLAB_URL, FLAB_SHOTS)
-import { chromium } from 'playwright-core';
+import { launchBrowser } from '../pw-helpers.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { selectView } from '../pw-helpers.mjs';
@@ -33,7 +33,7 @@ let tick = null;                                // optional per-poll mutation, u
 let cableMock = null;
 const cableCalls = [];
 const unsafeCable = [];
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await launchBrowser();
 const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, colorScheme: 'light' });
 const page = await ctx.newPage();
 const errors = [];
@@ -793,3 +793,4 @@ check(errors.length === 0, 'no console or page errors', errors.join(' | '));
 await browser.close();
 if (failed) { console.log(`\n${failed} check(s) FAILED`); process.exit(1); }
 console.log('\nall Network / Wi-Fi live-update checks passed');
+process.exit(0);

@@ -7,8 +7,8 @@ Runs the pure test suite once, then runs selected (or all) integration and brows
 1. Runs `node tests/run-pure.mjs` once (unless -SkipPure is set).
 2. With -Browser, warms the shared Playwright cache once and creates a single rpcd test session on the router
    (exposed via FLAB_SHARED_SID / FLAB_SHARED_ACLS) so individual suites reuse it instead of creating one each.
-3. Executes each `tests/<suite>/run.ps1` in parallel up to -ThrottleLimit, prints a timing summary, and exits
-   nonzero if any suite fails.
+3. Executes each `tests/<suite>/run.ps1` in parallel up to -ThrottleLimit, the longest first (by the time each took
+   last, kept in %TEMP%\flab-ui-suite-times.json), prints a timing summary, and exits nonzero if any suite fails.
 
 .PARAMETER Suites
 Optional list of suite directory names under tests/ (for example 'dhcp', 'routing', 'netpanels').
@@ -24,7 +24,8 @@ SSH destination of the router.
 Base URL of the deployed UI (used by -Browser).
 
 .PARAMETER ThrottleLimit
-Maximum number of suites to run concurrently (default: 4).
+Maximum number of suites to run concurrently (default: 6). Higher values finish sooner but make timing-sensitive browser
+checks fail at random.
 
 .PARAMETER SkipPure
 Skip the initial `node tests/run-pure.mjs` pass.
@@ -35,7 +36,7 @@ param(
     [switch]$Browser,
     [string]$Router = 'root@openwrt.lab.formicalab.casa',
     [string]$Url = 'https://openwrt.lab.formicalab.casa/flab/',
-    [ValidateRange(1, 16)][int]$ThrottleLimit = 4,
+    [ValidateRange(1, 16)][int]$ThrottleLimit = 6,
     [switch]$SkipPure
 )
 
@@ -63,6 +64,15 @@ if ($Suites.Count -gt 0) {
 } else {
     $selected = @($allScripts)
 }
+
+# Longest first, so that a long suite does not start when the others are done. Seconds per suite: measured defaults,
+# replaced by what each suite took last time on this machine.
+$timesFile = Join-Path ([IO.Path]::GetTempPath()) 'flab-ui-suite-times.json'
+$times = @{ toolbox = 375; network = 330; traffic = 192; wifiedit = 154; wgedit = 135; nlbwedit = 133; ifedit = 126; asterisk = 121; fwedit = 110 }
+if (Test-Path $timesFile) {
+    foreach ($entry in (Get-Content $timesFile -Raw | ConvertFrom-Json -AsHashtable).GetEnumerator()) { $times[$entry.Key] = $entry.Value }
+}
+$selected = @($selected | Sort-Object @{ Expression = { $times[$_.Name] ?? 60 }; Descending = $true }, Name)
 
 $sharedSid = $null
 $prevSid = $env:FLAB_SHARED_SID
@@ -119,6 +129,9 @@ try {
         if ($r.ExitCode -ne 0) { $failed += $r }
     }
     Write-Host ("Total wall time: {0:F1}s" -f $totalSw.Elapsed.TotalSeconds)
+    # Only a suite that passed says how long it takes: a failure may have ended early.
+    foreach ($r in $results) { if ($r.ExitCode -eq 0) { $times[$r.Name] = $r.Seconds } }
+    $times | ConvertTo-Json | Set-Content $timesFile
 
     if ($failed.Count -gt 0) {
         foreach ($f in $failed) {

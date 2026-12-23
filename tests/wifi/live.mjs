@@ -7,7 +7,7 @@
 //    its warnings, a successful save, a change the router does not keep, a radio that does not come back up, a
 //    login that may not write, the dark theme and an expired session - WITHOUT touching the router's wireless config.
 // Usage: node live.mjs   (env: FLAB_SID and FLAB_ACLS from tests/TestSession.ps1, FLAB_URL, FLAB_SHOTS)
-import { chromium } from 'playwright-core';
+import { launchBrowser } from '../pw-helpers.mjs';
 import { firePolls, installPollHook, waitRefresh } from '../pw-helpers.mjs';
 import path from 'node:path';
 
@@ -143,7 +143,7 @@ function answer(body) {
 }
 //#endregion
 
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await launchBrowser();
 const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, colorScheme: 'light' });
 const errors = [];
 await ctx.route('**/ubus', async route => {

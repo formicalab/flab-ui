@@ -110,6 +110,17 @@ running_jobs() {
   done
   echo $n
 }
+# Waits until the job $1 has ended and its output is complete (the exit code is written and the output pipe removed), at
+# most $2 seconds.
+finish() {
+  t=0
+  while { [ ! -f @REMOTE@/jobs/$1/rc ] || [ -e @REMOTE@/jobs/$1/stream ]; } && [ $t -lt $2 ]; do sleep 1; t=$((t + 1)); done
+}
+# Waits until no job is running, at most $1 seconds.
+idle() {
+  t=0
+  while [ "$(running_jobs)" -ne 0 ] && [ $t -lt $1 ]; do sleep 1; t=$((t + 1)); done
+}
 rm -rf @REMOTE@/jobs
 d status '' > out-diag-status.json
 
@@ -117,7 +128,7 @@ d status '' > out-diag-status.json
 d start '{"tool":"ping","host":"127.0.0.1","count":5}' > out-diag-ping.start.json
 id=$(idof < out-diag-ping.start.json)
 sleep 2; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-ping.running.json
-sleep 5; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-ping.done.json
+finish $id 10; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-ping.done.json
 size=$(sizeof < out-diag-ping.done.json)
 d read "{\"id\":\"$id\",\"from\":$size}" > out-diag-ping.tail.json
 d read "{\"id\":\"$id\",\"from\":$((size - 40))}" > out-diag-ping.part.json
@@ -130,13 +141,13 @@ sleep 1; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-stop.read.json
 ps | grep -c '[p]ing -c 10' > out-diag-stop.procs.txt || true
 d stop "{\"id\":\"$id\"}" > out-diag-stop.again.json
 
-# A DNS lookup and a traceroute, both against this router.
+# A DNS lookup and two traceroutes against this router, run together (three jobs at most).
 d start '{"tool":"dns","host":"localhost","type":"A"}' > out-diag-dns.start.json
-id=$(idof < out-diag-dns.start.json); sleep 3; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-dns.read.json
 d start '{"tool":"traceroute","host":"127.0.0.1","hops":3,"probes":1}' > out-diag-trace.start.json
-id=$(idof < out-diag-trace.start.json); sleep 3; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-trace.read.json
 d start '{"tool":"traceroute","host":"127.0.0.1","hops":3,"probes":1,"resolve":true}' > out-diag-resolve.start.json
-id=$(idof < out-diag-resolve.start.json); sleep 4; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-resolve.read.json
+for n in dns trace resolve; do
+  id=$(idof < out-diag-$n.start.json); finish $id 15; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-$n.read.json
+done
 
 # The options that are allowed (the command line is what matters; the jobs end within a few seconds).
 d start '{"tool":"ping","host":"127.0.0.1","count":1,"size":100,"family":"4","source":"lo"}' > out-diag-variant1.json
@@ -145,19 +156,19 @@ d start '{"tool":"dns","host":"127.0.0.1","type":"PTR"}' > out-diag-variant3.jso
 d start '{"tool":"dns","host":"localhost","type":"mx","server":"127.0.0.1"}' > out-diag-variant4.json
 d start '{"tool":"mtr","host":"127.0.0.1","cycles":3,"method":"tcp","port":80,"source":"127.0.0.1","resolve":true}' > out-diag-variant5.json
 d start '{"tool":"mtr","host":"127.0.0.1","cycles":3,"method":"udp","size":100,"source":"lo"}' > out-diag-variant6.json
-sleep 8
+idle 20
 
 # The certificate check against this router's own HTTPS server (a certificate for its name, so the address does not
 # match), a STARTTLS run against a closed port, the comparison against the router and loopback, and the connectivity check
-# with a name that needs no outside lookup.
+# with a name that needs no outside lookup. The first three run together.
 d start '{"tool":"tls","host":"127.0.0.1","port":443}' > out-diag-tls.start.json
-id=$(idof < out-diag-tls.start.json); sleep 6; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-tls.read.json
 d start '{"tool":"tls","host":"127.0.0.1","port":9,"sni":"localhost","starttls":"smtp"}' > out-diag-tls2.start.json
-id=$(idof < out-diag-tls2.start.json); sleep 3; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-tls2.read.json
 d start '{"tool":"compare","host":"localhost","type":"A","servers":["router","127.0.0.1","router"]}' > out-diag-compare.start.json
-id=$(idof < out-diag-compare.start.json); sleep 4; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-compare.read.json
+for n in tls tls2 compare; do
+  id=$(idof < out-diag-$n.start.json); finish $id 20; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-$n.read.json
+done
 d start '{"tool":"check","host":"localhost"}' > out-diag-check.start.json
-id=$(idof < out-diag-check.start.json); sleep 26; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-check.read.json
+id=$(idof < out-diag-check.start.json); finish $id 40; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-check.read.json
 grep -c "$(printf '\r')" @REMOTE@/jobs/$id/job.sh > out-diag-check.cr || true
 d start '{"tool":"check"}' > out-diag-check2.start.json
 sleep 1; d stop "{\"id\":\"$(idof < out-diag-check2.start.json)\"}" > /dev/null
@@ -165,18 +176,19 @@ sleep 1; d read "{\"id\":\"$(idof < out-diag-check2.start.json)\",\"from\":0}" >
 ps | grep -cE '[o]penssl s_client|[p]ing -4 -c 2' > out-diag-check2.procs.txt || true
 d start '{"tool":"check","host":"localhost","port":22}' > out-diag-check3.start.json
 sleep 1; d stop "{\"id\":\"$(idof < out-diag-check3.start.json)\"}" > /dev/null
+idle 10
 
 # mtr against loopback, a traceroute with AS lookups (loopback has no AS, so none is looked up) and a DNS trace of a real name.
 d start '{"tool":"mtr","host":"127.0.0.1","cycles":3}' > out-diag-mtr.start.json
-id=$(idof < out-diag-mtr.start.json); sleep 7; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-mtr.read.json
 d start '{"tool":"mtr","host":"127.0.0.1","cycles":3,"asn":true}' > out-diag-mtrasn.start.json
-id=$(idof < out-diag-mtrasn.start.json); sleep 8; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-mtrasn.read.json
-grep -c "$(printf '\r')" @REMOTE@/jobs/$id/job.sh > out-diag-mtrasn.cr || true
-d start '{"tool":"traceroute","host":"127.0.0.1","hops":3,"probes":1,"asn":true}' > out-diag-asn.start.json
-id=$(idof < out-diag-asn.start.json); sleep 4; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-asn.read.json
-grep -c "$(printf '\r')" @REMOTE@/jobs/$id/job.sh > out-diag-asn.cr || true
 d start '{"tool":"trace","host":"example.com"}' > out-diag-dnstrace.start.json
-id=$(idof < out-diag-dnstrace.start.json); sleep 20; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-dnstrace.read.json
+id=$(idof < out-diag-mtr.start.json); finish $id 20; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-mtr.read.json
+d start '{"tool":"traceroute","host":"127.0.0.1","hops":3,"probes":1,"asn":true}' > out-diag-asn.start.json
+id=$(idof < out-diag-mtrasn.start.json); finish $id 20; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-mtrasn.read.json
+grep -c "$(printf '\r')" @REMOTE@/jobs/$id/job.sh > out-diag-mtrasn.cr || true
+id=$(idof < out-diag-asn.start.json); finish $id 20; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-asn.read.json
+grep -c "$(printf '\r')" @REMOTE@/jobs/$id/job.sh > out-diag-asn.cr || true
+id=$(idof < out-diag-dnstrace.start.json); finish $id 40; d read "{\"id\":\"$id\",\"from\":0}" > out-diag-dnstrace.read.json
 grep -c "$(printf '\r')" @REMOTE@/jobs/$id/job.sh > out-diag-dnstrace.cr || true
 
 # An iperf3 server on a spare port, a client on loopback, a second server refused, then stopping the first.

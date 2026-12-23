@@ -8,7 +8,7 @@
 //    change, saving with the longer rollback countdown, a change the router does not keep, an interface that does not come up, staged
 //    leftovers, a login that may not write, a missing plugin method, an expired session - WITHOUT touching the router's configuration.
 // Usage: node live.mjs   (env: FLAB_SID and FLAB_ACLS from tests/TestSession.ps1, FLAB_URL, FLAB_SHOTS)
-import { chromium } from 'playwright-core';
+import { launchBrowser } from '../pw-helpers.mjs';
 import path from 'node:path';
 
 const baseUrl = process.env.FLAB_URL ?? 'https://openwrt.lab.formicalab.casa/flab/';
@@ -163,7 +163,7 @@ function answer(body) {
 }
 //#endregion
 
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await launchBrowser();
 const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, colorScheme: 'light' });
 const errors = [];
 await ctx.route('**/ubus', async route => {

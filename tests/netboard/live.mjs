@@ -4,7 +4,7 @@
 // page closes it), the Device menu, the old #bridges route, the stat cards in one row, the tools row and the Network-wide settings cogwheel of the command bar. A real browser opens the deployed UI against the real
 // router, READ ONLY: every uci write that might be sent is blocked and fails the test (the draft is only in the page; nothing is saved).
 // Usage: node live.mjs   (env: FLAB_SID and FLAB_ACLS from tests/TestSession.ps1, FLAB_URL, FLAB_SHOTS)
-import { chromium } from 'playwright-core';
+import { launchBrowser } from '../pw-helpers.mjs';
 import path from 'node:path';
 import { selectView } from '../pw-helpers.mjs';
 
@@ -18,7 +18,7 @@ let failed = 0;
 // Prints PASS/FAIL for one condition (with detail on failure) and counts failures for the exit code.
 const check = (cond, msg, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}${cond ? '' : '  -> ' + extra}`); if (!cond) failed++; };
 
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await launchBrowser();
 const errors = [];
 const unsafe = [];
 

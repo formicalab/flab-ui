@@ -6,7 +6,7 @@
 //    leftovers from an earlier attempt, an expired session, a login that may not write - WITHOUT touching the
 //    router's configuration.
 // Usage: node live.mjs   (env: FLAB_SID and FLAB_ACLS from tests/TestSession.ps1, FLAB_URL, FLAB_SHOTS)
-import { chromium } from 'playwright-core';
+import { launchBrowser } from '../pw-helpers.mjs';
 import { firePolls, installPollHook, waitRefresh } from '../pw-helpers.mjs';
 import path from 'node:path';
 
@@ -143,7 +143,7 @@ function answer(body) {
 }
 //#endregion
 
-const browser = await chromium.launch({ channel: 'msedge' });
+const browser = await launchBrowser();
 const ctx = await browser.newContext({ viewport: { width: 1920, height: 1080 }, colorScheme: 'light' });
 const errors = [];
 // Sessions are created per page by open(): a session id and ACLs in sessionStorage, the way a real sign-in leaves
