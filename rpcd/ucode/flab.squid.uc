@@ -202,6 +202,6 @@ return deferred({
 		// Service, settings, configuration summary and clients.
 		status: { call: status },
 		// Validate and replace squid.conf.
-		config_save: { args: { content: '' }, call: config_save },
+		config_save: { args: { content: '' }, write: true, call: config_save },
 	},
 });

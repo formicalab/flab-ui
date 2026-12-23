@@ -85,7 +85,7 @@ export default {
     const [board, info, sensors, firstCpu, network, storage, certs, ups] = await Promise.all([
       ubus('system', 'board'), ubus('system', 'info'), optional(ubus('flab.sensors', 'status')),
       optional(ubus('flab.system', 'cpu')), optional(ubus('network.interface', 'dump')),
-      optional(ubus('flab.system', 'storage')), optional(ubus('flab.system', 'certs')),
+      optional(ubus('flab.system', 'storage')), optional(ubus('flab.certs', 'status')),
       optional(ubus('flab.ups', 'status'))]);
 
     let cpu = firstCpu;

@@ -11,7 +11,7 @@ The page the UI opens with, refreshed every 10 s. It has two parts: **stat cards
 
 A click on a card opens the section that explains it (System, Internet, CPU and memory, Temperatures, Storage); the move takes a history entry, so Back returns to the section that was open.
 
-Under the stat cards a banner appears only when needed: a TLS certificate that expired or expires within 30 days (from `flab.system certs`), or a UPS that is on battery, low, in alarm or counting down to shutdown (from `flab.ups`).
+Under the stat cards a banner appears only when needed: a TLS certificate that expired or expires within 30 days (from `flab.certs status`), or a UPS that is on battery, low, in alarm or counting down to shutdown (from `flab.ups`).
 
 **Sections** (the one on show is kept across the refresh):
 - **System** (group Router): the model, host name and release in the card header, then the build (the revision; the tooltip has the description and the build time), kernel, processor, target, board name, build date, when the router started and its load average (1, 5 and 15 minutes).

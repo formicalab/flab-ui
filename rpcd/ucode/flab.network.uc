@@ -24,6 +24,7 @@ import { deferred } from 'flab.worker';
 import { connect } from 'ubus';
 import { mkdir, readfile, rename, unlink, writefile } from 'fs';
 import { fixture, record_file, run, command_result, ubus_call, uci_all, sysfs, sysfs_raw, safe_ifname, one_line, num, as_list, normalize_mac, dhcpv6_by_mac, odhcpd_leases } from 'flab.util';
+import { secret_option } from 'flab.redact';
 
 // Names of the kernel's bridge port STP states, indexed by the number in brport/state.
 const STP_STATES = [ 'disabled', 'listening', 'learning', 'forwarding', 'blocking' ];
@@ -1044,18 +1045,15 @@ function collect() {
 	return { generated: time(), model: board.model, ports, bridges, vlans, switches, tunlinks: tunlinks(net_conf), zones: firewall_zones(), dhcp: dhcp_services() };
 }
 
-// Options whose value is a secret (PPPoE and modem passwords, SIM PINs, WireGuard and pre-shared keys, 802.1x and WPA keys): never
-// returned by `config`, only whether they are set.
-const SECRET_OPTION = /^(password|passwd|pin|pincode|[a-z0-9_]*(passw|secret|psk|key|token|credential)[a-z0-9_]*)$/i;
-
 // The options of one UCI section that may be shown, and which secrets are set: { values, secrets: { option: true } }.
-// Bookkeeping keys (.type, .name, ...) are left out.
+// Secrets (PPPoE and modem passwords, SIM PINs, WireGuard and pre-shared keys, 802.1x and WPA keys) are never returned
+// by `config`, only whether they are set. Bookkeeping keys (.type, .name, ...) are left out.
 function section_options(sec) {
 	let values = {}, secrets = {};
 	for (let k, v in sec) {
 		if (substr(k, 0, 1) == '.')
 			continue;
-		if (match(k, SECRET_OPTION)) {
+		if (secret_option(k, 'network')) {
 			if (type(v) == 'array' ? length(v) > 0 : (v != null && v != ''))
 				secrets[k] = true;
 			continue;
@@ -1212,6 +1210,6 @@ return deferred({
 		// Reverse DNS names of a few addresses.
 		rdns: { args: { ips: [] }, call: rdns_lookup },
 		// Cable test of one physical port.
-		cable_test: { args: { port: '' }, call: cable_test },
+		cable_test: { args: { port: '' }, write: true, call: cable_test },
 	},
 });

@@ -33,6 +33,7 @@ import { deferred } from 'flab.worker';
 import { connect } from 'ubus';
 import { lstat, realpath, unlink } from 'fs';
 import { run, command_result, sysfs, sysfs_raw, ubus_call, uci_all, safe_ifname, whole, installed_commands } from 'flab.util';
+import { secret_option } from 'flab.redact';
 
 // The uci config of the ddns client.
 const CONFIG = 'ddns';
@@ -52,8 +53,6 @@ const NAME = /^[A-Za-z0-9_]{1,64}$/;
 const DIR = /^\/[A-Za-z0-9_.\/-]+$/;
 // The trees the run and log directories of the config must lie in (ddns-scripts' defaults, /var/run/ddns and /var/log/ddns, are in them).
 const DIR_ROOTS = [ '/var/log', '/var/run', '/tmp' ];
-// Options whose value is a secret: never returned.
-const SECRET_OPTION = /^(password|[a-z0-9_]*(passw|secret|token|apikey|api_key)[a-z0-9_]*)$/i;
 // The most of a log that is returned, in bytes.
 const MAX_LOG = 65536;
 // The most of an update error file that is returned, in characters.
@@ -148,7 +147,7 @@ function public_options(sec) {
 	for (let k, v in sec) {
 		if (index(k, '.') == 0)
 			continue;
-		if (match(k, SECRET_OPTION)) {
+		if (secret_option(k)) {
 			if (text(v) != '')
 				secrets[k] = true;
 			continue;
@@ -164,7 +163,7 @@ function secret_strings(sec) {
 	for (let k, v in sec) {
 		if (index(k, '.') == 0)
 			continue;
-		if (match(k, SECRET_OPTION) && text(v) != '')
+		if (secret_option(k) && text(v) != '')
 			push(out, text(v));
 		if (k == 'proxy') {
 			let m = match(text(v), /^[^@\/:]*:(.*)@[^@]*$/);
@@ -508,6 +507,6 @@ return deferred({
 		// One service's redacted log.
 		log: { args: { section: '' }, call: read_log },
 		// Check or force one service.
-		control: { args: { section: '', action: '' }, call: control },
+		control: { args: { section: '', action: '' }, write: true, call: control },
 	},
 });

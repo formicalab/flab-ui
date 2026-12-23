@@ -735,6 +735,6 @@ return deferred({
 		// `birdc configure check`.
 		check: { call: check },
 		// One ACTIONS command on one BGP protocol.
-		action: { args: { name: '', action: '' }, call: action },
+		action: { args: { name: '', action: '' }, write: true, call: action },
 	},
 });

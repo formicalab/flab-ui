@@ -319,6 +319,7 @@ return deferred({
 		// One safe instant command on a local UPS.
 		command: {
 			args: { target: '', cmd: '' },
+			write: true,
 			call: function(request) {
 				return run_command(request?.args);
 			},

@@ -115,29 +115,29 @@ function answer(body) {
     mock.ntpSynced = true;
     return ok([0, { ok: true, restarted: true }]);
   }
-  if (obj === 'flab.system' && method.startsWith('backup_')) {
-    mock.calls.push(`flab.system.${method}`);
-    const id = method === 'backup_create' || method === 'backup_begin' ? '0123456789ab' : args.id;
-    if (method === 'backup_create') {
+  if (obj === 'flab.backup') {
+    mock.calls.push(`flab.backup.${method}`);
+    const id = method === 'create' || method === 'begin' ? '0123456789ab' : args.id;
+    if (method === 'create') {
       mock.backup.created = true;
       return ok([0, { ok: true, id, size: 18, name: 'flab-backup-openwrt-1.tar.gz' }]);
     }
-    if (method === 'backup_download') {
+    if (method === 'download') {
       return ok([0, { ok: true, from: args.from, size: 18, length: 18, data: Buffer.from('mock-config-backup').toString('base64'), done: true }]);
     }
-    if (method === 'backup_begin') return ok([0, { ok: true, id, size: args.size }]);
-    if (method === 'backup_upload') {
+    if (method === 'begin') return ok([0, { ok: true, id, size: args.size }]);
+    if (method === 'upload') {
       mock.backup.uploaded = args.from + Buffer.from(args.data, 'base64').length;
       return ok([0, { ok: true, from: mock.backup.uploaded, done: mock.backup.uploaded === args.total }]);
     }
-    if (method === 'backup_inspect') {
+    if (method === 'inspect') {
       return ok([0, { ok: true, id, size: mock.backup.uploaded, files: ['etc/config/network', 'etc/config/system', 'etc/shadow', 'etc/dropbear/authorized_keys'], sensitive: ['etc/shadow', 'etc/dropbear/authorized_keys'] }]);
     }
-    if (method === 'backup_restore') {
+    if (method === 'restore') {
       mock.backup.restored = true;
       return ok([0, { ok: true, reboot: true }]);
     }
-    if (method === 'backup_cancel') return ok([0, { ok: true }]);
+    if (method === 'cancel') return ok([0, { ok: true }]);
   }
   return null;
 }
@@ -272,7 +272,7 @@ check(await page.getByRole('dialog').innerText().then(t => /replaces 2 system fi
 await page.getByRole('dialog').getByRole('button', { name: 'Restore and reboot' }).click();
 await page.waitForSelector('text=Configuration restore accepted');
 check(mock.backup.restored, 'restore is explicitly requested after confirmation');
-check(mock.calls.includes('flab.system.backup_create') && mock.calls.includes('flab.system.backup_upload') && mock.calls.includes('flab.system.backup_inspect') && mock.calls.includes('flab.system.backup_restore'), 'all backup RPC methods are used');
+check(mock.calls.includes('flab.backup.create') && mock.calls.includes('flab.backup.upload') && mock.calls.includes('flab.backup.inspect') && mock.calls.includes('flab.backup.restore'), 'all backup RPC methods are used');
 //#endregion
 
 //#region Editing and validation

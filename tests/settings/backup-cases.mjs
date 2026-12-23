@@ -1,4 +1,4 @@
-// Shared description of the restore-archive test of flab.system (backup_inspect / backup_restore): the crafted archives and what
+// Shared description of the restore-archive test of flab.backup (inspect / restore): the crafted archives and what
 // the plugin must answer for each. Used by backup-mkfx.mjs (writes the archives) and backup-assert.mjs (checks the answers).
 // An entry is { name, type, data?, link? }: type is a tar typeflag ('0' file, '5' directory, '2' symlink, '1' hard link, '3' character
 // device, '4' block device, '6' fifo).

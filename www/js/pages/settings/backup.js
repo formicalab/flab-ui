@@ -24,7 +24,7 @@ const state = {
 export const busy = () => Boolean(state.busy);
 
 // Deletes a transfer's temporary file on the router; failing only leaves it until the router reboots.
-const cancelTransfer = id => ubus('flab.system', 'backup_cancel', { id }).catch(() => {});
+const cancelTransfer = id => ubus('flab.backup', 'cancel', { id }).catch(() => {});
 
 // Shows a new progress text during a transfer. The progress line is edited in place because a redraw of the whole page
 // (with its long time zone list) after every 32 KiB chunk would be wasteful.
@@ -64,14 +64,14 @@ async function download(rerender) {
   rerender();
   let backup = null;
   try {
-    backup = await ubus('flab.system', 'backup_create', {});
+    backup = await ubus('flab.backup', 'create', {});
     if (!backup?.ok) throw new Error(replyText(backup, t('The router could not create the backup.')));
     const parts = [];
     let from = 0;
     let part = null;
     do {
       progress(rerender, t('Downloading backup… {done} / {total} bytes', { done: from.toLocaleString(appLocale()), total: backup.size.toLocaleString(appLocale()) }));
-      part = await ubus('flab.system', 'backup_download', { id: backup.id, from });
+      part = await ubus('flab.backup', 'download', { id: backup.id, from });
       if (!part?.ok) throw new Error(replyText(part, t('The backup download failed.')));
       if (!(part.length > 0) && !part.done) throw new Error(t('The backup download stopped making progress.'));
       const bytes = decoded(part.data);
@@ -109,14 +109,14 @@ async function chooseFile(file, rerender) {
   }
   let begun = null;
   try {
-    begun = await ubus('flab.system', 'backup_begin', { size: file.size });
+    begun = await ubus('flab.backup', 'begin', { size: file.size });
     if (!begun?.ok) throw new Error(replyText(begun, t('The router could not start the upload.')));
     let from = 0;
     while (from < file.size) {
       progress(rerender, t('Uploading backup… {pct}%', { pct: Math.round(from / file.size * 100) }));
       const end = Math.min(from + UPLOAD_CHUNK, file.size);
       const bytes = new Uint8Array(await file.slice(from, end).arrayBuffer());
-      const reply = await ubus('flab.system', 'backup_upload', {
+      const reply = await ubus('flab.backup', 'upload', {
         id: begun.id,
         from,
         total: file.size,
@@ -127,7 +127,7 @@ async function chooseFile(file, rerender) {
       from = end;
     }
     progress(rerender, t('Validating backup…'));
-    const inspected = await ubus('flab.system', 'backup_inspect', { id: begun.id });
+    const inspected = await ubus('flab.backup', 'inspect', { id: begun.id });
     if (!inspected?.ok || !Array.isArray(inspected.files)) throw new Error(replyText(inspected, t('The backup is invalid.')));
     state.upload = { id: begun.id, name: file.name, size: file.size, files: inspected.files, sensitive: inspected.sensitive ?? [] };
     setMessage(rerender, 'ok', t('Backup checked: {name}. Review the files below before restoring.', { name: file.name }));
@@ -172,7 +172,7 @@ function confirmRestore(rerender) {
         dlg.close();
         rerender();
         try {
-          const reply = await ubus('flab.system', 'backup_restore', { id: upload.id });
+          const reply = await ubus('flab.backup', 'restore', { id: upload.id });
           if (!reply?.ok) throw new Error(replyText(reply, t('The restore was not scheduled.')));
           state.upload = null;
           setMessage(rerender, 'ok', t('Configuration restore accepted. The router will restore the backup and reboot now; this page may disconnect.'));
@@ -203,7 +203,7 @@ const half = (iconName, tone, title, text, body) => h('div', { className: 'col-l
 
 // The Configuration backup & restore section: a warning about what a backup holds, then Back up and Restore side by side, the progress of a transfer and the outcome.
 export function backupPanel(rerender) {
-  const allowed = can('flab.system', 'backup_create') && can('flab.system', 'backup_restore');
+  const allowed = can('flab.backup', 'create') && can('flab.backup', 'restore');
   const off = Boolean(state.busy) || !allowed;
   const restore = h('div', { className: 'vstack gap-3' },
     h('div', {}, h('label', { className: `btn btn-sm btn-outline-secondary${off ? ' disabled' : ''}` },
@@ -220,7 +220,8 @@ export function backupPanel(rerender) {
       h('div', { className: 'btn-list' },
         button('Discard upload', 'trash', async () => {
           try {
-            await ubus('flab.system', 'backup_cancel', { id: state.upload.id });            state.upload = null;
+            await ubus('flab.backup', 'cancel', { id: state.upload.id });
+            state.upload = null;
             rerender();
           } catch (err) {
             setMessage(rerender, 'error', err.message);

@@ -47,13 +47,13 @@ function fmtDate(epoch) {
   return new Date(epoch * 1000).toLocaleDateString(appLocale());
 }
 
-// Runs acme_renew or acme_abort and keeps its outcome under the ACME controls.
+// Runs `renew` or `abort` of flab.certs and keeps its outcome under the ACME controls.
 async function runAcmeCmd(method, label, rerender, reload) {
   acmeState.busy = true;
   acmeState.result = null;
   rerender();
   try {
-    const r = await ubus('flab.system', method, {});
+    const r = await ubus('flab.certs', method, {});
     acmeState.result = {
       ok: Boolean(r?.ok),
       text: r?.output || (r?.ok ? t('{action}: done.', { action: label }) : replyText(r, t('{action} failed.', { action: label }))),
@@ -73,7 +73,7 @@ function confirmRenew(rerender, reload) {
   const cancel = button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
   const go = button('Renew now', 'arrow-clockwise', () => {
     dialog.close();
-    runAcmeCmd('acme_renew', t('ACME renewal'), rerender, reload);
+    runAcmeCmd('renew', t('ACME renewal'), rerender, reload);
   }, 'btn-primary');
   const dialog = openDialog({
     title: t('Renew ACME certificates?'),
@@ -245,7 +245,7 @@ export function certsPanel(ctx) {
   const certs = info.certs ?? [];
   const acme = info.acme ?? { installed: false, configs: [] };
   const draft = ctx.draft.acme;
-  const canRenew = acme.installed && can('flab.system', 'acme_renew');
+  const canRenew = acme.installed && can('flab.certs', 'renew');
   const canEditAcme = acme.installed && ctx.canEdit && Boolean(draft);
 
   const rows = certs.map(c => h('tr', {},
@@ -286,7 +286,7 @@ export function certsPanel(ctx) {
         h('div', { className: 'btn-list align-items-center' },
           canEditAcme ? button('Add certificate', 'plus-lg', () => openCertDrawer(ctx, null, acme), 'btn-outline-primary', { disabled: acmeState.busy }) : null,
           canRenew ? button(acmeState.busy ? t('Renewing…') : t('Renew now'), 'arrow-clockwise', () => confirmRenew(ctx.rerender, ctx.reload), 'btn-outline-secondary', { disabled: acmeState.busy }) : null,
-          can('flab.system', 'acme_abort') ? button('Abort', 'power', () => runAcmeCmd('acme_abort', t('ACME abort'), ctx.rerender, ctx.reload), 'btn-outline-danger', { disabled: acmeState.busy, title: t('Abort any running ACME certificate renewal') }) : null,
+          can('flab.certs', 'abort') ? button('Abort', 'power', () => runAcmeCmd('abort', t('ACME abort'), ctx.rerender, ctx.reload), 'btn-outline-danger', { disabled: acmeState.busy, title: t('Abort any running ACME certificate renewal') }) : null,
           acmeState.busy ? spinner(t('Running ACME operation')) : null)),
       h('div', { className: 'row g-2 align-items-end' },
         h('div', { className: 'col-md-5' }, h('label', { className: 'form-label' }, t('ACME account email')), emailIn),

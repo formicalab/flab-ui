@@ -125,6 +125,8 @@ chroot ${jail} /sbin/rpcd -s /run/bus -t 30 >rpcd.log 2>&1 & echo $! >rpcd.pid
     assert.equal(r.output, output, 'canonical text overrides obsolete recorded output while preserving outcome metadata');
   }
   console.log('PASS recorded status metadata and edited/empty canonical text remain independent');
+  assert.deepEqual(JSON.parse(ssh(`cd ${remote}; ucode -L "${remote}/rpcd/lib/*.uc" tests/execution/redact.uc`)), [], 'flab.redact hides what the table says and nothing else');
+  console.log('PASS secret names and secret-looking text');
   const direct = (plugin, scenario, method = 'status', args = {}) => JSON.parse(ssh(
     `cd ${remote}; FLAB_PLUGIN=${remote}/rpcd/ucode/flab.${plugin}.uc FLAB_FIXTURES=${remote}/.execution-work/${scenario} FLAB_METHOD=${method} FLAB_ARGS='${JSON.stringify(args)}' ucode -L "${remote}/rpcd/lib/*.uc" tests/execution/call.uc`,
   ));
@@ -171,7 +173,7 @@ chroot ${jail} /sbin/rpcd -s /run/bus -t 30 >rpcd.log 2>&1 & echo $! >rpcd.pid
   assert.deepEqual(call('intentional'), { ok: false, error: 'Synthetic validation refusal.' }, 'intentional handler refusals remain successful ubus payloads');
   const crowded = Array.from({ length: 4 }, () => pending('sleep'));
   await new Promise(resolve => setTimeout(resolve, 300));
-  failure('sleep', /busy/);
+  assert.equal(call('sleep').output, 'awake', 'a call that finds the module pool full waits for a worker');
   assert.ok((await Promise.all(crowded)).every(r => r.ok));
   // Start all eight calls from one SSH connection: several independent ssh handshakes trip dropbear's
   // connection limit before they test the rpcd worker budget.
@@ -192,7 +194,7 @@ cat ${remote}/workers/*.json`;
     p.on('close', code => code ? reject(new Error(`concurrent workers failed ${code}: ${error || out}`)) : resolve(out));
   });
   await new Promise(resolve => setTimeout(resolve, 800));
-  failureFor('flab.execution-third', 'sleep', /busy/);
+  assert.equal(JSON.parse(ssh(`ubus -s ${jail}/run/bus -t 28 call flab.execution-third sleep`)).output, 'third', 'a call beyond the process-wide limit waits for a slot');
   assert.equal((await concurrent).match(/"output":/g)?.length, 8);
   const timeoutAt = performance.now();
   assert.equal(failure('deadline', /timed out/).timed_out, true);

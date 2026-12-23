@@ -11,13 +11,14 @@
 
 import { deferred } from 'flab.worker';
 import { command_result, uci_all, procd_instance, proc_rss_kb } from 'flab.util';
+import { redact_tokens } from 'flab.redact';
 import { open, realpath, stat } from 'fs';
 import { connect } from 'ubus';
 
 // A log message with token-like values replaced, cut at 400 characters.
 function redact_msg(s) {
 	if (type(s) != 'string') return '';
-	s = replace(s, /(token|secret|key|authorization|bearer)[=: ]+[^ \t"',}]+/gi, '$1=<redacted>');
+	s = redact_tokens(s);
 	return length(s) > 400 ? substr(s, 0, 400) + '…' : s;
 }
 

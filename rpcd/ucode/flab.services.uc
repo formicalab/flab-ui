@@ -3,6 +3,7 @@
 // rpcd ucode plugin that lists the init scripts of /etc/init.d and starts, stops, restarts, enables or disables one of them:
 //   ubus call flab.services list
 //   ubus call flab.services control '{"name":"dnsmasq","action":"restart"}'
+//   ubus call flab.services result '{"name":"dnsmasq"}'
 //
 // procd's `service` object only reports running daemons; it cannot start or stop anything. The init scripts
 // are what OpenWrt itself uses to do that, so they are what this plugin runs.
@@ -23,8 +24,9 @@
 //
 // A script that carries this reply (rpcd, uhttpd) or the connection to the browser (network) is stopped or
 // restarted in the background after a short delay, so the reply is out before the service goes away; the
-// outcome of such a call cannot be reported, and `detached` says so. Every other call waits for the script (at
-// most RUN_TIMEOUT seconds) and returns its exit code and output.
+// outcome of such a call cannot be reported, and `detached` says so. Every other call runs the script as a job of its
+// own: `control` waits WAIT_SECONDS for it and returns its exit code and output, or says `pending`, and `result` is
+// then asked until it has ended. A script still running after RUN_TIMEOUT seconds is stopped.
 //
 // rpcd runs plugins in-process, so this must not call ubus objects served by rpcd itself.
 
@@ -40,8 +42,13 @@ const ACTIONS = [ 'start', 'stop', 'restart', 'enable', 'disable' ];
 const PROTECTED = [ 'boot', 'done', 'umount' ];
 // Init scripts whose stop or restart cuts the reply or the browser connection: run detached.
 const DETACHED = [ 'rpcd', 'uhttpd', 'network' ];
-// How long `control` waits for an init script, in seconds (shorter than the web server's own limit).
-const RUN_TIMEOUT = 20;
+// How long an init script may run before it is stopped, in seconds.
+const RUN_TIMEOUT = 180;
+// How long `control` waits for the script before answering that it is still running; the page then asks `result`. Well
+// below the request deadline, also for a request that had to wait for a worker.
+const WAIT_SECONDS = 12;
+// Where a running script keeps its process id, its output and its exit code, one directory per service.
+const JOB_ROOT = '/tmp/flab-services';
 // Seconds a detached call waits before running the script, so the reply can leave first.
 const DETACH_DELAY = 2;
 // The most output of an init script that is returned.
@@ -126,25 +133,55 @@ function control_detached(name, action) {
 	return { name, action, ok: true, code: null, detached: true, output: '', error: null };
 }
 
-// Waits only inside the deferred worker; no shared output file can mix concurrent results.
-function control_wait(name, action) {
-	let result = command_result(`/etc/init.d/${name} ${action} </dev/null`, { timeout: RUN_TIMEOUT, max_output: MAX_OUTPUT });
-	let code = result.code, output = trim(result.output);
-	if (code == null)
+// The shell command that starts `action` on `name` as a job of its own, so that nothing kills it halfway, and waits up to
+// WAIT_SECONDS for it. The name and action come first: they tell one command from another in test fixtures. It prints
+// "busy" (a job of this service is running), "running <action>" or "rc <exit code> <action>" followed by the output.
+// The process id is tested for being there first: busybox `kill -0 ""` succeeds.
+function job_command(name, action) {
+	return `n=${name} a=${action}; d=${JOB_ROOT}/$n; mkdir -p $d || exit 1
+p=$(cat $d/pid 2>/dev/null); if [ ! -f $d/rc ] && [ -n "$p" ] && kill -0 $p 2>/dev/null; then echo busy; exit 0; fi
+rm -f $d/rc $d/out; echo $a >$d/action
+(timeout -k 5 ${RUN_TIMEOUT} /etc/init.d/$n $a </dev/null >$d/out 2>&1; echo $? >$d/rc.new; mv $d/rc.new $d/rc) </dev/null >/dev/null 2>&1 &
+echo $! >$d/pid; i=0
+while [ ! -f $d/rc ] && [ $i -lt ${WAIT_SECONDS} ]; do sleep 1; i=$((i+1)); done
+if [ -f $d/rc ]; then echo "rc $(cat $d/rc) $a"; head -c ${MAX_OUTPUT} $d/out; else echo "running $a"; fi`;
+}
+
+// The shell command that reads the last job of `name`: what job_command() prints, or "none" when there is none.
+function result_command(name) {
+	return `n=${name}; d=${JOB_ROOT}/$n; p=$(cat $d/pid 2>/dev/null)
+if [ -f $d/rc ]; then echo "rc $(cat $d/rc) $(cat $d/action)"; head -c ${MAX_OUTPUT} $d/out
+elif [ -n "$p" ] && kill -0 $p 2>/dev/null; then echo "running $(cat $d/action)"
+else echo none; fi`;
+}
+
+// Runs one of the two commands above and turns what it printed into the reply. `action` is null for `result`.
+function job_reply(name, action, command) {
+	let printed = command_result(command, { max_output: MAX_OUTPUT + 256 });
+	let lines = split(printed.output ?? '', '\n');
+	let head = split(trim(lines[0] ?? ''), ' ');
+	if (printed.ok && head[0] == 'busy')
+		return refuse(name, action, 'This service already has an action running.');
+	if (printed.ok && head[0] == 'running')
+		return { name, action: action ?? head[1], ok: true, pending: true, code: null, detached: false, output: '', error: null };
+	if (!printed.ok || head[0] != 'rc' || !match(head[1] ?? '', /^[0-9]+$/))
 		return refuse(name, action, 'The service script did not report a result.');
+	let code = +head[1];
+	// timeout ends a script that ran too long with 124, or with the signal it sent (TERM, then KILL).
+	let timed_out = index([ 124, 137, 143 ], code) >= 0;
 	let reply = {
 		name,
-		action,
-		ok: result.ok,
+		action: action ?? head[2],
+		ok: code == 0,
 		code,
 		detached: false,
-		output,
-		error: result.truncated ? 'The service script exceeded its output budget.' : (result.ok ? null : (result.timed_out ? `The service script did not finish within ${RUN_TIMEOUT} seconds.` : `The service script failed with exit code ${code}.`)),
+		output: trim(join('\n', slice(lines, 1))),
+		error: code == 0 ? null : (timed_out ? `The service script did not finish within ${RUN_TIMEOUT} seconds.` : `The service script failed with exit code ${code}.`),
 	};
 	// A sentence with a value also carries its template and values, so that the page can translate it.
-	if (!result.ok && !result.truncated) {
-		reply.key = result.timed_out ? 'The service script did not finish within {seconds} seconds.' : 'The service script failed with exit code {code}.';
-		reply.vars = result.timed_out ? { seconds: RUN_TIMEOUT } : { code };
+	if (code != 0) {
+		reply.key = timed_out ? 'The service script did not finish within {seconds} seconds.' : 'The service script failed with exit code {code}.';
+		reply.vars = timed_out ? { seconds: RUN_TIMEOUT } : { code };
 	}
 	return reply;
 }
@@ -161,7 +198,15 @@ function control(request) {
 		return refuse(name, action, 'There is no such service.');
 	if (index(PROTECTED, name) >= 0)
 		return refuse(name, action, 'This service belongs to the boot sequence and cannot be controlled here.');
-	return ((action == 'stop' || action == 'restart') && index(DETACHED, name) >= 0) ? control_detached(name, action) : control_wait(name, action);
+	return ((action == 'stop' || action == 'restart') && index(DETACHED, name) >= 0) ? control_detached(name, action) : job_reply(name, action, job_command(name, action));
+}
+
+// The reply of `result`: how the last job of a service went, or that it is still running.
+function result(request) {
+	let name = request?.args?.name;
+	if (!valid_name(name))
+		return refuse(name, null, 'The service name is not valid.');
+	return job_reply(name, null, result_command(name));
 }
 
 return deferred({
@@ -169,6 +214,8 @@ return deferred({
 		// Init scripts with their boot state, and listening sockets.
 		list: { call: list },
 		// Start, stop, restart, enable or disable one init script.
-		control: { args: { name: '', action: '' }, call: control },
+		control: { args: { name: '', action: '' }, write: true, call: control },
+		// The outcome of a `control` that answered before its script ended.
+		result: { args: { name: '' }, call: result },
 	},
 });

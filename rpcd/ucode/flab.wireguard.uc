@@ -31,6 +31,7 @@ import { deferred } from 'flab.worker';
 
 import { readfile } from 'fs';
 import { run, uci_all, sysfs, sysfs_raw, safe_ifname, num, as_list, fixture, fixture_time } from 'flab.util';
+import { secret_option } from 'flab.redact';
 
 // A WireGuard session is rekeyed every 120 s while traffic flows and is rejected after 180 s without a
 // handshake, so a peer whose last handshake is older than this is not currently connected.
@@ -39,9 +40,6 @@ const SESSION_S = 180;
 // True for a WireGuard key in its base64 text form (32 bytes -> 43 characters plus one "=").
 const is_key = (k) => match(k ?? '', /^[A-Za-z0-9+\/]{43}=$/) != null;
 
-// Whether an option name may hold a secret: those options are never returned, only reported as set.
-const is_secret_option = (name) => match(name, /private_key|preshared_key|psk|secret|passw|token/i) != null;
-
 // The options of a UCI section split into { values, secrets }: `values` holds every option that is not secret (not
 // the bookkeeping keys that start with a dot), `secrets` maps the name of each secret option that has a value to true.
 function section_options(s) {
@@ -49,7 +47,7 @@ function section_options(s) {
 	for (let k, v in s ?? {}) {
 		if (index(k, '.') == 0)
 			continue;
-		if (is_secret_option(k)) {
+		if (secret_option(k, 'wireguard')) {
 			if (v != null && v != '')
 				secrets[k] = true;
 		} else

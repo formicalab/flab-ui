@@ -71,7 +71,7 @@ const editor = createEditor({
     const [sysCfg, uhttpdCfg, certs, access] = await Promise.all([
       cfgs.includes(CONFIG) ? uci.get(CONFIG) : null,
       cfgs.includes('uhttpd') ? uci.get('uhttpd') : null,
-      cfgs.includes('acme') ? optional(ubus('flab.system', 'certs')) : null,
+      cfgs.includes('acme') ? optional(ubus('flab.certs', 'status')) : null,
       cfgs.includes('dropbear') ? optional(ubus('flab.system', 'access_config')) : null,
     ]);
     const out = sysCfg ? readSettings(sysCfg) : {};
@@ -133,7 +133,7 @@ async function load() {
     ubus('system', 'info'),
     optional(ubus('service', 'list', { name: 'sysntpd' })),
     optional(ubus('network.interface', 'dump')),
-    optional(ubus('flab.system', 'certs')),
+    optional(ubus('flab.certs', 'status')),
     optional(ubus('flab.system', 'access_config')),
     optional(ubus('flab.system', 'tasks')),
     optional(uci.get('uhttpd')),

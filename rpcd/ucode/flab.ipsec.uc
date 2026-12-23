@@ -744,6 +744,7 @@ return deferred({
 		// Rekey, initiate or terminate a loaded tunnel.
 		action: {
 			args: { action: '', target: '' },
+			write: true,
 			call: function(request) {
 				return run_action(request?.args);
 			},

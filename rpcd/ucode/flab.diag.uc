@@ -1229,6 +1229,7 @@ return deferred({
 		// Validate a request and launch it as a background job.
 		start: {
 			args: { tool: '', host: '', count: 0, size: 0, hops: 0, probes: 0, resolve: false, asn: false, family: '', source: '', method: '', type: '', server: '', port: 0, sni: '', starttls: '', alpn: '', groups: '', servers: [], cycles: 0, minutes: 0, bind: '', iface: '', proto: '', seconds: 0, packets: 0, snaplen: 0, filter: '' },
+			write: true,
 			call: start,
 		},
 		// The job's output from an offset.
@@ -1236,8 +1237,8 @@ return deferred({
 		// A chunk of a capture file.
 		download: { args: { id: '', from: 0 }, call: download },
 		// End a running job.
-		stop: { args: { id: '' }, call: stop },
+		stop: { args: { id: '' }, write: true, call: stop },
 		// Send a Wake-on-LAN packet.
-		wake: { args: { mac: '', iface: '' }, call: wake },
+		wake: { args: { mac: '', iface: '' }, write: true, call: wake },
 	},
 });

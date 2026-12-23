@@ -34,11 +34,16 @@ udp        0      0 :::48707                :::*                                
 udp        0      0 0.0.0.0:51583           0.0.0.0:*                           4576/squid
 udp        0      0 :::32767                :::*                                4576/squid
 `;
-// The command line that runs `action` on init script `name` and prints its exit code.
-export const waitCmd = (name, action) => `/etc/init.d/${name} ${action} </dev/null`;
-export const OUTPUT_CMD = 'head -c 4096 /tmp/flab-service.out 2>/dev/null; rm -f /tmp/flab-service.out';
-// The fixture file name of a command.
-export const slug = cmd => cmd.replace(/ 2>\/dev\/null$/, '').replace(/[^A-Za-z0-9]+/g, '_') + '.txt';
+// The command lines that run `action` on init script `name` as a job, as the plugin builds them.
+export const waitCmd = (name, action) => `n=${name} a=${action}; d=/tmp/flab-services/$n; mkdir -p $d || exit 1
+p=$(cat $d/pid 2>/dev/null); if [ ! -f $d/rc ] && [ -n "$p" ] && kill -0 $p 2>/dev/null; then echo busy; exit 0; fi
+rm -f $d/rc $d/out; echo $a >$d/action
+(timeout -k 5 180 /etc/init.d/$n $a </dev/null >$d/out 2>&1; echo $? >$d/rc.new; mv $d/rc.new $d/rc) </dev/null >/dev/null 2>&1 &
+echo $! >$d/pid; i=0
+while [ ! -f $d/rc ] && [ $i -lt 12 ]; do sleep 1; i=$((i+1)); done
+if [ -f $d/rc ]; then echo "rc $(cat $d/rc) $a"; head -c 4096 $d/out; else echo "running $a"; fi`;
+// The fixture file name of a command (flab.exec stem() cuts long ones).
+export const slug = cmd => cmd.replace(/ 2>\/dev\/null$/, '').replace(/[^A-Za-z0-9]+/g, '_').slice(0, 240) + '.txt';
 
 // Calls that must run the script: [name, action].
 export const RUN = [['dropbear', 'restart'], ['dropbear', 'start'], ['dropbear', 'stop'], ['dnsmasq', 'restart'], ['acme', 'start'], ['firewall', 'restart'], ['rpcd', 'start'], ['uhttpd', 'start'], ['network', 'start'],

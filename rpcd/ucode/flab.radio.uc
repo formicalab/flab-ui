@@ -30,10 +30,9 @@ import { deferred } from 'flab.worker';
 import { connect } from 'ubus';
 import { lsdir } from 'fs';
 import { run, ubus_call, uci_all, sysfs, safe_ifname, num, as_list, security_label, iw_channel_info } from 'flab.util';
-
-// Options of a wireless section that hold a secret: never returned. The WPA passphrase and WEP keys, the SAE password,
-// the RADIUS, accounting and DAE secrets, EAP identity and passwords, the WPS PIN and the 802.11r key-holder lists.
-const SECRET_OPTION = /^(key[1-4]?|identity|r0kh|r1kh|wps_pin|[a-z0-9_]*(passw|pwd|passphrase|secret|token)[a-z0-9_]*)$/i;
+// secret_option(name, 'wireless'): the WPA passphrase and WEP keys, the SAE password, the RADIUS, accounting and DAE secrets,
+// EAP identity and passwords, the WPS PIN and the 802.11r key-holder lists. Such options are never returned.
+import { secret_option, REDACTED } from 'flab.redact';
 
 //#region Helpers
 
@@ -446,18 +445,17 @@ function is_set(v) {
 }
 
 // `key=value` entries of the raw hostapd and wpa_supplicant options (`hostapd_options`, `supplicant_options`) whose key names a
-// secret: SECRET_OPTION, plus the PSK and WEP key names that only these lists use (`wpa_psk`, `psk`, `wep_key0`; `wpa_psk_file` is a path).
+// secret: the wireless secret options, plus the PSK and WEP key names that only these lists use (`wpa_psk`, `psk`, `wep_key0`;
+// `wpa_psk_file` is a path).
 const RAW_OPTION_LISTS = [ 'hostapd_options', 'supplicant_options' ];
 const SECRET_ENTRY = /(^|_)psk$|^wep_key[0-9]$/i;
-// What replaces the value of a secret entry; the same marker the log views use.
-const REDACTED = '<redacted>';
 
 // The raw option list `v` (a list, or a single entry as a string) with the value of every secret entry replaced by REDACTED:
 // `sae_password=hunter2` becomes `sae_password=<redacted>`. Entries that name no secret, and entries without "=", are kept.
 function redact_entries(v) {
 	let one = (entry) => {
 		let m = type(entry) == 'string' ? match(entry, /^[[:space:]]*([A-Za-z0-9_]+)[[:space:]]*=/) : null;
-		return m && (match(m[1], SECRET_OPTION) || match(m[1], SECRET_ENTRY)) ? m[1] + '=' + REDACTED : entry;
+		return m && (secret_option(m[1], 'wireless') || match(m[1], SECRET_ENTRY)) ? m[1] + '=' + REDACTED : entry;
 	};
 	return type(v) == 'array' ? map(v, one) : one(v);
 }
@@ -471,7 +469,7 @@ function section_view(s) {
 	for (let k, v in s) {
 		if (index(k, '.') == 0)
 			continue;
-		if (match(k, SECRET_OPTION)) {
+		if (secret_option(k, 'wireless')) {
 			if (is_set(v))
 				secrets[k] = true;
 			continue;
@@ -807,8 +805,8 @@ return deferred({
 		// Neighbor access points heard by a radio.
 		scan: { args: { radio: '' }, call: scan },
 		// Open or cancel the WPS push button.
-		wps: { args: { ifname: '', action: '' }, call: wps },
+		wps: { args: { ifname: '', action: '' }, write: true, call: wps },
 		// Stop, start or restart a radio.
-		power: { args: { radio: '', action: '' }, call: power },
+		power: { args: { radio: '', action: '' }, write: true, call: power },
 	},
 });

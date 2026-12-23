@@ -54,7 +54,7 @@ temporary folders and `/tmp/flab-*-test` folders on the router. Do not run two s
 | `routeedit` | Static-route model and editor |
 | `routing` | Routing model, `flab.routing`, the Routes tab, lookup and BGP tab |
 | `services` | Services model, `flab.services`, the page and its actions |
-| `settings` | System settings model and tables, `flab.system` backup checks, the page |
+| `settings` | System settings model and tables, `flab.backup` archive checks, the page |
 | `toolbox` | Toolbox models and parsers, real diagnostic jobs of `flab.diag`, the page |
 | `traffic` | Traffic model, `flab.traffic` on captured and synthetic routers, Live, Connections and Usage tabs |
 | `vlanedit` | VLAN editor model and the VLANs view |
@@ -65,14 +65,14 @@ temporary folders and `/tmp/flab-*-test` folders on the router. Do not run two s
 Run directly, outside `run-all.ps1`:
 - `pwsh -File tests/tooling/release.test.ps1` (local release dispatch contract) and `tests/tooling/remove.test.ps1` (package removal);
 - `node tests/execution/run.mjs [root@router]`: a disposable chroot with a private ubus, testing deferred workers, timer responsiveness, error
-  statuses, deadlines, saturation, output limits and that `safe_ifname()` / `one_line()` refuse line breaks.
+  statuses, deadlines, saturation and queuing, output limits, the `flab.redact` table and that `safe_ifname()` / `one_line()` refuse line breaks.
 
 ## Pure tests
 
 `run-pure.mjs` runs every `tests/**/*.test.mjs` (including the models of Cloudflare Tunnel, Squid, the web server settings and the metrics
 formatting, which have no `run.ps1`), checks the syntax of the JavaScript in `www/`, `tests/` and `tools/` and of the JSON files, and covers:
 - the package artifact contract and the backend security contract (`tests/tooling/artifacts.test.mjs`, `security.test.mjs`: every plugin is
-  deferred, every `write` method of an ACL fragment is in the worker's `MUTATING` list, no fragment grants `uci get` with a read scope on a config that
+  deferred, every `write` method of an ACL fragment is declared `write: true` in its plugin, no fragment grants `uci get` with a read scope on a config that
   holds secrets);
 - the import graph, dead code and icons (`imports.test.mjs`, `unused.test.mjs`) and the OpenWrt feed rules (`feed.test.mjs`);
 - the application shell (`tests/shell/`): lazy loading and Content Security Policy, module manifests and the page registry, back navigation,
@@ -118,7 +118,7 @@ against the router read only or a mock (`dhcp`, `vlanedit` and `routeedit` read 
   flash, USB, read-only, blocked paths).
 - **DNS**: `real` plus synthetic `unbound` variants (with and without extended statistics or `unbound-control`, many zones), `dnsmasq`, `both`,
   `stopped` and `none`; `assert.mjs` also checks that every `run()` call takes a fixed string. The browser mocks `flab.diag`.
-- **Settings**: `backup_inspect` and refused `backup_restore` calls run on the router against crafted archives (links, device, fifo, `..` paths,
+- **Settings**: `flab.backup` `inspect` and refused `restore` calls run on the router against crafted archives (links, device, fifo, `..` paths,
   files outside the backup directories, one replacing `etc/shadow`); nothing is restored.
 - **Services**: every `control` call is answered by a fixture or mock; `list` is also run for real.
 - **DDNS, WireGuard, Wi-Fi editing, Network editors**: each also runs its plugin once for real (read only) and counts how often a stored secret

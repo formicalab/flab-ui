@@ -32,9 +32,10 @@ export function begin_budget(seconds) {
 	budget = { end: now() + seconds, left: MAX_REQUEST_OUTPUT };
 };
 
-// The file-name stem of a command for fixtures (see flab.util): non-alphanumerics become "_", a trailing "2>/dev/null" is dropped.
+// The file-name stem of a command for fixtures (see flab.util): non-alphanumerics become "_", a trailing "2>/dev/null" is dropped
+// and a long command is cut to what a file name can hold.
 export function stem(cmd) {
-	return replace(replace(cmd, / 2>\/dev\/null$/, ''), /[^A-Za-z0-9]+/g, '_');
+	return substr(replace(replace(cmd, / 2>\/dev\/null$/, ''), /[^A-Za-z0-9]+/g, '_'), 0, 240);
 };
 
 // A string as one single-quoted shell word.

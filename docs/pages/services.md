@@ -37,14 +37,15 @@ anything, so the init scripts do the work, as they do for `/etc/init.d/<name> re
   of `/etc/init.d`, an action that is exactly `start`, `stop`, `restart`, `enable` or `disable`, and refuses the boot-sequence scripts.
   Only that validated name and action reach the shell command line; nothing else is interpolated. A refused call
   returns `ok: false` and an `error`, and runs nothing. `reload` is not offered because whether a script supports
-  it is not known without running it. The reply is `{ name, action, ok, code, detached, output, error }`; `output`
-  is the script's output, at most 4096 bytes.
-- **Waiting and background**: a deferred worker waits for the script (at most 20 seconds), preserving its exit
-  status and at most 4096 bytes of output while rpcd stays responsive. Timeout or output exhaustion is an explicit
-  failure, not a successful empty reply. `stop` and `restart`
+  it is not known without running it. The reply is `{ name, action, ok, code, detached, output, error }`, with `pending: true` while the script
+  still runs; `output` is the script's output, at most 4096 bytes.
+- **Waiting and background**: a script runs as a job of its own (its output and exit code in `/tmp/flab-services/<name>/`), so no request
+  deadline cuts it off halfway. `control` waits up to 12 seconds for it; a slower one answers `pending` and the page asks
+  `flab.services result` every 2 seconds, keeping the buttons disabled. A second action on a service whose job still runs is refused, and a
+  script still running after 180 seconds is stopped and reported as failed. `stop` and `restart`
   of `rpcd`, `uhttpd` and `network`, which carry the reply or the connection, instead run in the background two
   seconds later and return `detached: true` at once; their result cannot be reported, so the page says the action
   was requested and refreshes a few seconds later. `enable` and `disable` of those services only touch the boot links
-  and run in the foreground like any other call.
-- **ACL**: `rpcd/acl.d/flab-services.json` grants `flab.services` `list` (read) and `control` (write) and nothing
+  and run as a job like any other call.
+- **ACL**: `rpcd/acl.d/flab-services.json` grants `flab.services` `list` (read) and `control` and `result` (write) and nothing
   generic such as `file exec`; the `service list` call comes from `flab-base.json`.

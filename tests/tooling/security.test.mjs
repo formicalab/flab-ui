@@ -14,17 +14,31 @@ for (const file of plugins) {
   assert.match(source, /return deferred\(/, `${file} registers only through deferred()`);
 }
 
-const worker = readFileSync(path.join(root, 'rpcd', 'lib', 'flab', 'worker.uc'), 'utf8');
-const mutating = new Set(worker.match(/const MUTATING = \[([^\]]+)\]/)?.[1].match(/'([^']+)'/g)?.map(s => s.slice(1, -1)) ?? []);
-// Read-only methods placed in `write` ACLs only to restrict access to sensitive captures or backup archives.
-const ignoredWriteMethods = new Set(['download', 'backup_download', 'backup_inspect']);
+// The declaration `name: { ... }` of a method in a plugin's source, up to its closing brace.
+function declaration(source, name) {
+  const found = new RegExp(`^\\s*${name}:\\s*\\{`, 'gm');
+  const blocks = [];
+  for (let m = found.exec(source); m; m = found.exec(source)) {
+    let depth = 1, end = found.lastIndex;
+    for (; depth && end < source.length; end++) depth += source[end] === '{' ? 1 : source[end] === '}' ? -1 : 0;
+    blocks.push(source.slice(m.index, end));
+  }
+  return blocks.filter(block => /\bcall:/.test(block)).join('\n');
+}
+
+// Read-only methods placed in `write` ACLs only to restrict access to sensitive captures, backup archives or script output.
+const ignoredWriteMethods = new Set(['download', 'inspect', 'result']);
 for (const file of readdirSync(aclDir).filter(file => file.endsWith('.json'))) {
   const acl = JSON.parse(readFileSync(path.join(aclDir, file), 'utf8'));
   for (const [object, methods] of Object.entries(acl.flab?.write?.ubus ?? {})) {
     if (!object.startsWith('flab.')) continue;
-    for (const method of methods)
+    const source = readFileSync(path.join(pluginsDir, `${object}.uc`), 'utf8');
+    for (const method of methods) {
+      const declared = declaration(source, method);
+      assert.ok(declared, `${file}: ${object} declares ${method}`);
       if (!ignoredWriteMethods.has(method))
-        assert.ok(mutating.has(method), `${file}: write method ${method} is serialized by flab.worker`);
+        assert.match(declared, /\bwrite:\s*true\b/, `${file}: ${object}.${method} is declared write: true, so that flab.worker serializes it`);
+    }
   }
 }
 

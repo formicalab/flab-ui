@@ -1,8 +1,8 @@
 # System settings (route `#settings`)
 Changes the router: it shows and edits `/etc/config/system` (General, Time zone and NTP, System log, Kernel and memory), plus **Certificates** (TLS certificates and ACME automation via `/etc/config/acme`), **Web server** (`/etc/config/uhttpd` instances and self-signed fallback defaults), **Remote access** (Dropbear SSH, `/etc/dropbear/authorized_keys`, and root password change), **Scheduled tasks (cron)** (`/etc/crontabs/root`, `system.cronloglevel`, and `/etc/rc.local`), and **Backup & restore** (archive backup/restore and confirmed router reboot with automatic reconnect polling). All UCI and cron/startup edits share the page's unified top-bar pending-changes bell (45 s rollback timer when `uhttpd` is modified, 30 s for other UCI configs). The layout is Tabler's settings page: the sections are listed on the left (an avatar and a line of what each holds; on a narrow screen the list sits above) and the one picked is shown on the right, a card with its explanation on top. A red dot in the list marks a section that holds a value to be fixed, and the Show button of an error or a change in the bell opens the section it is about. The page is the first entry of the System menu (with Logs last) and refreshes every 30 s (the Pause and Refresh buttons are the page's). It
 reads through rpcd's `uci` object (`uci get system` and `uhttpd`), `system info` (the clock), `service list` (what
-`ntpd` and `uhttpd` run with), `network.interface dump` and the `flab.system` methods `certs`, `access_config` and
-`tasks`; the ACL fragments `rpcd/acl.d/flab-settings.json` and `flab-acme.json` also grant the writes. The crontab and
+`ntpd` and `uhttpd` run with), `network.interface dump`, the `flab.system` methods `access_config` and `tasks` and
+`flab.certs status`; the ACL fragments `rpcd/acl.d/flab-settings.json`, `flab-acme.json`, `flab-certs.json` and `flab-backup.json` also grant the writes. The crontab and
 `/etc/rc.local` are files, saved through `flab.system cron_save` and `startup_save` after the UCI changes are confirmed.
 - **Stat cards**: the hostname and description, the router's clock with its UTC offset, the time zone and its POSIX
   rule, and the NTP client (on or off, whether `ntpd` runs, and the servers it uses).
@@ -38,7 +38,7 @@ reads through rpcd's `uci` object (`uci get system` and `uhttpd`), `system info`
   `a -> /` followed by `a/etc/shadow` would write outside the file's place), an absolute or `..` path (BusyBox `tar` strips them
   and says so, which counts), a name with ` -> ` in it (BusyBox lists a hard link that way), more than 5000 entries, and a file outside
   `etc/`, `root/`, `usr/`, `lib/`, `bin/`, `sbin/`, `www/`, `opt/`, `srv/` and `home/`, the top-level directories a
-  `sysupgrade -b` backup keeps. Those it cannot judge it accepts, but the `backup_inspect` reply lists in `sensitive` the regular files
+  `sysupgrade -b` backup keeps. Those it cannot judge it accepts, but the `flab.backup inspect` reply lists in `sensitive` the regular files
   that hold credentials or run as root: `etc/shadow`, `etc/passwd`, `etc/dropbear/*`, `etc/rc.local`, `etc/inittab`, `etc/profile`,
   `etc/shinit`, `etc/sudoers`, `etc/sysupgrade.conf`, `etc/crontabs/*`, `etc/init.d/*`, `etc/rc.d/*`, `etc/hotplug.d/*`, `etc/uci-defaults/*`,
   `etc/profile.d/*`, `etc/modules.d/*`, `etc/modules-boot.d/*`, `etc/udhcpc.user.d/*`, `etc/odhcp6c.user.d/*`, `usr/*`, `lib/*`,

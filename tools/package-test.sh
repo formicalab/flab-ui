@@ -26,14 +26,14 @@ flab-ui-base)
 		/usr/share/rpcd/acl.d/flab-acme.json; do
 		[ -s "$f" ] || { echo "missing $f" >&2; exit 1; }
 	done
-	for lib in util exec vici jobs worker diag-jobs diag-validation; do
+	for lib in util exec redact vici jobs worker diag-jobs diag-validation; do
 		[ -s "/usr/share/ucode/flab/$lib.uc" ] || { echo "missing $lib.uc" >&2; exit 1; }
 		ucode -e "import * as m from 'flab.$lib'; exit(type(m) == 'object' ? 0 : 1);" || exit 1
 	done
-	compile /usr/share/rpcd/ucode/flab.system.uc
-	compile /usr/share/rpcd/ucode/flab.sensors.uc
-	acl_pair /usr/share/rpcd/ucode/flab.system.uc
-	acl_pair /usr/share/rpcd/ucode/flab.sensors.uc
+	for plugin in system sensors backup certs; do
+		compile "/usr/share/rpcd/ucode/flab.$plugin.uc"
+		acl_pair "/usr/share/rpcd/ucode/flab.$plugin.uc"
+	done
 	;;
 flab-ui-mod-network)
 	[ -s /www/flab/modules/network.json ] || exit 1

@@ -8,7 +8,7 @@
     },
     "write": {
       "ubus": {
-        "flab.services": ["control"]
+        "flab.services": ["control", "result"]
       }
     }
   }

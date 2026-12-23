@@ -1,0 +1,15 @@
+{
+  "flab": {
+    "description": "flab-ui TLS certificates: show those in use and renew or abort the ACME ones",
+    "read": {
+      "ubus": {
+        "flab.certs": ["status"]
+      }
+    },
+    "write": {
+      "ubus": {
+        "flab.certs": ["renew", "abort"]
+      }
+    }
+  }
+}

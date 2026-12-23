@@ -1,0 +1,11 @@
+{
+  "flab": {
+    "description": "flab-ui configuration backup: create, download, check and restore. The write group is root-equivalent (a restore replaces system files): give it to administrators only",
+    "read": {},
+    "write": {
+      "ubus": {
+        "flab.backup": ["create", "download", "begin", "upload", "inspect", "restore", "cancel"]
+      }
+    }
+  }
+}

@@ -7,10 +7,10 @@ Tests the System settings page without changing the router's configuration.
 1. Unit tests: the page model (the option table, validation, the change plan, the zone table) and, from the
    network suite, the configuration-change helpers (staging, apply with rollback, the session ACL check).
    They need no router.
-2. The backend: the repository's flab.system.uc runs its restore check (backup_inspect, and backup_restore for the
+2. The backend: the repository's flab.backup.uc runs its restore check (inspect, and restore for the
    archives it refuses) on the router against crafted archives (symlinks, hard links, devices, absolute and `..`
    paths, files outside the backup directories, one that replaces etc/shadow, ...). The check runs the router's own
-   tar and gzip; backup_restore is never called for an accepted archive, so nothing is restored and the router does
+   tar and gzip; restore is never called for an accepted archive, so nothing is restored and the router does
    not reboot. The archives live in a private folder below /tmp/flab-backup for the length of each call.
 3. With -Browser, opens the deployed UI in Edge with a temporary rpcd session (tests/TestSession.ps1). The page
    first reads the router's own /etc/config/system, and any write it tried would be blocked and fail the test.
@@ -47,7 +47,7 @@ $here = $PSScriptRoot
 . (Join-Path $here '..\TestSession.ps1')
 $sid = $null
 $root = (Resolve-Path (Join-Path $here '..\..')).Path
-$plugin = Join-Path $root 'rpcd\ucode\flab.system.uc'
+$plugin = Join-Path $root 'rpcd\ucode\flab.backup.uc'
 $libs = Join-Path $root 'rpcd\lib\flab'
 $work = Join-Path ([IO.Path]::GetTempPath()) 'flab-settings-test'
 $remote = '/tmp/flab-settings-test'
@@ -59,7 +59,7 @@ try {
     Invoke-Native 'node' @((Join-Path $here 'model.test.mjs'))
     Invoke-Native 'node' @((Join-Path $here '..\network\uci.test.mjs'))
 
-    Write-Host '2/3 Backend: flab.system restore check against crafted archives (nothing is restored)'
+    Write-Host '2/3 Backend: flab.backup restore check against crafted archives (nothing is restored)'
     Remove-Item $work -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory $work -Force | Out-Null
     Invoke-Native 'node' @((Join-Path $here 'backup-mkfx.mjs'), (Join-Path $work 'fx'))
@@ -69,7 +69,7 @@ try {
     $script = @'
 set -e
 cd @REMOTE@
-tr -d '\r' < flab.system.uc > p.uc; tr -d '\r' < backup-harness.uc > h.uc
+tr -d '\r' < flab.backup.uc > p.uc; tr -d '\r' < backup-harness.uc > h.uc
 for f in flab/*.uc; do tr -d '\r' < $f > $f.l && mv $f.l $f; done
 FLAB_PLUGIN=@REMOTE@/p.uc FLAB_ARCHIVES=@REMOTE@/fx ucode -L "@REMOTE@/*.uc" h.uc > out.json 2> err.txt || { cat err.txt; exit 1; }
 if [ -s err.txt ]; then cat err.txt; exit 1; fi

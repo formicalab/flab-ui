@@ -561,8 +561,8 @@ return deferred({
 		// Every radio, interface and connected client.
 		clients: { call: collect },
 		// Deauthenticate (and optionally ban) a client.
-		disconnect: { args: { ifname: '', mac: '', ban: 0 }, call: disconnect },
+		disconnect: { args: { ifname: '', mac: '', ban: 0 }, write: true, call: disconnect },
 		// Ask a client to roam to another radio.
-		steer: { args: { ifname: '', target: '', mac: '', force: 0 }, call: steer },
+		steer: { args: { ifname: '', target: '', mac: '', force: 0 }, write: true, call: steer },
 	},
 });

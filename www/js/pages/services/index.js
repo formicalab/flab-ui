@@ -21,6 +21,8 @@ const shell = { rerender: () => {}, reload: () => {} };
 
 // Milliseconds a background (detached) call needs before the list can show its effect.
 const DETACHED_REFRESH_MS = 4000;
+// Milliseconds between two questions about a script that is still running.
+const RESULT_POLL_MS = 2000;
 // The pending refresh after a detached call, cancelled when the page is opened again so that a stale one does not fire on another page.
 let detachedRefresh = null;
 
@@ -52,6 +54,11 @@ async function perform(name, action) {
   let error = null;
   try {
     reply = await ubus('flab.services', 'control', { name, action });
+    // A script that takes long goes on as a job on the router: ask until it ends (the router stops it after a few minutes).
+    while (reply?.pending) {
+      await new Promise(done => setTimeout(done, RESULT_POLL_MS));
+      reply = await ubus('flab.services', 'result', { name });
+    }
   } catch (e) {
     if (e instanceof AuthError) {
       state.busy = null;

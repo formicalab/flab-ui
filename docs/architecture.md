@@ -24,13 +24,14 @@ uhttpd  (ubus_prefix '/ubus', static files from /www/flab)
    v
 rpcd ---- built-in objects:  session, system, network.interface, service, uci (configuration changes)
    |
-   '----- ucode plugins (this repo): flab.asterisk, flab.bgp, flab.cloudflared, flab.ddns, flab.diag, flab.dns,
-                |                    flab.firewall, flab.ipsec, flab.logs, flab.mesh, flab.metrics, flab.network,
-                |                    flab.radio, flab.routing, flab.sensors, flab.services, flab.squid,
+   '----- ucode plugins (this repo): flab.asterisk, flab.backup, flab.bgp, flab.certs, flab.cloudflared, flab.ddns,
+                |                    flab.diag, flab.dns, flab.firewall, flab.ipsec, flab.logs, flab.mesh, flab.metrics,
+                |                    flab.network, flab.radio, flab.routing, flab.sensors, flab.services, flab.squid,
                 |                    flab.system, flab.traffic, flab.ups, flab.wifi, flab.wireguard
                 |  import
                 v
-        shared ucode modules: flab.util, flab.exec, flab.worker, flab.vici, flab.jobs, flab.diag-jobs, flab.diag-validation
+        shared ucode modules: flab.util, flab.exec, flab.redact, flab.worker, flab.vici, flab.jobs, flab.diag-jobs,
+                              flab.diag-validation
                 |
                 v
    swanctl · birdc · asterisk · nft · wg · ip · hostapd_cli · iw · logread · netifd · uci · sysfs · ...

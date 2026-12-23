@@ -112,7 +112,8 @@ console.log('== calls ==');
   check(e.state === 'In use' && e.channels === 1 && e.contacts.length === 2 && e.contacts.every(c => c.status === 'Avail'), '1001 is in use with two contacts', JSON.stringify(e.contacts));
   check(e.calls.length === 1 && e.calls[0].time === '00:02:05' && e.calls[0].exten === '+390612345', 'the endpoint block lists its call', JSON.stringify(e.calls));
   check(e.active_channels.length === 1 && e.active_channels[0].channel === 'PJSIP/1001-0000000a', 'channels are matched to their endpoint');
-  check(!s.findings.some(f => /1001/.test(f.text)), 'an endpoint in use is not reported as unavailable', texts(s.findings));
+  // The log finding quotes whatever the router's real log last said, which may well name 1001: it is not about the endpoint's state.
+  check(!s.findings.some(f => /1001/.test(f.text) && !/in the Asterisk log/.test(f.text)), 'an endpoint in use is not reported as unavailable', texts(s.findings));
 }
 
 console.log('== calls in progress ==');

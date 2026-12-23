@@ -5,11 +5,6 @@
 //   ubus call flab.system build  identifier and file list of the installed web files (browser cache refresh)
 //   ubus call flab.system modules installed optional frontend module manifests
 //   ubus call flab.system storage disks, flash and mounted filesystems (the Overview page)
-//   ubus call flab.system backup_create
-//   ubus call flab.system backup_begin '{"size":1234}'
-//   ubus call flab.system backup_upload '{"id":"...","from":0,"data":"<base64>"}'
-//   ubus call flab.system backup_inspect '{"id":"..."}'
-//   ubus call flab.system backup_restore '{"id":"..."}'
 //   ubus call flab.system ntp_sync
 //   ubus call flab.system access   who is signed in to the web UI, and the recent web and SSH sign-ins and failures (the Logs page)
 //   ubus call flab.system signin '{"user":"root"}'         the sign-in page reports a successful sign-in, which is written to the system log
@@ -19,14 +14,13 @@
 // Utilization is a rate, so it is derived from the difference between two successive calls (the UI does
 // this); the counters are not converted here, which keeps the call instantaneous and rpcd unblocked.
 // `cpu` reads procfs only; `build` only lists and stats the files under /www/flab. `storage` reads sysfs, `df`, /proc/mounts and
-// the kernel log (for the NAND chip).
-// Backup methods additionally use fixed `sysupgrade`, `gzip`, and `tar` commands on validated temporary paths.
+// the kernel log (for the NAND chip). Configuration backups are in flab.backup, certificates in flab.certs.
 
 'use strict';
 import { deferred } from 'flab.worker';
-import { as_list, command_result, one_line, uci_all } from 'flab.util';
+import { as_list, command_result, invalid, one_line, uci_all, MONTHS } from 'flab.util';
 
-import { mkdir, open, popen, readfile, writefile, lsdir, stat, chmod, readlink, realpath, rename, unlink } from 'fs';
+import { mkdir, popen, readfile, writefile, lsdir, stat, chmod, readlink, rename, unlink } from 'fs';
 import { openlog, syslog, LOG_PID, LOG_AUTHPRIV, LOG_NOTICE, LOG_WARNING } from 'log';
 
 // Order of the columns on a "cpu" line in /proc/stat (guest times are already part of user/nice).
@@ -477,240 +471,8 @@ function storage() {
 	}) };
 }
 
-// Configuration backups live in per-id directories below BACKUP_ROOT (tmpfs). They hold every secret of the router, so the
-// directories are private to root. BACKUP_CHUNK is the bytes of a download piece and the size the page uploads in (bytes),
-// BACKUP_MAX the largest restore archive (bytes), BACKUP_FILES the most entries an archive may list, BACKUP_KEEP_SECONDS how long
-// a backup directory may sit untouched before the next backup request removes it.
-const BACKUP_ROOT = '/tmp/flab-backup';
-const BACKUP_ID = /^[0-9a-f]{12}$/;
-const BACKUP_CHUNK = 32768;
-const BACKUP_MAX = 16 * 1024 * 1024;
-const BACKUP_FILES = 5000;
-const BACKUP_KEEP_SECONDS = 900;
-// The most backup directories kept; creating one beyond it removes the oldest.
-const BACKUP_DIRS = 4;
-// A restore extracts the archive as root, so inspect_backup accepts only regular files and directories below the top-level directories
-// sysupgrade keeps (/lib/upgrade/keep.d and /etc/sysupgrade.conf name files there). The files listed in BACKUP_SENSITIVE_* are accepted,
-// but the review shows them because they run as root (or hold the credentials): the user has to confirm they come from a trusted backup.
-const BACKUP_TOP = /^(etc|root|usr|lib|bin|sbin|www|opt|srv|home)([/]|$)/;
-const BACKUP_SENSITIVE_FILES = [
-	'etc/shadow', 'etc/passwd', 'etc/rc.local', 'etc/inittab', 'etc/profile', 'etc/shinit', 'etc/sysupgrade.conf', 'etc/sudoers',
-];
-const BACKUP_SENSITIVE_DIRS = [
-	'etc/dropbear', 'etc/crontabs', 'etc/init.d', 'etc/rc.d', 'etc/hotplug.d', 'etc/uci-defaults', 'etc/profile.d', 'etc/sudoers.d',
-	'etc/modules.d', 'etc/modules-boot.d', 'etc/udhcpc.user.d', 'etc/odhcp6c.user.d', 'usr', 'lib', 'bin', 'sbin', 'www/cgi-bin',
-];
-// Turns `tar -tv` lines ("<mode> <owner> <size> <date> <time> <name>") into "<type letter> <name>"; other lines (tar's warnings) stay as they are.
-const BACKUP_LISTING_SED = "'/^.[-rwxsStT]\\{9\\} /s/^\\(.\\)[^ ]* *[^ ]* *[^ ]* *[^ ]* *[^ ]* /\\1 /'";
-
-// True when a regular file of the archive (path without a leading "./") runs as root or holds a credential, see BACKUP_SENSITIVE_*.
-function sensitive_path(path) {
-	if (index(BACKUP_SENSITIVE_FILES, path) >= 0 || match(path, /^root[/][.]/))
-		return true;
-	for (let dir in BACKUP_SENSITIVE_DIRS)
-		if (path == dir || index(path, dir + '/') == 0)
-			return true;
-	return false;
-}
-
-// `id` when it is a well-formed backup id, else null.
-function backup_id(id) {
-	return type(id) == 'string' && match(id, BACKUP_ID) ? id : null;
-}
-
-// The directory of backup `id`, or null for an invalid id.
-function backup_dir(id) {
-	let valid = backup_id(id);
-	return valid ? `${BACKUP_ROOT}/${valid}` : null;
-}
-
-// Removes expired backup directories, and the oldest ones while more than BACKUP_DIRS exist.
-function clean_backups() {
-	let current = sort(map(filter(lsdir(BACKUP_ROOT) ?? [], backup_id), (id) => ({
-		id,
-		mtime: stat(`${BACKUP_ROOT}/${id}`)?.mtime ?? 0,
-	})), (a, b) => a.mtime - b.mtime);
-	while (length(current) > BACKUP_DIRS || (length(current) > 0 && time() - current[0].mtime > BACKUP_KEEP_SECONDS)) {
-		let old = shift(current);
-		command_result(`rm -rf ${BACKUP_ROOT}/${old.id}`);
-	}
-}
-
-// Creates a private directory with a random id; { id, dir } with dir null when none could be created.
-function new_backup_dir() {
-	mkdir(BACKUP_ROOT, 0700);
-	chmod(BACKUP_ROOT, 0700);
-	let id = '', dir = null;
-	for (let i = 0; i < 5 && dir == null; i++) {
-		id = hexenc(readfile('/dev/urandom', 6) ?? '');
-		dir = backup_id(id) && mkdir(`${BACKUP_ROOT}/${id}`, 0700) ? `${BACKUP_ROOT}/${id}` : null;
-	}
-	clean_backups();
-	return { id, dir };
-}
-
-// The `backup_create` method: writes a `sysupgrade -b` archive into a new private directory; { ok, id, size, name }.
-function backup_create() {
-	let job = new_backup_dir();
-	if (job.dir == null)
-		return { ok: false, error: 'Could not create a temporary backup file.' };
-	let archive = `${job.dir}/backup.tar.gz`;
-	let result = command_result(`sysupgrade -b ${archive}`, { timeout: 20 });
-	let st = stat(archive);
-	if (!result.ok || st == null || st.size == 0)
-		return { ok: false, error: result.output || 'The router could not create a configuration backup.' };
-	let host = trim(readfile('/proc/sys/kernel/hostname') ?? 'openwrt');
-	host = match(host, /^[A-Za-z0-9._-]+$/) ? host : 'openwrt';
-	return { ok: true, id: job.id, size: st.size, name: `flab-backup-${host}-${time()}.tar.gz` };
-}
-
-// The `backup_download` method: one base64 chunk of the archive of { id } from byte { from }.
-function backup_download(request) {
-	let dir = backup_dir(request?.args?.id), archive = dir ? `${dir}/backup.tar.gz` : null;
-	let st = archive ? stat(archive) : null;
-	if (st == null)
-		return { ok: false, error: 'This backup is no longer on the router. Create it again.' };
-	let from = +request?.args?.from;
-	if (!(from >= 0) || from > 1000000000)
-		from = 0;
-	let data = '', file = from < st.size ? open(archive, 'r') : null;
-	if (file != null) {
-		file.seek(from);
-		data = file.read(BACKUP_CHUNK) ?? '';
-		file.close();
-	}
-	return { ok: true, from, size: st.size, length: length(data), data: b64enc(data), done: from + length(data) >= st.size };
-}
-
-// A failed reply whose sentence holds values: the English `error`, plus the template and the values the page translates it from.
-function invalid(key, vars) {
-	let error = key;
-	for (let name, value in vars)
-		error = replace(error, `{${name}}`, `${value}`);
-	return { ok: false, error, key, vars };
-}
-
-// The `backup_begin` method: reserves an upload of { size } bytes; { ok, id }.
-function backup_begin(request) {
-	let size = +request?.args?.size;
-	if (!(size > 0) || size > BACKUP_MAX)
-		return invalid('The backup must be between 1 byte and {max} bytes.', { max: BACKUP_MAX });
-	let job = new_backup_dir();
-	if (job.dir == null)
-		return { ok: false, error: 'Could not reserve temporary upload storage.' };
-	let file = open(`${job.dir}/restore.tar.gz`, 'w');
-	if (file == null)
-		return { ok: false, error: 'Could not create the temporary upload file.' };
-	file.close();
-	writefile(`${job.dir}/size`, '' + size);
-	return { ok: true, id: job.id };
-}
-
-// The `backup_upload` method: appends one chunk at offset { from }, which must be the size received so far; returns
-// the new offset.
-function backup_upload(request) {
-	let args = request?.args ?? {}, dir = backup_dir(args.id);
-	let st = dir ? stat(`${dir}/restore.tar.gz`) : null, from = +args.from, total = +args.total;
-	let expected = dir ? +(readfile(`${dir}/size`) ?? 0) : 0;
-	let encoded = type(args.data) == 'string' ? args.data : '';
-	let data = b64dec(encoded);
-	if (st == null || total != expected || !(from >= 0) || from != st.size || !(total >= from) || total > BACKUP_MAX ||
-		length(encoded) > 4 * BACKUP_CHUNK || data == null || length(data) == 0 || from + length(data) > total)
-		return { ok: false, error: 'The upload chunk is invalid or out of sequence.' };
-	let file = open(`${dir}/restore.tar.gz`, 'a');
-	if (file == null || file.write(data) != length(data)) {
-		file?.close();
-		return { ok: false, error: 'The router could not write the uploaded backup.' };
-	}
-	file.close();
-	return { ok: true, from: from + length(data) };
-}
-
-// Checks an uploaded archive without extracting it (complete, valid gzip, only regular files and directories in the
-// expected places, holds etc/config/system); { ok, files, sensitive } or { ok: false, error }.
-function inspect_backup(id) {
-	let dir = backup_dir(id), archive = dir ? `${dir}/restore.tar.gz` : null;
-	let st = archive ? stat(archive) : null;
-	if (st == null || st.size == 0)
-		return { ok: false, error: 'The uploaded backup is missing.' };
-	let expected = +(readfile(`${dir}/size`) ?? 0);
-	if (expected != st.size)
-		return { ok: false, error: 'The uploaded backup is incomplete. Upload it again.' };
-	let tested = command_result(`gzip -t ${archive}`, { timeout: 10 });
-	if (!tested.ok)
-		return { ok: false, error: 'The file is not a valid compressed OpenWrt configuration backup.' };
-	// The verbose listing tells the entry type, which `tar -tzf` does not. sed keeps the type letter and the name so that
-	// BACKUP_FILES entries fit the output limit; a tar failure prints a marker line (the pipe hides its exit status).
-	let listed = command_result(`{ tar -tvzf ${archive} 2>&1 || echo flab-tar-failed; } | sed ${BACKUP_LISTING_SED}`,
-		{ timeout: 10, max_output: 262144 });
-	if (!listed.ok)
-		return { ok: false, error: 'The backup contents could not be read.' };
-	let lines = filter(split(replace(listed.output ?? '', /\r/g, ''), '\n'), (line) => line != '');
-	if (length(lines) > BACKUP_FILES)
-		return { ok: false, error: 'The backup contains too many files.' };
-	let files = [], sensitive = [], config = false;
-	for (let line in lines) {
-		// BusyBox tar strips a leading "/" or "../" from a name and says so on stderr instead of listing it as it is.
-		if (match(line, /^tar: removing leading/i))
-			return { ok: false, error: 'The backup contains an unsafe file path.' };
-		let entry = match(line, /^(.) (.*)$/);
-		if (entry == null)
-			return { ok: false, error: 'The backup contents could not be read.' };
-		let kind = entry[1], name = entry[2];
-		if (match(name, /(^[/]|(^|[/])[.][.]([/]|$))/))
-			return { ok: false, error: 'The backup contains an unsafe file path.' };
-		// BusyBox lists a hard link as a regular file with " -> target" after its name.
-		if ((kind != '-' && kind != 'd') || index(name, ' -> ') >= 0)
-			return invalid('The backup contains a link, device or other special file ({name}); restore it by hand if you trust it.', { name: substr(name, 0, 80) });
-		let path = join('/', filter(split(name, '/'), (part) => part != '' && part != '.'));
-		if (path == '')
-			continue;
-		if (!match(path, BACKUP_TOP))
-			return invalid('The backup contains a file outside the directories a configuration backup uses ({name}).', { name: substr(name, 0, 80) });
-		push(files, name);
-		if (kind == '-') {
-			config ||= path == 'etc/config/system';
-			if (sensitive_path(path))
-				push(sensitive, name);
-		}
-	}
-	if (!config)
-		return { ok: false, error: 'The backup does not contain /etc/config/system.' };
-	return { ok: true, files, sensitive };
-}
-
-// The `backup_inspect` method.
-function backup_inspect(request) {
-	return inspect_backup(request?.args?.id);
-}
-
-// The `backup_restore` method: inspects the upload again, then schedules `sysupgrade -r` and a reboot.
-function backup_restore(request) {
-	let id = backup_id(request?.args?.id), checked = id ? inspect_backup(id) : null;
-	if (!checked?.ok)
-		return checked ?? { ok: false, error: 'Choose a valid backup first.' };
-	let archive = `${BACKUP_ROOT}/${id}/restore.tar.gz`;
-	let launched = command_result(
-		`(sleep 2; sysupgrade -r ${archive} && reboot) >/dev/null 2>&1 &`,
-		{ timeout: 5 }
-	);
-	if (!launched.ok)
-		return { ok: false, error: 'Could not schedule the configuration restore.' };
-	return { ok: true, reboot: true };
-}
-
-// The `backup_cancel` method: removes the directory of { id }.
-function backup_cancel(request) {
-	let id = backup_id(request?.args?.id);
-	if (id == null)
-		return { ok: false, error: 'The backup id is invalid.' };
-	command_result(`rm -rf ${BACKUP_ROOT}/${id}`);
-	return { ok: true };
-}
-
 //#region Access
 
-const MONTHS = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
 const NULL_SESSION = /^0+$/;
 const SSH_EVENTS = 20;
 const SSH_LINES = 400;
@@ -863,266 +625,6 @@ function signin_failed(request) {
 }
 
 //#endregion
-
-//#endregion
-
-//#region Certificates & ACME
-
-const CERT_PATH_RE = /^\/[A-Za-z0-9_.\/-]{1,240}$/;
-
-// Civil date (year, month 1..12, day 1..31) -> days since Unix epoch (Howard Hinnant algorithm); avoids timezone drift.
-function civil_days(y, m, d) {
-	y -= m <= 2 ? 1 : 0;
-	let era = int(y / 400);
-	let yoe = y - era * 400;
-	let doy = int((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1;
-	let doe = yoe * 365 + int(yoe / 4) - int(yoe / 100) + doy;
-	return era * 146097 + doe - 719468;
-}
-
-// Parses OpenSSL GMT timestamp ("Jan 22 21:02:03 2027 GMT") into UTC epoch seconds, or null.
-function parse_x509_time(text) {
-	let m = match(trim(text ?? ''), /^([A-Z][a-z]{2})[ ]+([0-9]{1,2}) ([0-9]{2}):([0-9]{2}):([0-9]{2}) ([0-9]{4})/);
-	if (!m || !MONTHS[m[1]])
-		return null;
-	let days = civil_days(+m[6], MONTHS[m[1]], +m[2]);
-	return days * 86400 + (+m[3]) * 3600 + (+m[4]) * 60 + (+m[5]);
-}
-
-// Reads public metadata of one X.509 certificate via `openssl x509`; never reads private key files.
-function inspect_cert(path, used_by) {
-	if (!one_line(path) || !match(path, CERT_PATH_RE) || index(path, '..') >= 0 || match(path, /\.key$/i))
-		return null;
-	let st = stat(path);
-	if (!st || st.type != 'file')
-		return null;
-	let r = command_result(`openssl x509 -in '${path}' -noout -subject -issuer -dates -ext subjectAltName -text 2>/dev/null`, { timeout: 6, max_output: 65536 });
-	if (!r.ok || !r.output)
-		return null;
-	let text = r.output;
-	let subj = match(text, /subject=([^\n]+)/)?.[1] ?? '';
-	let iss = match(text, /issuer=([^\n]+)/)?.[1] ?? '';
-	let nb = match(text, /notBefore=([^\n]+)/)?.[1] ?? '';
-	let na = match(text, /notAfter=([^\n]+)/)?.[1] ?? '';
-	let nb_t = parse_x509_time(nb), na_t = parse_x509_time(na);
-	let now = time();
-	let days_left = na_t != null ? int((na_t - now) / 86400) : null;
-	let sans = [];
-	let san_block = match(text, /X509v3 Subject Alternative Name:[^\n]*\n[ \t]*([^\n]+)/);
-	if (san_block) {
-		for (let item in split(san_block[1], ',')) {
-			let v = trim(replace(trim(item), /^(DNS|IP Address):/, ''));
-			if (v != '' && index(sans, v) < 0)
-				push(sans, v);
-		}
-	}
-	let pk_alg = match(text, /Public Key Algorithm: ([^\n]+)/)?.[1] ?? '';
-	let pk_bits = match(text, /Public-Key: \(([0-9]+) bit\)/)?.[1];
-	let asn1 = match(text, /ASN1 OID: ([^\n]+)/)?.[1];
-	let key_info = match(pk_alg, /ecPublicKey/i)
-		? `EC ${asn1 ?? (pk_bits ? pk_bits + '-bit' : '')}`
-		: match(pk_alg, /rsa/i)
-			? `RSA ${pk_bits ? pk_bits + '-bit' : ''}`
-			: trim(pk_alg);
-	let cn = match(subj, /CN ?= ?([^,/\n]+)/)?.[1] ?? trim(subj);
-	let issuer_cn = match(iss, /O ?= ?([^,/\n]+)/)?.[1] ?? match(iss, /CN ?= ?([^,/\n]+)/)?.[1] ?? trim(iss);
-	return {
-		path,
-		cn: trim(cn),
-		subject: trim(subj),
-		issuer: trim(issuer_cn),
-		self_signed: trim(subj) != '' && trim(subj) == trim(iss),
-		not_before: nb_t,
-		not_after: na_t,
-		days_left,
-		expired: na_t != null && na_t <= now,
-		sans,
-		key_info: trim(key_info),
-		used_by,
-	};
-}
-
-// The display name and option variable names of an acme.sh DNS API script, from the `*_info` text at its head:
-// { id, name, options }.
-function read_dns_provider(path, id) {
-	let fd = open(path, 'r');
-	if (!fd) return { id, name: id, options: [] };
-	let head = fd.read(900) ?? '';
-	fd.close();
-	let name = id;
-	let options = [];
-	let in_info = false;
-	let in_opts = false;
-	for (let line in split(head, '\n')) {
-		if (!in_info) {
-			let m = match(line, /_info=['"](.*)$/);
-			if (m) {
-				in_info = true;
-				let first = trim(replace(m[1], /['"]$/, ''));
-				if (length(first)) name = first;
-				if (match(m[1], /['"]$/)) break;
-			}
-			continue;
-		}
-		if (match(line, /^['"][ \t]*$/)) break;
-		if (match(line, /^Options(Alt)?:/)) { in_opts = true; continue; }
-		if (match(line, /^[A-Za-z]+:/)) { in_opts = false; continue; }
-		if (in_opts) {
-			let om = match(line, /^[ \t]+([A-Za-z0-9_]+)/);
-			if (om && length(options) < 10 && index(options, om[1]) < 0)
-				push(options, om[1]);
-		}
-	}
-	return { id, name, options };
-}
-
-// The `certs` method: TLS certificates from uhttpd, /etc/ssl/acme and /etc/acme, the cert/key pairs uhttpd can use and
-// the acme configuration (credential variable names only, never their values).
-function certs() {
-	let by_real = {};
-	let add = (path, label) => {
-		if (!one_line(path) || !match(path, CERT_PATH_RE) || index(path, '..') >= 0 || match(path, /\.(key|csr|conf)$/i))
-			return;
-		let real = realpath(path) ?? path;
-		let entry = (by_real[real] ??= { path, used_by: [] });
-		if (label && index(entry.used_by, label) < 0)
-			push(entry.used_by, label);
-	};
-
-	let uh = uci_all('uhttpd');
-	for (let name, s in uh) {
-		if (s['.type'] == 'uhttpd' && s.cert)
-			add(s.cert, `uhttpd (${name})`);
-	}
-
-	for (let f in sort(lsdir('/etc/ssl/acme') ?? [])) {
-		if (match(f, /\.fullchain\.crt$/) || (match(f, /\.crt$/) && !match(f, /\.(ca|chain)\.crt$/)))
-			add(`/etc/ssl/acme/${f}`, 'ACME');
-	}
-
-	let acme_uci = uci_all('acme');
-	let acme_certs = [];
-	let account_email = null;
-	let global_section = null;
-	let acme_debug = false;
-	for (let name, s in acme_uci) {
-		if (s['.type'] == 'acme' && !global_section) {
-			global_section = name;
-			account_email = s.account_email ?? null;
-			acme_debug = s.debug == '1';
-		}
-		if (s['.type'] == 'cert') {
-			let domains = as_list(s.domains);
-			// Expose only credential variable names (before '='), never secret values.
-			let cred_names = [];
-			for (let line in as_list(s.credentials)) {
-				let eq = index(line, '=');
-				let k = eq > 0 ? trim(substr(line, 0, eq)) : '';
-				if (k != '' && index(cred_names, k) < 0) push(cred_names, k);
-			}
-			let kt = s.key_type;
-			if (!kt && s.keylength)
-				kt = index(s.keylength, 'ec-') == 0 ? replace(s.keylength, /^ec-/, 'ec') : `rsa${s.keylength}`;
-			let legacy_options = [];
-			if (s.keylength != null) push(legacy_options, 'keylength');
-			if (s.use_staging != null) push(legacy_options, 'use_staging');
-			push(acme_certs, {
-				name,
-				enabled: s.enabled != '0',
-				staging: s.staging == '1' || s.use_staging == '1',
-				domains,
-				key_type: kt ?? 'ec256',
-				validation_method: s.validation_method ?? (s.dns ? 'dns' : 'webroot'),
-				dns: s.dns ?? null,
-				days: s.days ?? null,
-				calias: s.calias ?? null,
-				dalias: s.dalias ?? null,
-				acme_server: s.acme_server ?? null,
-				dns_wait: s.dns_wait ?? null,
-				listen_port: s.listen_port ?? null,
-				credential_names: cred_names,
-				legacy_options,
-			});
-			if (s.enabled != '0' && length(domains)) {
-				let main = domains[0];
-				for (let p in [`/etc/acme/${main}_ecc/fullchain.cer`, `/etc/acme/${main}/fullchain.cer`])
-					if (stat(p)) add(p, `acme (${name})`);
-			}
-		}
-	}
-
-	let dns_providers = [];
-	for (let f in sort(lsdir('/usr/lib/acme/client/dnsapi') ?? [])) {
-		let m = match(f, /^(dns_[A-Za-z0-9_-]+)\.sh$/);
-		if (m) push(dns_providers, read_dns_provider(`/usr/lib/acme/client/dnsapi/${f}`, m[1]));
-	}
-	dns_providers = sort(dns_providers, (a, b) => {
-		let la = lc(a.name), lb = lc(b.name);
-		return la < lb ? -1 : la > lb ? 1 : (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-	});
-
-	// Discover usable cert/key pairs for the uhttpd TLS picker (never reading key contents).
-	let cert_pairs = [];
-	for (let f in sort(lsdir('/etc/ssl/acme') ?? [])) {
-		let m = match(f, /^(.+)\.fullchain\.crt$/);
-		if (!m) continue;
-		let cp = `/etc/ssl/acme/${f}`;
-		let kp = `/etc/ssl/acme/${m[1]}.key`;
-		if (stat(kp))
-			push(cert_pairs, { label: `ACME · ${m[1]}`, cert: cp, key: kp });
-	}
-	if (stat('/etc/uhttpd.crt') && stat('/etc/uhttpd.key'))
-		push(cert_pairs, { label: 'uhttpd default (/etc/uhttpd.crt)', cert: '/etc/uhttpd.crt', key: '/etc/uhttpd.key' });
-
-	let list = [];
-	let by_cert = {};
-	for (let real, meta in by_real) {
-		let info = inspect_cert(meta.path, meta.used_by);
-		if (!info) continue;
-		// Deduplicate identical cert copies (e.g. .crt, .fullchain.crt, fullchain.cer) by subject + expiry.
-		let key = `${info.subject}|${info.not_after ?? ''}`;
-		if (by_cert[key]) {
-			for (let u in info.used_by)
-				if (index(by_cert[key].used_by, u) < 0)
-					push(by_cert[key].used_by, u);
-		} else {
-			by_cert[key] = info;
-			push(list, info);
-		}
-	}
-	list = sort(list, (a, b) => (a.days_left ?? 99999) - (b.days_left ?? 99999));
-
-	return {
-		generated: time(),
-		openssl: trim(command_result('command -v openssl 2>/dev/null', { timeout: 3 }).output ?? '') != '',
-		acme: {
-			installed: stat('/etc/init.d/acme') != null,
-			global_section,
-			account_email,
-			debug: acme_debug,
-			dns_providers,
-			configs: sort(acme_certs, (a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0),
-		},
-		cert_pairs,
-		certs: list,
-	};
-}
-
-// The `acme_renew` method: runs `/etc/init.d/acme renew`.
-function acme_renew() {
-	if (!stat('/etc/init.d/acme'))
-		return { ok: false, output: '', error: 'ACME service is not installed.' };
-	let r = command_result('/etc/init.d/acme renew 2>&1', { timeout: 15 });
-	return { ok: r.ok, output: trim(r.output ?? ''), error: r.ok ? null : (trim(r.output ?? '') || 'ACME renewal failed.') };
-}
-
-// The `acme_abort` method: stops a renewal in progress.
-function acme_abort() {
-	if (!stat('/etc/init.d/acme'))
-		return { ok: false, output: '', error: 'ACME service is not installed.' };
-	let r = command_result('/etc/init.d/acme abort 2>&1', { timeout: 10 });
-	return { ok: r.ok, output: trim(r.output ?? ''), error: r.ok ? null : (trim(r.output ?? '') || 'ACME abort failed.') };
-}
 
 //#endregion
 
@@ -1370,35 +872,23 @@ return deferred({
 		build: { call: build },
 		// Optional module manifests and language packs.
 		modules: { call: modules },
-		// TLS certificates and the acme configuration.
-		certs: { call: certs },
-		acme_renew: { call: acme_renew },
-		acme_abort: { call: acme_abort },
 		// Remote-access settings and authorized SSH keys.
 		access_config: { call: access_config },
-		ssh_keys_save: { args: { keys: [] }, call: ssh_keys_save },
+		ssh_keys_save: { args: { keys: [] }, write: true, call: ssh_keys_save },
 		// Crontab and rc.local.
 		tasks: { call: tasks },
-		cron_save: { args: { content: '' }, call: cron_save },
-		startup_save: { args: { content: '' }, call: startup_save },
-		password_set: { args: { password: '' }, call: password_set },
-		reboot: { call: do_reboot },
+		cron_save: { args: { content: '' }, write: true, call: cron_save },
+		startup_save: { args: { content: '' }, write: true, call: startup_save },
+		password_set: { args: { password: '' }, write: true, call: password_set },
+		reboot: { write: true, call: do_reboot },
 		// Restart the NTP client.
-		ntp_sync: { call: ntp_sync },
+		ntp_sync: { write: true, call: ntp_sync },
 		// Disks, flash and mounted filesystems.
 		storage: { call: storage },
 		// Web sessions and recent web and SSH sign-ins.
 		access: { call: access },
 		// Sign-in reports written to the system log.
 		signin: { args: { user: '' }, call: signin },
-		signin_failed: { args: { user: '' }, call: signin_failed },
-		// Configuration backup download, and upload, check and restore.
-		backup_create: { call: backup_create },
-		backup_download: { args: { id: '', from: 0 }, call: backup_download },
-		backup_begin: { args: { size: 0 }, call: backup_begin },
-		backup_upload: { args: { id: '', from: 0, total: 0, data: '' }, call: backup_upload },
-		backup_inspect: { args: { id: '' }, call: backup_inspect },
-		backup_restore: { args: { id: '' }, call: backup_restore },
-		backup_cancel: { args: { id: '' }, call: backup_cancel },
+		signin_failed: { args: { user: '' }, write: true, call: signin_failed },
 	},
 });

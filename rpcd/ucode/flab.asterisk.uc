@@ -20,6 +20,8 @@ import { deferred } from 'flab.worker';
 import { readfile, writefile, stat, open, lsdir, unlink } from 'fs';
 import { command_result, fixture_time, one_line, process_age, sysfs, uci_all, record_file, key_of } from 'flab.util';
 import { stem } from 'flab.exec';
+// Which option and dialplan variable names hold a secret.
+import { secret_word as secret_name } from 'flab.redact';
 
 const BINARY = '/usr/sbin/asterisk';
 const CONF_DIR = '/etc/asterisk';
@@ -126,13 +128,6 @@ function safe_name(name) {
 //#endregion
 
 //#region redaction
-
-// Words that mark a configuration option or dialplan variable as secret when they are a whole `_`-separated part of its name.
-const SECRET_NAME = /(^|_)(pin|pass|passwd|password|passcode|secret|token|apikey|credential|cred)(_|$)/;
-
-function secret_name(name) {
-	return match(lc(name ?? ''), SECRET_NAME) != null;
-}
 
 // `text` of one dialplan application call or expression with the secrets hidden: the argument of Authenticate and DISA, the value Set()
 // gives to a variable named like a secret, and the literal such a variable is compared with ($["${PIN}" = "3003"]; an empty literal or
@@ -1229,7 +1224,7 @@ function pjsip_history_control(request) {
 return deferred({
 	'flab.asterisk': {
 		// Reload core, dialplan or PJSIP configuration.
-		reload: { args: { what: '' }, call: reload },
+		reload: { args: { what: '' }, write: true, call: reload },
 		// Daemon state, counts and findings for the Overview.
 		status: { call: status },
 		// Transports, registrations, endpoints and channels.
@@ -1255,6 +1250,6 @@ return deferred({
 		// In-memory SIP message history: list, one entry, and on/off/clear.
 		pjsip_history: { args: { since: 0 }, call: pjsip_history },
 		pjsip_history_entry: { args: { num: '' }, call: pjsip_history_entry },
-		pjsip_history_control: { args: { action: '' }, call: pjsip_history_control },
+		pjsip_history_control: { args: { action: '' }, write: true, call: pjsip_history_control },
 	},
 });

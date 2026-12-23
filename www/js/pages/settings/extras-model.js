@@ -18,7 +18,7 @@ const listEq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 const PROFILE_STR_OPTS = ['key_type', 'validation_method', 'dns', 'days', 'calias', 'dalias', 'dns_wait', 'acme_server', 'listen_port'];
 
-// A certificate profile of flab.system certs as the draft holds it, with its defaults. Credentials are write-only, so
+// A certificate profile of flab.certs status as the draft holds it, with its defaults. Credentials are write-only, so
 // `credentials` starts empty and only the stored variable names are known.
 function cloneProfile(p) {
   return {

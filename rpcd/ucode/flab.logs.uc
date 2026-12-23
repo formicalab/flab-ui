@@ -20,7 +20,8 @@
 'use strict';
 import { deferred } from 'flab.worker';
 
-import { command_result, sysfs, num } from 'flab.util';
+import { command_result, sysfs, num, MONTHS } from 'flab.util';
+import { redact_text } from 'flab.redact';
 
 const DEFAULT_LINES = 500;
 const MAX_LINES = 2000;
@@ -29,16 +30,6 @@ const SEVERITIES = [ 'emerg', 'alert', 'crit', 'err', 'warning', 'notice', 'info
 // logd prints the short syslog names ("warn", "error", "panic"); they are reported under the canonical ones.
 const SEVERITY_ALIASES = { warn: 'warning', error: 'err', panic: 'emerg' };
 const FACILITIES = [ 'kern', 'user', 'mail', 'daemon', 'auth', 'syslog', 'lpr', 'news', 'uucp', 'cron', 'authpriv', 'ftp' ];
-const MONTHS = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
-
-// "name = value" pairs whose name suggests a secret; the value is blanked: a quoted value as a whole (it may hold spaces),
-// otherwise up to the next space. A quote between the name and the separator (JSON) is allowed.
-const SECRET = /((pass(word|wd|phrase)?|psk|secret|private[_ -]?key|preshared[_ -]?key|token|key)["']?[ ]*[=:][ ]*)("[^"]*"|'[^']*'|[^ ]+)/gi;
-
-// The message with secret-looking values blanked.
-function redact(message) {
-	return replace(message, SECRET, '$1<redacted>');
-}
 
 // `lines` from the request, clamped to 1..MAX_LINES; DEFAULT_LINES when absent or not a number.
 function line_limit(request) {
@@ -65,7 +56,7 @@ function lines_of(text) {
 function parse_system(line) {
 	let m = match(line, /^[A-Za-z]{3} ([A-Za-z]{3}) +([0-9]+) ([0-9]{2}):([0-9]{2}):([0-9]{2}) ([0-9]{4}) ([a-z0-9]+)\.([a-z]+) ([^ :[]+)(\[([0-9]+)\])?: (.*)$/);
 	if (!m)
-		return { t: null, facility: null, severity: null, level: null, program: null, pid: null, message: redact(line) };
+		return { t: null, facility: null, severity: null, level: null, program: null, pid: null, message: redact_text(line) };
 	let name = SEVERITY_ALIASES[m[8]] ?? m[8];
 	let level = index(SEVERITIES, name);
 	return {
@@ -75,7 +66,7 @@ function parse_system(line) {
 		level: level >= 0 ? level : null,
 		program: m[9],
 		pid: num(m[11]),
-		message: redact(m[12]),
+		message: redact_text(m[12]),
 	};
 }
 
@@ -113,7 +104,7 @@ function read_system(n) {
 function parse_kernel(line, boot) {
 	let m = match(line, /^<([0-9]+)>\[ *([0-9]+)\.([0-9]+)\] (.*)$/);
 	if (!m)
-		return { t: null, facility: 'kern', severity: null, level: null, program: 'kernel', pid: null, message: redact(line) };
+		return { t: null, facility: 'kern', severity: null, level: null, program: 'kernel', pid: null, message: redact_text(line) };
 	let pri = +m[1];
 	let level = pri % 8;
 	return {
@@ -124,7 +115,7 @@ function parse_kernel(line, boot) {
 		level,
 		program: 'kernel',
 		pid: null,
-		message: redact(m[4]),
+		message: redact_text(m[4]),
 	};
 }
 

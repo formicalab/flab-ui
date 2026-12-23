@@ -5,8 +5,8 @@
 Example: an `ntp` page.
 
 1. **Backend (only if new data is needed).**
-   - `rpcd/ucode/flab.ntp.uc` returning `{ 'flab.ntp': { status: { call() {...} } } }`. Reuse
-     `import { run } from 'flab.util'` and, for strongSwan-style output, `flab.vici`.
+   - `rpcd/ucode/flab.ntp.uc` returning `deferred({ 'flab.ntp': { status: { call() {...} } } })`, with `write: true` on any method that changes
+     the router. Reuse `import { run } from 'flab.util'` and, for strongSwan-style output, `flab.vici`.
    - `rpcd/acl.d/flab-ntp.json`, so that root (read and write `*`) may call it:
      ```json
      { "flab": { "description": "flab-ui NTP page",

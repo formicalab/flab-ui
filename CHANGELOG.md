@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.24 - 2026-12-23
+
+### Backend: Request Queue, Service Jobs, Shared Secret Rules
+
+- A request that finds every backend worker in use now waits for one (up to 6 s) instead of being refused, which showed as an error when two tabs loaded at once.
+- Starting, stopping or restarting a slow service is no longer cut off after 20 s: the script runs as a job (up to 180 s) and the Services page waits for its result.
+- What counts as a secret is defined once (`flab.redact`); `Authorization: Bearer <token>` in Cloudflare Tunnel logs now hides the token too.
+- Methods that change the router are declared `write: true` where they are defined.
+- `flab.system` is split: backup and restore moved to `flab.backup`, certificates and ACME to `flab.certs`. Sign out and in again after upgrading.
+
 ## 0.2.23 - 2026-12-22
 
 ### Complete Italian Translation, Tabler 1.8.3, Code Review & Documentation Cleanup

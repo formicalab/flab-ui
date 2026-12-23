@@ -32,10 +32,12 @@ Each plugin is `rpcd/ucode/flab.<name>.uc` and serves the object `flab.<name>`. 
 | `traffic` | `status`; `connections`; `offload`; `usage_periods`; `usage`; `nlbwmon_paths` | procfs conntrack, PPE/WED debugfs, `nlbw`, lease, host and neighbor files; see [Traffic](pages/traffic.md#the-plugin) |
 | `dns` | `status` | procd, `unbound-control`, generated Unbound config, `ubus dnsmasq metrics`, uci unbound and dhcp, `netstat`; see [DNS](pages/dns.md#the-plugin) |
 | `sensors` | `status` | sysfs thermal and hwmon |
-| `system` | `cpu`; `build`; `modules`; `storage`; `certs`; `acme_renew`, `acme_abort`; `access_config`; `ssh_keys_save`; `tasks`; `cron_save`; `startup_save`; `password_set`; `reboot`; `ntp_sync`; `access`; `signin`, `signin_failed`; `backup_create`, `backup_download`, `backup_begin`, `backup_upload`, `backup_inspect`, `backup_restore`, `backup_cancel` | procfs, block and flash data, `/www/flab` file list, public certificate fields, dropbear and uhttpd settings, root crontab and `rc.local`, the system log, `sysupgrade`. Backup files live under `/tmp/flab-backup` (root only, expiring); see [System settings](pages/settings.md) |
+| `system` | `cpu`; `build`; `modules`; `storage`; `access_config`; `ssh_keys_save`; `tasks`; `cron_save`; `startup_save`; `password_set`; `reboot`; `ntp_sync`; `access`; `signin`, `signin_failed` | procfs, block and flash data, `/www/flab` file list, dropbear and uhttpd settings, root crontab and `rc.local`, the system log |
+| `backup` | `create`, `download`, `begin`, `upload`, `inspect`, `restore`, `cancel` | `sysupgrade`, `gzip`, `tar`. Backup files live under `/tmp/flab-backup` (root only, expiring); see [System settings](pages/settings.md) |
+| `certs` | `status`; `renew`, `abort` (write) | public certificate fields (`openssl x509`), uci uhttpd and acme (credential names only), `/etc/init.d/acme` |
 | `ddns` | `status`; `log` (`section`); `control` (`section`, `check`/`force`, write) | uci ddns and network, procd, the updater's run files and logs, provider files; passwords and tokens never returned; see [Dynamic DNS](pages/ddns.md) |
 | `logs` | `read` (`lines`, `source`) | `logread -l`, `dmesg -r`; secret-looking values redacted. Output over the 256 KiB command cap is read again with fewer lines (the reply's `limit` says how many) |
-| `services` | `list`; `control` (`name`, `action`, write) | `/etc/init.d`, `/etc/rc.d`, `netstat -lntup`; see [Services](pages/services.md) |
+| `services` | `list`; `control` (`name`, `action`, write); `result` (`name`) | `/etc/init.d`, `/etc/rc.d`, `netstat -lntup`; scripts run as jobs under `/tmp/flab-services`; see [Services](pages/services.md) |
 | `ups` | `status`; `command` (`target`, `cmd`, write) | `upsc`, `upscmd`, NUT UCI topology; only allowlisted beeper and battery-test commands on local units |
 | `cloudflared` | `status` | `cloudflared --version`, procd, non-secret UCI fields (`token_set` only), sanitized JSON logs under `/var/log` or `/tmp` |
 | `squid` | `status`; `config_save` (`content`, write) | `squid -v`, procd, `netstat`, uci squid, `squid.conf`; `config_save` checks with `squid -k parse` before replacing the file and reloading |
@@ -44,14 +46,16 @@ Each plugin is `rpcd/ucode/flab.<name>.uc` and serves the object `flab.<name>`. 
 ## ACL fragments
 
 Each plugin has a fragment `rpcd/acl.d/flab-<name>.json` listing its read and write methods; `flab-base.json` grants the shared calls (`system board`
-and `info`, `flab.system build`/`modules`/`storage`/`certs`, `network.interface dump`, `service list`, `session`). Pages that edit through rpcd's own
+and `info`, `flab.system build`/`modules`/`storage`, `network.interface dump`, `service list`, `session`). Pages that edit through rpcd's own
 `uci` object also need the `uci` methods (`get`/`changes` under read; `set`, `add`, `delete`, `revert`, `apply`, `confirm`, `rollback` under write) on
 their configs only:
 
 | Fragment | Configs | Notes |
 |---|---|---|
-| `flab-settings.json` | `system`, `dropbear`, `uhttpd` | also the settings methods of `flab.system`. **Restoring a backup can replace system files, so the write group is root-equivalent** |
-| `flab-acme.json` | `acme` | no `get`; read through `flab.system certs` |
+| `flab-settings.json` | `system`, `dropbear`, `uhttpd` | also the settings methods of `flab.system`. The write group is root-equivalent |
+| `flab-backup.json` | — | `flab.backup`. **Restoring a backup can replace system files, so the write group is root-equivalent** |
+| `flab-certs.json` | — | `flab.certs` |
+| `flab-acme.json` | `acme` | no `get`; read through `flab.certs status` |
 | `flab-dhcp.json` | `dhcp`; `network` (write only, for the DUID) | also `dhcp` leases, `/tmp/*.leases`, `flab.network config` |
 | `flab-dns.json` | `unbound`, `dhcp` | |
 | `flab-firewall.json` | `firewall` | with `order` |
@@ -82,13 +86,16 @@ does) therefore has `uci get` from the fragments of `system`, `dhcp`, `unbound`,
 - **`util`**: `run(cmd)`, `command_result(cmd, options)`, `ubus_call()`, `uci_all(config)`, `sysfs()` / `sysfs_raw()`, `process_age(pid)`,
   `proc_rss_kb(pid)`, `procd_instance(conn, name)`, `installed_commands(names)`, `fixture()`, `fixture_time()`, `record_file()`, the validators
   `one_line()`, `whole()` and `safe_ifname()`, `normalize_mac()`, `odhcpd_leases()`, `dhcpv6_by_mac()`, `num()`, `key_of()`, `as_list()`,
-  `iw_channel_info()` and `security_label()`. They are also the test seam: with `FLAB_FIXTURES=<dir>` set (never inside rpcd) commands, ubus, UCI and
+  `iw_channel_info()`, `security_label()`, `invalid()` (a refused request with a translatable sentence) and `MONTHS`. They are also the test seam: with `FLAB_FIXTURES=<dir>` set (never inside rpcd) commands, ubus, UCI and
   sysfs reads come from files in that folder, and with `FLAB_RECORD=<dir>` the real reads are saved there, keys blanked.
 - **`exec`**: `command_result()` runs one command through `sh -c` under `timeout` (20 s at most, 256 KiB output, within the request budget started by
   `begin_budget()`) and returns `{ ok, code, output, truncated, timed_out }`; also `quote()` (one single-quoted shell word) and `stem()`.
+- **`redact`**: what counts as a secret. `secret_option(name, config)` for UCI option names (a common rule plus what `wireless`, `network`,
+  `wireguard` or a recorded fixture adds), `secret_word(name)` for Asterisk names, `redact_text()` and `redact_tokens()` for free text. Its table of
+  cases is `tests/execution/redact.uc`.
 - **`jobs`**: `launch_job()` builds the script that runs a long command in the background with bounded output, for the Toolbox.
 - **`diag-jobs`, `diag-validation`**: job IDs, bounded reads, retention and stop checks; argument validators and command-line quoting for `flab.diag`.
-- **`worker`**: `deferred()` wraps every method so it runs in a worker task (see [Backend rules](#backend-rules)).
+- **`worker`**: `deferred()` wraps every method so it runs in a worker task, and serializes the methods declared `write: true` (see [Backend rules](#backend-rules)).
 - **`vici`**: parses `swanctl --raw` output into nested objects. Values may contain spaces (`class=pre-shared key`). `events()` returns every event
   (several IKE SAs can share a name), `query()` merges by name and is only safe where names are unique, `reply()` is for request/reply commands.
 
@@ -98,7 +105,7 @@ does) therefore has `uci get` from the fragments of `system`, `dhcp`, `unbound`,
   `ip xfrm state`; `flab.wifi` never copies Wi-Fi keys). Plugins that return an editable config return every option except secrets, which they only
   report as set.
 - **Redact free text.** `flab.logs` replaces values after `password`, `psk`, `secret`, `token`, `key` and similar names with `<redacted>`, because
-  daemons sometimes log them.
+  daemons sometimes log them. New rules for secrets go into `flab.redact`, not into a plugin.
 - **Never call a ubus object served by rpcd itself** (any `flab.*`, `session`, `file`): plugins run in-process, so the call would block rpcd's own
   event loop. `netifd`, `hostapd.*`, `dhcp` and `network.*` are fine.
 - **Shell safety.** Validate everything interpolated into a command line, path or UCI name; never quote an unvalidated value into a shell string. A
@@ -107,8 +114,9 @@ does) therefore has `uci get` from the fragments of `system`, `dhcp`, `unbound`,
 - **Speed.** Collect once per call and cache in local variables. Pages poll every 2 to 60 s; `flab.logs` returns at most 2000 lines per source (500 by
   default).
 - **Blocking and errors.** Handlers run in deferred `uloop.task` workers, so rpcd stays free for requests and rollback timers. Workers have a 24 s
-  deadline, a 1 MiB reply limit and a 1 MiB command-output budget per request. At most four run per plugin module and eight across all of them, with no
-  queue; mutating calls are serialized per object. Use `command_result()` where success matters; `run()` is only for optional probes.
+  deadline, a 1 MiB reply limit and a 1 MiB command-output budget per request. At most four run per plugin module and eight across all of them; a
+  further request waits up to 6 s for one (the wait counts against its deadline) and is then refused as busy. A method that changes the router is
+  declared with `write: true`: one runs per object at a time, and a second is refused. Use `command_result()` where success matters; `run()` is only for optional probes.
 - **Worker state.** A worker is a fork snapshot: module-level caches live only for the request and are not merged back into rpcd.
 - **ucode specifics.** Arrays have no methods (`push(arr, x)`, not `arr.push`). Functions are not hoisted: define a helper before its caller.
   Redeclaring a `let` makes rpcd silently skip the plugin. Regular expressions are POSIX ERE (no `(?:`, no lazy quantifiers; use `[[:space:]]`).

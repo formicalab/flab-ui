@@ -58,7 +58,7 @@ function normSection(raw, fields) {
 }
 
 // The uhttpd instances ('main' first) and the certificate defaults from `uci get uhttpd`, plus whether the daemon runs
-// (`service list`) and the certificate pairs found on the router (flab.system certs).
+// (`service list`) and the certificate pairs found on the router (flab.certs status).
 export function readUhttpd(cfg, svc = null, certs = null) {
   const instances = [];
   let defaults = null;

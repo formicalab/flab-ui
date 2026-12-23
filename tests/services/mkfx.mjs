@@ -6,21 +6,21 @@
 // Usage: node mkfx.mjs <output dir>
 import fs from 'node:fs';
 import path from 'node:path';
-import { CASES, INSTALLED, JUNK, LIST_CMD, NETSTAT, NETSTAT_CMD, OUTPUT_CMD, RANGE_CMD, RC, RC_CMD, slug, waitCmd } from './cases.mjs';
+import { CASES, INSTALLED, JUNK, LIST_CMD, NETSTAT, NETSTAT_CMD, RANGE_CMD, RC, RC_CMD, slug, waitCmd } from './cases.mjs';
 
 const root = process.argv[2];
 
-// The scenarios: the exit code and the output the scripts produce.
+// The scenarios: what the job command prints for a script.
 const SCENARIOS = {
-  ok: { code: '0\n', output: 'Restarting service\n' },
-  fail: { code: '1\n', output: 'Failed to start: bad config\n' },
-  timeout: { code: '124\n', output: '' },
-  noresult: { code: '', output: '' },
+  ok: { head: 'rc 0', output: 'Restarting service\n' },
+  fail: { head: 'rc 1', output: 'Failed to start: bad config\n' },
+  timeout: { head: 'rc 143', output: '' },
+  noresult: { head: 'rc', output: '' },
 };
 
 // Writes one scenario: the listing, and a result for the command line of every call in CASES (valid or not, so a
 // refused call that was run anyway would be answered, and shows up in the checks).
-function scenario(name, { code, output }) {
+function scenario(name, { head, output }) {
   const dir = path.join(root, name);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
@@ -30,10 +30,10 @@ function scenario(name, { code, output }) {
   put(RC_CMD, RC.join('\n') + '\n');
   put(NETSTAT_CMD, NETSTAT);
   put(RANGE_CMD, '32768\t60999\n');
-  put(OUTPUT_CMD, output);
   for (const c of CASES) {
     if (typeof c.args.name === 'string' && typeof c.args.action === 'string')
-      fs.writeFileSync(path.join(dir, slug(waitCmd(c.args.name, c.args.action)).replace(/\.txt$/, '.result.json')), JSON.stringify({ code: code === '' ? null : Number(code), output }));
+      fs.writeFileSync(path.join(dir, slug(waitCmd(c.args.name, c.args.action)).replace(/\.txt$/, '.result.json')),
+        JSON.stringify({ code: 0, output: `${head} ${c.args.action}\n${output}` }));
   }
 }
 

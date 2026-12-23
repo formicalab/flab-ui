@@ -123,8 +123,8 @@ function buildValidPackage(dir) {
     '\t$(CP) $(PKG_BUILD_DIR)/www/js/pages/overview/. $(1)/www/flab/js/pages/overview/',
     '\t$(CP) $(PKG_BUILD_DIR)/www/js/pages/settings/. $(1)/www/flab/js/pages/settings/',
     '\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/www/css/app.css $(1)/www/flab/css/',
-    '\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/rpcd/ucode/flab.system.uc $(PKG_BUILD_DIR)/rpcd/ucode/flab.sensors.uc $(1)/usr/share/rpcd/ucode/',
-    '\t$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/flab-base.json ./files/usr/share/rpcd/acl.d/flab-system.json ./files/usr/share/rpcd/acl.d/flab-sensors.json ./files/usr/share/rpcd/acl.d/flab-settings.json ./files/usr/share/rpcd/acl.d/flab-acme.json $(1)/usr/share/rpcd/acl.d/',
+    '\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/rpcd/ucode/flab.system.uc $(PKG_BUILD_DIR)/rpcd/ucode/flab.sensors.uc $(PKG_BUILD_DIR)/rpcd/ucode/flab.backup.uc $(PKG_BUILD_DIR)/rpcd/ucode/flab.certs.uc $(1)/usr/share/rpcd/ucode/',
+    '\t$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/flab-base.json ./files/usr/share/rpcd/acl.d/flab-system.json ./files/usr/share/rpcd/acl.d/flab-sensors.json ./files/usr/share/rpcd/acl.d/flab-settings.json ./files/usr/share/rpcd/acl.d/flab-acme.json ./files/usr/share/rpcd/acl.d/flab-backup.json ./files/usr/share/rpcd/acl.d/flab-certs.json $(1)/usr/share/rpcd/acl.d/',
     'endef',
     '',
     'define Install/FlabFrontend',
@@ -315,7 +315,7 @@ test('allowSubset (--subset) validates a phased PR package subset and rejects un
   try {
     const aclDir = path.join(work, 'files', 'usr', 'share', 'rpcd', 'acl.d');
     fs.mkdirSync(aclDir, { recursive: true });
-    const subsetAcls = ['flab-base.json', 'flab-system.json', 'flab-sensors.json', 'flab-settings.json', 'flab-acme.json', 'flab-network.json', 'flab-vlan.json'];
+    const subsetAcls = ['flab-base.json', 'flab-system.json', 'flab-sensors.json', 'flab-settings.json', 'flab-acme.json', 'flab-backup.json', 'flab-certs.json', 'flab-network.json', 'flab-vlan.json'];
     for (const f of subsetAcls) {
       const content = fs.readFileSync(path.join(root, 'rpcd', 'acl.d', f), 'utf8').replace(/\r\n/g, '\n');
       fs.writeFileSync(path.join(aclDir, f), content);
@@ -363,8 +363,8 @@ test('allowSubset (--subset) validates a phased PR package subset and rejects un
       '\t$(CP) $(PKG_BUILD_DIR)/www/js/pages/overview/. $(1)/www/flab/js/pages/overview/',
       '\t$(CP) $(PKG_BUILD_DIR)/www/js/pages/settings/. $(1)/www/flab/js/pages/settings/',
       '\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/www/css/app.css $(1)/www/flab/css/',
-      '\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/rpcd/ucode/flab.system.uc $(PKG_BUILD_DIR)/rpcd/ucode/flab.sensors.uc $(1)/usr/share/rpcd/ucode/',
-      '\t$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/flab-base.json ./files/usr/share/rpcd/acl.d/flab-system.json ./files/usr/share/rpcd/acl.d/flab-sensors.json ./files/usr/share/rpcd/acl.d/flab-settings.json ./files/usr/share/rpcd/acl.d/flab-acme.json $(1)/usr/share/rpcd/acl.d/',
+      '\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/rpcd/ucode/flab.system.uc $(PKG_BUILD_DIR)/rpcd/ucode/flab.sensors.uc $(PKG_BUILD_DIR)/rpcd/ucode/flab.backup.uc $(PKG_BUILD_DIR)/rpcd/ucode/flab.certs.uc $(1)/usr/share/rpcd/ucode/',
+      '\t$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/flab-base.json ./files/usr/share/rpcd/acl.d/flab-system.json ./files/usr/share/rpcd/acl.d/flab-sensors.json ./files/usr/share/rpcd/acl.d/flab-settings.json ./files/usr/share/rpcd/acl.d/flab-acme.json ./files/usr/share/rpcd/acl.d/flab-backup.json ./files/usr/share/rpcd/acl.d/flab-certs.json $(1)/usr/share/rpcd/acl.d/',
       'endef',
       '',
       'define Install/FlabFrontend',

@@ -6,6 +6,10 @@
 import { readfile, writefile } from 'fs';
 import { cursor } from 'uci';
 import { command_result as execute, stem } from 'flab.exec';
+import { secret_option } from 'flab.redact';
+
+// English month abbreviations of syslog and OpenSSL timestamps -> month number.
+export const MONTHS = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
 
 // Test seam: with FLAB_FIXTURES=<dir> set (never the case inside rpcd) run() returns saved command
 // output instead of executing anything. The file is named after the command (flab.exec stem()): every run of
@@ -30,20 +34,16 @@ export function record_file(name, data) {
 		writefile(`${RECORD}/${name}`, data);
 };
 
-// Deep copy of recorded ubus/UCI data with key and password-like values (PSKs, passphrases, WEP keys, tokens,
-// private keys, 802.11r key-holder secrets) replaced by 'REDACTED'. Matching is on the option name, case-insensitive;
-// non-secret options that merely mention keys or PSKs (`wpa_psk_file`, `ft_psk_generate_local`, `r1_key_holder`) stay intact.
+// Deep copy of recorded ubus/UCI data with key and password-like values replaced by 'REDACTED' (flab.redact's 'record'
+// rules: they match the option name and keep `wpa_psk_file`, `ft_psk_generate_local` and `r1_key_holder`).
 function scrub(v) {
 	if (type(v) == 'array')
 		return map(v, scrub);
 	if (type(v) != 'object')
 		return v;
 	let out = {};
-	for (let k, x in v) {
-		let non_secret = match(k, /(_file|_holder|generate_local)$/i) != null;
-		let secret = !non_secret && match(k, /^(key[1-4]?|r0kh|r1kh|[a-z0-9_]*(psk|passw|passphrase|pwd|secret|token|apikey|api_key|private_?key|preshared_?key|auth_?key|priv_?key)[a-z0-9_]*)$/i) != null;
-		out[k] = secret ? 'REDACTED' : scrub(x);
-	}
+	for (let k, x in v)
+		out[k] = secret_option(k, 'record') ? 'REDACTED' : scrub(x);
 	return out;
 }
 
@@ -154,6 +154,14 @@ export function process_age(pid) {
 		return null;
 	let age = int(now - start / 100.0);
 	return age < 0 ? 0 : age;
+};
+
+// A failed reply whose sentence holds values: the English `error`, plus the template and the values the page translates it from.
+export function invalid(key, vars) {
+	let error = key;
+	for (let name, value in vars)
+		error = replace(error, `{${name}}`, `${value}`);
+	return { ok: false, error, key, vars };
 };
 
 // True when `s` is a string without a line break. ucode's `^...$` patterns match the first line of a multi-line string, so
