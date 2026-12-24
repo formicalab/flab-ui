@@ -35,7 +35,7 @@ udp        0      0 0.0.0.0:51583           0.0.0.0:*                           
 udp        0      0 :::32767                :::*                                4576/squid
 `;
 // The command lines that run `action` on init script `name` as a job, as the plugin builds them.
-export const waitCmd = (name, action) => `n=${name} a=${action}; d=/tmp/flab-services/$n; mkdir -p $d || exit 1
+export const waitCmd = (name, action) => `n=${name} a=${action}; d=/var/run/flab-services/$n; mkdir -p -m 0700 /var/run/flab-services; mkdir -p $d || exit 1
 p=$(cat $d/pid 2>/dev/null); if [ ! -f $d/rc ] && [ -n "$p" ] && kill -0 $p 2>/dev/null; then echo busy; exit 0; fi
 rm -f $d/rc $d/out; echo $a >$d/action
 (timeout -k 5 180 /etc/init.d/$n $a </dev/null >$d/out 2>&1; echo $? >$d/rc.new; mv $d/rc.new $d/rc) </dev/null >/dev/null 2>&1 &

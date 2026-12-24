@@ -889,6 +889,7 @@ return deferred({
 		access: { call: access },
 		// Sign-in reports written to the system log.
 		signin: { args: { user: '' }, call: signin },
-		signin_failed: { args: { user: '' }, write: true, call: signin_failed },
+		// Anyone may call it, so it has its own lock: a flood of them does not keep the other writes waiting.
+		signin_failed: { args: { user: '' }, write: true, alone: true, call: signin_failed },
 	},
 });

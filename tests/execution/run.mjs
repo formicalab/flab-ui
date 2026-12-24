@@ -72,7 +72,7 @@ cd ${remote}
 for f in rpcd/ucode/*.uc; do ucode -L "${remote}/rpcd/lib/*.uc" -c -o /dev/null "$f"; done
 mkdir job stream
 FLAB_JOB_DIR=${remote}/job FLAB_STREAM_DIR=${remote}/stream ucode -L "${remote}/rpcd/lib/*.uc" tests/execution/probe.uc >probe.json
-mkdir -p root/bin root/sbin root/usr/bin root/usr/lib/ucode root/usr/share/rpcd/ucode root/usr/share/ucode/flab root/lib root/dev root/run root/tmp root/etc
+mkdir -p root/bin root/sbin root/usr/bin root/usr/lib/ucode root/usr/share/rpcd/ucode root/usr/share/ucode/flab root/lib root/dev root/run root/tmp root/var/run root/etc
 printf 'root:x:0:0:Test:/root:/bin/sh\\n' >root/etc/passwd
 printf 'root:x:0:\\n' >root/etc/group
 cp -L /bin/busybox root/bin/
@@ -163,7 +163,13 @@ chroot ${jail} /sbin/rpcd -s /run/bus -t 30 >rpcd.log 2>&1 & echo $! >rpcd.pid
   failure('cable_test', /busy/);
   assert.equal((await controlRequest).output, 'control');
   assert.equal(call('cable_test').ok, true, 'the per-object mutation lock is released after completion');
+  const report = pending('report');
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal(call('cable_test').ok, true, 'a write with its own lock leaves the other writes of its object free');
+  failure('report', /busy/);
+  assert.equal((await report).output, 'report');
   console.log('PASS parallel status/config reads and same-object control serialization');
+  assert.equal(direct('backup', 'routing-empty', 'cancel', { id: '000000000000\nid' }).ok, false, 'a backup id with a second line is refused');
   assert.equal(call('fail').code, 9);
   assert.equal(call('timeout').timed_out, true);
   assert.equal(call('flood').truncated, true);

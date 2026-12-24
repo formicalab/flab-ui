@@ -6295,7 +6295,7 @@
   "Session traffic": "Traffico sessione",
   "Proto": "Proto",
   "Top active connections ({shown})": "Connessioni attive principali ({shown})",
-  "On-demand lookups: non-randomized MAC prefixes (3 bytes) are resolved via api.maclookup.app / api.macvendors.com and cached in /tmp/flab-cache/oui.json; peer hostnames are resolved via the router DNS (nslookup) and cached in /tmp/flab-cache/rdns.json.": "Ricerche su richiesta: i prefissi MAC non casuali (3 byte) sono risolti tramite api.maclookup.app / api.macvendors.com e salvati in cache in /tmp/flab-cache/oui.json; i nomi host remoti sono risolti tramite il DNS del router (nslookup) e salvati in cache in /tmp/flab-cache/rdns.json.",
+  "On-demand lookups: non-randomized MAC prefixes (3 bytes) are resolved via api.maclookup.app / api.macvendors.com and cached in /var/run/flab-cache/oui.json; peer hostnames are resolved via the router DNS (nslookup) and cached in /var/run/flab-cache/rdns.json.": "Ricerche su richiesta: i prefissi MAC non casuali (3 byte) sono risolti tramite api.maclookup.app / api.macvendors.com e salvati in cache in /var/run/flab-cache/oui.json; i nomi host remoti sono risolti tramite il DNS del router (nslookup) e salvati in cache in /var/run/flab-cache/rdns.json.",
   "No additional details available for this client.": "Nessun altro dettaglio disponibile per questo client.",
   "Create a static DHCP lease for this client": "Crea un lease DHCP statico per questo client",
   "Move to {band}": "Sposta su {band}",

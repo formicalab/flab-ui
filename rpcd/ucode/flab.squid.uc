@@ -171,8 +171,9 @@ function config_save(request) {
 	if (length(norm) > 0 && substr(norm, length(norm) - 1, 1) != '\n')
 		norm += '\n';
 
-	// Validate syntax with squid -k parse before replacing the live config.
-	let check_file = '/tmp/flab-squid-check.conf';
+	// Validate syntax with squid -k parse before replacing the live config. The file is in /var/run, where only root
+	// can create it first.
+	let check_file = '/var/run/flab-squid-check.conf';
 	if (!writefile(check_file, norm))
 		return { ok: false, error: 'Could not write temporary validation file.' };
 	let vr = command_result(`squid -k parse -f ${check_file} 2>&1`, { timeout: 10 });

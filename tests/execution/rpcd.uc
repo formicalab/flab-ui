@@ -31,6 +31,8 @@ let methods = deferred({
 		control: { write: true, call: () => command_result('sleep 3; printf control') },
 		// Intentionally last: a reused loop binding must not classify preceding read methods as mutations.
 		cable_test: { write: true, call: () => ({ ok: true }) },
+		// A write anyone may call: its own lock, so it leaves the other writes alone.
+		report: { write: true, alone: true, call: () => command_result('sleep 2; printf report') },
 	},
 });
 let other = deferred({

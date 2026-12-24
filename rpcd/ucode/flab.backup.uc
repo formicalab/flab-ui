@@ -15,15 +15,16 @@
 
 'use strict';
 import { deferred } from 'flab.worker';
-import { command_result, invalid } from 'flab.util';
+import { command_result, invalid, whole } from 'flab.util';
 
 import { mkdir, open, readfile, writefile, lsdir, stat, chmod } from 'fs';
 
 // Configuration backups live in per-id directories below BACKUP_ROOT (tmpfs). They hold every secret of the router, so the
-// directories are private to root. BACKUP_CHUNK is the bytes of a download piece and the size the page uploads in (bytes),
+// directories are private to root. /var/run, unlike /tmp, lets only root create entries, so no local service can set a
+// folder up first. BACKUP_CHUNK is the bytes of a download piece and the size the page uploads in (bytes),
 // BACKUP_MAX the largest restore archive (bytes), BACKUP_FILES the most entries an archive may list, BACKUP_KEEP_SECONDS how long
 // a backup directory may sit untouched before the next backup request removes it.
-const BACKUP_ROOT = '/tmp/flab-backup';
+const BACKUP_ROOT = '/var/run/flab-backup';
 const BACKUP_ID = /^[0-9a-f]{12}$/;
 const BACKUP_CHUNK = 32768;
 const BACKUP_MAX = 16 * 1024 * 1024;
@@ -55,9 +56,10 @@ function sensitive_path(path) {
 	return false;
 }
 
-// `id` when it is a well-formed backup id, else null.
+// `id` when it is a well-formed backup id, else null. The match must cover the whole string: `^...$` alone accepts a
+// second line, which would reach a shell command.
 function backup_id(id) {
-	return type(id) == 'string' && match(id, BACKUP_ID) ? id : null;
+	return whole(id, BACKUP_ID) ? id : null;
 }
 
 // The directory of backup `id`, or null for an invalid id.

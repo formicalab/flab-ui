@@ -48,7 +48,7 @@ reads through rpcd's `uci` object (`uci get system` and `uhttpd`), `system info`
   **The settings write group includes restoring a backup, which can replace system files, so it is root-equivalent and should only
   be given to administrators.**
   A separate confirmation explains that restore runs `sysupgrade -r` and reboots, with no automatic rollback. Backup
-  work files live only under `/tmp/flab-backup`, and successful download/cancel actions remove them.
+  work files live only under `/var/run/flab-backup`, and successful download/cancel actions remove them.
 - **Review of the changes**: the pending changes (what changes from what to what, with Discard edits and Save and apply; flow in
   [Configuration changes](../architecture.md#configuration-changes)) are in the bell of the top row, which shows how many there are. The errors and
   warnings of the form and the outcome of the last save are in a sticky slot of the page header, so they stay in sight however far the form is

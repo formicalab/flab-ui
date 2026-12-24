@@ -24,7 +24,7 @@ const MAX_TOTAL_WORKERS = 8;
 const QUEUE_SECONDS = 6;
 const QUEUE_POLL_MS = 100;
 const MAX_QUEUED = 32;
-const SLOT_ROOT = '/tmp/flab-workers';
+const SLOT_ROOT = '/var/run/flab-workers';
 
 // Reserves one of the process-wide worker slots using an atomic mkdir. A slot cannot outlive the worker's
 // 24-second deadline; older directories are leftovers from a process crash and may be reclaimed.
@@ -49,9 +49,10 @@ function now() {
 	return t[0] + t[1] / 1000000000;
 }
 
-// Wraps the `call` of every method in `objects` ({ object: { method: { args, write, call } } }) and returns `objects`.
+// Wraps the `call` of every method in `objects` ({ object: { method: { args, write, alone, call } } }) and returns `objects`.
 // Methods declared with `write: true` change something on the router: at most one per object at a time, a second one is
-// refused while the first waits or runs.
+// refused while the first waits or runs. A write also declared `alone: true` has its own such limit instead of its
+// object's, so that one anyone may call does not keep the others out.
 export function deferred(objects) {
 	let active = 0, queued = 0, mutations = {};
 	// The waiting timers, referenced here so that they are not collected while they are armed.
@@ -60,14 +61,16 @@ export function deferred(objects) {
 		for (let name, method in methods) {
 			let handler = method.call;
 			// ucode reuses for-in bindings: capture method classification and object identity before closing over them.
-			let object_name = object;
 			let mutating = method.write == true;
+			// The lock a write holds: its object's, or its own.
+			let lock = method.alone ? `${object}.${name}` : object;
 			delete method.write;
+			delete method.alone;
 			method.call = function(request) {
 				// Fixture/direct-call harnesses intentionally keep their synchronous API.
 				if (type(request?.defer) != 'function')
 					return handler(request);
-				if ((mutating && mutations[object_name]) || queued >= MAX_QUEUED) {
+				if ((mutating && mutations[lock]) || queued >= MAX_QUEUED) {
 					request.reply({ error: 'This object is busy. Try again shortly.' }, STATUS_UNKNOWN_ERROR);
 					return null;
 				}
@@ -84,12 +87,12 @@ export function deferred(objects) {
 						rmdir(slot);
 					}
 					if (mutating)
-						delete mutations[object_name];
+						delete mutations[lock];
 					guard?.cancel();
 					request.reply(result, status);
 				};
 				if (mutating)
-					mutations[object_name] = true;
+					mutations[lock] = true;
 				// Forks the worker in the slot just reserved; `left` is what remains of the request deadline, in seconds.
 				let start = (left) => {
 					active++;

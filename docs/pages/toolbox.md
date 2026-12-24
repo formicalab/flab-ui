@@ -190,7 +190,7 @@ Form options per tool:
   poll (it re-reads what the router has once a minute, and not while the form has focus); Refresh redraws it and the job
   carries on.
 
-`flab.diag` runs the tools detached under `timeout -k 2` in `/tmp/flab-diag/<id>/`, with per-tool time limits and each output
+`flab.diag` runs the tools detached under `timeout -k 2` in `/var/run/flab-diag/<id>/`, with per-tool time limits and each output
 file capped at 256 KiB (the producer is stopped and the page says so). The check, the multi-server lookup, the certificate check,
 the DNS trace, the capture and the AS lookups are shell scripts (`job.sh`, LF only, as BusyBox sh rejects a carriage return) that
 print blocks (`### BEGIN <step> …` / `### END <exit code> …`), which the page splits. `read` returns output from a byte offset

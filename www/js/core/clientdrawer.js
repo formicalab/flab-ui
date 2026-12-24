@@ -290,7 +290,7 @@ export function openClientDrawer({ mac = null, ip = null, ips = [], name = null,
 
     if (sections.length) {
       sections.push(h('div', { className: 'text-secondary small border-top pt-3' },
-        t('On-demand lookups: non-randomized MAC prefixes (3 bytes) are resolved via api.maclookup.app / api.macvendors.com and cached in /tmp/flab-cache/oui.json; peer hostnames are resolved via the router DNS (nslookup) and cached in /tmp/flab-cache/rdns.json.')));
+        t('On-demand lookups: non-randomized MAC prefixes (3 bytes) are resolved via api.maclookup.app / api.macvendors.com and cached in /var/run/flab-cache/oui.json; peer hostnames are resolved via the router DNS (nslookup) and cached in /var/run/flab-cache/rdns.json.')));
     }
 
     handle.setBody(sections.length ? h('div', { className: 'vstack gap-4' }, ...sections) : muted(t('No additional details available for this client.')));

@@ -39,7 +39,7 @@ anything, so the init scripts do the work, as they do for `/etc/init.d/<name> re
   returns `ok: false` and an `error`, and runs nothing. `reload` is not offered because whether a script supports
   it is not known without running it. The reply is `{ name, action, ok, code, detached, output, error }`, with `pending: true` while the script
   still runs; `output` is the script's output, at most 4096 bytes.
-- **Waiting and background**: a script runs as a job of its own (its output and exit code in `/tmp/flab-services/<name>/`), so no request
+- **Waiting and background**: a script runs as a job of its own (its output and exit code in `/var/run/flab-services/<name>/`), so no request
   deadline cuts it off halfway. `control` waits up to 12 seconds for it; a slower one answers `pending` and the page asks
   `flab.services result` every 2 seconds, keeping the buttons disabled. A second action on a service whose job still runs is refused, and a
   script still running after 180 seconds is stopped and reported as failed. `stop` and `restart`

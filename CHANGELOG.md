@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.25 - 2026-12-24
+
+### Backend Hardening
+
+- Working files (backups, diagnostic jobs, service jobs, worker slots, lookup cache, Squid check file) moved from `/tmp` to `/var/run`, where only root can create entries, so a compromised local service can no longer set those folders up first.
+- A backup id is accepted only when the whole value matches, so a second line can no longer reach a shell command.
+- The sign-in page's failed-attempt report, which anyone can call, no longer keeps password, reboot and other system changes waiting.
+
 ## 0.2.24 - 2026-12-23
 
 ### Backend: Request Queue, Service Jobs, Shared Secret Rules

@@ -16,7 +16,7 @@
 //
 // rpcd runs plugins in-process, so a call that waited for a ten-second ping (or a traceroute) would hold up every
 // other call, including the page's own polling. `start` therefore launches the tool detached and returns at once
-// with a job id; the tool writes into /tmp/flab-diag/<id>/out, and `read` returns what has been written so far, so
+// with a job id; the tool writes into /var/run/flab-diag/<id>/out, and `read` returns what has been written so far, so
 // the page shows the output as it arrives. `stop` ends a running job. A finished job is removed ten minutes after it ended, when a
 // later `start` sweeps the directory (there is no timer).
 // The handlers also run in the deferred workers of flab.worker; `start`, `stop` and `wake` are serialized there.
@@ -48,7 +48,7 @@ import { connect } from 'ubus';
 import { mkdir, readfile, writefile, lsdir } from 'fs';
 
 // Where the jobs live (tmpfs): one directory per job with `out` (the output), `pid` and `rc` (the exit code).
-const ROOT = getenv('FLAB_DIAG_ROOT') ?? '/tmp/flab-diag';
+const ROOT = getenv('FLAB_DIAG_ROOT') ?? '/var/run/flab-diag';
 // At most this many jobs run at once, and only this many job directories are kept.
 const MAX_RUNNING = 3;
 const MAX_JOBS = 12;

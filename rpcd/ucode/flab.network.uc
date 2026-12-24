@@ -1104,7 +1104,7 @@ function network_config() {
 
 //#region On-demand MAC vendor and reverse DNS lookups
 
-const CACHE_DIR = '/tmp/flab-cache';
+const CACHE_DIR = '/var/run/flab-cache';
 const OUI_CACHE = CACHE_DIR + '/oui.json';
 const RDNS_CACHE = CACHE_DIR + '/rdns.json';
 // Maximum wall-clock seconds spent resolving a reverse-DNS batch before returning partial results.

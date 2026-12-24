@@ -47,8 +47,9 @@ const RUN_TIMEOUT = 180;
 // How long `control` waits for the script before answering that it is still running; the page then asks `result`. Well
 // below the request deadline, also for a request that had to wait for a worker.
 const WAIT_SECONDS = 12;
-// Where a running script keeps its process id, its output and its exit code, one directory per service.
-const JOB_ROOT = '/tmp/flab-services';
+// Where a running script keeps its process id, its output and its exit code, one directory per service. It is below
+// /var/run, where only root can create entries.
+const JOB_ROOT = '/var/run/flab-services';
 // Seconds a detached call waits before running the script, so the reply can leave first.
 const DETACH_DELAY = 2;
 // The most output of an init script that is returned.
@@ -138,7 +139,7 @@ function control_detached(name, action) {
 // "busy" (a job of this service is running), "running <action>" or "rc <exit code> <action>" followed by the output.
 // The process id is tested for being there first: busybox `kill -0 ""` succeeds.
 function job_command(name, action) {
-	return `n=${name} a=${action}; d=${JOB_ROOT}/$n; mkdir -p $d || exit 1
+	return `n=${name} a=${action}; d=${JOB_ROOT}/$n; mkdir -p -m 0700 ${JOB_ROOT}; mkdir -p $d || exit 1
 p=$(cat $d/pid 2>/dev/null); if [ ! -f $d/rc ] && [ -n "$p" ] && kill -0 $p 2>/dev/null; then echo busy; exit 0; fi
 rm -f $d/rc $d/out; echo $a >$d/action
 (timeout -k 5 ${RUN_TIMEOUT} /etc/init.d/$n $a </dev/null >$d/out 2>&1; echo $? >$d/rc.new; mv $d/rc.new $d/rc) </dev/null >/dev/null 2>&1 &

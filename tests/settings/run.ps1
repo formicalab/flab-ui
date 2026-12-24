@@ -11,7 +11,7 @@ Tests the System settings page without changing the router's configuration.
    archives it refuses) on the router against crafted archives (symlinks, hard links, devices, absolute and `..`
    paths, files outside the backup directories, one that replaces etc/shadow, ...). The check runs the router's own
    tar and gzip; restore is never called for an accepted archive, so nothing is restored and the router does
-   not reboot. The archives live in a private folder below /tmp/flab-backup for the length of each call.
+   not reboot. The archives live in a private folder below /var/run/flab-backup for the length of each call.
 3. With -Browser, opens the deployed UI in Edge with a temporary rpcd session (tests/TestSession.ps1). The page
    first reads the router's own /etc/config/system, and any write it tried would be blocked and fail the test.
    Then a stateful mock of rpcd's `uci` object, the clock, NTP client and backup methods takes over and the editing,
