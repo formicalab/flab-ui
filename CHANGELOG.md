@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.28 - 2026-12-26
+
+### A Routing Page You Can Follow
+
+- **Routes:** the sections follow how the kernel decides. *Where does a packet go?* shows a map of the router's exits with moving packets, and a lookup draws the packet's path and walks the policy rules, saying why each was skipped and why a route won. Then the rules in plain words, one section per routing table, what each interface contributes, the static routes and every route. Tables, rules, interfaces and routes are links, and Back returns.
+- **BGP:** *How routes flow* draws what the neighbors send, down to the kernel, and what the router announces back. *Who carries what* shows which peer carries each prefix and simulates failed sessions without touching the router. Sessions are compared side by side and each has a tunnel diagram, timers and its configuration. Learned routes are listed by prefix.
+- **BIRD configuration:** syntax highlighting, names that lead to their definition or session, an outline, *Hide comments*, and the line of a failed check is marked.
+- **Fixes:** peer names in the BGP topology are no longer cut; `main` no longer disappears from the explanation of where static routes fit; netifd's IPv6 guard and interface-table rules are no longer shown as added by "unknown"; "Show this table" works.
+- **Backend:** `flab.routing status` also reports IPv4 and IPv6 forwarding, the reverse path filter and the multipath hash policy.
+
 ## 0.2.27 - 2026-12-26
 
 ### One Traffic Animation, Clearer Icons
