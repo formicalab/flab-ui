@@ -128,7 +128,7 @@ check(await page.locator('.cfg-check').count() === 0, 'a closed outcome does not
 console.log('\n== where a peer comes from ==');
 const peerCfg = page.locator('.bgp-card').first().locator('.vstack', { has: page.locator('> .subheader', { hasText: /^Configuration$/ }) });
 check(await peerCfg.count() === 1 && /azure_vwan/.test(await peerCfg.innerText()) && /lines 14\d–14\d/.test(await peerCfg.innerText()), 'each peer card names its template and its lines in the file', await peerCfg.innerText());
-check(await peerCfg.locator('details, summary, pre').count() === 0, 'it has no folds or source blocks of its own: its blocks are in the Configuration section');
+check(await peerCfg.locator('details, summary').count() === 0 && /neighbor 10\.0\.0\.12 as AZURE_AS/.test(await peerCfg.locator('.cfg-snippet').innerText()), 'it shows its own protocol block, highlighted, without folds');
 await peerCfg.locator('button', { hasText: 'Protocol block' }).click();
 check((await onShow()).join() === 'bgp-panel-config' && (await page.locator('.cfg-hit').allInnerTexts()).some(t => /neighbor 10\.0\.0\.12 as AZURE_AS/.test(t)), 'the Protocol block button puts the Configuration section on show with the block highlighted', (await onShow()).join());
 await peerCfg.locator('button', { hasText: 'Filter bgp_azure_export' }).click();
@@ -136,8 +136,46 @@ check((await page.locator('.cfg-hit').allInnerTexts()).some(t => /net = 192\.168
 await firePolls(page);
 check((await onShow()).join() === 'bgp-panel-config' && await page.locator('.cfg-hit').count() > 0, 'the section on show and the highlight stay across a poll');
 
+console.log('\n== highlighting ==');
+check(await cfgCard.locator('.cfg-line .text-purple').count() > 20 && await cfgCard.locator('.cfg-line .text-cyan', { hasText: '10.0.0.0/16{16,24}' }).count() === 1, 'keywords and prefixes are colored');
+const allLines = await cfgCard.locator('.cfg-line').count();
+await cfgCard.locator('.cfg-hide input').click();
+check(await cfgCard.locator('.cfg-line').count() < allLines - 80, 'Hide comments leaves out the comment lines', `${allLines} -> ${await cfgCard.locator('.cfg-line').count()}`);
+await cfgCard.locator('.cfg-hide input').click();
+await cfgCard.locator('.cfg-line .cfg-ref', { hasText: 'bgp_azure_import' }).first().click();
+check((await page.locator('.cfg-hit').allInnerTexts()).some(t => /filter bgp_azure_import/.test(t)), 'a filter name goes to the filter');
+await cfgCard.locator('.cfg-line .cfg-ref', { hasText: '10.0.0.13' }).click();
+check((await onShow()).join() === 'bgp-panel-peer-azure_xfrm1', 'a neighbor address opens its session', (await onShow()).join());
+
+console.log('\n== how routes flow, who carries what, side by side ==');
+await page.locator('#bgp-tab-overview').click();
+check(await page.locator('.bgp-story .bgp-stage:not(.invisible)').count() === 9 && /11 prefixes/.test(await page.locator('.bgp-story').innerText()), 'the flow has its stages in both directions');
+await page.locator('#bgp-tab-failover').click();
+const matrix = page.locator('.bgp-matrix');
+check(await matrix.locator('tbody tr').count() === 11 && await matrix.locator('.bgp-active').count() === 22, 'one row per prefix, two peers in use for each', `${await matrix.locator('tbody tr').count()} ${await matrix.locator('.bgp-active').count()}`);
+for (const name of ['azure_xfrm2', 'azure_xfrm3']) await matrix.locator(`input[aria-label="${name} is up"]`).click();
+check(await matrix.locator('tr.bgp-lost').count() === 1 && /10\.1\.0\.0\/22/.test(await matrix.locator('tr.bgp-lost').innerText()) && await matrix.locator('.bgp-taken').count() === 10 && /Simulation/.test(await matrix.innerText()), 'what if the second region fails: one prefix is lost and five move to the other two peers', `${await matrix.locator('tr.bgp-lost').count()} ${await matrix.locator('.bgp-taken').count()}`);
+await firePolls(page);
+check(await matrix.locator('tr.bgp-lost').count() === 1, 'the simulation stays across a poll');
+await matrix.locator('button', { hasText: 'Switch all on' }).click();
+check(await matrix.locator('.bgp-taken, tr.bgp-lost, .bgp-sim').count() === 0 && actions.length === 0, 'switching all on ends it, and nothing was ever sent to the router');
+await page.locator('.bgp-failures li', { hasText: 'xfrm0 + xfrm1' }).locator('button').click();
+check(await matrix.locator('tr.bgp-lost').count() === 1 && /10\.0\.0\.0\/22/.test(await matrix.locator('tr.bgp-lost').innerText()), 'a failure in the list can be simulated');
+await matrix.locator('button', { hasText: 'Switch all on' }).click();
+await page.locator('#bgp-tab-sessions').click();
+check(await page.locator('.bgp-compare thead th').count() === 5 && await page.locator('.bgp-compare .bgp-differs').count() === 0, 'the sessions side by side; alike sessions have nothing highlighted', String(await page.locator('.bgp-compare .bgp-differs').count()));
+
+console.log('\n== learned routes by prefix ==');
+await page.locator('#bgp-tab-routes').click();
+check(await page.locator('.bgp-prefixes tr.bgp-prefix-row').count() === 11 && /2 standing by \(longer AS path\)/.test(await page.locator('.bgp-prefixes').innerText()), 'one row per prefix, with what BIRD decided');
+await page.locator('.bgp-prefix-row').nth(1).locator('button[aria-expanded]').click();
+check(await page.locator('.bgp-prefix-paths .rt-path-row').count() === 4, 'a row opens to its paths with every column', String(await page.locator('.bgp-prefix-paths .rt-path-row').count()));
+await page.locator('.bgp-view button', { hasText: 'Every path' }).click();
+check(await page.locator('.routes-table tbody tr').count() === 40, 'every path, one row each', String(await page.locator('.routes-table tbody tr').count()));
+
 console.log('\n== protocol filters ==');
 const protoCard = page.locator('.card', { has: page.locator('.card-header', { hasText: 'BIRD protocols' }) });
+await protoCard.locator('.bgp-help summary').evaluate(s => s.click());
 check(await cfgCard.evaluate(e => e.closest('.bgp-panel')?.id) === 'bgp-panel-config' && await protoCard.evaluate(e => e.closest('.bgp-panel')?.id) === 'bgp-panel-protocols', 'the configuration and the BIRD protocols are sections of their own');
 const importChip = protoCard.locator('button.cfg-chip-link', { hasText: 'bgp_azure_import' }).first();
 const importTip = await importChip.getAttribute('title');
@@ -153,7 +191,7 @@ check(/RFC 8212/.test(await protoCard.locator('.bgp-types dd', { hasText: 'One s
 check(await protoCard.locator('.bgp-types').count() === 1 && (await protoCard.locator('.bgp-legend').innerText()).split('RFC 8212').length === 2, 'and it appears only there');
 check(/RFC 8212/.test(await protoCard.locator('tbody td span[title]', { hasText: 'BGP' }).first().getAttribute('title')), 'the BGP Type cell\'s tooltip has it too');
 check(/Linux routing table/.test(await protoCard.locator('tbody td span[title]', { hasText: 'Kernel' }).first().getAttribute('title')), 'a Type cell carries the same explanation as a tooltip');
-check(await protoCard.locator('.bgp-legend').evaluate(e => e.getBoundingClientRect().bottom <= e.parentElement.querySelector('table').getBoundingClientRect().top + 1), 'and it comes before the list');
+check(await protoCard.locator('.bgp-legend').evaluate(e => e.getBoundingClientRect().bottom <= e.closest('.card').querySelector('table.table-hover').getBoundingClientRect().top + 1), 'and it comes before the list');
 check(await protoCard.locator('table.table-hover > thead th[title]').count() === 8, 'every column heading has a tooltip');
 await importChip.click();
 await page.waitForTimeout(300);
@@ -199,7 +237,7 @@ check(/BIRD's default/.test(await flowSvg.locator('.flow-tag[data-edge="direct1:
 await flowSvg.locator('.flow-tag.link', { hasText: 'bgp_azure_import' }).click();
 await page.waitForTimeout(300);
 check((await onShow()).join() === 'bgp-panel-config' && (await page.locator('.cfg-hit').allInnerTexts()).some(t => /filter bgp_azure_import/.test(t)), 'a click on a filter tag opens the configuration at that filter');
-await page.locator('#bgp-tab-overview').click();
+await page.locator('#bgp-tab-protocols').click();
 await flowSvg.locator('.flow-lane', { hasText: '×4' }).click();
 check(await flowSvg.locator('.flow-lane').count() === 8 && await flowSvg.locator('.flow-edge').count() === 14, 'a click on the group shows its four sessions with their own edges');
 await firePolls(page);

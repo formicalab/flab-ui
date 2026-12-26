@@ -124,69 +124,86 @@ it reads the committed config, so edits staged earlier in the session are not in
   editing a default route; see [configuration-change limitations](../architecture.md#configuration-change-limitations).
 
 ## BGP tab
-Status of BIRD 3 (`flab.bgp`), plus its configuration file, read only. Stat cards on top (sessions established, prefixes learned (and paths),
-prefixes announced, multipath (ECMP) share, kernel sync, BIRD version/uptime), then Tabler's settings layout (`core/sections.js`, prefix `bgp`) with
-the sections listed on the left in groups: **BIRD** (Overview, Protocols, Configuration), **Peers** (one section per peer) and **Routes** (Learned routes,
-Announced routes). When BIRD is not running the page shows that and the Configuration section.
-- **Overview:** the daemon and memory cards, the topology and the health card (below).
-- **Protocols:** the protocols card opens with a **flow diagram** following the BIRD guide ("Protocols and channels"):
-  each protocol is a lane joined to a routing table (`master4`, ...) by a channel with two filters; what lies outside BIRD
-  (kernel, interfaces, neighbor AS) is to the left, the table to the right.
+Status of BIRD 3 (`flab.bgp`), plus its configuration file, read only. Four stat cards on top (sessions established,
+prefixes learned and paths, prefixes announced, kernel sync with the multipath share), then Tabler's settings layout
+(`core/sections.js`, prefix `bgp`). When BIRD is not running the page shows that and the Configuration section.
+
+| Group | Section | What it shows |
+|-------|---------|---------------|
+| Overview | How routes flow | a health line, both directions of the routes through the router, the findings |
+| Failover | Who carries what | each prefix against each peer, the what-if, what each failure would do, next hops per peer |
+| Sessions | All sessions, one per peer | the topology and the sessions side by side; each session in detail |
+| Routes | Learned routes, Announced routes | what came in and what goes out |
+| BIRD | Protocols, Configuration, Daemon | the protocol instances, `/etc/bird.conf`, the daemon and its memory |
+
+Peers, filters, prefixes, IPsec tunnels and the kernel's routes are links, and **Back** returns to where you were.
+
+- **How routes flow** (`bgp/story.js`): *learned* (neighbors → sessions → import filter → BIRD table → Linux kernel)
+  and *announced* (the export filter back to the neighbors), with packet dots moving the way the routes do and each
+  stage a link: the failover matrix, the sessions, the filter in the configuration, the routes, the protocols, table
+  `main` of the Routes tab. A banner above gives the health in one line.
+- **Who carries what** (`bgp/failover.js`): one row per prefix, one column per peer: ● in use (installed in the
+  kernel), ○ standing by (with the AS path length), – not offered. A cell or a prefix explains BIRD's choice. The
+  switches in the column headings simulate failures: BIRD's selection rules (`bgp/routemodel.js`, applied by
+  `bgp/simulate.js`) run again without those peers, and each prefix says whether it stays, keeps fewer paths, moves
+  or becomes unreachable through BGP. **Nothing is sent to the router**, and what the neighbors would advertise after a
+  real failure is not known. Below, a list gives the outcome of each single failure and of losing every peer that
+  offers a prefix (with a Simulate button), then how many prefixes each peer is an installed next hop for.
+- **All sessions** (`bgp/sessions.js`): the topology (this router, one node per peer, one per neighbor AS, with packet
+  dots while a session is up) and a side-by-side table; a value that most sessions do not have is highlighted.
+- **One section per peer** (`bgp/peer.js`): the session drawn end to end (this router, the tunnel with its IPsec link,
+  the neighbor), the hold, keepalive and send-hold timers as rings with the routes received, announced and best; the
+  session facts (a session that is down shows its last error and the next connect attempt); the capabilities of both
+  sides (the ones only one side offers are named and dimmed, which is normal); one routing block per channel with the
+  BIRD route-change statistics; and the peer's own block of the configuration, highlighted, with buttons that open the
+  protocol block, template and filters in the Configuration section. The header holds the **actions** (below).
+- **Learned routes** (`bgp/routes.js`): **By prefix**, one row per prefix with each peer's path as a pill (best, ECMP,
+  backup), what BIRD decided ("2 in use · 2 standing by (longer AS path)") and the best AS path; a row opens to all
+  its columns. **Every path** is one sortable table: status, peer, next hop, interface, AS path chips (prepending
+  collapses to `65520 ×2`), origin, local pref, MED and communities (the last two only when some path has them) and
+  since. The filter, peer selector and "Best paths only" apply to both; at most 400 rows are drawn until **Show all**.
+  **A click on a prefix opens a drawer that explains BIRD's choice**: one card per route (BGP paths and routes of other
+  protocols such as a static blackhole) with the values BIRD compares and, for each one not chosen, the rule it lost
+  on, or why it is installed next to the best path (it ties on every rule except the router ID, which BIRD ignores for
+  multipath). The rules are BIRD's, in order: route preference, local preference, AS path length, origin, MED (only
+  between paths of the same neighboring AS), eBGP over iBGP, router ID. The distance to the boundary router is not
+  reported by BIRD, so it is not shown.
+- **Announced routes:** prefix x peer matrix plus export-filter results per peer. **Announced now** is how many routes
+  the peer is sent at this moment; the columns after it (considered, blocked by filter, rejected, accepted, and a bar of
+  where they went) are BIRD's counters of export *updates* since the session came up, so a route that is sent again (a
+  route refresh, a changed attribute, a refeed of the table) counts again and each session has its own age: they differ
+  from peer to peer and are larger than the number of routes. A note under the table says so.
+- **Protocols** (`bgp/system.js`, `bgp/flow.js`): a **flow diagram** following the BIRD guide ("Protocols and
+  channels"): each protocol is a lane joined to a routing table (`master4`, ...) by a channel with two filters; what
+  lies outside BIRD (kernel, interfaces, neighbor AS) is to the left, the table to the right.
   - Two splines per channel, **→ import** and **← export**, as thick as the number of routes written above the lane;
     **a click on a count lists those routes** in a drawer, where a prefix opens the route-choice drawer.
   - Each spline carries its filter: the name of a named one (a click shows it in the Configuration section), `accept all`,
     `reject all`, or **`default`** when the file sets no `import` or `export` (import all and export none, except for
-    external BGP and L3VPN). A blocked direction is a short dashed stub ending in a gray ✕. Without a readable file nothing
-    is called a default.
+    external BGP and L3VPN). A blocked direction is a short dashed stub ending in a gray ✕. Without a readable file
+    nothing is called a default.
   - Device and BFD have no channel. Unnamed protocols are matched by BIRD's generated name (`kernel1`, `static1`).
   - Alike BGP sessions (same channels, filters, neighbor AS and template) share one lane (`azure_xfrm ×4`) that a click
     expands; a click on a single protocol's lane goes to its row in the table.
 
-  Below the diagram, a legend and the table: every instance with its state, table, route counts, preference and filter
-  chips (tooltips explain them; a filter defined in the file opens the configuration at its source). A legend explains each
-  protocol type the router runs, and every column heading has a tooltip.
-- **Configuration** (a card; shown with the "BIRD is not running" message too, since the file is the first
-  place to look): `/etc/bird.conf` with line numbers, comments dimmed and a **Jump to** row (every protocol, template
-  and filter; a click highlights its lines and scrolls to them). The badges say the size, the modification time and
-  whether **BIRD has read the file since it was last changed** (the file's time against BIRD's "last reconfiguration").
-  **Check** runs `birdc configure check`, which parses the file without applying it, and shows BIRD's own answer
-  with the line number of an error. Secrets never reach the browser: the backend replaces what follows `password` and
-  `secret` with `"<redacted>"` and says how many it hid. Nothing edits the file.
-- **Topology:** this router, one node per peer, remote AS node (peers are grouped by neighbor AS). The router
-  node lists what its peers actually receive ("Announces"), whichever BIRD protocol produced it. Flex boxes plus
-  SVG connectors (with moving packet dots while a session is Established). Each peer keeps one color (`pc-0..5`) across every
-  table on the page; colors are assigned on first sight and never reshuffled when other peers come and go
-  (more than 6 peers reuse the least-used color). The connector math needs equal-height, touching peer cells
-  (see the comment in `routing/bgp/topology.js`).
-- **Health** (findings from the backend and a review of the configuration file) and **active next hops per
-  peer** (how many prefixes use each peer as an installed next hop).
-- **One section per peer** (its card): session (state, neighbor/local AS, session type, interface, hold/keepalive/send-hold
-  timers as remaining-time bars; a session that is down shows its last error and the next connect attempt),
-  capability comparison for both directions (rows where only one side offers a capability are highlighted),
-  one routing block per channel (ipv4, ipv6, ...: state, filters, route counts) and the BIRD route-change
-  statistics. A **Configuration** block says where the peer is defined (lines of the file) and which template it
-  inherits, with buttons (Protocol block, Template, Filter) that put the Configuration section on show with that block highlighted.
-  The header holds the **actions** (below).
-- **Learned routes:** every BGP path grouped by prefix. Status is Best, ECMP (installed in the kernel as an
-  equal-cost next hop) or Backup. Columns: peer, next hop, interface, AS path chips (prepending collapses to
-  `65520 ×2`), origin, local pref, MED and communities (the last two only appear when some path has them),
-  since. Filter, peer selector, "Best paths only", sortable columns. At most 400 paths are drawn until
-  **Show all** is pressed. **A click on a prefix opens a drawer that explains BIRD's choice**: one card per route
-  for that prefix (BGP paths and routes of other protocols such as a static blackhole) with the values BIRD compares
-  and, for each one not chosen, the rule it lost on ("AS path length: 1 against 3"), or why it is installed next
-  to the best path (it ties on every rule except the router ID, which BIRD ignores for multipath). The rules are
-  the ones of the BIRD documentation in order: route preference, local preference, AS path length, origin, MED
-  (only between paths of the same neighboring AS), eBGP over iBGP, router ID. The distance to the boundary router
-  is not reported by BIRD, so it is not shown. The drawer is a snapshot of the poll it was opened from.
-- **Announced routes:** prefix x peer matrix plus export-filter results per peer. **Announced now** is how many routes the
-  peer is sent at this moment; the columns after it (considered, blocked by filter, rejected, accepted) are BIRD's counters
-  of export *updates* since the session came up, so a route that is sent again (a route refresh, a changed attribute, a
-  refeed of the table) counts again and each session has its own age: they differ from peer to peer and are larger than the
-  number of routes. A note under the table says so, and each heading has a tooltip. The routes that BIRD did not learn through BGP (the
-  `direct` routes of the tunnel interfaces, the `static` blackhole aggregate, ...) are not a card of their own: they are listed
-  **under the row of the protocol that made them** in the BIRD protocols table (prefix, kind, the device it points at,
-  whether the kernel has it), behind an arrow before the protocol's name that hides or shows them (a protocol with eight routes or fewer starts
-  open; what the user hides is remembered across polls).
+  Then a fold, **How to read this** (each protocol type the router runs, the routes of a protocol, the filter badges),
+  and the table: every instance with its state, table, route counts, preference and filter chips. The routes that BIRD
+  did not learn through BGP (the `direct` routes of the tunnel interfaces, the `static` blackhole aggregate, ...) are
+  listed under the row of the protocol that made them, behind an arrow that hides or shows them (a protocol with eight
+  routes or fewer starts open; what the user hides is remembered across polls).
+- **Configuration** (`bgp/config.js`; shown with the "BIRD is not running" message too, since the file is the first
+  place to look): `/etc/bird.conf` with line numbers and syntax highlighting (`bgp/highlight.js`, a small tokenizer: a
+  word it does not know stays plain). The name of a filter, template or constant goes to its definition, a neighbor
+  address or protocol name to its session. An **outline** lists protocols, templates, filters, functions and constants,
+  and **Hide comments** leaves only the code. The badges say the size, the modification time and whether **BIRD has
+  read the file since it was last changed**. **Check** runs `birdc configure check`, which parses the file without
+  applying it, shows BIRD's answer and marks the line of an error. Secrets never reach the browser: the backend
+  replaces what follows `password` and `secret` with `"<redacted>"` and says how many it hid. Nothing edits the file.
+- **Daemon:** BIRD's version, router ID, uptime, table size and memory by pool.
+
+Each peer keeps one color (`pc-0..5`) across the whole tab; colors are assigned on first sight and never reshuffled when
+other peers come and go (more than 6 peers reuse the least-used color). The topology's connector math needs equal-height,
+touching peer cells (see the comment in `routing/bgp/topology.js`).
 
 **Peer actions** (a login that may call `flab.bgp action`; each asks first and says what it will do, then shows
 BIRD's answer): *Refresh in* (`reload bgp in`: the peer sends its routes again, the import filter is applied
@@ -195,13 +212,11 @@ Established; *Restart* and *Disable* (`restart`, `disable`), which drop the sess
 *Enable* for a protocol that was disabled (the only action it offers). A disabled protocol stays disabled until
 enabled or until BIRD restarts.
 
-**Configuration review** (in the Health card, from the file and the live sessions): the file is newer than BIRD's
-last reconfiguration; a BGP protocol in the file that BIRD does not run; for the external sessions, `import all` or
-`export all`, no route limit (`import limit` or `receive limit`) and no TCP authentication (`password` or
-`authentication md5|ao`), each naming all the sessions it applies to. Settings are resolved through the template a
-protocol inherits (`from`), the protocol's own value winning. Live findings added with it: a channel that is not
-UP although the session is Established, an Established session that imported no route, and a hold time shorter than
-three keepalive intervals.
+**Health findings** (How routes flow): those of the backend; the review of the configuration file (the file is newer
+than BIRD's last reconfiguration; a BGP protocol in the file that BIRD does not run; for the external sessions,
+`import all` or `export all`, no route limit (`import limit` or `receive limit`) and no TCP authentication (`password`
+or `authentication md5|ao`), each naming all the sessions it applies to, resolved through the template a protocol
+inherits); and the prefixes that only some peers offer, which would have no BGP route if all of those failed.
 
 Notes:
 - **Everything is derived from live data on every poll** (10 s): peers, channels, routes, announcements
@@ -213,4 +228,6 @@ Notes:
 - BIRD's **kernel protocol re-exports the whole table every `scan time`**, so its "Export updates received" grows on every
   scan. This is normal; do not report these counters as churn.
 - Findings are computed in the backend: sessions not Established, best routes missing from the kernel, prefixes learned
-  from only one peer, import-filter drops, graceful-restart mismatch, peers receiving no announcement.
+  from only one peer, import-filter drops, graceful-restart mismatch, peers receiving no announcement, a channel that
+  is not UP although the session is Established, an Established session that imported no route, and a hold time shorter
+  than three keepalive intervals.

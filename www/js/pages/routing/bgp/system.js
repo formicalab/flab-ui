@@ -4,9 +4,9 @@ import { h } from '../../../core/dom.js';
 import { icon } from '../../../core/icons.js';
 import { badge, cardHead, datagrid, muted } from '../../../core/ui.js';
 import { appLocale, fmtBytes, fmtNum, fmtSpan } from '../../../core/format.js';
-import { bar, badgeButton } from '../parts.js';
-import { peerLabel } from './util.js';
+import { badgeButton } from '../parts.js';
 import { reviewConfig, configOf, findBlock } from './configmodel.js';
+import { coverage } from './simulate.js';
 import { localRoutesTable } from './announced.js';
 import { flowView } from './flow.js';
 import { showFilterSource } from './config.js';
@@ -20,28 +20,16 @@ const LOCAL_OPEN_MAX = 8;
 const LEVEL_ICON = { good: 'check-circle', info: 'info-circle', warn: 'exclamation-triangle', bad: 'x-circle' };
 const LEVEL_TEXT = { good: 'text-success', info: 'text-info', warn: 'text-warning', bad: 'text-danger' };
 
-// How many prefixes use each peer as an installed (active) next hop: shows how traffic is spread.
-function nextHopShare(data) {
-  const total = new Set(data.paths.map(p => p.prefix)).size;
-  if (!total) return null;
-  const installed = new Map();
-  for (const r of data.paths) if (r.in_kernel) installed.set(r.peer, (installed.get(r.peer) ?? 0) + 1);
-  return h('div', { className: 'share card-body border-top vstack gap-2' },
-    h('div', { className: 'subheader' }, t('Active next hops per peer')),
-    data.peers.map(p => {
-      const active = installed.get(p.name) ?? 0;
-      return h('div', { className: 'row g-2 align-items-center' },
-        h('div', { className: 'col-12 col-sm-4' }, peerLabel(data, p.name)),
-        h('div', { className: 'col-8 col-sm-5' }, bar(active, total, active ? 'success' : 'danger', t('{name}: prefixes with an installed next hop', { name: p.name }))),
-        h('div', { className: 'col-4 col-sm-3 text-end small text-secondary', title: t('Prefixes for which this peer is an installed next hop') }, `${active} / ${total}`));
-    }),
-    h('div', { className: 'text-secondary small' }, t('Prefixes whose traffic can leave through each peer (equal-cost multipath).')));
+// The findings of the backend, of the review of the configuration file (configmodel.js) and of the peers that offer each
+// prefix (simulate.js).
+export function healthFindings(data) {
+  const partial = coverage(data).map(g => ({ level: 'info', text: tn('{prefixes} is offered only by {peers}: if they all fail, BGP has no other path to it.', '{prefixes} are offered only by {peers}: if they all fail, BGP has no other path to them.', g.prefixes.length, { prefixes: g.prefixes.join(', '), peers: g.peers.join(', ') }) }));
+  return [...data.findings, ...reviewConfig(data), ...partial];
 }
 
-// Health card: the backend's findings list (data.findings, computed server-side) and the review of the configuration file
-// (configmodel.js) under a verdict badge that summarizes the worst level, followed by the next-hop distribution.
+// Health card: the findings under a verdict badge that summarizes the worst level.
 export function healthCard(data) {
-  const f = [...data.findings, ...reviewConfig(data)];
+  const f = healthFindings(data);
   const bad = f.filter(x => x.level === 'bad').length, warn = f.filter(x => x.level === 'warn').length;
   const verdict = bad ? badge(tn('{n} problem', '{n} problems', bad), 'danger') : warn ? badge(tn('{n} warning', '{n} warnings', warn), 'warning') : badge(t('Healthy'), 'success');
   return h('div', { className: 'card h-100' },
@@ -49,8 +37,7 @@ export function healthCard(data) {
     h('div', { className: 'card-body' },
       h('ul', { className: 'findings list-unstyled vstack gap-2 mb-0' }, f.length
         ? f.map(x => h('li', { className: `${x.level} d-flex align-items-start gap-2` }, h('span', { className: `${LEVEL_TEXT[x.level] ?? 'text-info'} flex-shrink-0 d-inline-flex pt-1` }, icon(LEVEL_ICON[x.level] ?? 'info-circle', 17)), h('span', {}, x.key ? t(x.key, x.vars) : t(x.text))))
-        : h('li', { className: 'info text-secondary' }, t('No findings.')))),
-    nextHopShare(data));
+        : h('li', { className: 'info text-secondary' }, t('No findings.')))));
 }
 
 // "N in · N out · N best" for a channel's route counters, or a dash when BIRD reports none.
@@ -183,7 +170,7 @@ export function protocolsCard(data, state, rerender) {
   ];
   // The kinds of protocol this router runs, in the order the table lists them, each with what it is for.
   const kinds = [...new Set(data.protocols.map(p => p.proto))];
-  const legend = h('div', { className: 'bgp-legend card-body border-bottom small vstack gap-2' },
+  const legend = h('div', { className: 'bgp-legend small vstack gap-2 pt-2' },
     h('div', {}, h('b', {}, t('Type:')), ' ', t('what each protocol on this router is for.')),
     h('dl', { className: 'bgp-types row g-2 mb-0' }, kinds.flatMap(k => [h('dt', { className: 'col-sm-2 col-xxl-1 fw-normal' }, badge(k, '')),
       h('dd', { className: 'col-sm-10 col-xxl-11 mb-0 text-secondary' }, TYPE_HELP[k] ? t(TYPE_HELP[k]) : t('No description available.'), TYPE_NOTE[k] ? [' ', h('span', { className: 'bgp-note text-decoration-underline' }, t(TYPE_NOTE[k]))] : null)])),
@@ -196,7 +183,8 @@ export function protocolsCard(data, state, rerender) {
   return h('div', { className: 'card' },
     cardHead({ iconName: 'signpost-split', title: t('BIRD protocols'), subtitle: `${tn('{n} instance', '{n} instances', data.protocols.length)} · ${tn('{n} local route', '{n} local routes', data.local.length)}` }),
     flowView(data, state, rerender),
-    legend,
+    h('details', { className: 'bgp-help card-body border-bottom py-2', open: Boolean(state.protoHelp), ontoggle: e => { state.protoHelp = e.target.open; } },
+      h('summary', { className: 'fw-medium' }, t('How to read this')), legend),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover' },
       h('thead', {}, h('tr', {}, heads.map(([c, tip]) => h('th', { title: tip }, c)))),
       h('tbody', {}, rows))));
@@ -220,6 +208,10 @@ export function daemonCard(data) {
 // A bar width in percent of `max`, clamped to 0..100 so that a malformed number never reaches the style attribute as text.
 const barPercent = (value, max) => Math.min(100, Math.max(0, Number(value) / max * 100)) || 0;
 
+// The pools `birdc show memory` names, which the page shows in the user's language (another name is shown as BIRD says it).
+const MEMORY_POOLS = new Set(['Routing tables', 'Route attributes', 'ROA tables', 'Protocols', 'Current config', 'Standby memory', 'Total']);
+const poolName = name => (MEMORY_POOLS.has(name) ? t(name) : name);
+
 // BIRD memory by pool: stacked bars of effective (used) bytes plus allocator overhead, all scaled to the
 // largest pool so they are comparable; the "Total" row has no bar, only the text.
 export function memoryCard(data) {
@@ -229,9 +221,9 @@ export function memoryCard(data) {
   return h('div', { className: 'card h-100' },
     cardHead({ iconName: 'cpu', title: t('BIRD memory'), subtitle: total ? t('{size} in use', { size: fmtBytes(total.effective) }) : null }),
     h('div', { className: 'card-body' }, h('div', { className: 'vstack gap-2' }, rows.map(m => h('div', { className: `membar row g-2 align-items-center${m.name === 'Total' ? ' fw-semibold border-top pt-2' : ''}` },
-      h('div', { className: 'col-6 col-sm-3' }, m.name),
+      h('div', { className: 'col-6 col-sm-3' }, poolName(m.name)),
       h('div', { className: 'col-12 col-sm-5 order-3 order-sm-2', title: t('{used} used · {overhead} overhead', { used: fmtBytes(m.effective), overhead: fmtBytes(m.overhead) }) },
-        m.name === 'Total' ? null : h('div', { className: 'progress progress-sm', role: 'progressbar', ariaLabel: t('{name}: used memory and allocator overhead', { name: m.name }) },
+        m.name === 'Total' ? null : h('div', { className: 'progress progress-sm', role: 'progressbar', ariaLabel: t('{name}: used memory and allocator overhead', { name: poolName(m.name) }) },
           h('div', { className: 'progress-bar bg-primary', style: `width:${barPercent(m.effective, max)}%` }), h('div', { className: 'progress-bar bg-primary opacity-50', style: `width:${barPercent(m.overhead, max)}%` }))),
       h('div', { className: 'col-6 col-sm-4 order-2 order-sm-3 text-end small text-secondary' }, `${fmtBytes(m.effective)} + ${fmtBytes(m.overhead)}`)))),
     h('div', { className: 'text-secondary small mt-2' }, t('Bars show used memory plus allocator overhead.'))));

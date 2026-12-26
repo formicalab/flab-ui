@@ -7,8 +7,19 @@ import { ORIGINS } from './model.js';
 
 const tr = v => (typeof v === 'string' ? t(v) : v);
 
-// A translated sentence with nodes in place of its {name} placeholders.
-export const rich = (text, parts) => text.split(/\{(\w+)\}/).map((part, i) => (i % 2 ? parts[part] ?? `{${part}}` : part));
+// A translated sentence with nodes in place of its {name} placeholders. A name used twice gets a copy of its node, since a
+// node can only be in one place.
+export const rich = (text, parts) => {
+  const used = new Set();
+  return text.split(/\{(\w+)\}/).map((part, i) => {
+    if (!(i % 2)) return part;
+    const node = parts[part];
+    if (node == null) return `{${part}}`;
+    if (used.has(part)) return node.cloneNode?.(true) ?? node;
+    used.add(part);
+    return node;
+  });
+};
 
 // A small outline badge for a value that is a detail of its row (a rule, a flag, a community). `kind` adds a text color (text-danger).
 export const tag = (text, title = '', kind = '') => h('span', { className: `badge badge-outline user-select-text ${kind}`.trim(), title: title ? t(title) : '' }, tr(text));

@@ -11,7 +11,7 @@ import { icon } from '../../../core/icons.js';
 import { packets } from '../../../core/packets.js';
 import { badge, cardHead } from '../../../core/ui.js';
 import { fmtNum } from '../../../core/format.js';
-import { peerClass, peerColor, peerTitle, isUp, stateKind, isPrivateAs, cmpPrefix, stateDot } from './util.js';
+import { peerClass, peerColor, peerTitle, isUp, stateKind, stateText, isPrivateAs, cmpPrefix, stateDot } from './util.js';
 import { t, tn } from '../../../core/i18n.js';
 
 // SVG namespace for the connector elements, the cap on announced prefixes listed in the router node, and the cap on the further
@@ -104,7 +104,7 @@ function peerNode(data, p) {
           h('div', { className: 'small d-flex gap-2' },
             h('div', { className: 'd-flex align-items-center gap-1', title: t('Routes received from this peer') }, icon('download', 14), fmtNum(sumRoutes(p, 'imported'))),
             h('div', { className: 'd-flex align-items-center gap-1', title: t('Routes announced to this peer') }, icon('upload', 14), fmtNum(sumRoutes(p, 'exported')))),
-          badge(p.state, stateKind(p.state))))));
+          badge(stateText(p.state), stateKind(p.state))))));
 }
 
 // Right node for a remote AS: how many of its peers are up and how many prefixes were learned from them.

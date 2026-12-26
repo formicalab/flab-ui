@@ -116,5 +116,39 @@ const a = { kind: 'bgp', preference: 100, localPref: 100, asPathLength: 1, origi
 check(decidedBy(a, { ...a, routerId: '10.0.0.13' }).rule.id === 'router_id' && decidedBy(a, { ...a }) === null, 'router ID is the last rule; identical paths are not decided');
 check(decidedBy(a, { ...a, med: 5, neighborAs: 2 }) === null, 'MED is not compared between different neighboring ASes');
 
+console.log('== what if peers are gone ==');
+const { simulate, outcome, coverage } = await here('simulate.js');
+const merged = { ...pathsData, paths: pathsData.paths.map(p => ({ ...p, kernel_paths: p.in_kernel && p.prefix === '10.0.0.0/16' ? 2 : 1 })) };
+const rowOf = (rows, prefix) => rows.find(r => r.prefix === prefix);
+let sim = simulate(merged);
+check(j([...rowOf(sim, '10.0.0.0/16').after]) === '["p0","p1"]' && outcome(sim).same === 3, 'nothing gone: what the kernel has now');
+sim = simulate(merged, new Set(['p0']));
+check(rowOf(sim, '10.0.0.0/16').status === 'reduced' && j([...rowOf(sim, '10.0.0.0/16').after]) === '["p1"]', 'one of two equal-cost paths gone: the other carries on', j(rowOf(sim, '10.0.0.0/16').status));
+check(rowOf(sim, '10.8.0.0/16').status === 'moved' && j([...rowOf(sim, '10.8.0.0/16').after]) === '["p1"]', 'the best path gone: the next one takes over');
+sim = simulate(merged, new Set(['p0', 'p1']));
+check(rowOf(sim, '10.0.0.0/16').status === 'moved' && j([...rowOf(sim, '10.0.0.0/16').after]) === '["p3"]' && rowOf(sim, '10.8.0.0/16').status === 'lost', 'the shorter AS path wins over the origin, and a prefix only those two offer is lost', j([...rowOf(sim, '10.0.0.0/16').after]));
+check(j(outcome(sim)) === '{"same":1,"reduced":0,"moved":1,"lost":1}', 'the outcome counts', j(outcome(sim)));
+check(j(coverage(merged).map(g => [g.peers.join('+'), g.prefixes])) === '[["p0+p1",["10.8.0.0/16"]],["p2+p3",["10.9.0.0/16"]]]', 'prefixes that only some peers offer, grouped', j(coverage(merged)));
+
+console.log('== highlighting ==');
+const { highlight } = await here('highlight.js');
+const source = [
+  'define AZURE_AS = 65515;  # the peer',
+  '/* a block',
+  '   comment */',
+  'template bgp azure_vwan { ipv4 { import filter bgp_in; }; }',
+  'filter bgp_in { if net !~ [ 10.0.0.0/16{16,24}, 2001:db8::/32 ] then reject "no"; accept; }',
+  'protocol bgp p1 from azure_vwan { neighbor 10.0.0.12 as AZURE_AS; }',
+  '',
+].join('\n');
+const hl = highlight(source);
+check(hl.lines.map(l => l.map(x => x.text).join('')).join('\n') === source, 'the tokens of each line are the line: no text changes');
+const tok = (line, text) => hl.lines[line - 1].find(x => x.text === text) ?? {};
+check(tok(1, 'define').kind === 'keyword' && tok(1, 'AZURE_AS').kind === 'name' && tok(1, '65515').kind === 'number' && tok(1, '# the peer').kind === 'comment', 'keywords, names, numbers, comments');
+check(tok(2, '/* a block').kind === 'comment' && tok(3, '   comment */').kind === 'comment', 'a block comment over two lines');
+check(tok(5, '10.0.0.0/16{16,24}').kind === 'address' && tok(5, '2001:db8::/32').kind === 'address' && tok(5, '"no"').kind === 'string' && tok(5, '!~').kind === 'operator', 'prefixes with a length range, IPv6, strings, operators', j(hl.lines[4]));
+check(tok(4, 'bgp_in').ref?.kind === 'filter' && tok(6, 'azure_vwan').ref?.kind === 'template' && tok(6, 'AZURE_AS').ref?.kind === 'define' && tok(6, '10.0.0.12').ref?.address === '10.0.0.12' && tok(6, 'p1').ref?.name === 'p1', 'uses of filters, templates and constants, neighbors and protocol names point somewhere', j(hl.lines[5]));
+check(tok(5, 'bgp_in').kind === 'name' && !tok(5, 'bgp_in').ref && hl.defines.get('AZURE_AS') === 1, 'a definition is a name, and constants know their line');
+
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
 console.log('\nall BGP model checks passed');

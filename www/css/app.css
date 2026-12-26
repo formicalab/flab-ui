@@ -60,7 +60,20 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
 .btn.rt-link { min-height: 0; min-width: 0; line-height: inherit; font-size: inherit; box-shadow: none; vertical-align: baseline; }
 @keyframes rt-flash { 0%, 35% { background-color: color-mix(in oklab, var(--tblr-primary) 24%, transparent); } }
 .rt-flash, tr.rt-flash > td { animation: rt-flash 2s ease-out; }
-.rt-configured-only > td { opacity: .6; }
+/* BGP: the stages of "How routes flow" share the width, and the legs between them sit at the icons' height. */
+.bgp-flowrow > .bgp-stage { flex: 1 1 0; min-width: 0; }
+.bgp-flowleg { flex: .35 1 1.5rem; align-items: flex-start; padding-top: .75rem; }
+.bgp-flowleg > .rt-leg { width: 100%; }
+/* The BGP menu has one entry per peer: tighter entries keep it on one screen. */
+.bgp-tab { padding-block: .4rem; }
+/* A peer's actions go under its name when there is no room beside it. */
+.bgp-card > .card-header { flex-wrap: wrap; row-gap: .5rem; }
+.bgp-card > .card-header > .flex-fill { flex-basis: 12rem; }
+@media (max-width: 575.98px) { .bgp-card .card-actions .btn-group > .btn { padding-inline: .375rem; } }
+.bgp-mark { font-size: 1.25rem; line-height: 1; }
+.cfg-ref.btn { min-height: 0; min-width: 0; font: inherit; line-height: inherit; vertical-align: baseline; text-decoration: underline dotted; box-shadow: none; }
+.cfg-snippet { max-height: 18rem; }
+.cfg-outline .list-group-item.active { z-index: 0; }
 
 /* Typography & badge legibility: keep .small at 13px (matching docs/frontend.md), prevent .small .badge from compounding
    below 12px, ensure outline badges stay legible, allow copying monospace badges, and give interactive badges hover/focus cues. */

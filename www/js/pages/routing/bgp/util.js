@@ -60,6 +60,13 @@ export function peerLabels(peers) {
 // Badge kind for a BGP FSM state: only Established is healthy; Idle/Down are failures, the rest
 // (Connect, Active, OpenSent, ...) are transitional.
 export const stateKind = s => s === 'Established' ? 'success' : /idle|down/i.test(s ?? '') ? 'danger' : 'warning';
+// A BGP FSM state as a session's badge shows it. "Established" is said in the singular (the catalog's "Established" counts
+// connections, in the plural).
+export const stateText = s => {
+  if (s !== 'Established') return s;
+  const word = t('established');
+  return word.charAt(0).toUpperCase() + word.slice(1);
+};
 // True when the peer's BGP session is Established.
 export const isUp = p => p.state === 'Established';
 

@@ -118,7 +118,7 @@ export function buildFlow(data, config, open = new Set()) {
     const names = l.members.map(m => m.p.name);
     const up = l.members.filter(m => (m.p.proto === 'BGP' ? m.peer?.state === 'Established' : m.p.state === 'up')).length;
     const state = first.p.proto === 'BGP' ? (l.members.length > 1 ? t('{up} of {total} Established', { up, total: l.members.length }) : (first.peer?.state ?? first.p.info ?? first.p.state))
-      : (first.p.state === 'up' ? 'up' : `${first.p.state}${first.p.info ? ` · ${first.p.info}` : ''}`);
+      : (first.p.state === 'up' ? t('up') : `${first.p.state}${first.p.info ? ` · ${first.p.info}` : ''}`);
     const lane = {
       key: l.group ? l.groupKey : names[0], names, group: l.group, member: l.member, groupKey: l.groupKey, sessions: l.sessions,
       label: l.group ? commonName(names) : names[0], type: first.p.proto, sub: `${first.p.proto} · ${state}`,

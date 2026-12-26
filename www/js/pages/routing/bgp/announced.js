@@ -46,6 +46,15 @@ const FILTER_COLS = [
   ['accepted', 'Accepted', 'Of those, the updates that were sent to the peer, counted each time, so one route can add several'],
 ];
 
+// How a route blocked, refused or sent share of the considered updates looks as a stacked bar.
+function funnel(s) {
+  const total = s.received || 0;
+  if (!total) return muted('–');
+  const part = (value, tone, label) => (value ? h('div', { className: `progress-bar bg-${tone}`, style: `width:${(value / total * 100).toFixed(1)}%`, title: `${label}: ${value}` }) : null);
+  return h('div', { className: 'progress progress-separated bgp-funnel', style: 'min-width: 8rem', role: 'img', ariaLabel: t('{filtered} blocked, {rejected} rejected, {accepted} sent of {received} considered', { filtered: s.filtered ?? 0, rejected: s.rejected ?? 0, accepted: s.accepted ?? 0, received: total }) },
+    part(s.filtered, 'orange', t('Blocked by filter')), part(s.rejected, 'secondary', t('Rejected')), part(s.accepted, 'green', t('Accepted')));
+}
+
 // One row per peer and channel. "Announced now" is how many routes the peer is sent at this moment; the other columns are BIRD's
 // counters of export updates, cumulative since the session came up, so they differ from peer to peer (each session has its own age,
 // refreshes and refeeds) and one route announced again adds to "Accepted" again.
@@ -55,7 +64,8 @@ function filterResults(data) {
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover' },
       h('thead', {}, h('tr', {}, h('th', {}, t('Peer')), h('th', {}, t('Export filter')),
         h('th', { className: 'text-end', title: t('How many routes this peer is sent right now') }, t('Announced now')),
-        FILTER_COLS.map(([, l, tip]) => h('th', { className: 'text-end', title: t(tip) }, t(l))))),
+        FILTER_COLS.map(([, l, tip]) => h('th', { className: 'text-end', title: t(tip) }, t(l))),
+        h('th', { title: t('Of the considered updates: blocked, rejected and sent') }, t('Where they went')))),
       h('tbody', {}, rows.map(({ p, ch }) => {
         const s = ch?.stats?.export_updates ?? {};
         const now = ch?.routes?.exported;
@@ -63,7 +73,8 @@ function filterResults(data) {
           h('td', {}, peerLabel(data, p.name, ch && p.channels.length > 1 ? h('small', { className: 'text-secondary' }, ch.afi) : null)),
           h('td', {}, ch?.output_filter ? badge(ch.output_filter, 'info') : muted(t('none'))),
           h('td', { className: 'text-end fw-semibold' }, now == null ? '–' : fmtNum(now)),
-          FILTER_COLS.map(([k]) => h('td', { className: 'text-end' }, s[k] == null ? '–' : fmtNum(s[k]))));
+          FILTER_COLS.map(([k]) => h('td', { className: 'text-end' }, s[k] == null ? '–' : fmtNum(s[k]))),
+          h('td', {}, funnel(s)));
       })))),
     h('div', { className: 'card-body' }, h('p', { className: 'text-secondary small mb-0', id: 'bgp-export-note' },
       rich(t('"Announced now" is the number of routes the peer is sent at this moment. The four columns after it are counters of export {updates} since the session came up: a route that is sent again (after a refresh, a change of its attributes or a refeed of the table) is counted again, and each session has its own age, so the figures differ from peer to peer and are larger than the number of routes.'), { updates: h('i', {}, t('updates')) }))),

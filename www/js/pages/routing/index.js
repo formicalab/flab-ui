@@ -32,10 +32,14 @@ import { t, tn } from '../../core/i18n.js';
 
 const state = {
   tab: 'routes', paused: false,
-  // BGP tab: routes filter text, selected peer, best paths only, routes table sort, whether every path is drawn.
+  // BGP tab: routes filter text, selected peer, best paths only, routes table sort, whether every row is drawn.
   q: '', peer: 'all', best: false, sort: { key: 'prefix', dir: 1 }, bgpAll: false,
-  // BGP configuration card: scroll position of the file box, the block to jump to and the one highlighted, the last
-  cfgScroll: 0, cfgJump: null, cfgBlock: null, cfgCheck: null,
+  // Learned routes by prefix or every path, the prefixes opened, the sessions switched off in the what-if, and whether
+  // the protocols' explanation is open.
+  routeView: 'prefix', openPrefixes: new Set(), down: new Set(), protoHelp: false,
+  // BGP configuration card: scroll position of the file box, the block to jump to and the one highlighted, hidden
+  // comments, the last check.
+  cfgScroll: 0, cfgJump: null, cfgBlock: null, cfgCheck: null, cfgHide: false,
   // BIRD protocols card: which protocols have their own routes shown or hidden (protocol name -> open); absent = the default.
   protoOpen: new Map(),
   // The groups of BGP sessions that the protocols diagram shows one by one (a set of group keys); absent = one lane for the group.
@@ -47,8 +51,9 @@ const state = {
   form: { dst: '', src: '', iif: '' }, query: null, formError: null, reveal: false, rawOpen: false,
   // The section on show of each tab (the lists on the left, kept across the redraws of the poll).
   rsec: 'lookup', bsec: 'overview',
-  // Set by the command-bar controls: redraw from the cached data, poll again (used by the lookup form), switch tab.
-  rerender: () => {}, reload: () => {}, goTab: () => {},
+  // Set by the command-bar controls: redraw from the cached data, poll again (used by the lookup form), switch tab, and
+  // show a prefix of the main table from the BGP tab.
+  rerender: () => {}, reload: () => {}, goTab: () => {}, openKernel: () => {},
 };
 
 // Whether BIRD is installed, from the last Routes poll (it decides whether the BGP tab is offered).
@@ -127,6 +132,7 @@ const nav = {
     const learned = route?.nexthops.some(n => n.via);
     state.bsec = learned ? 'routes' : route ? 'protocols' : 'overview';
     state.q = learned ? route.prefix : '';
+    if (learned) state.openPrefixes.add(route.prefix);
     state.goTab('bgp');
   },
 };
@@ -266,6 +272,12 @@ export default {
     // Links also change the filters and the tab; the controls follow.
     state.rerender = () => { table.node.value = state.table; family.node.value = state.family; sync(rsearch, state.rq); rerender(); };
     state.goTab = value => { sync(bsearch, state.q); tabs.go(value); };
+    state.openKernel = (prefix = '') => {
+      Object.assign(state, { rsec: 'tbl-main', rq: prefix, family: 'all' });
+      sync(rsearch, prefix);
+      family.node.value = 'all';
+      tabs.go('routes');
+    };
     const best = toggleControl(state, 'best', [t('Best paths only'), t('All paths')], rerender);
     routesNodes.push(rsearch, family.node, table.node);
     bgpNodes.push(bsearch, peer.node, best);
