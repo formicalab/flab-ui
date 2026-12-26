@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.29 - 2026-12-26
+
+### An IPsec Page That Says Where Your Tunnels Lead
+
+- **Overview:** a verdict in words, a map from the router over each tunnel to the networks behind it, *What if a tunnel fails?* (cut off, moved to a BGP standby path, or one path fewer; nothing is changed on the router), a timeline of the coming key renewals, and the connection table.
+- **Follow a packet:** type an address and see the path it takes through the VPN, or that it does not use it.
+- **Compare tunnels:** settings side by side, with the ones that differ highlighted.
+- **Security:** where each tunnel loses points and what would raise its grade.
+- **Tunnel pages and configuration:** a summary in words, Phase 1 and Phase 2 side by side, and each connection with its proposals, tunnels, authentication and secret together. All previous information and actions remain.
+- **Fixes:** a hybrid post-quantum key exchange (`ake1`…`ake7`) is no longer scored as classical, and whether strongSwan should be running is read from `/etc/config/ipsec`, not `/etc/config/swanctl`.
+
+The networks, *Follow a packet* and standby paths need the Routing module; without it the page shows the tunnels alone.
+
 ## 0.2.28 - 2026-12-26
 
 ### A Routing Page You Can Follow
