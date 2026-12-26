@@ -49,6 +49,7 @@ let installedIds = new Set();
 // Whether links into optional modules can be offered.
 export const toolboxAvailable = () => installedIds.has('toolbox');
 export const dhcpAvailable = () => installedIds.has('dhcp');
+export const interfacesAvailable = () => installedIds.has('interfaces');
 export const ipsecAvailable = () => installedIds.has('ipsec');
 export const routingAvailable = () => installedIds.has('routing');
 export const metricsAvailable = () => installedIds.has('metrics');

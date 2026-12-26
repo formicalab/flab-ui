@@ -247,12 +247,13 @@ check(/^voip\b/.test(await reachOf(rBh)), 'a route in a named table shows that t
 const tileText = (await page.locator('.tile:has(.label:text-is("Static routes"))').innerText()).replace(/\s+/g, ' ').trim();
 check(/static routes 5 4 installed · 0 not installed · 1 disabled/i.test(tileText), 'one card counts the routes: configured, installed, not installed, disabled', tileText);
 check(mock.configReads >= 1 && mock.networkGets.length === 0 && !(await page.locator('main').innerHTML()).includes(SECRET), 'in the mock too the config is read through flab.network config only, and a secret is never in the page', JSON.stringify(mock.networkGets));
-check((await page.locator('.rt-tab .fw-medium').allInnerTexts()).map(t => t.trim()).join() === 'Next-hop lookup,Policy rules,Routing tables,Static routes,Routes', 'the sections are listed on the left');
-const order = await page.evaluate(() => ['.rt-how', '.rt-rules', '.rt-tables', '.rt-static', '.rt-routes'].map(s => document.querySelector(s)).map((n, i, all) => i === 0 || Boolean(all[i - 1].compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)));
-check(order.every(Boolean), 'the sections follow the lookup: how it works, policy rules, routing tables, static routes, final list', JSON.stringify(order));
+const sections = (await page.locator('.rt-tab .fw-medium').allInnerTexts()).map(t => t.trim()).join();
+check(/^Where does a packet go\?,Rules,main,.*,Interfaces,Static routes,All routes$/.test(sections), 'the sections are listed on the left', sections);
+const order = await page.evaluate(() => ['.rt-how', '.rt-rules', '.rt-table-head', '.rt-static', '.rt-routes'].map(s => document.querySelector(s)).map((n, i, all) => i === 0 || Boolean(all[i - 1].compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)));
+check(order.every(Boolean), 'the sections follow the kernel: how it works, the rules, the tables, static routes, all routes', JSON.stringify(order));
 const topTiles = await page.locator('.fl-summary .tile .label').allTextContents();
-check(topTiles.includes('Static routes') && topTiles.length >= 7 && await page.locator('.rt-static-section .tile').count() === 0, 'the static-route card is with the other cards at the top', topTiles.join('|'));
-check(/Where static routes fit[\s\S]*Consulted by/.test(await page.locator('.rt-how').innerText()) && await page.locator('.rt-static > p').count() === 1, 'the static-route description is part of "How the kernel picks a route"');
+check(topTiles.includes('Static routes') && topTiles.length === 3 && await page.locator('.rt-static-section .tile').count() === 0, 'the static-route card is with the default routes at the top', topTiles.join('|'));
+check(/Where static routes fit[\s\S]*Consulted by/.test(await page.locator('.rt-static .rt-static-how').innerText()), 'the Static routes section explains where they fit');
 check(await page.locator('.rt-static-table button[aria-label="Route settings"] use[href$="#gear"]').count() >= 5 && await page.locator('.rt-static-table input').count() === 0, 'a route has a cogwheel for its options and no input in the table');
 const finalRoutes = await page.locator('.rt-routes tbody').innerText();
 check(/172\.16\.0\.0\/12[\s\S]*disabled/.test(finalRoutes) && /203\.0\.113\.0\/24/.test(finalRoutes),

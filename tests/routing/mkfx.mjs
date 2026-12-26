@@ -104,7 +104,7 @@ function rich() {
     [slug('command -v birdc')]: '/usr/sbin/birdc\n',
     [slug('pidof charon')]: '1234\n',
     'uci_network.json': JSON.stringify(UCI_NETWORK),
-    'files.json': JSON.stringify({ '/etc/iproute2/rt_tables': RT_TABLES }),
+    'files.json': JSON.stringify({ '/etc/iproute2/rt_tables': RT_TABLES, '/proc/sys/net/ipv4/ip_forward': '1\n', '/proc/sys/net/ipv6/conf/all/forwarding': '1\n', '/proc/sys/net/ipv4/conf/all/rp_filter': '0\n', '/proc/sys/net/ipv4/fib_multipath_hash_policy': '1\n' }),
   };
   for (const { args, get, fib } of Object.values(LOOKUPS)) {
     if (get === undefined) continue;

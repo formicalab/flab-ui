@@ -41,6 +41,27 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
 @keyframes fl-spin { to { transform: rotate(360deg); } }
 .fl-spin { animation: fl-spin .8s linear infinite; }
 
+/* Routing page. The traffic map: exits in equal rows, so the stretched connectors meet each card's middle. */
+.rt-router { width: min(100%, 12rem); }
+.rt-map-links { width: 6rem; min-height: 6rem; }
+.rt-exits { display: grid; }
+@media (min-width: 992px) { .rt-exits { grid-auto-rows: 1fr; } }
+.rt-exit-name { flex: 0 1 12rem; }
+.rt-exit-dests { flex-basis: 16rem !important; }
+/* `ip` text keeps its line breaks and still wraps. */
+.rt-prewrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The path of a lookup: the legs are as high as the stops' circles, so the line runs through their centers. */
+.rt-stop { max-width: 16rem; min-width: 6rem; }
+.rt-stop .avatar { --tblr-avatar-size: 3.5rem; }
+.rt-leg { height: 3.5rem; min-width: 2rem; }
+.rt-leg-svg { height: .625rem; overflow: visible; }
+.rt-prio { width: 5.5rem; }
+/* In-page links drawn as text, and the flash of the element a link leads to. */
+.btn.rt-link { min-height: 0; min-width: 0; line-height: inherit; font-size: inherit; box-shadow: none; vertical-align: baseline; }
+@keyframes rt-flash { 0%, 35% { background-color: color-mix(in oklab, var(--tblr-primary) 24%, transparent); } }
+.rt-flash, tr.rt-flash > td { animation: rt-flash 2s ease-out; }
+.rt-configured-only > td { opacity: .6; }
+
 /* Typography & badge legibility: keep .small at 13px (matching docs/frontend.md), prevent .small .badge from compounding
    below 12px, ensure outline badges stay legible, allow copying monospace badges, and give interactive badges hover/focus cues. */
 .small, small { font-size: 0.8125rem; }

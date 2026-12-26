@@ -5,48 +5,69 @@ the command bar.
 
 ## Routes tab
 Reads `flab.routing status` (and `network.interface dump` for the logical interface names such as `wan` next to
-`pppoe-wan`). The layout is stat cards and the banner on top, then Tabler's settings
-layout (`core/sections.js`, prefix `rt`): the sections are listed on the left in groups (Lookup, Rules and tables,
-Configuration, Routes) and the one picked is shown on the right. The section stays picked across refreshes. The sections:
-- **Stat cards:** the IPv4 and IPv6 default routes (interface as the value, next hop underneath, "+ N more" when several
-  exist), routes in the main table by family, the routing tables, policy rules (and how many were added beyond the
-  kernel's own), multipath routes and the static routes (see below).
+`pppoe-wan`). Three stat cards (the IPv4 and IPv6 default routes, with "+ N more" when several exist, and the static
+routes) and the banner sit on top, then Tabler's settings layout (`core/sections.js`, prefix `rt`), whose sections
+follow how the kernel decides:
+
+| Group | Section | What it shows |
+|-------|---------|---------------|
+| Ask | Where does a packet go? | the next-hop lookup and the traffic map |
+| Decide | Rules | how the kernel picks a route, the rules of each family, the kernel settings |
+| Tables | one per routing table | what the table is for, who uses it, its routes |
+| Sources | Interfaces, Static routes | where the routes come from, and the static-route editor |
+| Everything | All routes | every route in one sortable, filterable list |
+
+**Links.** Table names, rule numbers, interface names, BIRD routes and static routes are links. They switch to the
+section (or the BGP tab, or open the static-route drawer), scroll to and flash the target, and the browser's **Back**
+returns to where you were (`core/backnav.js`). Back from "All routes" also restores its filters.
+
 - **Banner:** a missing IPv4 default route (warning), a missing IPv6 one (note), a default route that drops
   everything, routes with a next hop that is `dead` or `linkdown`, a truncated list, or `ip` not available.
 - **Next-hop lookup:** a destination, an optional source address and an optional arrival interface (policy rules can
-  depend on both) go in; the kernel's answer comes out: the next hop, the interface, the source address it would
-  use, the matched route (`ip route get ... fibmatch`), its routing table with a "Show this table" button, and the
-  rules that consult that table ("Chosen by"). The answer says what the packet meets: forwarded, a local, broadcast,
-  multicast or anycast address, dropped by a blackhole, unreachable or prohibit route (the kernel only reports these
-  as an error code, so the page names the covering route itself), no route, or only a source-specific route ("fill
-  in From"). An ECMP route lists all its next hops and says the kernel picked one per flow. The raw `ip` output ("What the
-  kernel said") is shown under the answer. Under the lookup card, in the same section, is a plain card, "How the kernel
-  picks a route" (below). The lookup is part of the poll: once a query is set every refresh asks the kernel again, so the
-  answer follows route changes (a failover shows up by itself), and the matched route is highlighted in the list.
-  Polling pauses while a form field has focus; the form's text lives in the page state.
-- **How the kernel picks a route** (a card of the lookup section): rule priority, table and longest-prefix order, the
-  metric, and the cases that end a lookup (blackhole, unreachable and prohibit; `throw` and `suppress_prefixlength`
-  continue).
-- **Policy rules:** every rule of both families in the order the
-  kernel applies them (priority, family, what it
-  matches, what it does) and an "Added by" column. The kernel does not record the author of a rule, so the page
-  infers it and says so in the tooltip: the three kernel rules (0, 32766, 32767), a rule configured in
-  `/etc/config/network` (same family and priority, a `config rule` or `rule6` section; netifd installs it),
-  strongSwan's default (priority 220, table 220, every packet; the tooltip notes when charon is not running, so
-  the rule may be a leftover), and netifd's IPv6 reject rule for a delegated prefix (priority 4200000000 with an
-  `iif`). Anything else is flagged "unknown".
-- **Routing tables:** every table that holds a route or is named by a rule or in `rt_tables` (name, number, what it
-  is for, the rules that consult it, entry counts per family including inactive static configuration). A click selects
-  the table and shows the route list. The kernel stat cards count installed routes only.
-- **Static routes:** the IPv4 and IPv6 tables described below; a route is edited in a side drawer.
-- **Routes:** the routes of the selected table (default: all tables) for the selected family, filtered by text (any
-  destination, next hop, device, logical interface, protocol, ...), sortable by destination, type, next hop,
-  interface, protocol, metric and table. A route shows its type (blackhole, unreachable, prohibit, throw, local,
-  broadcast, ...), every next hop with its weight and interface, protocol, metric, preferred source address, table
-  and details (scope, expiry, `pref`, MTU, `onlink`, `linkdown`, `dead`). Routes with a dead or link-down next hop
-  are tinted. Configured static routes are annotated; disabled, missing or unverified entries also appear, explicitly
-  labeled as configuration rather than active kernel routes. Installed static routes are not duplicated. A long list
-  draws its first 400 rows with a "Show all" button.
+  depend on both) go in; "Try" buttons take addresses from the router's own exits. The kernel's answer comes out: the
+  verdict (forwarded, local, broadcast, multicast or anycast, dropped by a blackhole, unreachable or prohibit route,
+  no route, or only a source-specific route: "fill in From"), a **path** drawn with packet dots (sender, table and rule,
+  exit interface, next hop, destination), a **walk through the rules** and the details (next hop, interface, source
+  address, matched route from `ip route get ... fibmatch`, table, "Chosen by", equal-cost paths, Ping and Traceroute,
+  the raw `ip` text). The walk is worked out in the browser from the listed rules and routes (`trace` in
+  `routing/model.js`): each rule read says whether its conditions matched, its table was empty or had no covering
+  route, a route was suppressed or `throw`, and at the winner which routes covered the address and why one won
+  (longest prefix, then metric). The kernel stays authoritative: when the walk does not reach the route the kernel
+  reported, the page says so. The lookup is part of the poll, so a failover shows up by itself; polling pauses while a
+  form field has focus.
+- **Traffic map** (`routing/map.js`): the main table's destinations grouped by exit (the set of devices its next hops
+  use): the internet (holds a default route), remote networks, VPN tunnels, local networks and what is dropped, with
+  packet dots from this router to each exit (none to a dead or drop exit). A tunnel's own route joins its load-shared
+  exit. Point-to-point peer host routes and the per-interface link-local/multicast entries are left out. A click on a
+  destination looks it up; a click on an exit's name shows the interface. Dots are not drawn when the system asks for
+  reduced motion.
+- **Rules:** first a plain card, "How the kernel picks a route" (rule priority, table and longest-prefix order, the
+  metric, and the cases that end a lookup or continue: blackhole, unreachable, prohibit, `throw`,
+  `suppress_prefixlength`). Then every rule of each family in the order the kernel checks it, in words and as `ip rule`
+  writes it, with the number of routes in its table (a rule to an empty table is faded) and who added it. The kernel
+  does not record that, so the page infers it and says why in the tooltip: the three kernel rules (0, 32766, 32767), a
+  rule configured in `/etc/config/network` (same family and priority), strongSwan's default (priority 220, table 220;
+  noted as a possible leftover when charon is not running), netifd's IPv6 rules (the delegated-prefix guards at
+  5000 to 5003, the reject rule at 4200000000) and its interface-table rules (10000, 20000, 90000 and up). Anything
+  else is "unknown". Last, the kernel settings that affect routing: IPv4 and IPv6 forwarding, the reverse-path filter and
+  how equal-cost paths are shared.
+- **A table section** (main, local, default, 220 and any table that holds a route or is named by a rule or in
+  `rt_tables`): what it is for, the rules that use it, where its routes come from (a bar by origin: connected, static
+  route, interface, BIRD, DHCP, router advertisement, this router, other) and its routes in match order (most specific
+  first, the default route last), IPv4 then IPv6. The IPv6 link-local and multicast entries every interface repeats
+  are folded into one line.
+- **Interfaces:** a card per logical interface: connected, delegated and assigned prefixes, its default route (or
+  "turned off" for `defaultroute 0`), table, metric, static routes and the routes that leave through it by origin; then
+  the programs that add routes and rules (netifd, BIRD, strongSwan). Two interfaces on one device (`wan`, `wan6`) keep
+  the routes of their own address families.
+- **Static routes:** the IPv4 and IPv6 tables described below, with a card explaining where static routes fit. A table
+  view's "configured static" badge opens the same drawer.
+- **All routes:** every table (or the one selected in the command bar) for the selected family, filtered by text (any
+  destination, next hop, device, logical interface, protocol, ...), sortable. A route shows its type, every next hop
+  with its weight and interface, protocol, metric, preferred source address, table and details (scope, expiry,
+  `pref`, MTU, `onlink`, `linkdown`, `dead`). Routes with a dead or link-down next hop are tinted; configured static
+  routes that are disabled, missing or unverified are faded and labeled. A long list draws its first 400 rows with a
+  "Show all" button. The command-bar filters also apply to the table sections.
 
 Static routes are applied when Save and apply commits the network configuration; netifd installs enabled routes while
 their interface is up. They have no special precedence over connected, DHCP or BGP routes: a static route is an entry in a
@@ -95,7 +116,7 @@ it reads the committed config, so edits staged earlier in the session are not in
   for later; untouched pre-existing missing routes do not block unrelated changes. Adding, removing, disabling or changing a **default route** (a zero prefix in the
   main table, blackhole defaults included) first shows a confirmation that says what it does to the way out.
 - Polling pauses while the drawer is open, there are unsaved edits or a save is running.
-- Out of scope: policy rules (`rule`, `rule6`, shown on the Routes tab) and routes learned by a daemon, DHCP or the kernel.
+- Out of scope: policy rules (`rule`, `rule6`, shown in the Rules section) and routes learned by a daemon, DHCP or the kernel.
 - **Matching:** installed status compares family, effective table, destination, route type/protocol, source prefix, metric,
   gateway and outgoing device. Empty metrics/tables inherit the interface defaults; IPv6 metric zero is normalized to
   the kernel's 1024 default. Disabled state is known even if the kernel reply is unavailable.

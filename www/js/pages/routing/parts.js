@@ -3,6 +3,7 @@
 import { h } from '../../core/dom.js';
 import { button, sortHead as uiSortHead } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
+import { ORIGINS } from './model.js';
 
 const tr = v => (typeof v === 'string' ? t(v) : v);
 
@@ -16,6 +17,28 @@ export const tag = (text, title = '', kind = '') => h('span', { className: `badg
 // color of `kind` (success, warning, danger, info; '' is neutral).
 export const badgeButton = (text, title, onclick, kind = 'info') =>
   h('button', { type: 'button', className: `badge bg-${kind || 'secondary'}-lt border-0 cursor-pointer`, title: title ? t(title) : '', onclick }, tr(text));
+
+// An in-page link: a button drawn as text that takes the user somewhere else on the page (a table, a rule, a route).
+export const linkTo = (content, title, onclick, cls = '') =>
+  h('button', { type: 'button', className: `btn btn-link p-0 border-0 align-baseline fw-normal text-start rt-link ${cls}`.trim(), title: title ? t(title) : '', onclick }, content);
+
+// The badge that says where a route comes from, in the origin's color; a link when `onclick` is given.
+export function originBadge(key, onclick = null, title = '') {
+  const o = ORIGINS[key];
+  const cls = `badge bg-${o.color}-lt${onclick ? ' border-0 cursor-pointer' : ''}`;
+  return h(onclick ? 'button' : 'span', { ...(onclick ? { type: 'button', onclick } : {}), className: cls, title: title || t(o.hint) }, t(o.label));
+}
+
+// Where a set of routes comes from, as a thin stacked bar with a legend (Tabler's separated progress); `mix` is originMix().
+export function originBar(mix) {
+  const total = mix.reduce((n, [, count]) => n + count, 0) || 1;
+  return h('div', { className: 'vstack gap-2 rt-mix' },
+    h('div', { className: 'progress progress-separated' }, mix.map(([key, count]) => h('div', {
+      className: `progress-bar bg-${ORIGINS[key].color}`, style: `width:${(count / total * 100).toFixed(2)}%`, title: `${t(ORIGINS[key].label)}: ${count}`,
+    }))),
+    h('div', { className: 'd-flex flex-wrap column-gap-3 row-gap-1 small' }, mix.map(([key, count]) => h('span', { className: 'd-inline-flex align-items-center gap-1', title: t(ORIGINS[key].hint) },
+      h('span', { className: `legend bg-${ORIGINS[key].color}` }), t(ORIGINS[key].label), h('span', { className: 'text-secondary' }, String(count))))));
+}
 
 // A narrow two-column label/value list: the label at the left, the value at the right; for the columns of a
 // peer card, where a datagrid would stack every fact. `rows` are [label, node | text] (null rows are skipped).

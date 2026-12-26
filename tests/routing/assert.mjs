@@ -66,6 +66,7 @@ check(rule(4, 220).action === 'lookup' && rule(4, 220).table === '220', 'strongS
 
 console.log('== rich: who could have added a rule ==');
 check(s.charon === true, 'charon runs (pidof reports a process)');
+check(j(s.sysctl) === j({ ip_forward: '1', v6_forwarding: '1', rp_filter: '0', multipath_hash: '1' }), 'the kernel switches that change routing, trimmed', j(s.sysctl));
 check(j(s.uci_rules) === j([{ section: 'cfg0a1b2c', anonymous: true, family: 4, priority: 100, lookup: 'voip' }, { section: 'v6_extra', anonymous: false, family: 6, priority: 6000, lookup: 'main' }]), 'the rules configured in /etc/config/network, with only the fields the page needs', j(s.uci_rules));
 check(!JSON.stringify(s).includes('TOPSECRETKEY') && !JSON.stringify(s).includes('private_key'), 'nothing else of the network config leaves the plugin (a planted key never appears)');
 //#endregion

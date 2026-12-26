@@ -18,14 +18,14 @@ import { openDialog } from '../../core/modal.js';
 import { APPLY_TIMEOUT_S } from '../../core/uci.js';
 import { readNetworkConfig, sectionsOfType } from '../../core/netconfig.js';
 import { openRouteDrawer } from './routedrawer.js';
-import { tag } from './parts.js';
+import { badgeButton, linkTo, rich, tag } from './parts.js';
 import { CONFIG, FAMILIES, ROUTE_TYPES, changesOf, checkApplied, checkInstalled, counts, draftFrom, interfaceChoices, isDirty, kernelState, newRow, plan, problems, reachedBy, readStatic, risksOf } from './static-model.js';
 import { t, tn } from '../../core/i18n.js';
 
 // The side panel that is open (the Routing page does not redraw under it), and what the Show button of the review needs: the section list of the page, and the
-// state of the last view.
+// state of the last view. `openTable` and `openRule` are the page's links to where a route is consulted.
 const panel = { handle: null, key: null };
-export const hooks = { show: () => {} };
+export const hooks = { show: () => {}, openTable: null, openRule: null };
 let shown = null;
 export const staticDrawerOpen = () => Boolean(panel.handle?.isOpen());
 
@@ -96,7 +96,10 @@ export async function loadStatic(live) {
     live ? live.status : optional(ubus('flab.routing', 'status')),
     live ? live.dump : optional(ubus('network.interface', 'dump')),
   ]);
-  return editor.withStaged(readStatic(reply && sectionsOfType(reply, 'route'), reply && sectionsOfType(reply, 'route6'), { status, dump }));
+  const data = readStatic(reply && sectionsOfType(reply, 'route'), reply && sectionsOfType(reply, 'route6'), { status, dump });
+  // The interface sections, for the Interfaces view (the default-route switch, metric and tables).
+  data.netifs = Object.fromEntries((reply?.interfaces ?? []).map(s => [s.section, s.values ?? {}]));
+  return editor.withStaged(data);
 }
 
 //#endregion
@@ -120,9 +123,18 @@ function stateBadge(ctx, row) {
 function reachCell(ctx, row) {
   if (row.removed) return [];
   const { table, rules } = reachedBy(row, ctx.data);
-  if (!rules) return [mono(table)];
-  if (!rules.length) return [mono(table), ' ', badge(t('no rule'), 'warning', 'No policy rule looks up this table, so the route is never used')];
-  return [mono(table), ' ', ...rules.map(p => tag(t('rule {priority}', { priority: p }), t('A policy rule that consults this table')))];
+  const name = hooks.openTable ? linkTo(mono(table), 'Show this table', () => hooks.openTable(table)) : mono(table);
+  if (!rules) return [name];
+  if (!rules.length) return [name, ' ', badge(t('no rule'), 'warning', 'No policy rule looks up this table, so the route is never used')];
+  return [name, ' ', ...rules.map(p => (hooks.openRule
+    ? badgeButton(t('rule {priority}', { priority: p }), 'Show this rule', () => hooks.openRule(row.family, p), '')
+    : tag(t('rule {priority}', { priority: p }), t('A policy rule that consults this table'))))];
+}
+
+// Opens the side panel for the configured route of section `section`, from another view of the page.
+export function editStatic(section) {
+  const row = staticEditor.state.draft?.rows.find(r => r.section === section);
+  if (row && shown) openRoute(shown.ctx, shown.choices, null, row.key);
 }
 
 // Opens the side panel for a route of the draft (key null: a new route of `family`). Accepting it changes the draft; the row being edited is marked.
@@ -223,7 +235,10 @@ export function staticView(data, rerender) {
   const choices = interfaceChoices(ctx.base, ctx.draft);
   // The wrapper is what the page's isPaused looks in for a focused control.
   const form = h('div', { className: 'rt-static vstack gap-3' },
-    h('p', { className: 'text-secondary small mb-0' }, t('A target without a prefix length is one host. Leave the gateway empty for a network that is directly connected to the interface. "From" limits the route to packets from one source. How static routes fit with the policy rules is explained in "How the kernel picks a route" in the Next-hop lookup section.')),
+    h('div', { className: 'card card-body rt-static-how' },
+      h('p', { className: 'mb-2' }, h('strong', {}, t('Where static routes fit.')), ' ',
+        rich(t('Static routes are not a stage before or after the rules: each is an entry in one table, shown in the Consulted by column with the rules that look that table up. Its table is the Table option or, when blank, its interface\'s table: {main} unless the interface sets {ip4table} or {ip6table}. Rule 32766 consults {main} after every lower-numbered rule, so a lower-numbered rule that matches and whose table has a matching route wins over all static routes in {main}, even more specific ones, and a table no rule consults is never used. Once applied, netifd installs enabled routes while their interface is up; they compete with the other routes of the same table by longest prefix, then metric (give a backup route a higher metric). Disabled or not-installed entries are labeled and carry no traffic.'), { main: mono('main'), ip4table: mono('ip4table'), ip6table: mono('ip6table') })),
+      h('p', { className: 'text-secondary small mb-0' }, t('A target without a prefix length is one host. Leave the gateway empty for a network that is directly connected to the interface. "From" limits the route to packets from one source.'))),
     ...FAMILIES.map(fam => familyCard(ctx, fam, choices)));
   ctx.sync();
   shown = { ctx, choices };

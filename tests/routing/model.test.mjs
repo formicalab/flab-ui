@@ -135,5 +135,60 @@ v = m.interpret({ ok: false, error: 'Enter an IPv4 or IPv6 address.' }, d.routes
 check(v.verdict === 'invalid' && v.text === 'Enter an IPv4 or IPv6 address.' && m.interpret(null, []) === null, 'refused input; no lookup yet');
 check(m.coveringRoutes(d.routes, '10.0.1.5')[0].prefix === '10.0.0.0/22' && m.coveringRoutes(d.routes, '10.0.1.5').at(-1).len === 0 && m.coveringRoutes(d.routes, 'not an ip').length === 0, 'covering routes, most specific first');
 
+console.log('== netifd\'s own rules ==');
+check(origin(rule(5000, 'main', [['from', 'all'], ['to', '2001:db8::/64'], ['iif', 'wan']], { family: 6 })).kind === 'netifd'
+  && origin(rule(10000, 'voip', [['from', '10.1.1.1']])).kind === 'netifd' && origin(rule(90005, 'voip', [['from', 'all'], ['iif', 'br-lan']])).kind === 'netifd'
+  && origin(rule(5000, 'main')).kind === 'unknown' && origin(rule(10000, 'voip')).kind === 'unknown', 'netifd\'s prefix guards and interface-table rules are recognized by priority and shape');
+
+console.log('== where routes come from ==');
+check(m.originOf(d.routes[4]) === 'connected' && m.originOf(d.routes[2]) === 'bgp' && m.originOf(d.routes[6]) === 'local' && m.originOf(d.routes[0]) === 'netifd' && m.originOf({ ...d.routes[0], configured: ['x'] }) === 'static', 'origins');
+check(j(m.originMix(d.routes.filter(r => r.table === 'voip'))) === '[["netifd",1]]', 'the origin mix of a table');
+check(m.isNoise(route('fe80::/64')) && m.isNoise(route('ff00::/8', { type: 'multicast' })) && !m.isNoise(d.routes[7]) && !m.isNoise(d.routes[0]), 'link-local and multicast IPv6 entries');
+check(m.matchOrder(d.routes.filter(r => r.table === 'main' && r.family === 4)).map(r => r.len).join() === '24,22,16,0,0', 'match order: most specific first, the default route last');
+
+console.log('== the walk through the rules ==');
+const walk = (query, rules = d.rules, routes = d.routes) => m.trace(routes, rules, query);
+const statuses = w => w.steps.map(s => s.status).join();
+let w = walk({ dst: '10.0.1.5' });
+check(statuses(w) === 'noroute,unmatched,hit,unread' && w.winner.rule.priority === 32766 && w.winner.route === d.routes[2] && w.agrees, 'local has no route, the source rule does not match, main wins with the longest prefix', statuses(w));
+w = walk({ dst: '10.20.3.4', src: '192.168.1.50', iif: 'br-lan' });
+check(w.winner.rule.priority === 100 && w.winner.route.table === 'voip', 'a forwarded packet from the LAN matches the rule that sends it to voip');
+w = walk({ dst: '192.168.1.1' });
+check(w.winner.rule.priority === 0 && statuses(w) === 'hit,unread,unread,unread', 'a local address is decided by rule 0');
+w = walk({ dst: '192.168.5.5' });
+check(w.winner.status === 'drop' && w.winner.route.type === 'blackhole', 'a blackhole route ends the walk');
+w = walk({ dst: '8.8.8.8' }, [rule(10, 'main', [['from', 'all']], { suppress_prefixlength: 0 }), rule(20, 'empty'), rule(30, null, [['from', 'all']], { action: 'goto', goto: 50 }), rule(40, 'main'), rule(50, 'main')]);
+check(statuses(w) === 'suppressed,empty,goto,jumped,hit' && w.winner.route === d.routes[0], 'suppress_prefixlength, an empty table and goto', statuses(w));
+w = walk({ dst: '8.8.8.8' }, [rule(10, null, [['from', 'all']], { action: 'prohibit' }), rule(20, 'main')]);
+check(w.winner == null && statuses(w) === 'drop,unread', 'a rule that drops ends the walk');
+w = walk({ dst: '1.1.1.1', match: d.routes[5] });
+check(w.agrees === false, 'a walk that does not reach the kernel\'s route says so');
+w = walk({ dst: '2606:4700::1', match: d.routes[7] }, [rule(32766, 'main', [['from', 'all']], { family: 6 })]);
+check(w.winner.route === d.routes[7] && w.agrees, 'a source-specific default is used when the kernel chose it');
+check(walk({ dst: '2606:4700::1' }, [rule(32766, 'main', [['from', 'all']], { family: 6 })]).winner == null, 'and not without a source or the kernel\'s word');
+check(m.ruleMatches(rule(1, 'x', [['not from', '10.0.0.0/8'], ['fwmark', '0x1/0xff']]), { dst: '1.1.1.1', src: '10.1.1.1', family: 4 }) === true
+  && m.ruleMatches(rule(1, 'x', [['iif', 'lo']]), { dst: '1.1.1.1', family: 4 }) === true && m.ruleMatches(rule(1, 'x', [['oif', 'wan']]), { dst: '1.1.1.1', family: 4 }) === false, '"not" inverts the whole rule; the router\'s own packets arrive on lo');
+check(m.winReason([d.routes[2], d.routes[0]]) === 'longest' && m.winReason([d.routes[0], d.routes[1]]) === 'metric' && m.winReason([d.routes[0]]) === 'only', 'why a route won');
+
+console.log('== the traffic map ==');
+const dump = { interface: [{ interface: 'wan', l3_device: 'wan', proto: 'pppoe' }, { interface: 'wg', l3_device: 'wg0', proto: 'wireguard' }, { interface: 'lan', l3_device: 'br-lan', proto: 'static' }] };
+const mapRoutes = [...d.routes, route('172.16.0.0/16', {}, [null, 'wg0']), route('10.9.0.1/32', { proto: 'kernel', scope: 'link' }, [null, 'wan']), route('fe80::/64', { proto: 'kernel' }, [null, 'br-lan'])];
+const groups = m.exitGroups(mapRoutes, dump);
+check(groups.map(g => `${g.key}:${g.kind}`).join() === 'wan:internet,wan2:internet,wg0:vpn,xfrm0+xfrm1:vpn,br-lan:lan,drop:drop', 'exits grouped by devices, the internet first and drops last', groups.map(g => `${g.key}:${g.kind}`).join());
+const merged = m.exitGroups([...mapRoutes, route('10.0.0.12/32', { proto: 'bird' }, [null, 'xfrm0'])], dump);
+check(merged.length === groups.length && merged.find(g => g.key === 'xfrm0+xfrm1').destinations.some(r => r.prefix === '10.0.0.12/32'), 'a tunnel\'s own route joins its load-shared exit', merged.map(g => g.key).join());
+check(groups[0].destinations.map(r => r.prefix).join() === '0.0.0.0/0,::/0' && !groups.some(g => g.destinations.some(r => r.prefix === '10.9.0.1/32')), 'defaults first; a point-to-point peer\'s host route is left out');
+check(groups[1].down === true && groups[0].down === false, 'an exit whose next hops are all down');
+check(j(m.exampleQuery(d.routes[2])) === '{"dst":"10.0.0.10","src":"","iif":""}' && m.exampleQuery(d.routes[7]).src === '2001:db8:1::1' && m.exampleQuery(d.routes[0]).dst === '1.1.1.1', 'an address to try for a destination', j(m.exampleQuery(d.routes[2])));
+
+console.log('== interfaces ==');
+const rows = m.interfaceRows({ interface: [
+  { interface: 'loopback', up: true, l3_device: 'lo' },
+  { interface: 'wan', up: true, l3_device: 'wan', proto: 'pppoe', 'ipv4-address': [{ address: '192.0.2.77', mask: 32 }] },
+  { interface: 'wan6', up: true, l3_device: 'wan', proto: 'dhcpv6', 'ipv6-prefix': [{ address: '2001:db8:1::', mask: 48 }] },
+] }, { wan: { defaultroute: '0' } }, d.routes);
+const wan = rows.find(r => r.name === 'wan'), wan6 = rows.find(r => r.name === 'wan6');
+check(rows.length === 2 && wan.defaultOff && wan.shared[0] === 'wan6' && wan.via.every(r => r.family === 4) && wan6.via.every(r => r.family === 6) && wan6.defaults.length === 1 && wan6.delegated[0] === '2001:db8:1::/48', 'interfaces sharing a device keep their own families; loopback left out', j(rows.map(r => [r.name, r.via.length])));
+
 if (failed) { console.log(`\n${failed} check(s) FAILED`); process.exit(1); }
 console.log('\nall routing model checks passed');

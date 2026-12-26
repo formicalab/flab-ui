@@ -13,7 +13,7 @@
 'use strict';
 
 import { deferred } from 'flab.worker';
-import { run, command_result, sysfs_raw, num, safe_ifname, one_line, uci_all } from 'flab.util';
+import { run, command_result, sysfs, sysfs_raw, num, safe_ifname, one_line, uci_all } from 'flab.util';
 
 // Route types `ip` prints in front of the prefix (a plain unicast route has no type word).
 const TYPES = ['unicast', 'local', 'broadcast', 'multicast', 'anycast', 'blackhole', 'unreachable', 'prohibit', 'throw', 'nat', 'unspec', 'xresolve'];
@@ -176,8 +176,18 @@ function configured_rules() {
 	return out;
 }
 
+// The kernel switches that change how packets are routed, as the text of their /proc/sys files (null when absent).
+function sysctls() {
+	return {
+		ip_forward: sysfs('/proc/sys/net/ipv4/ip_forward'),
+		v6_forwarding: sysfs('/proc/sys/net/ipv6/conf/all/forwarding'),
+		rp_filter: sysfs('/proc/sys/net/ipv4/conf/all/rp_filter'),
+		multipath_hash: sysfs('/proc/sys/net/ipv4/fib_multipath_hash_policy'),
+	};
+}
+
 // The reply of `status`: every route and rule, the table names, whether BIRD is installed, whether strongSwan's
-// charon runs (it adds the policy rule for table 220) and the rules configured in UCI.
+// charon runs (it adds the policy rule for table 220), the rules configured in UCI and the routing kernel switches.
 function collect() {
 	let routes = [];
 	let truncated = false;
@@ -213,6 +223,7 @@ function collect() {
 		bird: trim(run('command -v birdc 2>/dev/null') ?? '') != '',
 		charon: trim(run('pidof charon 2>/dev/null') ?? '') != '',
 		uci_rules: configured_rules(),
+		sysctl: sysctls(),
 	};
 }
 

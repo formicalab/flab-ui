@@ -92,8 +92,12 @@ const rows = () => page.locator('.rt-routes tbody tr');
 const rowTexts = () => rows().allInnerTexts().then(t => t.map(x => x.replace(/\s+/g, ' ').trim()));
 // The card whose header contains `title`.
 const cardOf = title => page.locator('.card').filter({ has: page.locator('.card-header', { hasText: title }) });
-// The route list card; "Routes" alone would also match the header of the tables card, which mentions routes.
-const routesCardEl = () => cardOf(/^\s*Routes/);
+// The route list card.
+const routesCardEl = () => cardOf('All routes');
+// The text of an element with a space after each child, normalized (independent of CSS upper-casing).
+const textOf = async loc => (await loc.evaluate(e => { const c = e.cloneNode(true); c.querySelectorAll('*').forEach(n => n.append(' ')); return c.textContent; })).replace(/\s+/g, ' ').trim();
+// The name of the section on show.
+const activeSection = async () => (await page.locator('.rt-tab.active .fw-medium').textContent()).trim();
 // The lookup form's destination field.
 const dst = () => page.locator('.rt-field input').nth(0);
 // The lookup form's source field.
@@ -132,14 +136,13 @@ const nav = (await page.locator('.fl-menu .dropdown-item').allInnerTexts()).map(
 check(nav.includes('Routing') && !nav.includes('BGP'), 'the navigation has a Routing entry and no separate BGP one', nav.join(' | '));
 check((await page.locator('.page-title').innerText()).trim() === 'Routing', 'the page title');
 check((await page.locator('select.cmd-view option').allInnerTexts()).map(t => t.trim()).join() === 'Routes,BGP' && (await page.locator('select.cmd-view').evaluate(s => s.selectedOptions[0]?.textContent.trim())) === 'Routes', 'Routes combines editing and kernel state; BGP has its own tab');
-check((await page.locator('.rt-tab').allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim().split(' ')[0]).join() === 'Next-hop,Policy,Routing,Static,Routes' && await page.locator('.rt-panel:not([hidden])').count() === 1, 'the sections are listed at the left and one panel is on show');
+const sectionNames = (await page.locator('.rt-tab .fw-medium').allTextContents()).map(x => x.trim()).join();
+check(sectionNames === 'Where does a packet go?,Rules,main,local,voip,220,default,Interfaces,Static routes,All routes' && await page.locator('.rt-panel:not([hidden])').count() >= 1, 'the sections follow the kernel: ask, rules, one per table, sources, all routes', sectionNames);
 check(await rows().count() === 22, 'all tables are listed initially, including static routes');
 await select('All tables').selectOption('main');
 check(await tile(0) === 'internet' && /via 192\.0\.2\.1 · wan/.test(await tileSub(0)) && /1 more/.test(await tileSub(0)), 'the IPv4 default route tile: logical interface, next hop and device, and that a second default route exists', `${await tile(0)} | ${await tileSub(0)}`);
 check(await tile(1) === 'internet' && /via fe80::1/.test(await tileSub(1)), 'the IPv6 default route tile');
-check(await tile(2) === '16' && /10 IPv4 · 6 IPv6/.test(await tileSub(2)), 'routes in the main table, by family', `${await tile(2)} | ${await tileSub(2)}`);
-check(await tile(3) === '5' && await tileSub(3) === 'main, local, voip, 220, default', 'routing tables', await tileSub(3));
-check(await tile(4) === '11' && /6 added/.test(await tileSub(4)) && await tile(5) === '2', 'policy rules (six beyond the kernel\'s) and multipath routes', `${await tile(4)} ${await tileSub(4)} ${await tile(5)}`);
+check(await page.locator('.tile').count() === 3 && await tile(2) === '0', 'the third tile counts the static routes', `${await page.locator('.tile').count()} ${await tile(2)}`);
 check(/2 routes use a next hop that is down/.test(await page.locator('.net-health').innerText()) && await page.locator('.net-health.bad').count() === 1, 'the banner reports the routes whose next hop is down');
 await shot('routes');
 
@@ -153,8 +156,12 @@ check(texts.some(t => /^192\.168\.0\.0\/16 blackhole dropped/.test(t)) && texts.
 check(texts.some(t => /^10\.9\.0\.0\/16 .*fe80::1.*onlink/.test(t)) && texts.some(t => /^172\.16\.0\.0\/12 .*directly connected.*mtu 1380/.test(t)), 'flags, MTU and directly connected routes');
 check(texts.some(t => /^2001:db8:2::\/64 .*expires in 29m/.test(t)), 'an expiring route says when');
 
-await page.locator('.rt-pick', { has: page.locator('strong:text-is("voip")') }).click();
-check(await rows().count() === 1 && /^10\.20\.0\.0\/16/.test((await rowTexts())[0]) && /voip \(100\)/.test((await rowTexts())[0]) && await select('All tables').inputValue() === 'voip', 'clicking a table in the tables card lists its routes and moves the selector');
+await select('All tables').selectOption('all');
+await page.locator('.rt-routes button', { hasText: 'voip (100)' }).click();
+check(await activeSection() === 'voip' && await page.locator('#rt-panel-tbl-voip .rt-table-routes tbody tr:not(.rt-family)').count() === 1, 'the table name in a row opens that table\'s section', await activeSection());
+await page.goBack();
+await page.waitForTimeout(300);
+check(await activeSection() === 'All routes', 'Back returns to the section the link was on', await activeSection());
 await select('All tables').selectOption('all');
 check(await rows().count() === 22 && /22 of 22 routes · all tables/.test(await routesCardEl().locator('.card-header').innerText()), 'all tables: 22 routes');
 await select('IPv4 only').selectOption('6');
@@ -175,27 +182,41 @@ await select('All tables').selectOption('main');
 
 console.log('\n== tables and policy rules ==');
 const how = page.locator('.rt-how');
-const howCard = page.locator('.card:has(.rt-how)');
 check(await how.count() === 1 && await how.isVisible() && await how.locator('xpath=ancestor::*[@aria-expanded]').count() === 0, 'the explanation is a plain card, with no fold');
-check((await howCard.boundingBox()).y > (await cardOf('Next-hop lookup').boundingBox()).y && await howCard.evaluate(e => e.closest('.rt-panel')?.id) === await cardOf('Next-hop lookup').evaluate(e => e.closest('.rt-panel')?.id), 'it belongs to the lookup section, under the lookup');
+check(await how.evaluate(e => e.closest('.rt-panel')?.id) === 'rt-panel-rules', 'it opens the Rules section');
 check(/lowest priority number to the highest/.test(await how.innerText()) && /not a table number/.test(await how.innerText()) && /ends the lookup at once/.test(await how.innerText()) && /throw route means/.test(await how.innerText()) && /Then the metric[\s\S]*never compared across tables/.test(await how.innerText()), 'it explains how the kernel picks a route: rules by priority, longest prefix, then metric within a table, fall-through to the next rule, and the exceptions');
-check(/Where static routes fit[\s\S]*Consulted by/.test(await how.innerText()), 'and has the static-route paragraph that names the Consulted by column');
+check(/Where static routes fit[\s\S]*Consulted by/.test(await page.locator('.rt-static-how').innerText()), 'the Static routes section explains where they fit and names the Consulted by column');
 await refresh();
 check(await how.isVisible(), 'it is still there after the page refreshes');
-const tr = await cardOf('Routing tables').locator('tbody tr').allInnerTexts().then(t => t.map(x => x.replace(/\s+/g, ' ').trim()));
-check(tr.length === 5 && tr[0].startsWith('main (254) ordinary routes rule 32766 10 6') && tr[1].startsWith('local (255)') && tr.some(t => /^voip \(100\).*rule 100 1 0/.test(t)) && tr.some(t => /^220.*rule 200.*rule 220 1 0/.test(t)), 'the tables card: number, purpose, rules that consult each table, route counts', tr.join(' || '));
-const rl = await cardOf('Policy rules').locator('tbody tr').allInnerTexts().then(t => t.map(x => x.replace(/\s+/g, ' ').trim()));
-check(rl.length === 11 && rl[0].startsWith('0 IPv4 every packet look up local (255) kernel default'), 'eleven rules in priority order, the kernel\'s own marked', rl.slice(0, 2).join(' || '));
+const head = name => textOf(page.locator(`#rt-panel-tbl-${name} .rt-table-head`));
+check(/Table main number 254/.test(await head('main')) && /Ordinary routes/.test(await head('main')) && /rule 32766/.test(await head('main')) && /rule 100 packets from 192\.168\.1\.0\/24/.test(await head('voip')) && /rule 200.*rule 220/.test(await head('220')), 'each table says what it is for and which rules use it', `${await head('main')} || ${await head('voip')} || ${await head('220')}`);
+const rl = [];
+for (const li of await page.locator('.rt-rules li.rt-rule').all()) rl.push(await textOf(li));
+check(rl.length === 11 && rl[0].startsWith('Rule 0 every packet look in table local (255)'), 'eleven rules, IPv4 then IPv6, in the order they are checked', rl.slice(0, 2).join(' || '));
 // How many of the rule rows end with `w` (their origin badge).
 const ends = w => rl.filter(t => t.endsWith(w)).length;
-check(ends('kernel default') === 5 && ends('netifd') === 2 && ends('strongSwan') === 1 && ends('unknown') === 3 && rl.some(t => /^100 IPv4 from 192\.168\.1\.0\/24 iif br-lan look up voip \(100\) netifd$/.test(t)) && rl.some(t => /^200 IPv4 not from 10\.0\.0\.0\/8 fwmark 0x1\/0xff look up 220 ignore prefixes \/0 or shorter unknown$/.test(t)), '"Added by": the kernel\'s own, netifd (a configured rule and the IPv6 reject rule), strongSwan, the rest unknown; selectors, "not" and suppress_prefixlength are shown', rl.join(' || '));
-// The title tooltip of the last origin badge in the policy rule with priority `prio`.
-const badgeTitle = async prio => cardOf('Policy rules').locator(`tbody tr:has(td.num:text-is("${prio}"))`).locator('.badge').last().getAttribute('title');
-check(/Priority 220 and table 220 are strongSwan's defaults/.test(await badgeTitle(220)) && !/leftover/.test(await badgeTitle(220)) && /does not say who added/.test(await badgeTitle(300)) && /"config rule" section/.test(await badgeTitle(100)), 'each origin explains its evidence in a tooltip');
-check(rl.some(t => /^300 IPv4 uidrange 1000-1999 continue at rule 32766/.test(t)) && rl.some(t => /^400 IPv4 to 203\.0\.113\.0\/24 prohibit/.test(t)) && rl.some(t => /^4200000000 IPv6 from 2001:db8:1::1\/60 iif br-lan unreachable/.test(t)), 'goto and drop rules');
+check(ends('kernel default') === 5 && ends('netifd') === 2 && ends('strongSwan') === 1 && ends('unknown') === 3 && rl.some(t => /^Rule 100 packets from 192\.168\.1\.0\/24 and arriving on br-lan look in table voip \(100\) 1 route .*netifd$/.test(t)) && rl.some(t => /^Rule 200 every packet except those from 10\.0\.0\.0\/8 and marked 0x1\/0xff look in table 220 but not its default route/.test(t)), '"Added by": the kernel\'s own, netifd (a configured rule and the IPv6 reject rule), strongSwan, the rest unknown; conditions, "not" and suppress_prefixlength in words', rl.join(' || '));
+// The title tooltip of the author badge of a rule.
+const badgeTitle = async (family, prio) => page.locator(`#rt-rule-${family}-${prio} .badge`).last().getAttribute('title');
+check(/Priority 220 and table 220 are strongSwan's defaults/.test(await badgeTitle(4, 220)) && !/leftover/.test(await badgeTitle(4, 220)) && /does not say who added/.test(await badgeTitle(4, 300)) && /"config rule" section/.test(await badgeTitle(4, 100)), 'each origin explains its evidence in a tooltip');
+check(rl.some(t => /^Rule 300 .*continue at rule 32766/.test(t)) && rl.some(t => /^Rule 400 packets to 203\.0\.113\.0\/24 prohibit/.test(t)) && rl.some(t => /^Rule 4200000000 packets from 2001:db8:1::1\/60 and arriving on br-lan unreachable/.test(t)), 'goto and drop rules');
+check(/IPv4 forwarding on/.test(await textOf(page.locator('.rt-kernel'))) && /by addresses and ports/.test(await textOf(page.locator('.rt-kernel'))), 'the kernel settings that change routing', await textOf(page.locator('.rt-kernel')));
+await page.locator('#rt-panel-tbl-voip .rt-usedby button', { hasText: 'rule 100' }).click();
+check(await activeSection() === 'Rules', 'a rule number on a table opens the rules', await activeSection());
+
+console.log('\n== the map and the interfaces ==');
+const exits = await page.locator('.rt-exit').evaluateAll(els => els.map(e => e.getAttribute('data-rt-exit')));
+check(exits.includes('wan') && exits.includes('drop') && exits.at(-1) === 'drop', 'the map groups the main table\'s destinations by exit, drops last', exits.join());
+check(await page.locator('.rt-iface').count() === 2, 'one card per interface');
+await page.locator('.rt-tab', { hasText: 'Where does a packet go?' }).click();
+const asked = mock.lookups.length;
+await page.locator('.rt-exit[data-rt-exit="drop"] .rt-chip', { hasText: '192.168.0.0/16' }).click();
+await page.waitForTimeout(300);
+check(mock.lookups.length > asked && mock.lookups.at(-1).dst === '192.168.0.10' && await dst().inputValue() === '192.168.0.10', 'a destination on the map is looked up', JSON.stringify(mock.lookups.at(-1)));
+await page.click('button:has-text("Clear")');
 
 console.log('\n== the next-hop lookup ==');
-check(await result().count() === 0 && /Enter an address/.test(await cardOf('Next-hop lookup').innerText()), 'no answer before the first lookup');
+check(await result().count() === 0 && /Enter an address/.test(await cardOf('Where does a packet go?').innerText()), 'no answer before the first lookup');
 const calls0 = mock.lookups.length;
 await submit('999.1.1.1');
 check(/Enter an IPv4 or IPv6 address to look up/.test(await page.locator('.rt-error').innerText()) && mock.lookups.length === calls0, 'a bad address is refused in the form, nothing is asked');
@@ -207,6 +228,7 @@ check(await result().getAttribute('class').then(c => c.includes('ok')) && /Next 
 let t = await resultText();
 check(/Interface wan internet/.test(t) && /Source address 192\.0\.2\.77/.test(t) && /default via 192\.0\.2\.1 dev wan proto static metric 10/.test(t) && /Routing table main \(254\)/.test(t) && /Chosen by rule 32766: from any source/.test(t), 'interface with its logical name, source address, the matched route, its table and the rule that chose it', t);
 check(await page.locator('.rt-routes tr.rt-hit').count() === 1 && /^default.*192\.0\.2\.1/.test((await page.locator('.rt-routes tr.rt-hit').innerText()).replace(/\s+/g, ' ')), 'the matched route is highlighted in the list');
+check(await page.locator('.rt-path .rt-stop').count() === 5 && !/rule \d/.test(await textOf(page.locator('.rt-path'))) && /does not fully match/.test(await textOf(page.locator('.rt-walk'))), 'the answer draws the path; where the listed rules would not lead to the kernel\'s route (table 220 has a default here), it says so and names no rule', await textOf(page.locator('.rt-walk')));
 check(JSON.stringify(mock.lookups.at(-1)) === JSON.stringify({ dst: '1.1.1.1', src: '', iif: '' }), 'the request carries the destination (and empty optional fields)', JSON.stringify(mock.lookups.at(-1)));
 await shot('lookup');
 
@@ -216,9 +238,13 @@ check(/Next hop 10\.0\.0\.12/.test(t) && /Equal-cost paths 2 next hops share the
 await lookup('192.168.1.1');
 t = await resultText();
 check(await result().getAttribute('class').then(c => c.includes('info')) && /Local address/.test(t) && /belongs to this router/.test(t) && /Interface br-lan/.test(t) && /Routing table local \(255\)/.test(t) && await page.locator('button:has-text("Show this table")').count() === 1, 'a local address (the real device, not lo) and the table that holds it', t);
+check(/Route found/.test(await textOf(page.locator('.rt-walk .rt-step-hit'))) && /Rule 0 /.test(await textOf(page.locator('.rt-walk .rt-step-hit'))) && await page.locator('.rt-walk .alert').count() === 0, 'the walk through the rules ends at rule 0 and agrees with the kernel', await textOf(page.locator('.rt-walk')));
 await page.click('button:has-text("Show this table")');
-check(await select('All tables').inputValue() === 'local' && await page.locator('.rt-routes tr.rt-hit').count() === 1 && await page.locator('button:has-text("Show this table")').count() === 0, 'Show this table selects it, the hit is highlighted there');
-await select('All tables').selectOption('main');
+await page.waitForTimeout(500);
+check(await activeSection() === 'local' && await page.locator('#rt-panel-tbl-local tr.rt-hit').count() === 1, 'Show this table opens its section with the matched route highlighted', await activeSection());
+await page.goBack();
+await page.waitForTimeout(300);
+check(await activeSection() === 'Where does a packet go?', 'and Back returns to the answer', await activeSection());
 await lookup('192.168.1.255');
 check(/Broadcast address/.test(await resultText()), 'a broadcast address');
 await lookup('192.168.5.5');
@@ -274,6 +300,12 @@ check(mock.statusCalls === callsBefore, 'only the open tab is polled');
 await selectView(page, 'Routes');
 await page.waitForSelector('.rt-lookup');
 check(await page.locator('input[placeholder="Filter routes…"]').isVisible() && await rows().count() === 16, 'back on the Routes tab with its filters and list');
+await page.locator('.rt-routes button', { hasText: 'bird' }).first().click();
+await page.waitForSelector('.empty-title', { timeout: 10000 });
+check((await page.locator('select.cmd-view').evaluate(s => s.value)) === 'bgp', 'a BIRD route links to the BGP tab');
+await page.goBack();
+await page.waitForSelector('.rt-lookup', { state: 'attached' });
+check((await page.locator('select.cmd-view').evaluate(s => s.value)) === 'routes', 'and Back returns to the routes');
 
 console.log('\n== a router without BIRD, without ip, and a long route list ==');
 mock.status.bird = false;
@@ -282,9 +314,9 @@ check((await page.locator('select.cmd-view option').allInnerTexts()).map(x => x.
 mock.status.bird = true;
 mock.status.routes.push(...Array.from({ length: 500 }, (_, i) => ({ ...clone(rich.routes[2]), prefix: `172.20.${i >> 8}.${i & 255}/32`, len: 32 })));
 await refresh();
-check(await rows().count() === 400 && /Showing the first 400 of 516 routes/.test(await page.locator('.rt-more').innerText()), 'a long list shows its first 400 rows and says so');
+check(await rows().count() === 400 && /Showing the first 400 of 516 routes/.test(await page.locator('#rt-panel-routes .rt-more').innerText()), 'a long list shows its first 400 rows and says so');
 await page.click('button:has-text("Show all 516")');
-check(await rows().count() === 516 && await page.locator('.rt-more').count() === 0, 'Show all draws the rest');
+check(await rows().count() === 516 && await page.locator('#rt-panel-routes .rt-more').count() === 0, 'Show all draws the rest');
 mock.status = clone(rich);
 await refresh();
 mock.status.available = false; mock.status.routes = []; mock.status.rules = [];
