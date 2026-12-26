@@ -99,8 +99,8 @@ export function bgpView(data, state, rerender) {
       h('div', { className: 'col-12 col-xl-5' }, daemonCard(data)),
       h('div', { className: 'col-12 col-xl-7' }, memoryCard(data))),
     h('div', { className: 'row g-3' },
-      h('div', { className: 'col-12 col-xxl-8' }, topologyCard(data)),
-      h('div', { className: 'col-12 col-xxl-4' }, healthCard(data))));
+      h('div', { className: 'col-12' }, topologyCard(data)),
+      h('div', { className: 'col-12' }, healthCard(data))));
   layout.panelOf('protocols', protocolsCard(data, state, rerender));
   if (config) layout.panelOf('config', config);
   for (const p of data.peers) layout.panelOf(`peer-${p.name}`, peerCard(p, data, { state, rerender }));

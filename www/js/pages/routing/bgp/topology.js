@@ -22,7 +22,7 @@ const MAX_TOOLTIP_PREFIXES = 50;
 // Sum of a per-channel route counter (`imported` or `exported`) over all channels of a peer.
 const sumRoutes = (p, key) => p.channels.reduce((n, c) => n + (c.routes?.[key] ?? 0), 0);
 
-// One connector per peer, in a column that only shows from the large breakpoint up. `toPeer` selects the curve direction;
+// One connector per peer, in a column that only shows from the extra-large breakpoint up. `toPeer` selects the curve direction;
 // `width` is the column's width in pixels.
 function links(items, toPeer, width) {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -49,7 +49,7 @@ function links(items, toPeer, width) {
     svg.append(path);
     if (up) svg.append(...packets(d, { both: true, cls: `text-${color}` }));
   });
-  return h('div', { className: 'd-none d-lg-block flex-shrink-0', style: `width: ${width}px; min-height: 100px` }, svg);
+  return h('div', { className: 'd-none d-xl-block flex-shrink-0', style: `width: ${width}px; min-height: 100px` }, svg);
 }
 
 // What the peers actually receive from this router, whichever protocol it comes from.
@@ -93,15 +93,18 @@ function peerNode(data, p) {
   return h('div', { className: 'd-flex flex-fill py-2' },
     h('div', { className: `bgp-peer card card-sm flex-fill mb-0 ${peerClass(data, p.name)} ${up ? 'is-up' : 'is-down bg-danger-lt'}` },
       h('div', { className: `card-status-start bg-${up ? peerColor(data, p.name) : 'danger'}` }),
-      h('div', { className: 'card-body d-flex align-items-center gap-3', style: 'min-height: 72px' },
+      h('div', { className: 'card-body d-flex flex-wrap align-items-center column-gap-3 row-gap-1', style: 'min-height: 96px' },
         stateDot(up),
-        h('div', { className: 'flex-fill overflow-hidden' },
+        // The least width of the name: when there is less, the counts and the state go to a second line. The card's height holds both lines,
+        // so the cells stay equal, as the connectors need.
+        h('div', { className: 'flex-fill overflow-hidden', style: 'flex-basis: 9rem' },
           h('b', { className: 'd-block text-truncate', title: p.name }, peerTitle(p)),
           h('div', { className: 'font-monospace small text-secondary text-truncate' }, `${p.neighbor ?? '–'}${p.iface ? ' · ' + p.iface : ''}`)),
-        h('div', { className: 'small' },
-          h('div', { className: 'd-flex align-items-center gap-1', title: t('Routes received from this peer') }, icon('download', 14), fmtNum(sumRoutes(p, 'imported'))),
-          h('div', { className: 'd-flex align-items-center gap-1', title: t('Routes announced to this peer') }, icon('upload', 14), fmtNum(sumRoutes(p, 'exported')))),
-        h('span', { className: 'flex-shrink-0' }, badge(p.state, stateKind(p.state))))));
+        h('div', { className: 'd-flex align-items-center gap-3 ms-auto' },
+          h('div', { className: 'small d-flex gap-2' },
+            h('div', { className: 'd-flex align-items-center gap-1', title: t('Routes received from this peer') }, icon('download', 14), fmtNum(sumRoutes(p, 'imported'))),
+            h('div', { className: 'd-flex align-items-center gap-1', title: t('Routes announced to this peer') }, icon('upload', 14), fmtNum(sumRoutes(p, 'exported')))),
+          badge(p.state, stateKind(p.state))))));
 }
 
 // Right node for a remote AS: how many of its peers are up and how many prefixes were learned from them.
@@ -120,7 +123,7 @@ function asNode(asn, peers, data) {
 // once, while each AS block draws its own peers-to-AS connector.
 export function topologyCard(data) {
   // The card with the given header facts and body.
-  const wrap = (subtitle, body, extra = '') => h('div', { className: `card ${extra}` }, cardHead({ iconName: 'diagram-2', title: t('BGP topology'), subtitle }), body);
+  const wrap = (subtitle, body) => h('div', { className: 'card' }, cardHead({ iconName: 'diagram-2', title: t('BGP topology'), subtitle }), body);
   if (!data.peers.length) return wrap(null, h('div', { className: 'card-body text-secondary' }, t('No BGP sessions are configured.')));
 
   const groups = new Map();
@@ -130,15 +133,14 @@ export function topologyCard(data) {
   }
 
   const items = data.peers.map(p => ({ color: peerColor(data, p.name), up: isUp(p) }));
-  const blocks = [...groups].map(([asn, peers], i) => h('div', { className: `bgp-block d-flex flex-column flex-lg-row align-items-stretch${i ? ' border-top' : ''}` },
+  const blocks = [...groups].map(([asn, peers], i) => h('div', { className: `bgp-block d-flex flex-column flex-xl-row align-items-stretch${i ? ' border-top' : ''}` },
     h('div', { className: 'd-flex flex-column flex-fill overflow-hidden' }, peers.map(p => peerNode(data, p))),
     links(peers.map(p => ({ color: peerColor(data, p.name), up: isUp(p) })), false, 70),
-    h('div', { className: 'align-self-lg-center flex-shrink-0 py-2 py-lg-0 mx-auto mx-lg-0', style: 'width: min(100%, 170px)' }, asNode(asn, peers, data))));
+    h('div', { className: 'align-self-xl-center flex-shrink-0 py-2 py-xl-0 mx-auto mx-xl-0', style: 'width: min(100%, 170px)' }, asNode(asn, peers, data))));
 
   return wrap(`${tn('{n} session', '{n} sessions', data.peers.length)} · ${t('{n} remote AS', { n: groups.size })}`,
-    h('div', { className: 'card-body d-flex flex-column flex-lg-row align-items-stretch' },
-      h('div', { className: 'align-self-lg-center flex-shrink-0 pb-3 pb-lg-0 mx-auto mx-lg-0', style: 'width: min(100%, 200px)' }, routerNode(data)),
+    h('div', { className: 'card-body d-flex flex-column flex-xl-row align-items-stretch' },
+      h('div', { className: 'align-self-xl-center flex-shrink-0 pb-3 pb-xl-0 mx-auto mx-xl-0', style: 'width: min(100%, 200px)' }, routerNode(data)),
       links(items, true, 80),
-      h('div', { className: 'd-flex flex-column flex-fill overflow-hidden' }, blocks)),
-    'h-100');
+      h('div', { className: 'd-flex flex-column flex-fill overflow-hidden' }, blocks)));
 }
