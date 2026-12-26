@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.31 - 2026-12-26
+
+### Firewall: Everything Happens Inside the Router
+
+- The traffic map is drawn inside the outline of the router and its firewall, since every path between zones is checked there, and the centre box is **Router itself**, traffic to or from the router.
+- While the verdict matrix is scrolled into view, the map stays at the top, smaller, so pointing at a cell shows its packet without scrolling back (on windows of at least 992×700).
+
 ## 0.2.30 - 2026-12-26
 
 ### Firewall: Watch a Packet Take Its Path
