@@ -154,7 +154,8 @@ function focusedZonePanel(fw, focus, ctx) {
 }
 
 // Compact 1-row "Test a packet" simulator bar right between the diagram and matrix: evaluates the live ruleset client-side.
-// Hovering the bar highlights that exact `From -> To` arrow in the diagram above and cell in the matrix below.
+// While the pointer or the keyboard focus is on the bar, `onHighlight(pathKey, verdict)` shows that exact `From -> To`
+// arrow in the diagram above, with the packet sent along it, and its cell in the matrix below.
 function packetSimulator(fw, ends, onHighlight, onJump) {
   if (!ends.length) return null;
   if (!ends.includes(simState.src)) simState.src = ends.find(e => e !== ROUTER) ?? ends[0];
@@ -174,6 +175,9 @@ function packetSimulator(fw, ends, onHighlight, onJump) {
 
   // The protocol being tested: the picked one, or the typed one with "Other…".
   const activeProto = () => (simState.proto === '__other__' ? simState.customProto.trim() : simState.proto);
+  let hovering = false, focused = false, verdict = null;
+  // Shows the tested path while the bar is pointed at or has the focus.
+  const syncHighlight = () => { if (onHighlight && (hovering || focused)) onHighlight(`${simState.src}>${simState.dest}`, verdict); };
   // Simulates the packet and shows the verdict and what decided it.
   const renderResult = () => {
     const proto = activeProto();
@@ -192,6 +196,8 @@ function packetSimulator(fw, ends, onHighlight, onJump) {
       reasonNode = h('span', { className: 'text-secondary small' }, t('governed by global default ({name})', { name: res.name }));
     }
     resultHost.replaceChildren(badge(res.verdict, VERDICT_BADGE[res.verdict] ?? ''), reasonNode);
+    verdict = res.verdict;
+    syncHighlight();
   };
 
   // Offer common IP protocols plus any extra protocol referenced in the live rules/redirects, and a free-form "Other…".
@@ -207,9 +213,6 @@ function packetSimulator(fw, ends, onHighlight, onJump) {
   }
   const protoChoices = [...BASE_PROTOS, ...extraProtos, { value: '__other__', label: t('Other…') }];
 
-  let hovering = false;
-  // Moves the highlight to the newly picked path while the pointer is over the bar.
-  const syncHighlight = () => { if (onHighlight && hovering) onHighlight(`${simState.src}>${simState.dest}`); };
   // The free-form protocol box shows only for "Other…", the port only for protocols that have ports.
   const syncInputs = () => {
     const isOther = simState.proto === '__other__';
@@ -218,7 +221,7 @@ function packetSimulator(fw, ends, onHighlight, onJump) {
   };
   // The drop-down of the source or destination end (`key` of simState).
   const endSelect = (key, title) => {
-    const sel = h('select', { className: 'form-select form-select-sm w-auto', ariaLabel: t(title), title: t(title), onchange: e => { simState[key] = e.target.value; renderResult(); syncHighlight(); } },
+    const sel = h('select', { className: 'form-select form-select-sm w-auto', ariaLabel: t(title), title: t(title), onchange: e => { simState[key] = e.target.value; renderResult(); } },
       ends.map(e => h('option', { value: e }, endLabel(e))));
     sel.value = simState[key];
     return sel;
@@ -248,8 +251,12 @@ function packetSimulator(fw, ends, onHighlight, onJump) {
     h('span', { className: 'text-secondary mx-1' }, '→'),
     resultHost);
   if (onHighlight) {
-    bar.addEventListener('mouseenter', () => { hovering = true; onHighlight(`${simState.src}>${simState.dest}`); });
-    bar.addEventListener('mouseleave', () => { hovering = false; onHighlight(null); });
+    // Ends the highlight once neither the pointer nor the focus is on the bar.
+    const release = () => { if (!hovering && !focused) onHighlight(null); };
+    bar.addEventListener('mouseenter', () => { hovering = true; syncHighlight(); });
+    bar.addEventListener('mouseleave', () => { hovering = false; release(); });
+    bar.addEventListener('focusin', () => { if (!focused) { focused = true; syncHighlight(); } });
+    bar.addEventListener('focusout', e => { if (!bar.contains(e.relatedTarget)) { focused = false; release(); } });
   }
   return bar;
 }
@@ -298,7 +305,7 @@ export function matrixCard(fw, ctx = null, { focus = null, onFocus = () => {} } 
         key('dark', 'DROP', t('silently discards packets with no reply')),
         key('warning', t('Amber'), t('default verdict overridden by specific rules'))),
       h('div', { className: 'text-secondary small' }, t('Lines: solid = zone policy or forwarding · dotted (def) = global defaults.* fallback · dashed (*) = overridden by specific rules.'))),
-    packetSimulator(fw, m.ends, key => { map?.highlight(key); highlightCell(key); }, ctx?.jumpItem ? (k, id) => ctx.jumpItem(k, id) : null),
+    packetSimulator(fw, m.ends, (key, verdict) => { map?.highlight(key, verdict); highlightCell(key); }, ctx?.jumpItem ? (k, id) => ctx.jumpItem(k, id) : null),
     map ? h('div', { className: 'card-body border-bottom py-2 overflow-auto', onclick: e => { if (e.target === e.currentTarget && focus) onFocus(null); } }, map.svg) : null,
     focusedZonePanel(fw, focus, ctx),
     h('div', { className: 'card-body border-bottom py-2' },

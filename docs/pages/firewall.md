@@ -46,7 +46,9 @@ drops) sits above the matrix card, so a change previews in the matrix. The matri
 - a traffic map with the router in the middle and the zones around it (boxes and lines can be dragged, the view zoomed, the layout reset, and the
   drawing exported as SVG or PNG). Clicking a zone focuses its traffic and shows its policies and forwardings, editable inline;
 - **Test a packet**: pick source, destination, protocol and port; the browser evaluates the effective rules in fw4's order (port forwards, rules,
-  then zone policy, forwarding or global default) and links to the rule that decided;
+  then zone policy, forwarding or global default) and links to the rule that decided. While the pointer or the keyboard focus is on it, the path is
+  highlighted in the map and a dot is sent along it: ACCEPT arrives, REJECT is refused at the destination, DROP vanishes short of it, with the
+  verdict beside the line;
 - the **verdict matrix**: rows are the source, columns the destination, and the router is both. Every cell shows the fw4 verdict, ACCEPT, REJECT or
   DROP, with `(def)` when it comes from the global defaults. A second line counts rules that override it (*except N rules*) or names an unsaved
   forwarding change. Amber means a refused path that specific rules or port forwards open in part.

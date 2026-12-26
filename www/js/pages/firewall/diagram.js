@@ -11,6 +11,7 @@ import { t } from '../../core/i18n.js';
 import { packets } from '../../core/packets.js';
 import { buildMatrix, isFromDefault, ROUTER } from './model.js';
 import { endLabel } from './parts.js';
+import { testPacket } from './probe.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 // An SVG element with attributes (null ones are left out) and children (strings become text nodes).
@@ -301,14 +302,15 @@ function minClearance(px, py, obstacles) {
 }
 
 // Picks a quadratic control point (qx, qy) so a curved inter-zone arrow avoids every obstacle box (including Router). It prefers bowing
-// to the side of the arrow's left normal, so that A -> B and B -> A take distinct arcs.
-function pickCurve(x1, y1, x2, y2, obstacles) {
+// to the side of the arrow's left normal, so that A -> B and B -> A take distinct arcs; `taken` is the control point of the opposite
+// arrow, which this one keeps away from when the boxes push both to the same side.
+function pickCurve(x1, y1, x2, y2, obstacles, taken = null) {
   const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
   const dx = x2 - x1, dy = y2 - y1;
   const len = Math.hypot(dx, dy) || 1;
   const nx = -dy / len, ny = dx / len;
   const candidates = [34, 72, 128, 175, -34, -72, -128, -175];
-  let best = { qx: mx + nx * 34, qy: my + ny * 34, score: -1 };
+  let best = { qx: mx + nx * 34, qy: my + ny * 34, bend: 34, score: -1 };
   for (const bend of candidates) {
     const qx = mx + nx * bend, qy = my + ny * bend;
     const lx = (x1 + 2 * qx + x2) / 4, ly = (y1 + 2 * qy + y2) / 4;
@@ -318,7 +320,12 @@ function pickCurve(x1, y1, x2, y2, obstacles) {
     const clear = Math.min(c25, c50, c75);
     const sideBonus = bend > 0 ? 18 : 0;
     const score = (clear >= 24 ? 1000 - Math.abs(bend) : clear) + sideBonus;
-    if (score > best.score) best = { qx, qy, score };
+    if (score > best.score) best = { qx, qy, bend, score };
+  }
+  // Both pushed to the same side: this one bows further out, or it would hide the other.
+  if (taken && Math.hypot(best.qx - taken.qx, best.qy - taken.qy) < 30) {
+    const out = 56 * Math.sign(best.bend);
+    return { qx: best.qx + nx * out, qy: best.qy + ny * out };
   }
   return best;
 }
@@ -374,7 +381,11 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
 
   const edgesLayer = svgEl('g', {});
   const nodesLayer = svgEl('g', {});
-  svg.append(defs, edgesLayer, nodesLayer);
+  // The packet of "Test a packet", above everything.
+  const probeLayer = svgEl('g', { 'aria-hidden': 'true', style: 'pointer-events: none' });
+  svg.append(defs, edgesLayer, nodesLayer, probeLayer);
+  // The control points of the curved arrows drawn so far, by path key.
+  const curves = new Map();
   // Tracks rapid double-click on a bent arrow line (PointerEvent.detail is 0 in Chromium).
   let pendingEdgeClick = null;
 
@@ -509,6 +520,8 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
 
     edgesLayer.replaceChildren();
     nodesLayer.replaceChildren();
+    probeLayer.replaceChildren();
+    curves.clear();
 
     // One arrow from `src` to `dest` between two boxes: straight (shifted by `offset` so the two directions do not overlap), curved around
     // the other boxes, or bent the way the user dragged it; `showLabel` adds the verdict pill at `labelT` along it.
@@ -534,8 +547,9 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
           qx = midX + custom.dx;
           qy = midY + custom.dy;
         } else {
-          ({ qx, qy } = pickCurve(p1.x, p1.y, p2.x, p2.y, allObstacles.filter(o => o.id !== src && o.id !== dest)));
+          ({ qx, qy } = pickCurve(p1.x, p1.y, p2.x, p2.y, allObstacles.filter(o => o.id !== src && o.id !== dest), curves.get(`${dest}>${src}`)));
         }
+        curves.set(pathKey, { qx, qy });
         pathD = `M${p1.x.toFixed(1)} ${p1.y.toFixed(1)} Q${qx.toFixed(1)} ${qy.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
         const u = 1 - labelT;
         lx = u * u * p1.x + 2 * u * labelT * qx + labelT * labelT * p2.x;
@@ -736,13 +750,19 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
     resetBtn,
     exportDrop);
 
-  // Highlights the SVG arrow(s) matching `pathKey` ("src>dest") when hovering a matrix cell, dimming others slightly.
-  const highlight = pathKey => {
+  // Highlights the SVG arrow(s) matching `pathKey` ("src>dest") when hovering a matrix cell or the packet test, dimming
+  // others slightly. With a `verdict` (the test) a packet is sent along the arrow in place of its usual dots.
+  const highlight = (pathKey, verdict = null) => {
+    probeLayer.replaceChildren();
     for (const g of edgesLayer.querySelectorAll('[data-fw-path]')) {
       const match = pathKey && g.getAttribute('data-fw-path') === pathKey;
       g.style.opacity = !pathKey ? '' : match ? '1' : '0.22';
+      for (const p of g.querySelectorAll('.fl-packets')) p.style.display = match && verdict ? 'none' : '';
       const line = g.querySelectorAll('path')[1];
-      if (line) line.setAttribute('stroke-width', match ? '3.2' : (focused ? '2.2' : '1.7'));
+      if (!line) continue;
+      line.dataset.width ??= line.getAttribute('stroke-width');
+      line.setAttribute('stroke-width', match ? '3.2' : line.dataset.width);
+      if (match && verdict && svg.isConnected) probeLayer.append(...testPacket(line, verdict, `${svg.getCurrentTime()}s`));
     }
   };
 
