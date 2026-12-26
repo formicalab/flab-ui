@@ -426,7 +426,8 @@ export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = fals
 
 // Validates parsed commit objects against OpenWrt's `check_formalities.sh` and `AI_POLICY.md`.
 // Each commit is { hash, parents: string[], authorName, authorEmail, committerName, committerEmail, subject, body }.
-export function checkCommitObjects(commits) {
+// `requireSignoff: false` is for a candidate its author has not signed yet: AI_POLICY.md lets only them add the line.
+export function checkCommitObjects(commits, { requireSignoff = true } = {}) {
   const errors = [];
   const warnings = [];
   if (!commits.length) {
@@ -466,7 +467,7 @@ export function checkCommitObjects(commits) {
     });
 
     const expectedSob = `Signed-off-by: ${c.authorName} <${c.authorEmail}>`;
-    if (!bodyLines.some(l => l.trim() === expectedSob))
+    if (requireSignoff && !bodyLines.some(l => l.trim() === expectedSob))
       errors.push(`${tag}: missing matching '${expectedSob}'`);
     if (bodyLines.some(l => /Signed-off-by:.*@users\.noreply\.github\.com/i.test(l)))
       errors.push(`${tag}: Signed-off-by cannot use a GitHub noreply email`);
@@ -660,7 +661,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     fs.writeFileSync(path.resolve(checksumsOut), buildArtifactChecksums(resolvedSource), 'utf8');
 
   const feed = checkFeed({ packageDir, sourceRoot: resolvedSource, strictTestSync: strictTestSync || doStage, allowSubset });
-  const commits = commitRange && packagesRepo ? checkCommitObjects(readGitCommits(path.resolve(packagesRepo), commitRange)) : { errors: [], warnings: [] };
+  const commits = commitRange && packagesRepo
+    ? checkCommitObjects(readGitCommits(path.resolve(packagesRepo), commitRange), { requireSignoff: !args.includes('--unsigned') })
+    : { errors: [], warnings: [] };
 
   for (const w of [...feed.warnings, ...commits.warnings]) console.warn(`WARN  ${w}`);
   for (const e of [...feed.errors, ...commits.errors]) console.error(`FAIL  ${e}`);

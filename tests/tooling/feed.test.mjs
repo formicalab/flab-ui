@@ -227,6 +227,9 @@ test('OpenWrt commit formalities and AI_POLICY checks pass valid commits and rej
     body: 'Lightweight OpenWrt administration UI.\n\nSigned-off-by: Marcello Formica <formicalab@live.it>\n',
   };
   assert.deepEqual(checkCommitObjects([good]), { errors: [], warnings: [] });
+  const unsigned = { ...good, body: 'Lightweight OpenWrt administration UI.\n' };
+  assert.equal(checkCommitObjects([unsigned]).errors.length, 1);
+  assert.deepEqual(checkCommitObjects([unsigned], { requireSignoff: false }), { errors: [], warnings: [] });
 
   const bad = checkCommitObjects([{
     ...good,

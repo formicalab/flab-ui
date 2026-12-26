@@ -68,7 +68,8 @@ A browser script opens Edge with `launchBrowser()` (`tests/pw-helpers.mjs`), whi
 | `wifiedit` | Wi-Fi editing model, `flab.radio config` / `status`, radio and network editors |
 
 Run directly, outside `run-all.ps1`:
-- `pwsh -File tests/tooling/release.test.ps1` (local release dispatch contract) and `tests/tooling/remove.test.ps1` (package removal);
+- `pwsh -File tests/tooling/release.test.ps1` (local release dispatch contract), `tests/tooling/submit.test.ps1`
+  (`PrepareSubmit`, on throwaway repositories) and `tests/tooling/remove.test.ps1` (package removal);
 - `node tests/execution/run.mjs [root@router]`: a disposable chroot with a private ubus, testing deferred workers, timer responsiveness, error
   statuses, deadlines, saturation and queuing, output limits, the `flab.redact` table and that `safe_ifname()` / `one_line()` refuse line breaks.
 

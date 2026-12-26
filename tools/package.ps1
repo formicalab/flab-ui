@@ -15,6 +15,9 @@ Check     reports whether the Makefile version/release, the Git tag, PKG_HASH, C
 CheckFeed validates the packages checkout (admin/flab-ui Makefile, test.sh, files/ ACLs) and, when a submission branch
           exists (-SubmitBranch, default flab-ui-submit), its commits against OpenWrt's CONTRIBUTING.md, AI_POLICY.md,
           formalities.json and llm-review-rules.md.
+PrepareSubmit
+          rebuilds -SubmitBranch in the packages checkout as one commit on the current openwrt/packages master that holds
+          the released package, and checks it. It never signs off, pushes or opens a pull request.
 Remove    removes every installed flab-ui package, cleans flab-owned files and checks for package, file and rpcd residue.
 Release   validates the source repository, dispatches the hosted release workflow and waits for it. GitHub Actions
           builds all APKs with an OpenWrt SDK, smoke-tests them in an OpenWrt rootfs container, attests provenance,
@@ -34,7 +37,7 @@ A Deploy, Sync -Backend or Remove replaces the plugins that serve the signed-in 
 test is running on the same router.
 
 .PARAMETER Action
-Deploy, Sync, Check, CheckFeed, Remove, Release or Cut (see the description).
+Deploy, Sync, Check, CheckFeed, PrepareSubmit, Remove, Release or Cut (see the description).
 
 .PARAMETER Backend
 Sync only: also copy rpcd/ and restart rpcd. Never use while a configuration apply awaits confirmation.
@@ -48,11 +51,12 @@ Deploy, Release or Cut: the version without the leading v, for example 0.2.3. De
 GitHub release; Cut defaults to the next patch version; Release requires -Version.
 
 .PARAMETER PackagesDir
-Check, CheckFeed, Release and Cut: checkout of the packages repository (the flab-ui branch) that holds admin/flab-ui.
+Check, CheckFeed, PrepareSubmit, Release and Cut: checkout of the packages repository (the flab-ui branch) that holds
+admin/flab-ui.
 Defaults to the FLAB_PACKAGES environment variable, else a folder named packages next to this repository.
 
 .PARAMETER Remote
-Check, Release and Cut: remote of the packages checkout to compare with.
+Check, PrepareSubmit, Release and Cut: remote of the packages checkout that holds the released feed branch.
 
 .PARAMETER Amend
 Hosted release only: fold the package Makefile change into the package commit at the tip of the branch (force-pushing
@@ -77,7 +81,8 @@ when the tree is not clean.
 Cut only: after publishing, download the release apks, verify their checksums, install them on the router and check it.
 
 .PARAMETER SubmitBranch
-CheckFeed only: branch in -PackagesDir to check commits and tree on against origin/master (default flab-ui-submit; skipped when absent).
+CheckFeed and PrepareSubmit: the pull request branch in -PackagesDir, compared with origin/master (default
+flab-ui-submit). CheckFeed skips it when absent; PrepareSubmit creates or rebuilds it.
 
 .PARAMETER Subset
 CheckFeed only: allow admin/flab-ui in the working tree to package a phased subset of modules rather than every module in www/modules/*.json.
@@ -85,7 +90,7 @@ CheckFeed only: allow admin/flab-ui in the working tree to package a phased subs
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Deploy', 'Sync', 'Check', 'CheckFeed', 'Remove', 'Release', 'Cut')][string]$Action,
+    [Parameter(Mandatory)][ValidateSet('Deploy', 'Sync', 'Check', 'CheckFeed', 'PrepareSubmit', 'Remove', 'Release', 'Cut')][string]$Action,
     [string]$Router = $(if ($env:FLAB_ROUTER) { $env:FLAB_ROUTER } else { 'root@192.168.1.1' }),
     [ValidatePattern('^[0-9]+\.[0-9]+\.[0-9]+$')][string]$Version,
     [string]$PackagesDir = $(if ($env:FLAB_PACKAGES) { $env:FLAB_PACKAGES } else { Join-Path (Split-Path $PSScriptRoot -Parent | Split-Path -Parent) 'packages' }),
@@ -1066,6 +1071,108 @@ function Test-FeedSubmission {
         }
     }
 }
+
+function Update-SubmitBranch {
+    <#
+    .SYNOPSIS
+    Rebuilds the upstream pull request branch from the released package and checks it.
+    .DESCRIPTION
+    Takes admin/flab-ui from the released feed branch (-Remote, the branch -PackagesDir is on), commits it alone on the
+    current origin/master as -SubmitBranch, authored by PKG_MAINTAINER, and checks it against the release's tag. A branch
+    that already holds that package in one commit is left alone, so its sign-off stays. The branch moves only when the
+    checks pass, and a replaced tip is kept on <SubmitBranch>-backup-<hash>. AI_POLICY.md lets only the author add
+    Signed-off-by, so it prints that command instead of running it. Nothing is pushed.
+    #>
+    #region Inputs
+    $feedBranch = (Invoke-Native git @('-C', $PackagesDir, 'branch', '--show-current')) -join ''
+    if (-not $feedBranch -or $feedBranch -eq $SubmitBranch) {
+        throw "Check out the released feed branch (flab-ui) in $PackagesDir first."
+    }
+    $null = Invoke-Retry { Invoke-Native git @('-C', $PackagesDir, 'fetch', '--quiet', 'origin', 'master') }
+    $null = Invoke-Retry { Invoke-Native git @('-C', $PackagesDir, 'fetch', '--quiet', $Remote, $feedBranch) }
+    $feed = "$Remote/$feedBranch"
+    if (Invoke-Native git @('-C', $PackagesDir, 'ls-tree', 'origin/master', 'admin/flab-ui')) {
+        throw 'openwrt/packages already has admin/flab-ui: PrepareSubmit only prepares the pull request that adds it.'
+    }
+    $makefile = (Invoke-Native git @('-C', $PackagesDir, 'show', "${feed}:admin/flab-ui/Makefile")) -join "`n"
+    if ($makefile -notmatch '(?m)^PKG_VERSION:=(\d+\.\d+\.\d+)\s*$') { throw "No PKG_VERSION in the Makefile of $feed." }
+    $released = $Matches[1]
+    if ($makefile -notmatch '(?m)^PKG_MAINTAINER:=([^<\r\n]+?)\s*<([^>\s]+)>') { throw "No PKG_MAINTAINER in the Makefile of $feed." }
+    $name = $Matches[1]
+    $email = $Matches[2]
+    #endregion
+
+    #region Candidate
+    $old = if (Invoke-Native git @('-C', $PackagesDir, 'branch', '--list', $SubmitBranch)) {
+        (Invoke-Native git @('-C', $PackagesDir, 'rev-parse', $SubmitBranch)) -join ''
+    }
+    # Rebuilding a branch that already holds this package would only throw its sign-off away.
+    $current = $old -and
+        ((Invoke-Native git @('-C', $PackagesDir, 'rev-list', '--count', "origin/master..$old")) -join '') -eq '1' -and
+        -not (Invoke-Native git @('-C', $PackagesDir, 'diff', '--name-only', $feed, $old, '--', 'admin/flab-ui'))
+
+    $temp = Join-Path ([IO.Path]::GetTempPath()) ('flab-submit-' + [guid]::NewGuid().ToString('N'))
+    $tree = Join-Path $temp 'packages'
+    $source = Join-Path $temp 'source'
+    $null = New-Item -ItemType Directory $source
+    try {
+        # A separate worktree leaves the checkout, which Cut releases from, where it is.
+        $null = Invoke-Native git @('-C', $PackagesDir, 'worktree', 'add', '--quiet', '--detach', $tree, $(if ($current) { $old } else { 'origin/master' }))
+        if (-not $current) {
+            $null = Invoke-Native git @('-C', $tree, 'checkout', '--quiet', $feed, '--', 'admin/flab-ui')
+            $about = @(
+                'flab-ui is a lightweight web administration UI for OpenWrt: a static'
+                'single-page app served by uhttpd, with rpcd ucode plugins as its backend.'
+                'It is an architecture-independent apk, split into a base package (shell,'
+                'Overview and System settings), optional feature modules, an Italian'
+                'translation and a metapackage that installs every module.'
+            ) -join "`n"
+            $notes = @(
+                'The rpcd ACLs are installed from files/, not from the source archive. The'
+                'bundled Tabler, Tabler Icons and qrcode-generator files are MIT licensed'
+                'and listed in www/LICENSE.'
+            ) -join "`n"
+            $null = Invoke-Native git @('-C', $tree, '-c', "user.name=$name", '-c', "user.email=$email", 'commit', '--quiet',
+                '-m', 'flab-ui: add new package', '-m', $about, '-m', $notes,
+                '-m', "https://github.com/$(Get-RepoSlug)/releases/tag/v$released")
+        }
+        $candidate = (Invoke-Native git @('-C', $tree, 'rev-parse', 'HEAD')) -join ''
+
+        # The package is checked against the released source, not against whatever the working tree holds by now.
+        $archive = Join-Path $temp 'source.tar'
+        $null = Invoke-Native git @('-C', $root, 'archive', '--format=tar', "--output=$archive", "v$released")
+        $null = Invoke-Native tar @('-xf', $archive, '-C', $source)
+        Invoke-Native node @((Join-Path $root 'tools\check-openwrt-feed.mjs'), '--packages', $PackagesDir,
+            '--package-dir', (Join-Path $tree 'admin\flab-ui'), '--source', $source, '--subset',
+            '--commits', "origin/master..$candidate", '--unsigned') | Write-Host
+
+        if (-not $current) {
+            if ($old) {
+                $backup = "$SubmitBranch-backup-$($old.Substring(0, 9))"
+                $null = Invoke-Native git @('-C', $PackagesDir, 'branch', '--force', $backup, $old)
+                Write-Host "The previous $SubmitBranch is kept on $backup."
+            }
+            $null = Invoke-Native git @('-C', $PackagesDir, 'branch', '--force', $SubmitBranch, $candidate)
+        }
+    }
+    finally {
+        if (Test-Path -LiteralPath $tree) { $null = Invoke-Native git @('-C', $PackagesDir, 'worktree', 'remove', '--force', $tree) }
+        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    #endregion
+
+    #region Next step
+    Write-Host "$SubmitBranch $(if ($current) { 'already holds' } else { 'now holds' }) flab-ui $released. Nothing was pushed."
+    $message = @(Invoke-Native git @('-C', $PackagesDir, 'log', '-1', '--format=%B', $candidate))
+    if ($message -contains "Signed-off-by: $name <$email>") { Write-Host 'It carries your sign-off.'; return }
+    Write-Host @"
+Review it (git -C "$PackagesDir" show $SubmitBranch), then sign it off yourself:
+  git -C "$PackagesDir" switch $SubmitBranch
+  git -C "$PackagesDir" -c "user.name=$name" -c user.email=$email commit --amend -s --no-edit
+  git -C "$PackagesDir" switch $feedBranch
+"@
+    #endregion
+}
 #endregion
 
 #region Actions
@@ -1076,6 +1183,7 @@ switch ($Action) {
     'Sync' { Sync-Router }
     'Check' { Test-Consistency }
     'CheckFeed' { Test-FeedSubmission }
+    'PrepareSubmit' { Update-SubmitBranch }
     'Remove' { Remove-FlabPackages }
     'Release' { Start-HostedRelease }
     'Cut' { Invoke-Cut }

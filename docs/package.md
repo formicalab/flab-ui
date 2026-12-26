@@ -108,6 +108,7 @@ pwsh -File tools/package.ps1 -Action Deploy -Router root@192.168.1.1        # in
 pwsh -File tools/package.ps1 -Action Remove -Router root@192.168.1.1        # purge every package and verify no files or objects remain
 pwsh -File tools/package.ps1 -Action Check -Router root@192.168.1.1         # do Makefile, tag, hash, changelog, release and router agree?
 pwsh -File tools/package.ps1 -Action CheckFeed                              # check OpenWrt formalities, Makefile, test.sh and submit branch
+pwsh -File tools/package.ps1 -Action PrepareSubmit                          # rebuild the pull request branch from the latest release
 pwsh -File tools/package.ps1 -Action Release -Version <version> -Amend -NotesFile CHANGELOG.md -DryRun  # CI build + smoke test only
 pwsh -File tools/package.ps1 -Action Release -Version <version> -Amend -NotesFile CHANGELOG.md
 ```
@@ -199,6 +200,19 @@ Follow the current [contributing guide](https://github.com/openwrt/packages/blob
 definition and smoke test to `master`, not this application's source tree. Keep the source archive immutable and
 hash-verified, use a real maintainer identity and matching `Signed-off-by`, and reset `PKG_RELEASE` on a version bump.
 The source is architecture-independent, but fresh-image dependency checks and more than one board remain important.
+
+The pull request branch (`flab-ui-submit` in the `packages` checkout) is not part of a release: build it only when you are
+about to open the pull request.
+
+```powershell
+pwsh -File tools/package.ps1 -Action PrepareSubmit
+```
+
+It puts the released `admin/flab-ui` in one commit on the current `openwrt/packages` `master`, authored by
+`PKG_MAINTAINER`, checks it against the release's tag and moves the branch only if the checks pass, keeping a replaced
+tip on `flab-ui-submit-backup-<hash>`. It then prints the command that adds your `Signed-off-by`; run it yourself. If the
+branch already holds that release, it is left alone, so your sign-off stays. It never pushes or opens a pull request, and
+it stops once `openwrt/packages` has the package: a later version is a new commit on top of it (`git commit -s`).
 
 Run `pwsh -File tools/package.ps1 -Action CheckFeed` before submission (every `Cut` / `Release` also runs OpenWrt's
 `Dockerfile.feeds` / `test_entrypoint.sh` isolated per-package runtime checks and `check_formalities.sh` inside
