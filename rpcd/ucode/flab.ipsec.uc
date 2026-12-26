@@ -96,6 +96,43 @@ function rate_ke(name) {
 	return KE[name] ?? 0.4;
 }
 
+// The additional key exchanges of a hybrid SA or proposal (RFC 9370, VICI "ake1".."ake7"); a proposal lists
+// alternatives, of which the first counts.
+function additional_ke(v) {
+	let out = [];
+	for (let i = 1; i <= 7; i++) {
+		let a = v?.['ake' + i];
+		if (type(a) == 'array')
+			a = a[0];
+		if (a != null && uc(a) != 'NONE')
+			push(out, a);
+	}
+	return out;
+}
+
+// Strength of a possibly hybrid key exchange: that of its strongest part, as all of them must be broken.
+// Without a main group there is no key exchange at all.
+function rate_hybrid(ke, ake) {
+	let best = rate_ke(ke);
+	if (best > 0)
+		for (let a in ake ?? []) {
+			let r = rate_ke(a);
+			if (r > best)
+				best = r;
+		}
+	return best;
+}
+
+// Whether any part of a key exchange is post-quantum.
+function is_pqc_hybrid(ke, ake) {
+	return is_pqc_ke(ke) || length(filter(ake ?? [], is_pqc_ke)) > 0;
+}
+
+// "ECP_384 + ML_KEM_768" for a hybrid exchange, the group alone otherwise.
+function ke_label(ke, ake) {
+	return ke ? join(' + ', [ke, ...(ake ?? [])]) : ke;
+}
+
 // Strength 0..1 of an authentication class as VICI reports it ("public key", "EAP...", "pre-shared key").
 function rate_auth(cls) {
 	cls = lc(cls ?? '');
@@ -158,9 +195,9 @@ function assess(v) {
 	let integ = rate_hash(v.ike.integ);
 	push(parts, part('ike_prf', 'IKE PRF / integrity', 10, integ != null && integ < prf ? integ : prf, v.ike.prf));
 
-	let ike_ke_score = rate_ke(v.ike.ke);
-	push(parts, part('ike_ke', 'IKE key exchange', 20, ike_ke_score, v.ike.ke,
-		(v.ike.ke && !is_pqc_ke(v.ike.ke) && ike_ke_score >= 0.55)
+	let ike_ke_score = rate_hybrid(v.ike.ke, v.ike.ake);
+	push(parts, part('ike_ke', 'IKE key exchange', 20, ike_ke_score, ke_label(v.ike.ke, v.ike.ake),
+		(v.ike.ke && !is_pqc_hybrid(v.ike.ke, v.ike.ake) && ike_ke_score >= 0.55)
 			? 'Classical key exchange only — vulnerable to harvest-now, decrypt-later; migrate to ML-KEM hybrid'
 			: null));
 
@@ -176,16 +213,17 @@ function assess(v) {
 	let esp = rate_enc(v.esp.encr, v.esp.keysize);
 	push(parts, part('esp_enc', 'ESP encryption', 20, esp, v.esp.encr));
 
-	let pfs = rate_ke(v.esp.ke);
+	let pfs = rate_hybrid(v.esp.ke, v.esp.ake);
+	let pqc = is_pqc_hybrid(v.esp.ke, v.esp.ake);
 	let pfs_note = pfs == 0 ? 'No PFS: child SA keys derive from the IKE SA keys'
 		: v.esp.pfs_pending
-			? (is_pqc_ke(v.esp.ke)
+			? (pqc
 				? 'Initial IKEv2 child SA (created during IKE_AUTH); configured PFS applies on first rekey'
 				: 'Initial IKEv2 child SA (created during IKE_AUTH); classical PFS applies on first rekey — migrate to ML-KEM hybrid for post-quantum forward secrecy')
-			: (v.esp.ke && !is_pqc_ke(v.esp.ke) && pfs >= 0.55)
+			: (v.esp.ke && !pqc && pfs >= 0.55)
 				? 'Classical PFS only — migrate to ML-KEM hybrid for post-quantum forward secrecy'
 				: null;
-	push(parts, part('esp_pfs', 'Perfect forward secrecy', 15, pfs, v.esp.ke, pfs_note));
+	push(parts, part('esp_pfs', 'Perfect forward secrecy', 15, pfs, ke_label(v.esp.ke, v.esp.ake), pfs_note));
 	if (pfs == 0)
 		push(warnings, { level: 'warn', text: 'Perfect forward secrecy is not enabled for the child SA.' });
 
@@ -368,7 +406,7 @@ function child_sa_view(sa, kernel, ifaces) {
 		protocol: sa.protocol,
 		spi_in: sa['spi-in'], spi_out: sa['spi-out'],
 		if_id,
-		encr: sa['encr-alg'], keysize: num(sa['encr-keysize']), integ: sa['integ-alg'], ke: sa['dh-group'],
+		encr: sa['encr-alg'], keysize: num(sa['encr-keysize']), integ: sa['integ-alg'], ke: sa['dh-group'], ake: additional_ke(sa),
 		encap: sa.encap == 'yes',
 		bytes_in: num(sa['bytes-in']), bytes_out: num(sa['bytes-out']),
 		packets_in: num(sa['packets-in']), packets_out: num(sa['packets-out']),
@@ -446,6 +484,7 @@ function build_connection(name, conf, sa, kernel, ifaces, multi) {
 					age_diff = -age_diff;
 				view.ke_configured = (is_ikev2 && !view.ke && req_pfs != null && age_diff != null && age_diff <= 5)
 					? req_pfs : null;
+				view.ake_configured = view.ke_configured ? additional_ke(esp_props[0]) : [];
 				push(sas, view);
 			}
 		}
@@ -479,11 +518,13 @@ function build_connection(name, conf, sa, kernel, ifaces, multi) {
 		encr: sa?.['encr-alg'] ?? first_ike.alg, keysize: num(sa?.['encr-keysize']) ?? first_ike.keysize,
 		integ: sa?.['integ-alg'], prf: sa?.['prf-alg'] ?? (first.prf ?? [])[0],
 		ke: sa?.['dh-group'] ?? (first.ke ?? [])[0],
+		ake: sa ? additional_ke(sa) : additional_ke(first),
 	};
 	let esp = {
 		encr: primary?.encr ?? esp_first.alg, keysize: primary?.keysize ?? esp_first.keysize,
 		integ: primary?.integ,
 		ke: primary ? (primary.ke ?? primary.ke_configured) : ((first_esp?.props[0] ?? {}).ke ?? [])[0],
+		ake: primary ? (primary.ke ? primary.ake : primary.ake_configured) : additional_ke(first_esp?.props[0]),
 		pfs_pending: primary != null && primary.ke == null && primary.ke_configured != null,
 		replay_in: primary?.kernel?.inbound?.replay_window,
 		replay_failed: (primary?.kernel?.inbound?.replay_failed ?? 0) + (primary?.kernel?.outbound?.replay_failed ?? 0),
@@ -500,7 +541,7 @@ function build_connection(name, conf, sa, kernel, ifaces, multi) {
 			remote_host: sa['remote-host'], remote_port: num(sa['remote-port']), remote_id: sa['remote-id'],
 			initiator: sa.initiator == 'yes',
 			initiator_spi: sa['initiator-spi'], responder_spi: sa['responder-spi'],
-			encr: sa['encr-alg'], keysize: num(sa['encr-keysize']), integ: sa['integ-alg'], prf: sa['prf-alg'], ke: sa['dh-group'],
+			encr: sa['encr-alg'], keysize: num(sa['encr-keysize']), integ: sa['integ-alg'], prf: sa['prf-alg'], ke: sa['dh-group'], ake: additional_ke(sa),
 			established: ike_established, rekey_time: num(sa['rekey-time']), reauth_time: num(sa['reauth-time']),
 			nat, nat_local, nat_remote,
 			floated: num(sa['remote-port']) == 4500 || num(sa['local-port']) == 4500,
@@ -535,15 +576,26 @@ function build_connection(name, conf, sa, kernel, ifaces, multi) {
 	};
 }
 
+// Whether charon is expected to run: the service is not switched off and /etc/config/ipsec has a connection (a
+// "remote" section in the legacy schema).
+function has_tunnels() {
+	let all = uci_all('ipsec');
+	if (match(lc(all?.globals?.enabled ?? ''), /^(0|off|false|no|disabled)$/))
+		return false;
+	for (let name, s in all)
+		if (s['.type'] == 'connection' || s['.type'] == 'remote')
+			return true;
+	return false;
+}
+
 // Builds the flab.ipsec status reply: daemon statistics plus one entry per IKE SA (or per configured
 // connection that has none), each with children, kernel state and a security rating.
 function collect() {
 	let ubus = connect();
 	let stats = reply('stats');
-	// A missing stats reply means charon/swanctl is not reachable. The init script starts charon only when
-	// /etc/config/swanctl has sections, so `configured` tells a stopped daemon with tunnels to run from one that
-	// has nothing to do.
-	let daemon = { running: stats != null, configured: length(keys(uci_all('swanctl'))) > 0 };
+	// A missing stats reply means charon/swanctl is not reachable; `configured` tells a stopped daemon with tunnels
+	// to run from one that has nothing to do.
+	let daemon = { running: stats != null, configured: has_tunnels() };
 
 	if (stats) {
 		let ver = match(run('swanctl --version 2>/dev/null'), /(strongSwan|swanctl) ([0-9][0-9.]*)/);

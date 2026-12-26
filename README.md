@@ -20,7 +20,7 @@ peers are discovered at run time, so other boards are shown as they are, but the
 | Routing | Kernel routes, rules and next-hop lookup; static routes (editable); BGP when BIRD is installed (read only). |
 | Traffic | Bandwidth, connections, MediaTek PPE/WED hardware offload and nlbwmon usage and settings. |
 | Firewall | Zones, rules and port forwards with live nftables counters, a path inspector and packet simulator; edit them. |
-| VPN: IPsec | strongSwan connections, tunnels, traffic and security score; rekey/initiate/terminate; configuration editor. |
+| VPN: IPsec | Whether the tunnels work and where they lead (map, what-if, follow a packet), security grades and how to raise them; rekey/initiate/terminate; configuration editor. |
 | VPN: WireGuard | Interfaces and peers; edit them, with client configuration and QR code. |
 | Asterisk | PBX status, registrations, endpoints, calls, dialplan browser, number tester and configuration (secrets hidden); read only apart from reloads and an in-memory PJSIP logger. |
 | UPS | Network UPS Tools (NUT) power and battery telemetry, with Overview battery alerts. |

@@ -170,7 +170,8 @@ This is the one place that says how shared UI looks and behaves.
   only badges, buttons and uppercase labels stay at 12px. Do not set font sizes in a page. Keep SVG text at 10 units or more.
 - **Checkboxes, radios and switches** are Tabler's `form-check` / `form-switch`.
 - **Sections, not folds.** Group content with `core/sections.js`, cards or drawer headings, not expanders. The one accordion is the
-  Toolbox's output part.
+  Toolbox's output part. A `<details>` is only for what most readers skip: raw or low-level facts (the kernel's answer, IPsec
+  protocol and kernel details), help text, scoring rules and the rest of a long list.
 - **Page composition.** Summary and live status come before editable configuration. Empty states offer a next action.
 - **Notes and banners.** `note(kind, text)` (`bad`, `warn`, `ok`, `info`) for a line about a form or action,
   `healthBanner(findings, okText)` for what needs attention, `emptyState(text)` for an empty list, badge kinds `success`,

@@ -1,16 +1,14 @@
-// SVG diagrams for the IPsec page:
-// 1. connectionDiagram(conn): two-layer Control Plane (Phase 1 IKE SA) vs. Data Plane (Phase 2 Child SA / Tunnel)
-//    between This router and Remote gateway, with moving packet dots on installed tunnels.
-// 2. topologyDiagram(conns, open): hub-and-spoke VPN map embedded at the top of the All connections card, linking This router to
-//    each remote gateway with live status, throughput/grade, and moving packet dots on established links.
+// SVG diagram of one connection on the IPsec page: two-layer Control Plane (Phase 1 IKE SA) vs. Data Plane (Phase 2 Child
+// SA / Tunnel) between This router and Remote gateway, with moving packet dots on installed tunnels. The map of all of
+// them is map.js.
 
-import { h, onActivate } from '../../core/dom.js';
+import { h } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
 import { icon } from '../../core/icons.js';
 import { packets } from '../../core/packets.js';
 import { badge, mono, trend } from '../../core/ui.js';
 import { fmtBps, fmtBytes, fmtNum, fmtSpan } from '../../core/format.js';
-import { connTitle, encName, hashName, keName, authName } from './names.js';
+import { encName, hashName, kexName, authName } from './names.js';
 import { series, latest } from './rates.js';
 import { alg as chip } from './parts.js';
 import { openBgpPeer } from '../index.js';
@@ -97,16 +95,28 @@ function localIfaceCounters(children) {
         h('span', {}, `↑ ${fmtBytes(ifc.tx_bytes)} (${fmtNum(ifc.tx_packets)} ${t('pkts')})`)),
       (errs || drops) ? h('div', { className: 'text-warning' },
         [errs ? t('errors {rx}/{tx}', { rx: fmtNum(ifc.rx_errors), tx: fmtNum(ifc.tx_errors) }) : null,
-          drops ? t('dropped {rx}/{tx}', { rx: fmtNum(ifc.rx_dropped), tx: fmtNum(ifc.tx_dropped) }) : null].filter(Boolean).join(' · ')) : null);
+          drops ? t('dropped {rx}/{tx}', { rx: fmtNum(ifc.rx_dropped), tx: fmtNum(ifc.tx_dropped) }) : null].filter(Boolean).join(' · '),
+        h('div', { className: 'text-secondary' }, t('Packets that could not go into the tunnel, usually while no SA was installed or because they were larger than the MTU.'))) : null);
   }));
 }
 
-// Remote traffic selectors and optional BGP session links rendered inside the remote gateway node.
-function remoteSelectorsSummary(children, bgpPeers = []) {
+// Networks listed in the remote gateway's box before "+N more".
+const SHOWN_NETWORKS = 6;
+
+// What lies behind the remote gateway (the networks routed into the tunnel, else its remote traffic selectors) and the BGP
+// sessions over it, inside the remote gateway node.
+function remoteSelectorsSummary(children, bgpPeers = [], networks = []) {
   const active = children.filter(c => c.sas.length);
   if (!active.length && !bgpPeers.length) return null;
+  const reached = networks.length
+    ? h('div', { className: 'vstack gap-1 ipsec-reached' },
+      h('div', { className: 'text-secondary fw-semibold' }, tn('{n} network routed into it', '{n} networks routed into it', networks.length)),
+      h('div', { title: networks.join(', ') }, networks.slice(0, SHOWN_NETWORKS).map(p => h('div', {}, mono(p))),
+        networks.length > SHOWN_NETWORKS ? h('div', { className: 'text-secondary' }, t('+{n} more', { n: networks.length - SHOWN_NETWORKS })) : null))
+    : null;
   return h('div', { className: 'vstack gap-2 mt-2 pt-2 border-top text-start small' },
-    active.length ? h('div', { className: 'vstack gap-1' },
+    reached,
+    !reached && active.length ? h('div', { className: 'vstack gap-1' },
       h('div', { className: 'text-secondary fw-semibold' }, t('Remote networks')),
       active.map(c => h('div', { className: 'text-break' },
         active.length > 1 ? h('span', { className: 'text-secondary me-1' }, `${c.name}:`) : null,
@@ -159,7 +169,7 @@ function inlineLine({ dir = 'bidi', toneClass = 'text-primary', label = '', dash
 // Two-layer connector between This router and Remote gateway:
 // - Top box: Phase 1 · IKE SA (authenticated control channel) with solid bidirectional blue line & Phase 1 algos
 // - Bottom box(es): Phase 2 · Tunnel (data plane) with directional inline arrows + moving dots, sparklines, algos & SA counters.
-export function connectionDiagram(conn, bgpPeers = []) {
+export function connectionDiagram(conn, bgpPeers = [], networks = []) {
   const ike = conn.ike, cfg = conn.config;
   const up = conn.state === 'ESTABLISHED';
   const local = ike ? `${ike.local_host}:${ike.local_port}` : `${cfg.local_addrs[0] ?? '%any'}:${cfg.local_port ?? 500}`;
@@ -185,7 +195,7 @@ export function connectionDiagram(conn, bgpPeers = []) {
     up ? h('div', { className: 'badge-list' },
       chip(encName(ike.encr, ike.keysize), partLvl('ike_enc')),
       chip(hashName(ike.prf), partLvl('ike_prf')),
-      chip(keName(ike.ke), partLvl('ike_ke')),
+      chip(kexName(ike.ke, ike.ake), partLvl('ike_ke')),
       chip(authName(authClass), partLvl('ike_auth'))) : null);
 
   const activeChildren = conn.children.filter(c => c.sas.length);
@@ -213,9 +223,9 @@ export function connectionDiagram(conn, bgpPeers = []) {
           ? chip(t('UDP-encap (NAT-T)'), 'info', t('ESP packets are encapsulated in UDP for NAT traversal'))
           : chip(t('Native ESP · proto 50'), '', t('Direct IP protocol 50 encapsulation without UDP/NAT-T overhead'));
       const pfsChip = csa.ke
-        ? chip(`PFS · ${keName(csa.ke)}`, partLvl('esp_pfs'))
+        ? chip(`PFS · ${kexName(csa.ke, csa.ake)}`, partLvl('esp_pfs'))
         : csa.ke_configured
-          ? chip(t('PFS · {ke} (on rekey)', { ke: keName(csa.ke_configured) }), partLvl('esp_pfs'), t('Initial IKEv2 child SA created during IKE_AUTH; PFS key exchange runs on the first rekey'))
+          ? chip(t('PFS · {ke} (on rekey)', { ke: kexName(csa.ke_configured, csa.ake_configured) }), partLvl('esp_pfs'), t('Initial IKEv2 child SA created during IKE_AUTH; PFS key exchange runs on the first rekey'))
           : chip(t('No PFS'), 'weak');
       return h('div', { className: 'border rounded bg-surface-secondary p-2 vstack gap-2 text-start' },
         h('div', { className: 'd-flex flex-wrap justify-content-between align-items-center gap-2 small' },
@@ -249,119 +259,6 @@ export function connectionDiagram(conn, bgpPeers = []) {
       ...p2Boxes),
     h('div', { className: 'col-md-3' }, endpointNode('cloud', 'Remote gateway', remote, ike?.remote_id, {
       behindNat: Boolean(ike?.nat_remote),
-      extra: remoteSelectorsSummary(conn.children, bgpPeers),
+      extra: remoteSelectorsSummary(conn.children, bgpPeers, networks),
     })));
-}
-
-// Hub-and-spoke VPN topology SVG for the All connections overview: This router on the left,
-// each connection's remote gateway on the right, with moving-dot animation on established links.
-export function topologyDiagram(conns, open) {
-  if (!conns.length) return null;
-
-  const W = 760;
-  const rowH = 68;
-  const H = Math.max(168, conns.length * rowH + 32);
-  const hubX = 112, hubY = H / 2;
-  const hubW = 152, hubH = 64;
-  const peerX = 626, peerW = 216, peerH = 48;
-
-  const svg = svgEl('svg', {
-    viewBox: `0 0 ${W} ${H}`,
-    style: 'width: 100%; max-width: 54rem; height: auto; display: block; margin: 0 auto',
-    role: 'img',
-    'aria-label': t('IPsec VPN topology map'),
-  });
-
-  const defs = svgEl('defs', {},
-    ['success', 'danger'].map(tone =>
-      svgEl('marker', {
-        id: `ipsec-topo-${tone}`, viewBox: '0 0 10 10', refX: 8, refY: 5,
-        markerWidth: 5.5, markerHeight: 5.5, orient: 'auto-start-reverse', class: `text-${tone}`,
-      }, svgEl('path', { d: 'M0 1 L9 5 L0 9 z', fill: 'currentColor' }))));
-  svg.append(defs);
-
-  const edgesG = svgEl('g', {});
-  const nodesG = svgEl('g', {});
-  svg.append(edgesG, nodesG);
-
-  const startX = hubX + hubW / 2;
-  const endX = peerX - peerW / 2;
-  const topY = (H - (conns.length - 1) * rowH) / 2;
-
-  conns.forEach((conn, idx) => {
-    const py = topY + idx * rowH;
-    const up = conn.state === 'ESTABLISHED';
-    const tone = up ? 'success' : 'danger';
-    const c1x = startX + (endX - startX) * 0.45;
-    const c2x = startX + (endX - startX) * 0.55;
-    const d = `M${startX} ${hubY.toFixed(1)} C${c1x.toFixed(1)} ${hubY.toFixed(1)}, ${c2x.toFixed(1)} ${py.toFixed(1)}, ${endX} ${py.toFixed(1)}`;
-
-    const installed = conn.children.filter(c => c.sas.length).length;
-    const linkText = up
-      ? tn('{installed}/{total} tunnel up', '{installed}/{total} tunnels up', conn.children.length, { installed, total: conn.children.length })
-      : t(conn.state);
-
-    const go = () => open(conn);
-    const edgeG = svgEl('g', { class: `text-${tone} cursor-pointer`, role: 'button', tabindex: 0 });
-    edgeG.addEventListener('click', go);
-    edgeG.addEventListener('keydown', onActivate(go));
-    edgeG.append(
-      svgEl('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': 14 }),
-      svgEl('path', {
-        d, fill: 'none', stroke: 'currentColor',
-        'stroke-width': up ? 1.5 : 1.3,
-        'stroke-dasharray': up ? null : '5 4',
-        opacity: 0.6,
-        'marker-start': `url(#ipsec-topo-${tone})`,
-        'marker-end': `url(#ipsec-topo-${tone})`,
-      }));
-    if (up) edgeG.append(...packets(d, { both: true }));
-
-    // Pill label centered on the Bezier midpoint, plus a compact NAT-T / UDP/4500 pill when NAT-T is active.
-    const mx = (startX + endX) / 2, my = (hubY + py) / 2;
-    const nattTag = up && conn.ike?.nat
-      ? `NAT-T · UDP/${conn.ike.local_port ?? 4500}`
-      : up && conn.ike?.floated ? 'UDP/4500' : null;
-    const pw = Math.max(76, linkText.length * 6.2 + 16);
-    const pillY = nattTag ? my - 15 : my - 9;
-    edgeG.append(
-      svgEl('rect', { x: mx - pw / 2, y: pillY, width: pw, height: 18, rx: 4, style: 'fill: var(--tblr-bg-surface); stroke: currentColor', 'stroke-width': 1, 'stroke-dasharray': up ? null : '3 2' }),
-      svgEl('text', { x: mx, y: pillY + 12.5, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 600, fill: 'currentColor' }, linkText));
-    if (nattTag) {
-      const nw = Math.max(58, nattTag.length * 5.8 + 12);
-      const nTone = conn.ike.nat ? 'warning' : 'info';
-      edgeG.append(
-        svgEl('rect', { x: mx - nw / 2, y: pillY + 20, width: nw, height: 15, rx: 3.5, style: `fill: var(--tblr-bg-surface); stroke: var(--tblr-${nTone})`, 'stroke-width': 1 }),
-        svgEl('text', { x: mx, y: pillY + 30.5, 'text-anchor': 'middle', 'font-size': 9, 'font-weight': 600, style: `fill: var(--tblr-${nTone})` }, nattTag));
-    }
-    edgesG.append(edgeG);
-
-    const title = connTitle(conn);
-    const nets = [...new Set(conn.children.flatMap(c => c.remote_ts))].join(', ');
-    const peerSub = nets || (conn.ike ? `${conn.ike.remote_host}:${conn.ike.remote_port}` : (conn.config.remote_addrs[0] ?? '%any'));
-    const peerG = svgEl('g', { class: 'cursor-pointer', role: 'button', tabindex: 0 });
-    peerG.addEventListener('click', go);
-    peerG.addEventListener('keydown', onActivate(go));
-    peerG.append(
-      svgEl('rect', {
-        x: peerX - peerW / 2, y: py - peerH / 2, width: peerW, height: peerH, rx: 8,
-        style: `fill: var(--tblr-bg-surface); stroke: var(--tblr-${up ? 'success' : 'danger'})`, 'stroke-width': 1.5,
-      }),
-      svgEl('text', { x: peerX, y: py - 4, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, style: 'fill: var(--tblr-body-color)' }, title.length > 26 ? `${title.slice(0, 25)}…` : title),
-      svgEl('text', { x: peerX, y: py + 12, 'text-anchor': 'middle', 'font-size': 10.5, style: 'fill: var(--tblr-secondary-color)' }, peerSub.length > 30 ? `${peerSub.slice(0, 29)}…` : peerSub));
-    nodesG.append(peerG);
-  });
-
-  // Hub node (This router)
-  const upCount = conns.filter(c => c.state === 'ESTABLISHED').length;
-  const nattCount = conns.filter(c => c.state === 'ESTABLISHED' && (c.ike?.nat || c.ike?.floated)).length;
-  nodesG.append(
-    svgEl('rect', {
-      x: hubX - hubW / 2, y: hubY - hubH / 2, width: hubW, height: hubH, rx: 10,
-      style: 'fill: var(--tblr-bg-surface); stroke: var(--tblr-primary)', 'stroke-width': 2,
-    }),
-    svgEl('text', { x: hubX, y: hubY - 5, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, style: 'fill: var(--tblr-body-color)' }, t('This router')),
-    svgEl('text', { x: hubX, y: hubY + 13, 'text-anchor': 'middle', 'font-size': 11, style: 'fill: var(--tblr-secondary-color)' }, t('{up} / {total} established', { up: upCount, total: conns.length })));
-
-  return { svg, nattCount };
 }

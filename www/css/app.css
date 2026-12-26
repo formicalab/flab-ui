@@ -75,6 +75,33 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
 .cfg-snippet { max-height: 18rem; }
 .cfg-outline .list-group-item.active { z-index: 0; }
 
+/* IPsec page. The menu has one entry per tunnel: tighter entries keep it on one screen. The VPN map scales with its card. */
+.ipsec-tab { padding-block: .4rem; }
+/* Follow a packet has up to seven stops: they share the width instead of overflowing. */
+@media (min-width: 768px) {
+  .ipsec-path > .rt-stop { flex: 1 1 0 !important; min-width: 0; }
+  .ipsec-path > .rt-leg { flex: 0 1 3rem !important; min-width: 2rem; }
+}
+.ipsec-map { width: 100%; min-width: 40rem; max-width: 62rem; height: auto; }
+/* Key renewals: a line per connection with marks placed by time. */
+.ipsec-timeline-row { min-height: 1.75rem; }
+.ipsec-timeline-name { width: 7rem; flex: none; }
+.ipsec-track { position: relative; height: 1.5rem; border-bottom: 2px solid var(--tblr-border-color); }
+.ipsec-axis { position: relative; height: 1.25rem; }
+.ipsec-axis > span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+.ipsec-axis > span:first-child { transform: none; }
+.ipsec-axis > span:last-child { transform: translateX(-100%); }
+.ipsec-mark { position: absolute; top: 50%; transform: translate(-50%, -50%); display: inline-block; }
+.ipsec-mark.position-static { transform: none; }
+.ipsec-mark-child { width: .75rem; height: .75rem; border-radius: 50%; background: var(--tblr-success); }
+.ipsec-mark-ike { width: .75rem; height: .75rem; background: var(--tblr-primary); rotate: 45deg; }
+.ipsec-mark-expiry { width: .1875rem; height: 1rem; background: var(--tblr-danger); opacity: .65; }
+/* Security: a connection's score as segments as wide as each part's maximum. */
+.ipsec-scorename { width: 7rem; }
+.ipsec-scorebar { display: flex; gap: 2px; height: 1rem; }
+.ipsec-seg { background: var(--tblr-border-color); border-radius: 2px; overflow: hidden; }
+.ipsec-seg > div { height: 100%; }
+
 /* Typography & badge legibility: keep .small at 13px (matching docs/frontend.md), prevent .small .badge from compounding
    below 12px, ensure outline badges stay legible, allow copying monospace badges, and give interactive badges hover/focus cues. */
 .small, small { font-size: 0.8125rem; }

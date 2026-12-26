@@ -93,12 +93,18 @@ const KE_DETAIL = {
 };
 
 // Detailed description for a key-exchange / PFS group.
-export function keDetail(name) {
+function keDetail(name) {
   if (!name) return t('No per-tunnel key exchange — Child SA keys derive from Phase 1');
   if (KE_DETAIL[name]) return t(KE_DETAIL[name]);
   if (/ML_KEM|KYBER/i.test(name)) return t('Post-quantum ML-KEM key encapsulation');
   return name.replace(/_/g, '-');
 }
+
+// A key exchange with its additional (hybrid) ones, as "ECP-384 · group 20 + ML-KEM-768".
+export const kexName = (ke, ake) => (ke ? [ke, ...(ake ?? [])].map(keName).join(' + ') : keName(ke));
+
+// Detail of a possibly hybrid key exchange: the main group, then what is added to it.
+export const kexDetail = (ke, ake) => (ke && ake?.length ? `${keDetail(ke)} · ${t('hybrid with {list}', { list: ake.map(keName).join(', ') })}` : keDetail(ke));
 
 // Authentication class reported by strongSwan ("pre-shared key", "public key"...) as a plain label.
 export function authName(cls) {

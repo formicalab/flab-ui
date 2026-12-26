@@ -7,7 +7,8 @@
 //   orphan     - SAs whose connection / child is missing from the loaded configuration
 //   ipv6       - global IPv6 addresses on an xfrm interface
 //   daemondown - charon not running (no stats output), connections configured
-//   unconfigured - charon not running because /etc/config/swanctl has no sections
+//   unconfigured - charon not running because /etc/config/ipsec has no connection
+//   hybrid     - one connection negotiates ML-KEM on top of its classical group
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -109,7 +110,14 @@ const dd = load('daemondown');
 check(dd.daemon.running === false && dd.connections.length === 0, 'no connections and running=false without charon');
 check(dd.daemon.configured === true && base.daemon.configured === true, 'connections are configured in the base and the stopped-daemon scenarios');
 const uc = load('unconfigured');
-check(uc.daemon.running === false && uc.daemon.configured === false && uc.connections.length === 0, 'a stopped daemon with an empty swanctl config is reported as not configured');
+check(uc.daemon.running === false && uc.daemon.configured === false && uc.connections.length === 0, 'a stopped daemon with no connection in /etc/config/ipsec is reported as not configured');
+
+console.log('== hybrid (classical group plus ML-KEM) ==');
+const h0 = byName(load('hybrid'), names[0])[0];
+const hp = key => h0.rating.parts.find(p => p.key === key);
+check(h0.ike.ake?.join() === 'ML_KEM_768' && h0.children[0].sas[0].ake?.join() === 'ML_KEM_768', 'additional key exchanges are reported', JSON.stringify([h0.ike.ake, h0.children[0].sas[0].ake]));
+check(hp('ike_ke').score === 20 && hp('esp_pfs').score === 15 && hp('ike_ke').value === 'ECP_384 + ML_KEM_768' && !hp('ike_ke').note && !hp('esp_pfs').note, 'a hybrid exchange scores as post-quantum, without the migrate advice', JSON.stringify([hp('ike_ke'), hp('esp_pfs')]));
+check(h0.rating.score > byName(base, names[0])[0].rating.score && h0.rating.grade === 'A+', 'and raises the grade', `${h0.rating.score} ${h0.rating.grade}`);
 
 console.log('== action validation ==');
 const acts = load('actions');

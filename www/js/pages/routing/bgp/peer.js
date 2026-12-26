@@ -9,7 +9,7 @@ import { icon } from '../../../core/icons.js';
 import { badge, cardHead, muted, mono, ring } from '../../../core/ui.js';
 import { fmtNum, fmtBytes } from '../../../core/format.js';
 import { badgeButton, bar, block, facts } from '../parts.js';
-import { leg, stop } from '../journey.js';
+import { leg, stop } from '../../../core/path.js';
 import { peerClass, peerColor, peerTitle, isUp, stateDot, stateKind, stateText, isPrivateAs } from './util.js';
 import { peerActions } from './actions.js';
 import { peerConfigSection, showFilterSource } from './config.js';

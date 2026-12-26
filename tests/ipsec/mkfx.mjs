@@ -19,8 +19,8 @@ const files = {
   'swanctl_list_sas_raw.txt': read('swanctl_list_sas_raw.txt'),
   'swanctl_stats_raw.txt': read('swanctl_stats_raw.txt'),
   'swanctl_version.txt': read('swanctl_version.txt'),
-  // The router's swanctl UCI config is not captured; one section says that connections are configured.
-  'uci_swanctl.json': JSON.stringify({ values: { cfg01: { '.name': 'cfg01', '.type': 'connection' } } }),
+  // The router's ipsec UCI config is not captured; one section says that connections are configured.
+  'uci_ipsec.json': JSON.stringify({ values: { cfg01: { '.name': 'cfg01', '.type': 'connection' } } }),
   'ip_s_xfrm_state.txt': read('ip_s_xfrm_state.txt').replace(/^(\s+(?:aead|enc|auth-trunc|auth) \S+) 0x00/gm, `$1 0x${CANARY}`),
 };
 
@@ -141,7 +141,13 @@ const scenarios = {
       + '22: xfrm0    inet6 fd00:cd::1 peer fd00:cd::2/128 scope global \\       valid_lft forever preferred_lft forever\n',
   }),
   daemondown: f => ({ ...f, 'swanctl_stats_raw.txt': '' }),
-  unconfigured: f => ({ ...f, 'swanctl_stats_raw.txt': '', 'uci_swanctl.json': JSON.stringify({ values: {} }) }),
+  unconfigured: f => ({ ...f, 'swanctl_stats_raw.txt': '', 'uci_ipsec.json': JSON.stringify({ values: {} }) }),
+  // names[0]: a hybrid exchange, the classical group plus post-quantum ML-KEM, on the IKE SA and its child SA.
+  hybrid: f => ({
+    ...f,
+    'swanctl_list_sas_raw.txt': replaceEvent(f['swanctl_list_sas_raw.txt'], names[0], 'list-sa',
+      l => l.replace(/dh-group=(\w+)/g, 'dh-group=$1 ake1=ML_KEM_768')),
+  }),
 };
 
 const firstChild = lines(files['swanctl_list_conns_raw.txt'])

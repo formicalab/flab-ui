@@ -6,7 +6,7 @@ import { h } from '../../../core/dom.js';
 import { icon } from '../../../core/icons.js';
 import { cardHead } from '../../../core/ui.js';
 import { fmtNum } from '../../../core/format.js';
-import { leg } from '../journey.js';
+import { leg } from '../../../core/path.js';
 import { isUp, peerColor, peerLabels, cmpPrefix } from './util.js';
 import { showFilterSource } from './config.js';
 import { configOf, findBlock } from './configmodel.js';

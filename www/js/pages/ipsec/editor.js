@@ -9,6 +9,7 @@ import { badge, button, cardHead, closeButton, mono, muted, rollbackBadge } from
 import { createEditor } from '../../core/editpage.js';
 import { openDrawer } from '../../core/drawer.js';
 import { CONFIG, changesOf, checkApplied, draftFrom, isDirty, itemState, list as parseList, plan, problems } from './model.js';
+import { connectionViews } from './configview.js';
 
 // A UCI section name the editor accepts.
 const NAME_RE = /^[A-Za-z0-9_]{1,32}$/;
@@ -396,6 +397,8 @@ export function ipsecConfigPanel(data, rerender) {
 
   const body = h('div', { className: 'card-body vstack gap-4 ipsec-cfg-form' },
     ...ipsecEditor.notes(data),
+    connectionViews(ctx, (kind, item) => openSectionDrawer(ctx, kind, item)),
+    h('div', { className: 'subheader mb-0 pt-3 border-top' }, t('All configuration objects')),
     sectionTable(ctx, 'connections', 'Connections', 'Add connection', ['Name', 'Remote gateways', 'Proposals', 'Tunnels', 'State'], c => [
       h('td', { className: 'font-monospace small text-break' }, c.remote_addrs.join(', ') || muted('–')),
       h('td', { className: 'small' }, monoList(c.crypto_proposal)),
