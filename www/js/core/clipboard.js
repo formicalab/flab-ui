@@ -1,20 +1,10 @@
 // Copying text to the clipboard: full buttons (Toolbox) and subtle inline icon buttons for addresses/prefixes.
-import { h, svgEl } from './dom.js';
+import { h } from './dom.js';
 import { icon } from './icons.js';
 import { button } from './ui.js';
 import { t } from './i18n.js';
 
-// The two outlines of the copy icon.
-const COPY_PATHS = [
-  'M7 7m0 2.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667z',
-  'M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1',
-];
-
-// Tabler-style outline copy icon (14x14), kept inline so it does not require regenerating the icon sprite.
-const copyIcon = () => svgEl('svg', {
-  width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2,
-  'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: 'icon-inline',
-}, COPY_PATHS.map(d => svgEl('path', { d })));
+const copyIcon = () => icon('copy', 14, 'icon-inline');
 
 // Copies `text` to the clipboard (the async API where the page may use it, a selected textarea otherwise). Resolves to
 // whether it worked.

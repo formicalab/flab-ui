@@ -3,7 +3,7 @@
     {
       "id": "squid",
       "label": "Squid proxy",
-      "icon": "globe2",
+      "icon": "world-share",
       "order": 98,
       "module": "./squid/index.js",
       "group": "Apps"

@@ -100,7 +100,7 @@ function summary(data) {
     : u.realpower != null ? `${u.realpower} W`
       : u.power_nominal != null ? t('of {n} VA nominal', { n: u.power_nominal }) : t('current UPS load');
   return statCards(
-    statCard('Power status', st.text, u.status || '–', { iconName: 'lightning-charge-fill', tone: st.tone, valueClass: st.tone !== 'secondary' ? `text-${st.tone}` : '' }),
+    statCard('Power status', st.text, u.status || '–', { iconName: 'battery-charging', tone: st.tone, valueClass: st.tone !== 'secondary' ? `text-${st.tone}` : '' }),
     statCard('Battery charge', u.battery_charge != null ? `${u.battery_charge}%` : '–',
       u.battery_charge_low != null ? t('low threshold {n}%', { n: u.battery_charge_low }) : (u.battery_type || '–'),
       { iconName: 'shield-check', tone: chargeTone, valueClass: chargeTone !== 'secondary' ? `text-${chargeTone}` : '' }),
@@ -197,7 +197,7 @@ function unitCards(u, daemon) {
 
   const mainCard = h('div', { className: 'card' },
     cardHead({
-      iconName: 'lightning-charge-fill',
+      iconName: 'battery-charging',
       tone: statusLabel(u).tone,
       title: unitTitle(u),
       subtitle: u.local ? t('Local NUT device {name}', { name: u.target }) : t('Remote NUT device {name}', { name: u.target }),
@@ -279,7 +279,7 @@ export default {
       return {
         id: u.target,
         title: unitTitle(u),
-        iconName: 'lightning-charge-fill',
+        iconName: 'battery-charging',
         blurb: `${st.text}${u.battery_charge != null ? ` · ${u.battery_charge}%` : ''}${u.load != null ? ` · ${u.load}%` : ''}`,
         group: u.local ? 'Local UPS' : 'Remote UPS',
       };

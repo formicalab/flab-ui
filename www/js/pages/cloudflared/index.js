@@ -163,7 +163,7 @@ export default {
     const cards = statCards(
       statCard('Cloudflare Tunnel', data.service.running ? t('Running') : t('Stopped'),
         data.version ? `v${data.version} · ${fmtRss(data.service.rss_kb)}` : fmtRss(data.service.rss_kb),
-        { iconName: 'cloud', tone: data.service.running ? 'success' : 'danger', valueClass: data.service.running ? 'text-success' : 'text-danger' }),
+        { iconName: 'brand-cloudflare', tone: data.service.running ? 'success' : 'danger', valueClass: data.service.running ? 'text-success' : 'text-danger' }),
       statCard('Protocol', proto.toUpperCase(), t('Configured: {proto}', { proto: data.config?.protocol || 'auto' }), { iconName: 'activity', tone: 'info' }),
       statCard('Edge connections', conns.length ? String(conns.length) : t('Active'),
         pops.length ? pops.join(', ') : (data.precheck?.hard_fail === false ? t('Precheck passed') : t('See logs')),
@@ -173,7 +173,7 @@ export default {
         { iconName: 'key', tone: data.config?.token_set ? 'success' : 'warning' }));
 
     const items = [
-      { id: 'status', title: 'Status & edge', iconName: 'cloud', blurb: data.service.running ? t('Running') : t('Stopped') },
+      { id: 'status', title: 'Status & edge', iconName: 'brand-cloudflare', blurb: data.service.running ? t('Running') : t('Stopped') },
       { id: 'config', title: 'Configuration', iconName: 'gear', blurb: '/etc/config/cloudflared' },
       { id: 'logs', title: 'Recent logs', iconName: 'journal-text', blurb: tn('{n} entry', '{n} entries', (data.logs ?? []).length) },
     ];
@@ -182,7 +182,7 @@ export default {
     ctx.touched = editor.touched(ctx);
     ctx.sync = () => { editor.markErrors(ctx.inputs, canEdit); layout.markErrors(); };
 
-    layout.panel('status', cardHead({ iconName: 'cloud', title: 'Tunnel status & edge connectivity', subtitle: data.config?.logfile || '/var/log/cloudflared.log' }), statusPanel(data));
+    layout.panel('status', cardHead({ iconName: 'brand-cloudflare', title: 'Tunnel status & edge connectivity', subtitle: data.config?.logfile || '/var/log/cloudflared.log' }), statusPanel(data));
     layout.panel('config', cardHead({ iconName: 'gear', title: 'Cloudflare Tunnel configuration', subtitle: mono('/etc/config/cloudflared'), end: rollbackBadge(30) }), configPanel(ctx));
     layout.panel('logs', cardHead({ iconName: 'journal-text', title: 'Recent tunnel logs', subtitle: `${t('Sanitized structured log entries')} · ${live.logOrder === 'desc' ? t('newest first') : t('oldest first')}` }), logsPanel(data, rerender));
 

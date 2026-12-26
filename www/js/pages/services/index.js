@@ -220,7 +220,7 @@ function servicesCard(all, shown, writable) {
     return sortHead(label, active ? svcSort.dir : 0, () => { svcSort.dir = active ? -svcSort.dir : (key === 'ports' ? -1 : 1); svcSort.key = key; shell.rerender(); });
   });
   return h('div', { className: 'card overflow-hidden' },
-    cardHead({ iconName: 'hdd-stack', title: 'Services', subtitle: t('{used} of {total}', { used: fmtNum(shown.length), total: fmtNum(all.length) }) }),
+    cardHead({ iconName: 'settings-automation', title: 'Services', subtitle: t('{used} of {total}', { used: fmtNum(shown.length), total: fmtNum(all.length) }) }),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover svc-table' },
       h('thead', {}, h('tr', {}, head)),
       h('tbody', {}, ordered.length

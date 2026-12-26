@@ -216,7 +216,7 @@ export function serviceHead(ctx, svc) {
     ? button('Undo', 'arrow-counterclockwise', () => { restoreService(ctx.draft, svc.id); ctx.touched(); ctx.redraw(); })
     : button(svc.isNew ? 'Discard' : 'Remove', 'trash', () => { removeService(ctx.draft, svc.id); ctx.touched(); ctx.redraw(); }, 'btn-outline-secondary',
       { disabled: !ctx.canEdit, title: svc.isNew ? t('Throw this service away') : t('Stop updating {name} and delete this service', { name: svc.name }) });
-  return cardHead({ iconName: off ? 'trash' : 'cloud', tone: off ? 'danger' : 'primary', title: svc.name || t('New service'), subtitle: describe(ctx, svc), end: [state, settings, remove] });
+  return cardHead({ iconName: off ? 'trash' : 'world-upload', tone: off ? 'danger' : 'primary', title: svc.name || t('New service'), subtitle: describe(ctx, svc), end: [state, settings, remove] });
 }
 
 // The body of a service's panel: its status and actions (the options are in the side panel). A service that is not saved yet, or is to be removed,

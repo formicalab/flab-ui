@@ -28,7 +28,7 @@ export function showLogin(onSuccess, message, name = '') {
     pass.focus();
   };
 
-  const submit = h('button', { type: 'submit', className: 'btn btn-primary w-100' }, icon('lock', 18), t('Sign in'));
+  const submit = h('button', { type: 'submit', className: 'btn btn-primary w-100' }, icon('login-2', 18), t('Sign in'));
   const addon = name => h('span', { className: 'input-group-text justify-content-center px-3' }, icon(name, 20));
   const form = h('form', { className: 'login-form', noValidate: true, autocomplete: 'off' },
     message ? alert('danger', 'exclamation-triangle', null, message, null, { className: 'mb-3 login-error' }) : null,
@@ -60,7 +60,7 @@ export function showLogin(onSuccess, message, name = '') {
         h('div', { className: 'card-body' },
           h('div', { className: 'd-flex flex-column align-items-center gap-3 mb-4' },
             h('span', { className: 'avatar avatar-xl rounded-circle bg-primary text-primary-fg' }, icon('router', 40)),
-            h('span', { className: 'badge bg-primary-lt d-inline-flex align-items-center gap-1' }, icon('hdd-stack', 14), location.hostname || 'OpenWrt')),
+            h('span', { className: 'badge bg-primary-lt d-inline-flex align-items-center gap-1' }, icon('router', 14), location.hostname || 'OpenWrt')),
           form),
         h('div', { className: 'card-footer text-center text-secondary d-flex align-items-center justify-content-center gap-2' },
           icon('shield-check', 16), t('Your session ends when you close this tab.'))))));

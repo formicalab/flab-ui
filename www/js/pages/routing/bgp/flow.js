@@ -42,6 +42,14 @@ function s(tag, attrs = {}, ...kids) {
   return el;
 }
 
+// The mark of a lane that opens or closes, placed inside the diagram.
+function chevron(name, x, y) {
+  const mark = icon(name, 14, 'text-secondary');
+  mark.setAttribute('x', x);
+  mark.setAttribute('y', y);
+  return mark;
+}
+
 // A text cut to `n` characters with an ellipsis.
 const clip = (text, n) => text.length > n ? `${text.slice(0, n - 1)}…` : text;
 
@@ -151,7 +159,7 @@ export function flowView(data, state, rerender) {
       s('circle', { cx: lane.x + 12, cy: lane.y + 14, r: 4, class: `flow-dot ${{ up: 'text-success', warn: 'text-warning', down: 'text-danger' }[lane.status] ?? 'text-success'}`, fill: 'currentColor' }),
       s('text', { x: lane.x + 23, y: lane.y + 17, class: 'flow-title', 'font-size': 12, 'font-weight': 600 }, clip(lane.label, 22)),
       s('text', { x: lane.x + 12, y: lane.y + 32, class: 'text-secondary', 'font-size': 10 }, clip(lane.sub, 32)),
-      toggles ? s('text', { x: lane.x + lane.w - 14, y: lane.y + 18, class: 'text-secondary', 'font-size': 14 }, lane.group ? '▸' : '▾') : null);
+      toggles ? chevron(lane.group ? 'chevron-right' : 'chevron-down', lane.x + lane.w - 22, lane.y + 6) : null);
     return pressable(g, run, `${lane.label}: ${tip}`);
   });
 
@@ -184,7 +192,7 @@ export function flowView(data, state, rerender) {
     h('span', {}, h('b', {}, '✕'), ' ', t('nothing passes')),
     h('span', {}, rich(t('{default} the file has no such line, so BIRD\'s default applies'), { default: h('b', {}, t('default')) })),
     h('span', {}, t('line width = number of routes (click the number to list them)')),
-    h('span', {}, h('b', {}, '▸'), ' ', t('click a group to show its sessions')));
+    h('span', {}, icon('chevron-right', 14), ' ', t('click a group to show its sessions')));
   const caption = h('p', { className: 'small text-secondary mt-2 mb-1', id: 'bgp-flow-caption' },
     t('Each protocol is joined to a routing table by a channel with two filters: the import filter is applied to the routes the protocol passes to the table, the export filter to the routes the table passes to the protocol. Without an import line BIRD imports all routes (except for external BGP), without an export line it exports none (except for external BGP and L3VPN). BIRD\'s tables are not the kernel\'s forwarding table: the Kernel protocol copies them there. Device (and BFD) have no channels; they are services for the other protocols.'));
   return h('div', { className: 'card-body border-bottom pb-2' }, h('div', { className: 'overflow-auto' }, svg), legend, caption);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.27 - 2026-12-26
+
+### One Traffic Animation, Clearer Icons
+
+- **Diagrams:** every live link now shows traffic the same way, as round packet dots moving along the line, in both directions on two-way links (tunnels, BGP sessions, calls). The BGP topology's marching dashes and Asterisk's sliding progress bar are replaced, the IPsec control channel now shows its traffic too, and nothing moves when the system asks for reduced motion.
+- **Icons:** reviewed against Tabler Icons. Ethernet ports, DNS, Dynamic DNS, WireGuard, Cloudflare Tunnel, Squid, UPS, Services, Metrics, Traffic, Overview, the Network menu, undo, sign-in, cron, backup and calls in progress have icons of their own that say what they are; the copy button and the `▸▾✓` text marks use Tabler icons.
+
 ## 0.2.26 - 2026-12-26
 
 ### Tabler 1.8.6 and Tabler Icons 3.62.0

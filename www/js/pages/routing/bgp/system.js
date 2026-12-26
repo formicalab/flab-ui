@@ -194,7 +194,7 @@ export function protocolsCard(data, state, rerender) {
       badge(t('name'), 'info'), h('span', { className: 'text-secondary' }, t('a filter of the configuration file: its rules accept, change or reject routes one by one (a click shows its source)')),
       muted('–'), h('span', { className: 'text-secondary' }, t('no filter on that side'))));
   return h('div', { className: 'card' },
-    cardHead({ iconName: 'hdd-stack', title: t('BIRD protocols'), subtitle: `${tn('{n} instance', '{n} instances', data.protocols.length)} · ${tn('{n} local route', '{n} local routes', data.local.length)}` }),
+    cardHead({ iconName: 'signpost-split', title: t('BIRD protocols'), subtitle: `${tn('{n} instance', '{n} instances', data.protocols.length)} · ${tn('{n} local route', '{n} local routes', data.local.length)}` }),
     flowView(data, state, rerender),
     legend,
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover' },

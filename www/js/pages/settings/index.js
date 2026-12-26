@@ -293,8 +293,8 @@ export default {
       ...(data.certs ? [{ id: 'certs', title: 'Certificates', iconName: 'shield-check', blurb: BLURB.certs }] : []),
       ...(data.uhttpd ? [{ id: 'uhttpd', title: 'Web server', iconName: 'globe2', blurb: BLURB.uhttpd }] : []),
       ...(data.access ? [{ id: 'access', title: 'Remote access', iconName: 'key', blurb: BLURB.access }] : []),
-      ...(data.tasks ? [{ id: 'tasks', title: 'Scheduled tasks (cron)', iconName: 'clock', blurb: BLURB.tasks }] : []),
-      { id: 'backup', title: 'Backup & restore', iconName: 'download', blurb: BLURB.backup },
+      ...(data.tasks ? [{ id: 'tasks', title: 'Scheduled tasks (cron)', iconName: 'calendar-time', blurb: BLURB.tasks }] : []),
+      { id: 'backup', title: 'Backup & restore', iconName: 'archive', blurb: BLURB.backup },
     ];
     const layout = createSections({ prefix: 'set', label: 'Settings sections', items, current: section, onPick: id => { section = id; } });
     const ctx = { data, get draft() { return state.draft; }, canEdit, inputs: {}, ruleAfter: null, sync: () => {}, touched: () => {}, rerender, reload: reloadPage, layout };
@@ -305,9 +305,9 @@ export default {
     if (data.access) layout.panel('access', cardHead({ iconName: 'key', title: 'Remote access & SSH', subtitle: BLURB.access, end: rollbackBadge(rollbackSeconds) }), accessPanel(ctx));
     if (data.tasks) {
       const cronLog = control(ctx, FIELDS.find(f => f.key === 'cronloglevel'));
-      layout.panel('tasks', cardHead({ iconName: 'clock', title: 'Scheduled tasks (cron)', subtitle: BLURB.tasks }), tasksPanel(ctx, cronLog));
+      layout.panel('tasks', cardHead({ iconName: 'calendar-time', title: 'Scheduled tasks (cron)', subtitle: BLURB.tasks }), tasksPanel(ctx, cronLog));
     }
-    layout.panel('backup', cardHead({ iconName: 'download', title: 'Configuration backup & restore', subtitle: BLURB.backup }), backupPanel(rerender));
+    layout.panel('backup', cardHead({ iconName: 'archive', title: 'Configuration backup & restore', subtitle: BLURB.backup }), backupPanel(rerender));
     const form = h('div', { className: 'settings-form' }, layout.build());
 
     // Called after every edit: marks the controls that hold an error (and the sections that hold one), shows the zone rule that will be written,

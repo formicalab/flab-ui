@@ -133,7 +133,7 @@ Announced routes). When BIRD is not running the page shows that and the Configur
   `secret` with `"<redacted>"` and says how many it hid. Nothing edits the file.
 - **Topology:** this router, one node per peer, remote AS node (peers are grouped by neighbor AS). The router
   node lists what its peers actually receive ("Announces"), whichever BIRD protocol produced it. Flex boxes plus
-  SVG connectors (animated while a session is Established). Each peer keeps one color (`pc-0..5`) across every
+  SVG connectors (with moving packet dots while a session is Established). Each peer keeps one color (`pc-0..5`) across every
   table on the page; colors are assigned on first sight and never reshuffled when other peers come and go
   (more than 6 peers reuse the least-used color). The connector math needs equal-height, touching peer cells
   (see the comment in `routing/bgp/topology.js`).

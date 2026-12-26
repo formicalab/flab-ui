@@ -43,7 +43,7 @@ function summary(usage, hosts) {
     statCard(t('Download'), fmtBytes(totals.rx), ofTotal(totals.rx), { iconName: 'download' }),
     statCard(t('Upload'), fmtBytes(totals.tx), ofTotal(totals.tx), { iconName: 'upload', tone: 'success' }),
     statCard(t('Top host'), top ? (top.name ?? top.ips[0] ?? top.mac ?? top.key) : '–', top ? `${fmtBytes(top.total)} · ${ofTotal(top.total)}` : t('nothing counted'), { iconName: 'laptop' }),
-    statCard(t('Hosts'), fmtNum(hosts.length), t('devices with traffic in this period'), { iconName: 'hdd-stack' }),
+    statCard(t('Hosts'), fmtNum(hosts.length), t('devices with traffic in this period'), { iconName: 'laptop' }),
     statCard(t('Connections'), fmtNum(totals.conns), t('counted in this period'), { iconName: 'diagram-3' }));
 }
 
@@ -78,7 +78,7 @@ function hostsCard(usage, hosts, state, rerender) {
     h('td', { className: 'text-end' }, h('strong', {}, fmtBytes(x.total))),
     h('td', {}, shareCell(share(x.total, totals.total))),
     h('td', { className: 'text-end' }, fmtNum(x.conns))));
-  return h('div', { className: 'card' }, cardHead({ iconName: 'hdd-stack', title: 'Hosts', subtitle: t('{shown} of {total} · one row per device, its IPv4 and IPv6 addresses together', { shown: fmtNum(list.length), total: fmtNum(hosts.length) }) }),
+  return h('div', { className: 'card' }, cardHead({ iconName: 'laptop', title: 'Hosts', subtitle: t('{shown} of {total} · one row per device, its IPv4 and IPv6 addresses together', { shown: fmtNum(list.length), total: fmtNum(hosts.length) }) }),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover tr-usage', style: 'min-width: 46rem' },
       h('thead', {}, h('tr', {},
         sortHead('Host', 'name', state, rerender, false), h('th', {}, t('Addresses')),
@@ -119,7 +119,7 @@ export function usageView(data, state, rerender) {
   const layout = createSections({
     prefix: 'us', label: 'Usage sections', current: state.usec, onPick: id => { state.usec = id; },
     items: [
-      { id: 'hosts', title: 'Hosts', iconName: 'hdd-stack', blurb: tn('{n} device', '{n} devices', hosts.length, { n: fmtNum(hosts.length) }), group: 'Usage' },
+      { id: 'hosts', title: 'Hosts', iconName: 'laptop', blurb: tn('{n} device', '{n} devices', hosts.length, { n: fmtNum(hosts.length) }), group: 'Usage' },
       { id: 'protocols', title: 'Protocols', iconName: 'diagram-3', blurb: 'What the traffic was', group: 'Usage' },
     ],
   });

@@ -3,10 +3,12 @@
 // The connectors use a 0..100 viewBox stretched over the whole column, so every peer cell must have
 // the same height and the cells must touch (padding, not gaps); then a peer's vertical center is
 // exactly (index + 0.5) / count of the column height. The connectors take their color from the peer's Tabler color (`currentColor`
-// under a text-* class) and move by an SVG animation; they are hidden on a narrow screen, where the diagram stacks.
+// under a text-* class) and carry moving packet dots while the session is up; they are hidden on a narrow screen, where the diagram
+// stacks.
 
 import { h } from '../../../core/dom.js';
 import { icon } from '../../../core/icons.js';
+import { packets } from '../../../core/packets.js';
 import { badge, cardHead } from '../../../core/ui.js';
 import { fmtNum } from '../../../core/format.js';
 import { peerClass, peerColor, peerTitle, isUp, stateKind, isPrivateAs, cmpPrefix, stateDot } from './util.js';
@@ -20,7 +22,7 @@ const MAX_TOOLTIP_PREFIXES = 50;
 // Sum of a per-channel route counter (`imported` or `exported`) over all channels of a peer.
 const sumRoutes = (p, key) => p.channels.reduce((n, c) => n + (c.routes?.[key] ?? 0), 0);
 
-// One animated connector per peer, in a column that only shows from the large breakpoint up. `toPeer` selects the curve direction;
+// One connector per peer, in a column that only shows from the large breakpoint up. `toPeer` selects the curve direction;
 // `width` is the column's width in pixels.
 function links(items, toPeer, width) {
   const svg = document.createElementNS(SVG_NS, 'svg');
@@ -30,27 +32,22 @@ function links(items, toPeer, width) {
   svg.setAttribute('aria-hidden', 'true');
   items.forEach(({ color, up }, i) => {
     const y = ((i + 0.5) / items.length * 100).toFixed(2);
+    const d = toPeer ? `M0,50 C45,50 55,${y} 100,${y}` : `M0,${y} C45,${y} 55,50 100,50`;
     const path = document.createElementNS(SVG_NS, 'path');
-    path.setAttribute('d', toPeer ? `M0,50 C45,50 55,${y} 100,${y}` : `M0,${y} C45,${y} 55,50 100,50`);
+    path.setAttribute('d', d);
     path.setAttribute('class', `link ${up ? 'up' : 'down'} text-${color}`);
     path.setAttribute('fill', 'none');
-    path.setAttribute('stroke-width', '2.5');
+    path.setAttribute('stroke-width', '1.5');
     path.setAttribute('vector-effect', 'non-scaling-stroke');
     if (up) {
       path.setAttribute('stroke', 'currentColor');
-      path.setAttribute('stroke-dasharray', '7 7');
-      path.setAttribute('opacity', '.9');
-      const move = document.createElementNS(SVG_NS, 'animate');
-      move.setAttribute('attributeName', 'stroke-dashoffset');
-      move.setAttribute('to', '-14');
-      move.setAttribute('dur', '1s');
-      move.setAttribute('repeatCount', 'indefinite');
-      path.append(move);
+      path.setAttribute('opacity', '.6');
     } else {
       path.setAttribute('stroke', 'var(--tblr-border-color)');
       path.setAttribute('stroke-dasharray', '3 6');
     }
     svg.append(path);
+    if (up) svg.append(...packets(d, { both: true, cls: `text-${color}` }));
   });
   return h('div', { className: 'd-none d-lg-block flex-shrink-0', style: `width: ${width}px; min-height: 100px` }, svg);
 }

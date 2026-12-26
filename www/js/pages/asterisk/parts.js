@@ -1,7 +1,8 @@
 // Small presentational pieces shared by the views of the Asterisk page, all made of Tabler components: status dots, chips (badges), the fact list
-// (datagrid), titled blocks, tables, cards, the sections layout, the direction of a call and the "wire" between two nodes of a diagram (a Tabler
-// progress bar, animated while media flows).
-import { h } from '../../core/dom.js';
+// (datagrid), titled blocks, tables, cards, the sections layout, the direction of a call and the "wire" between two nodes of a diagram (with
+// moving packet dots while media flows).
+import { h, svgEl } from '../../core/dom.js';
+import { packets } from '../../core/packets.js';
 import { icon } from '../../core/icons.js';
 import { badge, cardHead, datagrid } from '../../core/ui.js';
 import { createSections } from '../../core/sections.js';
@@ -51,7 +52,12 @@ const DIRECTION_CLASS = { in: 'text-success', out: 'text-azure', internal: 'text
 // The direction of a call: an arrow and the word, colored.
 export const directionTag = dir => h('span', { className: `ast-dir ${dir} ${DIRECTION_CLASS[dir]} text-nowrap` }, icon(DIRECTION_ICON[dir]), ' ', t(DIRECTION_TEXT[dir]));
 
-// A line between two nodes of a diagram: a Tabler progress bar. `live` animates it (media flows), `held` shows a striped amber bar (on hold), else it is empty.
-export const wire = (kind = '') => h('div', { className: `ast-wire progress progress-sm w-100 ${kind}`.trim() },
-  kind === 'live' ? h('div', { className: 'progress-bar progress-bar-indeterminate' })
-    : kind === 'held' ? h('div', { className: 'progress-bar progress-bar-striped bg-warning w-100' }) : null);
+// A line between two nodes of a diagram. `live` carries packet dots both ways (media or signalling flows), `held` is a dashed amber line
+// (on hold, nothing moves), else it is a plain grey one.
+export const wire = (kind = '') => {
+  const d = 'M0 4H100';
+  const tone = kind === 'live' ? 'text-primary' : kind === 'held' ? 'text-warning' : 'text-secondary';
+  return svgEl('svg', { class: `ast-wire d-block w-100 ${tone} ${kind}`.trim(), height: 8, viewBox: '0 0 100 8', preserveAspectRatio: 'none', overflow: 'visible', 'aria-hidden': 'true' },
+    svgEl('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-dasharray': kind === 'held' ? '6 4' : null, 'vector-effect': 'non-scaling-stroke', opacity: kind ? 0.6 : 0.4 }),
+    kind === 'live' ? packets(d, { both: true }) : null);
+};

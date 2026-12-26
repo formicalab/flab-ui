@@ -1,18 +1,9 @@
 // Pure SVG tunnel topology diagram for Cloudflare Tunnel (#cloudflared):
 // 3-tier layout (Local origin services <-> This router / cloudflared <-> Cloudflare Edge PoPs) when ingress rules
-// are known, or 2-tier (This router <-> Cloudflare Edge PoPs) otherwise, with bidirectional arrows & animated dots.
+// are known, or 2-tier (This router <-> Cloudflare Edge PoPs) otherwise, with bidirectional arrows & moving packet dots.
 import { t, tn } from '../../core/i18n.js';
 import { svgEl } from '../../core/dom.js';
-
-const prefersReducedMotion = () => Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
-
-// A dot that travels along the path `pathId` for ever; `reverse` sends it the other way.
-function packetDot(pathId, dur, delay, reverse = false) {
-  const attrs = { dur: `${dur}s`, begin: `${delay.toFixed(2)}s`, repeatCount: 'indefinite' };
-  if (reverse) { attrs.keyPoints = '1;0'; attrs.keyTimes = '0;1'; attrs.calcMode = 'linear'; }
-  const motion = svgEl('animateMotion', attrs, svgEl('mpath', { href: `#${pathId}` }));
-  return svgEl('circle', { r: 2.5, fill: 'currentColor', opacity: 0.9 }, motion);
-}
+import { packets } from '../../core/packets.js';
 
 const trunc = (s, n) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : (s ?? ''));
 
@@ -36,7 +27,6 @@ export function tunnelDiagram(data) {
   const edgeX = W - edgeW / 2 - 18;
   const origW = 224, origH = 46;
   const origX = origW / 2 + 18;
-  const animate = running && !prefersReducedMotion();
 
   const svg = svgEl('svg', {
     viewBox: `0 0 ${W} ${H}`,
@@ -70,23 +60,19 @@ export function tunnelDiagram(data) {
     rules.forEach((rule, idx) => {
       const py = topY + idx * rowH;
       const tone = running ? 'info' : 'danger';
-      const pathId = `cf-orig-${idx}`;
       const c1x = startX + (endX - startX) * 0.45;
       const c2x = startX + (endX - startX) * 0.55;
       const d = `M${startX} ${py.toFixed(1)} C${c1x.toFixed(1)} ${py.toFixed(1)}, ${c2x.toFixed(1)} ${hubY.toFixed(1)}, ${endX} ${hubY.toFixed(1)}`;
       const g = svgEl('g', { class: `text-${tone}` });
       g.append(svgEl('path', {
-        id: pathId, d, fill: 'none', stroke: 'currentColor',
+        d, fill: 'none', stroke: 'currentColor',
         'stroke-width': running ? 1.5 : 1.2,
         'stroke-dasharray': running ? null : '4 3',
-        opacity: running ? 0.78 : 0.45,
+        opacity: running ? 0.6 : 0.45,
         'marker-start': `url(#cf-topo-${tone})`,
         'marker-end': `url(#cf-topo-${tone})`,
       }));
-      if (animate) {
-        const phase = -(idx % 4) * 0.5;
-        g.append(packetDot(pathId, 2.8, phase), packetDot(pathId, 2.8, phase - 1.4, true));
-      }
+      if (running) g.append(...packets(d, { both: true }));
       edgesG.append(g);
 
       nodesG.append(
@@ -107,23 +93,19 @@ export function tunnelDiagram(data) {
     const py = topY + idx * rowH;
     const up = running && conns.length > 0;
     const tone = up ? 'success' : 'danger';
-    const pathId = `cf-edge-${idx}`;
     const c1x = startX + (endX - startX) * 0.45;
     const c2x = startX + (endX - startX) * 0.55;
     const d = `M${startX} ${hubY.toFixed(1)} C${c1x.toFixed(1)} ${hubY.toFixed(1)}, ${c2x.toFixed(1)} ${py.toFixed(1)}, ${endX} ${py.toFixed(1)}`;
     const g = svgEl('g', { class: `text-${tone}` });
     g.append(svgEl('path', {
-      id: pathId, d, fill: 'none', stroke: 'currentColor',
-      'stroke-width': up ? 1.8 : 1.3,
+      d, fill: 'none', stroke: 'currentColor',
+      'stroke-width': up ? 1.5 : 1.3,
       'stroke-dasharray': up ? null : '5 4',
-      opacity: up ? 0.88 : 0.55,
+      opacity: up ? 0.6 : 0.55,
       'marker-start': `url(#cf-topo-${tone})`,
       'marker-end': `url(#cf-topo-${tone})`,
     }));
-    if (up && animate) {
-      const phase = -(idx % 4) * 0.45;
-      g.append(packetDot(pathId, 2.4, phase), packetDot(pathId, 2.4, phase - 1.2, true));
-    }
+    if (up) g.append(...packets(d, { both: true }));
     const mx = (startX + endX) / 2, my = (hubY + py) / 2;
     const pillText = conns.length ? `#${conn.index} · ${(conn.protocol || 'auto').toUpperCase()}` : (running ? (conn.protocol || 'auto').toUpperCase() : t('Stopped'));
     const pw = Math.max(66, pillText.length * 6.2 + 14);

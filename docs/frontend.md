@@ -177,3 +177,6 @@ This is the one place that says how shared UI looks and behaves.
   `warning`, `danger`, `info` for status pills.
 - **Sortable tables.** Build sortable headers with `sortHead(label, dir, onclick, opts)` (Tabler's `.table-sort`, sets `aria-sort`).
 - **Legends** sit at the top of the card or section they explain, so the key is read before the data.
+- **Traffic on diagrams** is always moving round dots ("packets") on a line, from `packets(d, { both })` in `core/packets.js`;
+  never animate dashes or bars. A two-way link (tunnel, BGP session, call) gets dots in both directions, a one-way path in its
+  direction. A link that carries nothing has no dots: it is static (dashed when down or on hold).

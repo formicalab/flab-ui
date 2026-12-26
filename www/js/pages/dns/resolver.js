@@ -27,7 +27,7 @@ const state = { fq: '', section: 'general', expanded: new Set(), drawer: null, e
 let shown = null;
 
 // The icon of each summary card, in the order of summary().
-const SUMMARY_ICONS = ['hdd-stack', 'activity', 'lightning-charge-fill', 'clock', 'globe2', 'shield-check'];
+const SUMMARY_ICONS = ['hdd-network', 'activity', 'lightning-charge-fill', 'clock', 'globe2', 'shield-check'];
 
 // The config being edited (the resolver's own: unbound or dhcp), known once the status has been read.
 let editing = null;

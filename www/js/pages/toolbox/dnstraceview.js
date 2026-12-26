@@ -31,7 +31,7 @@ function recordsTable(records) {
 // the rest behind a fold.
 function nameServers(list, key) {
   // The badge of one name server, marked when its address came from a glue record in the referral.
-  const chipOf = ns => h('span', { className: `badge badge-outline font-monospace rt-ns${ns.glue.length ? ' glued' : ''}`, title: ns.glue.length ? t('{name} (address in the referral: {addresses})', { name: ns.name, addresses: ns.glue.join(', ') }) : t('{name} (no address in the referral)', { name: ns.name }) }, ns.name.replace(/\.$/, ''), ns.glue.length ? h('span', { className: 'text-success ms-1' }, '✓') : null);
+  const chipOf = ns => h('span', { className: `badge badge-outline font-monospace rt-ns${ns.glue.length ? ' glued' : ''}`, title: ns.glue.length ? t('{name} (address in the referral: {addresses})', { name: ns.name, addresses: ns.glue.join(', ') }) : t('{name} (no address in the referral)', { name: ns.name }) }, ns.name.replace(/\.$/, ''), ns.glue.length ? icon('check2', 14, 'icon-inline text-success ms-1') : null);
   const head = list.slice(0, 6), rest = list.slice(6);
   return h('div', { className: 'vstack gap-2' }, h('div', { className: 'badge-list' }, head.map(chipOf)),
     rest.length ? fold(`tb-ns-${key}`, t('+{n} more', { n: rest.length }), h('div', { className: 'badge-list' }, rest.map(chipOf)), { cls: 'rt-nsmore' }) : null);

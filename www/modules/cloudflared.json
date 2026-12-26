@@ -3,7 +3,7 @@
     {
       "id": "cloudflared",
       "label": "Cloudflare Tunnel",
-      "icon": "cloud",
+      "icon": "brand-cloudflare",
       "order": 97,
       "module": "./cloudflared/index.js",
       "group": "Apps"

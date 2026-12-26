@@ -93,7 +93,7 @@ const activateById = new Map([
 // Keep this module free of page imports, including Toolbox's openTool helper, so that pages can import it without pulling in the Toolbox.
 // Native ES modules cache successful imports and preserve each page's state on return.
 export const basePages = [
-  { id: 'overview', label: 'Overview', icon: 'speedometer2', resolve: () => import('./overview/index.js') },
+  { id: 'overview', label: 'Overview', icon: 'layout-dashboard', resolve: () => import('./overview/index.js') },
   { id: 'settings', label: 'System settings', icon: 'gear', nav: 'bottom', resolve: () => import('./settings/index.js') },
 ];
 
@@ -134,7 +134,7 @@ export const aliases = { bridges: 'interfaces', wifi: 'radios', mesh: 'radios', 
 // page that no group lists (a new module) goes under 'More' until it is added here. A manifest entry may name its own group with `group`,
 // which wins over this table.
 const menuGroups = [
-  { name: 'Network', icon: 'diagram-3', pages: ['network', 'radios', 'interfaces', 'dhcp', 'dns', 'routing', 'traffic'] },
+  { name: 'Network', icon: 'network', pages: ['network', 'radios', 'interfaces', 'dhcp', 'dns', 'routing', 'traffic'] },
   { name: 'Security', icon: 'shield-lock', pages: ['firewall', 'ipsec', 'wireguard'] },
   { name: 'Apps', icon: 'grid-3x3-gap', dropdown: true, pages: ['asterisk', 'ups', 'cloudflared', 'squid'] },
   { name: 'System', icon: 'gear', pages: ['settings', 'services', 'metrics', 'toolbox', 'logs'] },

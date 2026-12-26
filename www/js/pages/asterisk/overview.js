@@ -133,7 +133,7 @@ export function overviewView(s, extra = {}) {
       { id: 'aors', title: 'AORs (address records)', iconName: 'pin-angle-fill', blurb: 'Where each endpoint is looked up', group: 'SIP' },
       { id: 'contacts', title: 'Contacts', iconName: 'activity', blurb: 'The addresses behind an AOR, now', group: 'SIP' },
     ] : []),
-    { id: 'live', title: 'Calls in progress', iconName: 'telephone', blurb: running ? (s.calls.active ? t('{n} now', { n: s.calls.active }) : 'none now') : 'not available', group: 'Calls' },
+    { id: 'live', title: 'Calls in progress', iconName: 'phone-call', blurb: running ? (s.calls.active ? t('{n} now', { n: s.calls.active }) : 'none now') : 'not available', group: 'Calls' },
     { id: 'history', title: 'Recent calls', iconName: 'clock-history', blurb: s.cdr?.backends?.length ? 'from the call records' : 'no call history', group: 'Calls' },
     { id: 'problems', title: 'Warnings and errors', iconName: 'journal-text', blurb: s.problems.available ? t('{n} in the log', { n: s.problems.entries.length }) : 'no log file', group: 'Log' },
     ...(sip ? [{ id: 'pjsip-logger', title: 'PJSIP Logger', iconName: 'list-ul', blurb: 'Live SIP packet capture', group: 'Log' }] : []),

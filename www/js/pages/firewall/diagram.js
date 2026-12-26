@@ -8,6 +8,7 @@ import { icon } from '../../core/icons.js';
 import { saveFile } from '../../core/download.js';
 import { fmtNum } from '../../core/format.js';
 import { t } from '../../core/i18n.js';
+import { packets } from '../../core/packets.js';
 import { buildMatrix, isFromDefault, ROUTER } from './model.js';
 import { endLabel } from './parts.js';
 
@@ -62,7 +63,7 @@ function standaloneSvg(svg, W, H) {
   const toRemove = [];
   for (let i = 1; i < origNodes.length; i++) {
     const o = origNodes[i], c = cloneNodes[i];
-    if (c.getAttribute('stroke') === 'transparent' || c.classList?.contains('fw-packet-dot')) { toRemove.push(c); continue; }
+    if (c.getAttribute('stroke') === 'transparent' || c.classList?.contains('fl-packets')) { toRemove.push(c); continue; }
     const tag = o.tagName.toLowerCase();
     const cs = getComputedStyle(o);
     if (['path', 'rect', 'circle', 'polygon', 'line', 'text'].includes(tag)) {
@@ -371,16 +372,6 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
         markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse', class: `text-${tone}`,
       }, svgEl('path', { d: 'M0 1 L9 5 L0 9 z', fill: 'currentColor' }))));
 
-  const animate = !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
-  let edgeSeq = 0;
-  // Appends a smooth GPU-composited packet dot traveling along `pathId` for open (ACCEPT) paths.
-  const packetDot = (pathId, dur = 2.6) => {
-    const delay = -((edgeSeq % 6) * 0.45);
-    const motion = svgEl('animateMotion', { dur: `${dur}s`, begin: `${delay.toFixed(2)}s`, repeatCount: 'indefinite' },
-      svgEl('mpath', { href: `#${pathId}` }));
-    return svgEl('circle', { class: 'fw-packet-dot', r: 2.3, fill: 'currentColor', opacity: 0.9 }, motion);
-  };
-
   const edgesLayer = svgEl('g', {});
   const nodesLayer = svgEl('g', {});
   svg.append(defs, edgesLayer, nodesLayer);
@@ -407,21 +398,20 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
   const pathTitle = (text, fromDef, custom) =>
     svgEl('title', {}, `${text} (${fromDef ? t('global default') : t('zone / forwarding')})${custom ? ` · ${t('double-click line to reset')}` : ''}`);
 
-  // Appends the line of a path to `g`: a wide invisible hit target, the visible stroke and, for an open path, the traveling packet dot.
+  // Appends the line of a path to `g`: a wide invisible hit target, the visible stroke and, for an open path, the moving packet dots.
   // The stroke is dashed when rules override it (partial), dotted when the global defaults decide it (sparser when closed), solid for an
   // explicit policy or forwarding; `strong` draws the labeled paths a little heavier.
-  const edgeLine = (g, d, c, fromDef, cls, { strong, hitWidth, dur }) => {
+  const edgeLine = (g, d, c, fromDef, cls, { strong, hitWidth }) => {
     const closed = c.state === 'closed';
-    const edgeId = animate && c.state === 'open' ? `fw-edge-${++edgeSeq}` : null;
     g.append(
       svgEl('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': hitWidth, style: 'cursor: grab' }),
       svgEl('path', {
-        id: edgeId, d, fill: 'none', stroke: 'currentColor', 'stroke-width': closed ? 1.0 : (strong ? 1.5 : 1.3),
+        d, fill: 'none', stroke: 'currentColor', 'stroke-width': closed ? 1.0 : (strong ? 1.5 : 1.3),
         'stroke-dasharray': c.state === 'partial' ? '6 4' : fromDef ? (closed ? '1.5 5' : '2 4') : null,
         'stroke-linecap': fromDef && c.state !== 'partial' ? 'round' : null,
-        'marker-end': markerFor(cls), opacity: closed ? 0.5 : (strong ? 0.95 : 0.78), style: 'cursor: grab',
+        'marker-end': markerFor(cls), opacity: closed ? 0.5 : (strong ? 0.6 : 0.5), style: 'cursor: grab',
       }));
-    if (edgeId) g.append(packetDot(edgeId, dur));
+    if (c.state === 'open') g.append(...packets(d));
   };
 
   // The verdict pill on a path ("DROP*" when rules override it, "(def)" for a global default); a click opens the Path Inspector.
@@ -554,7 +544,7 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
         pathD = `M${p1.x.toFixed(1)} ${p1.y.toFixed(1)} L${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
       }
 
-      edgeLine(g, pathD, c, fromDef, cls, { strong: showLabel, hitWidth: 14, dur: custom || curved ? 3.0 : 2.4 });
+      edgeLine(g, pathD, c, fromDef, cls, { strong: showLabel, hitWidth: 14 });
       if (showLabel) g.append(edgeLabel(lx, ly, c, fromDef, src, dest));
       // Dragging the line bends it through the cursor.
       bendable(g, pathKey, src, dest, (x, y) => ({
@@ -593,7 +583,7 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
       const ly = 0.125 * (y1 + y2) + 0.375 * (c1y + c2y);
       const g = edgeGroup(pathKey, cls);
       g.append(pathTitle(t('Intra-zone forward ({zone} → {zone}): {policy}', { zone, policy: c.policy }), fromDef, custom));
-      edgeLine(g, pathD, c, fromDef, cls, { strong: true, hitWidth: 16, dur: 2.8 });
+      edgeLine(g, pathD, c, fromDef, cls, { strong: true, hitWidth: 16 });
       g.append(edgeLabel(lx, ly, c, fromDef, zone, zone));
       // Dragging the ring orbits it around the zone box; straightening puts it back on the outer side.
       bendable(g, pathKey, zone, zone, (x, y) => ({ dx: x - p.x, dy: y - p.y }));

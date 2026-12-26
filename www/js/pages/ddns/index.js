@@ -94,7 +94,7 @@ export default {
 
     const list = serviceList(data, state.draft);
     const items = [
-      ...list.map(s => ({ id: `svc-${s.id}`, title: s.name || t('New service'), raw: true, iconName: s.removed ? 'trash' : 'cloud', blurb: stateWords(s), group: 'Services' })),
+      ...list.map(s => ({ id: `svc-${s.id}`, title: s.name || t('New service'), raw: true, iconName: s.removed ? 'trash' : 'world-upload', blurb: stateWords(s), group: 'Services' })),
       { id: 'global', title: 'Global settings', iconName: 'gear', blurb: data.running ? t('updater running') : t('updater not running'), group: 'Updater' },
     ];
     const add = button('Add service', 'plus-lg', () => ctx.openSettings(null), 'btn-outline-primary w-100', { disabled: !canEdit, title: 'Add a service' });

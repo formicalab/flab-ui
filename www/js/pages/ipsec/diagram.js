@@ -1,12 +1,13 @@
 // SVG diagrams for the IPsec page:
 // 1. connectionDiagram(conn): two-layer Control Plane (Phase 1 IKE SA) vs. Data Plane (Phase 2 Child SA / Tunnel)
-//    between This router and Remote gateway, with the moving-dot-over-line animation on installed tunnels.
+//    between This router and Remote gateway, with moving packet dots on installed tunnels.
 // 2. topologyDiagram(conns, open): hub-and-spoke VPN map embedded at the top of the All connections card, linking This router to
-//    each remote gateway with live status, throughput/grade, and moving-dot animation on established links.
+//    each remote gateway with live status, throughput/grade, and moving packet dots on established links.
 
 import { h, onActivate } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
 import { icon } from '../../core/icons.js';
+import { packets } from '../../core/packets.js';
 import { badge, mono, trend } from '../../core/ui.js';
 import { fmtBps, fmtBytes, fmtNum, fmtSpan } from '../../core/format.js';
 import { connTitle, encName, hashName, keName, authName } from './names.js';
@@ -22,17 +23,6 @@ const svgEl = (tag, attrs = {}, ...kids) => {
   for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(typeof k === 'string' ? document.createTextNode(k) : k);
   return el;
 };
-
-// Whether the user asked the system for less motion (no moving packet dots then).
-const prefersReducedMotion = () => Boolean(globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
-
-// Smooth GPU-composited packet dot traveling along `pathId`, optionally in reverse (Peer -> Router).
-function packetDot(pathId, dur = 2.4, delay = 0, reverse = false) {
-  const attrs = { dur: `${dur}s`, begin: `${delay.toFixed(2)}s`, repeatCount: 'indefinite' };
-  if (reverse) { attrs.keyPoints = '1;0'; attrs.keyTimes = '0;1'; attrs.calcMode = 'linear'; }
-  const motion = svgEl('animateMotion', attrs, svgEl('mpath', { href: `#${pathId}` }));
-  return svgEl('circle', { class: 'ipsec-packet-dot', r: 2.5, fill: 'currentColor', opacity: 0.9 }, motion);
-}
 
 // One endpoint card of the connection diagram: icon, title, "host:port", IKE identity, optional NAT flag, optional details, and optional bottom-aligned footer.
 function endpointNode(iconName, title, addr, id, { behindNat = false, extra = null, footer = null } = {}) {
@@ -136,13 +126,11 @@ function remoteSelectorsSummary(children, bgpPeers = []) {
       }))) : null);
 }
 
-// Tiny inline SVG line: bidi (Phase 1 control) or unidirectional left/right with moving packet dot (Phase 2 data).
+// Tiny inline SVG line: bidi (Phase 1 control) or unidirectional left/right with moving packet dots (Phase 2 data).
 function inlineLine({ dir = 'bidi', toneClass = 'text-primary', label = '', dashed = false, animate = false }) {
   const W = 180, H = 12, x1 = 6, x2 = W - 6, y = 6;
-  const uid = `${dir}-${Math.random().toString(36).slice(2, 8)}`;
-  const pathId = `ipsec-ln-${uid}`;
   const d = dir === 'left' ? `M${x2} ${y} L${x1} ${y}` : `M${x1} ${y} L${x2} ${y}`;
-  const markerId = `ipsec-mk-${uid}`;
+  const markerId = `ipsec-mk-${dir}-${Math.random().toString(36).slice(2, 8)}`;
 
   return svgEl('svg', {
     viewBox: `0 0 ${W} ${H}`,
@@ -157,7 +145,6 @@ function inlineLine({ dir = 'bidi', toneClass = 'text-primary', label = '', dash
       markerWidth: 5, markerHeight: 5, orient: 'auto-start-reverse', class: toneClass,
     }, svgEl('path', { d: 'M0 1 L9 5 L0 9 z', fill: 'currentColor' }))),
   svgEl('path', {
-    id: pathId,
     d,
     fill: 'none',
     stroke: 'currentColor',
@@ -166,8 +153,7 @@ function inlineLine({ dir = 'bidi', toneClass = 'text-primary', label = '', dash
     'marker-start': dir === 'bidi' ? `url(#${markerId})` : null,
     'marker-end': `url(#${markerId})`,
   }),
-  animate ? packetDot(pathId, 2.0, 0) : null,
-  animate && dir === 'bidi' ? packetDot(pathId, 2.0, -1.0, true) : null);
+  animate ? packets(d, { both: dir === 'bidi' }) : null);
 }
 
 // Two-layer connector between This router and Remote gateway:
@@ -182,7 +168,6 @@ export function connectionDiagram(conn, bgpPeers = []) {
   // The configured ESP cipher, shown when no child SA is installed.
   const espCipher = conn.rating.parts.find(p => p.key === 'esp_enc')?.value;
   const authClass = (cfg.remote_auth[0] ?? cfg.local_auth[0])?.auth;
-  const animate = !prefersReducedMotion();
 
   const p1Box = h('div', { className: 'border rounded bg-surface-secondary p-2 vstack gap-2 text-start' },
     h('div', { className: 'd-flex flex-wrap justify-content-between align-items-center gap-2 small' },
@@ -195,6 +180,7 @@ export function connectionDiagram(conn, bgpPeers = []) {
         toneClass: up ? 'text-primary' : 'text-danger',
         label: t(up ? 'Bidirectional IKE control traffic' : 'Control channel down'),
         dashed: !up,
+        animate: up,
       }))),
     up ? h('div', { className: 'badge-list' },
       chip(encName(ike.encr, ike.keysize), partLvl('ike_enc')),
@@ -210,7 +196,7 @@ export function connectionDiagram(conn, bgpPeers = []) {
         dir,
         toneClass: cls,
         label: t(dir === 'right' ? 'Outbound traffic from router to peer' : 'Inbound traffic from peer to router'),
-        animate,
+        animate: true,
       })),
       h('span', { className: 'text-nowrap' }, h('b', {}, fmtBps(now)), h('span', { className: 'text-secondary' }, ` ${t(label)}`))),
     trend(values, { min: 0, label: t('Throughput {dir}', { dir: t(label) }), cls, height: '2rem' }));
@@ -278,7 +264,6 @@ export function topologyDiagram(conns, open) {
   const hubX = 112, hubY = H / 2;
   const hubW = 152, hubH = 64;
   const peerX = 626, peerW = 216, peerH = 48;
-  const animate = !prefersReducedMotion();
 
   const svg = svgEl('svg', {
     viewBox: `0 0 ${W} ${H}`,
@@ -307,7 +292,6 @@ export function topologyDiagram(conns, open) {
     const py = topY + idx * rowH;
     const up = conn.state === 'ESTABLISHED';
     const tone = up ? 'success' : 'danger';
-    const pathId = `ipsec-topo-edge-${idx}`;
     const c1x = startX + (endX - startX) * 0.45;
     const c2x = startX + (endX - startX) * 0.55;
     const d = `M${startX} ${hubY.toFixed(1)} C${c1x.toFixed(1)} ${hubY.toFixed(1)}, ${c2x.toFixed(1)} ${py.toFixed(1)}, ${endX} ${py.toFixed(1)}`;
@@ -324,17 +308,14 @@ export function topologyDiagram(conns, open) {
     edgeG.append(
       svgEl('path', { d, fill: 'none', stroke: 'transparent', 'stroke-width': 14 }),
       svgEl('path', {
-        id: pathId, d, fill: 'none', stroke: 'currentColor',
-        'stroke-width': up ? 1.8 : 1.3,
+        d, fill: 'none', stroke: 'currentColor',
+        'stroke-width': up ? 1.5 : 1.3,
         'stroke-dasharray': up ? null : '5 4',
-        opacity: up ? 0.88 : 0.6,
+        opacity: 0.6,
         'marker-start': `url(#ipsec-topo-${tone})`,
         'marker-end': `url(#ipsec-topo-${tone})`,
       }));
-    if (up && animate) {
-      const phase = -(idx % 5) * 0.45;
-      edgeG.append(packetDot(pathId, 2.6, phase), packetDot(pathId, 2.6, phase - 1.3, true));
-    }
+    if (up) edgeG.append(...packets(d, { both: true }));
 
     // Pill label centered on the Bezier midpoint, plus a compact NAT-T / UDP/4500 pill when NAT-T is active.
     const mx = (startX + endX) / 2, my = (hubY + py) / 2;

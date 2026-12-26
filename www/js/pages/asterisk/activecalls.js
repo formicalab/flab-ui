@@ -142,7 +142,7 @@ function summaryTiles(calls, trunks, pjsip) {
   const jitterKind = s.jitter >= 80 ? 'danger' : s.jitter >= 30 ? 'warning' : 'success';
   const measured = s.worst !== 'success' || s.loss > 0 || s.jitter > 0 || calls.some(c => c.legs.some(l => l.rtp));
   return statCards(
-    statCard('Calls now', String(s.calls), dirs || tn('{n} channel', '{n} channels', s.channels), { iconName: 'telephone' }),
+    statCard('Calls now', String(s.calls), dirs || tn('{n} channel', '{n} channels', s.channels), { iconName: 'phone-call' }),
     statCard('Transcoding', s.transcoding ? tn('{n} channel', '{n} channels', s.transcoding) : 'none', s.between ? t('{n} in a bridge', { n: s.between }) : s.transcoding ? 'menu or music on hold' : 'no conversion', { iconName: 'arrow-left-right', tone: s.between ? 'warning' : 'primary', valueClass: s.between ? 'text-warning' : '' }),
     statCard('Worst loss', measured ? pct(s.loss) : '–', 'over all channels', { iconName: 'activity', tone: measured ? lossKind : 'secondary', valueClass: measured ? KIND_CLASS[lossKind] : '' }),
     statCard('Worst jitter', measured ? `${s.jitter.toFixed(1)} ms` : '–', 'over all channels', { iconName: 'clock', tone: measured ? jitterKind : 'secondary', valueClass: measured ? KIND_CLASS[jitterKind] : '' }),
@@ -152,10 +152,10 @@ function summaryTiles(calls, trunks, pjsip) {
 // The calls in progress (reply of `flab.asterisk active`), with the codecs of every channel: the stat cards over them, then the card with a diagram and the
 // channels of each call; a card that says so instead when they could not be read or there are none.
 export function activeNodes(a, pjsip) {
-  if (!a) return [acard('telephone', 'Calls in progress', h('div', { className: 'card-body text-secondary' }, t('The calls in progress could not be read.')))];
-  if (!a.available) return [acard('telephone', 'Calls in progress', h('div', { className: 'card-body text-secondary' }, t('Asterisk is not running or does not answer, so its channels cannot be read.')))];
+  if (!a) return [acard('phone-call', 'Calls in progress', h('div', { className: 'card-body text-secondary' }, t('The calls in progress could not be read.')))];
+  if (!a.available) return [acard('phone-call', 'Calls in progress', h('div', { className: 'card-body text-secondary' }, t('Asterisk is not running or does not answer, so its channels cannot be read.')))];
   const calls = groupActive(a.channels, a.bridges);
-  if (!calls.length) return [acard('telephone', 'Calls in progress', h('div', { className: 'card-body text-secondary' }, t('No call is in progress.')))];
+  if (!calls.length) return [acard('phone-call', 'Calls in progress', h('div', { className: 'card-body text-secondary' }, t('No call is in progress.')))];
   const trunks = trunkNames(pjsip);
   const note = h('div', { className: 'card-body border-bottom text-secondary' },
     `${tn('{n} call', '{n} calls', calls.length)}, ${tn('{n} channel', '{n} channels', a.channels.length)}. `,
@@ -163,7 +163,7 @@ export function activeNodes(a, pjsip) {
     a.truncated ? t('; the codecs of the channels beyond the first ones are not read') : '', '.');
   return [
     summaryTiles(calls, trunks, pjsip),
-    acard('telephone', 'Calls in progress', [note,
+    acard('phone-call', 'Calls in progress', [note,
       dataTable([['Channel'], ['State'], ['Doing'],
         ['Our endpoint allows', 'Step 1. The codecs the PJSIP endpoint of this channel is configured to accept (its allow option), in our order of preference. The far side can only pick from these; its own list is not shown because Asterisk does not keep it after negotiating.'],
         ['Codec in use', 'Step 2. What Asterisk reads from and writes to the channel at this moment, chosen among the codecs both sides support (agreed when the call was set up). The agreed codecs are listed under it when they say more than the codec in use. When the audio Asterisk has is in another format, it converts it (transcoding).'],

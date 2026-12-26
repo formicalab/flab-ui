@@ -87,8 +87,8 @@ How three of the sections relate, as the Asterisk documentation (PJSIP configura
 - **AORs** (addresses of record): where each endpoint can be reached. One row per AOR with its endpoint, how many contacts may register there (max_contacts, which limits only the contacts added by registration: with 0, shown as *no registration*, nothing can register and a contact can only be set with the AOR's contact option, as a trunk's is; see the Asterisk documentation for res_pjsip), how many of its contacts answer and the contact addresses. A row opens the endpoint.
 - **Contacts**, with the round-trip time and its history since the page started reading SIP (the history is kept in the browser while the page is open).
 
-- **Signalling**: phones on the left, Asterisk with its transports in the middle, trunks on the right; the lines move while
-  a call is up.
+- **Signalling**: phones on the left, Asterisk with its transports in the middle, trunks on the right; packet dots move along the
+  lines while a call is up.
 - **Transports** (a section of its own, under *Network*, before the SIP sections): what Asterisk listens on, what it announces, the local networks.
 - An unavailable phone with contacts is told apart from one with none: the first registered but its contacts do not answer
   the periodic check, the second never registered.
