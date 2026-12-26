@@ -43,8 +43,10 @@ Removing a zone also removes the forwardings that name it; rules and port forwar
 The **Default policies** card (input, output and forward of the `defaults` section, as ACCEPT / REJECT / DROP buttons; without a value the firewall
 drops) sits above the matrix card, so a change previews in the matrix. The matrix card has:
 
-- a traffic map with the router in the middle and the zones around it (boxes and lines can be dragged, the view zoomed, the layout reset, and the
-  drawing exported as SVG or PNG). Clicking a zone focuses its traffic and shows its policies and forwardings, editable inline;
+- a traffic map drawn inside the outline of the router and its firewall, since every path between zones is forwarded and checked by the router:
+  the zones around **Router itself** (the router as source or destination). Boxes and lines can be dragged, the view zoomed, the layout reset, and
+  the drawing exported as SVG or PNG. Clicking a zone focuses its traffic and shows its policies and forwardings, editable inline. On a window
+  at least 992×700 the map stays at the top, smaller, while the matrix below it is scrolled into view (`firewall/pin.js`);
 - **Test a packet**: pick source, destination, protocol and port; the browser evaluates the effective rules in fw4's order (port forwards, rules,
   then zone policy, forwarding or global default) and links to the rule that decided. While the pointer or the keyboard focus is on it, the path is
   highlighted in the map and a dot is sent along it: ACCEPT arrives, REJECT is refused at the destination, DROP vanishes short of it, with the

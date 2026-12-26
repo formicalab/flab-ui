@@ -346,7 +346,7 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
   const W = 860, H = zones.length > 4 ? 480 : 440;
   const defaultCx = W / 2, defaultCy = H / 2;
   const rx = 265, ry = zones.length > 4 ? 148 : 132;
-  const routerBox = { hw: 58, hh: 30 };
+  const routerBox = { hw: 68, hh: 30 };
   const zoneBox = { hw: 64, hh: 28 };
 
   const svg = svgEl('svg', {
@@ -379,11 +379,13 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
         markerWidth: 6, markerHeight: 6, orient: 'auto-start-reverse', class: `text-${tone}`,
       }, svgEl('path', { d: 'M0 1 L9 5 L0 9 z', fill: 'currentColor' }))));
 
+  // The outline of the router and its firewall, behind everything; clicks pass through it to the background.
+  const frameLayer = svgEl('g', { style: 'pointer-events: none' });
   const edgesLayer = svgEl('g', {});
   const nodesLayer = svgEl('g', {});
   // The packet of "Test a packet", above everything.
   const probeLayer = svgEl('g', { 'aria-hidden': 'true', style: 'pointer-events: none' });
-  svg.append(defs, edgesLayer, nodesLayer, probeLayer);
+  svg.append(defs, frameLayer, edgesLayer, nodesLayer, probeLayer);
   // The control points of the curved arrows drawn so far, by path key.
   const curves = new Map();
   // Tracks rapid double-click on a bent arrow line (PointerEvent.detail is 0 in Chromium).
@@ -639,12 +641,27 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
       }
     }
 
-    // Center Router node (draggable) with the router icon.
-    const routerIcon = svgEl('svg', {
-      x: cx - 34, y: cy - 16, width: 16, height: 16, viewBox: '0 0 24 24',
+    // The router's firewall holds every zone and path: traffic between zones is forwarded by the router and checked
+    // there, not passed from interface to interface around it. The margin covers the loops of the zones.
+    const around = [{ x: cx, y: cy }, ...placed];
+    const margin = { x: zoneBox.hw + 66, y: zoneBox.hh + 50 };
+    const left = Math.max(4, Math.min(...around.map(p => p.x - margin.x))), top = Math.max(4, Math.min(...around.map(p => p.y - margin.y)));
+    const right = Math.min(W - 4, Math.max(...around.map(p => p.x + margin.x))), bottom = Math.min(H - 4, Math.max(...around.map(p => p.y + margin.y)));
+    // A small router icon in the primary color.
+    const icn = (x, y) => svgEl('svg', {
+      x, y, width: 16, height: 16, viewBox: '0 0 24 24',
       fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round',
       style: 'color: var(--tblr-primary)',
     }, svgEl('use', { href: 'vendor/tabler-icons.svg#router' }));
+    frameLayer.replaceChildren(
+      svgEl('rect', { class: 'fw-frame', x: left, y: top, width: right - left, height: bottom - top, rx: 36, style: 'fill: var(--tblr-primary); fill-opacity: 0.035; stroke: var(--tblr-primary); stroke-opacity: 0.45', 'stroke-width': 1.5 }),
+      icn(left + 20, top + 14),
+      svgEl('text', { x: left + 42, y: top + 27, 'font-size': 13, 'font-weight': 700, style: 'fill: var(--tblr-primary)' }, t('Router · firewall')),
+      svgEl('text', { x: left + 20, y: top + 45, 'font-size': 10.5, style: 'fill: var(--tblr-secondary-color)' }, t('every path is checked here')));
+
+    // Center node (draggable): the router itself, as the source or destination of traffic.
+    const itself = t('Router itself');
+    const textWidth = itself.length * 7.2;
     const routerGroup = svgEl('g', { style: 'cursor: grab' });
     routerGroup.append(
       svgEl('title', {}, t('Drag to move')),
@@ -652,8 +669,8 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
         x: cx - routerBox.hw, y: cy - routerBox.hh, width: routerBox.hw * 2, height: routerBox.hh * 2, rx: 12,
         style: 'fill: var(--tblr-primary-lt); stroke: var(--tblr-primary); filter: drop-shadow(0 0 10px var(--tblr-primary))', 'stroke-width': 2,
       }),
-      routerIcon,
-      svgEl('text', { x: cx - 12, y: cy - 3, 'text-anchor': 'start', 'font-size': 13, 'font-weight': 700, style: 'fill: var(--tblr-primary)' }, t('Router')),
+      icn(cx - textWidth / 2 - 10, cy - 16),
+      svgEl('text', { x: cx + 10, y: cy - 3, 'text-anchor': 'middle', 'font-size': 13, 'font-weight': 700, style: 'fill: var(--tblr-primary)' }, itself),
       svgEl('text', { x: cx, y: cy + 15, 'text-anchor': 'middle', 'font-size': 10, class: 'text-secondary', fill: 'currentColor' }, `${t('Input')} ⇄ ${t('Output')}`));
     makeDraggable(routerGroup, ROUTER, cx, cy, routerBox, null);
     nodesLayer.append(routerGroup);
@@ -766,5 +783,14 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
     }
   };
 
-  return { svg, pills, highlight };
+  // Draws the map `height` px high (keeping its proportions) instead of at the chosen zoom; null goes back to the zoom.
+  // Boxes dragged to the edge may draw past the frame of the drawing, which then must not be cut off.
+  const fit = height => {
+    svg.style.overflow = height == null ? '' : 'visible';
+    if (height == null) return applyZoom();
+    svg.style.width = `${Math.round(height * W / H)}px`;
+    svg.style.maxHeight = `${Math.round(height)}px`;
+  };
+
+  return { svg, pills, highlight, fit };
 }

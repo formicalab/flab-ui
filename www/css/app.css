@@ -75,6 +75,9 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
 .cfg-snippet { max-height: 18rem; }
 .cfg-outline .list-group-item.active { z-index: 0; }
 
+/* Firewall: the traffic map kept at the top of the window while the matrix below is read (pages/firewall/pin.js). */
+.fw-map-pinned { position: sticky; z-index: 1010; background: var(--tblr-bg-surface); }
+
 /* IPsec page. The menu has one entry per tunnel: tighter entries keep it on one screen. The VPN map scales with its card. */
 .ipsec-tab { padding-block: .4rem; }
 /* Follow a packet has up to seven stops: they share the width instead of overflowing. */

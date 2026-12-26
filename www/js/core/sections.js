@@ -21,6 +21,16 @@ import { pushEntry } from './backnav.js';
 // Latest mounted `show(id)` per section prefix, so a backnav restore still hits the live DOM after auto-refresh redraws.
 const latest = new Map();
 
+// The height of the sticky header at the top of the window (navbar, pinned blocks, review banner), in px.
+export function stickyBottom() {
+  return [...document.querySelectorAll('.fl-pin, .navbar, .fl-banner')].reduce((max, node) => {
+    const style = getComputedStyle(node);
+    if (style.position !== 'sticky' && style.position !== 'fixed') return max;
+    const r = node.getBoundingClientRect();
+    return r.height > 0 && r.top <= 1 ? Math.max(max, r.bottom) : max;
+  }, 0);
+}
+
 // Builds the layout for one view (see above).
 export function createSections({ prefix, label, items, current, onPick = () => {}, footer = null }) {
   let on = items.some(i => i.id === current) ? current : items[0].id;
@@ -52,15 +62,10 @@ export function createSections({ prefix, label, items, current, onPick = () => {
     const el = panels[id] ?? rightPane;
     if (!el || typeof window === 'undefined') return;
     requestAnimationFrame(() => {
-      const stickyBottom = [...document.querySelectorAll('.fl-pin, .navbar, .fl-banner')].reduce((max, node) => {
-        const style = getComputedStyle(node);
-        if (style.position !== 'sticky' && style.position !== 'fixed') return max;
-        const r = node.getBoundingClientRect();
-        return r.height > 0 && r.top <= 1 ? Math.max(max, r.bottom) : max;
-      }, 0);
+      const top = stickyBottom();
       const rect = el.getBoundingClientRect();
-      if (rect.top < stickyBottom || rect.top > window.innerHeight - 40)
-        window.scrollBy({ top: rect.top - stickyBottom - 16, behavior: 'smooth' });
+      if (rect.top < top || rect.top > window.innerHeight - 40)
+        window.scrollBy({ top: rect.top - top - 16, behavior: 'smooth' });
     });
   };
 

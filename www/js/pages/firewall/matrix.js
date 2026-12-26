@@ -9,6 +9,7 @@ import { badge, button, cardHead, mono, rollbackBadge } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
 import { buildMatrix, isFromDefault, ROUTER } from './model.js';
 import { trafficMap } from './diagram.js';
+import { pinnedMap } from './pin.js';
 import { simulatePacket, protoHasPort, normalizeProto } from './simulate.js';
 import { endLabel, verdictPicker, VERDICT_BADGE } from './parts.js';
 
@@ -290,6 +291,11 @@ export function matrixCard(fw, ctx = null, { focus = null, onFocus = () => {} } 
   tableEl = h('table', { className: 'table table-bordered table-vcenter fwm mb-0' },
     h('thead', {}, h('tr', {}, h('th', { className: 'fw-bold text-secondary', style: headStyle }, t('from ↓  to →')), m.ends.map(head))),
     h('tbody', {}, m.rows.map(r => h('tr', {}, h('th', { className: 'fw-bold text-body' }, endHeading(r.src, zoneByName, ctx)), r.cells.map(c => cell(c, ctx, pending, zoneByName, (key, verdict, label) => map?.highlight(key, verdict, label)))))));
+  const matrixHead = h('div', { className: 'card-body border-bottom py-2' },
+    h('div', { className: 'subheader mb-0' }, t('Final verdict matrix')),
+    h('div', { className: 'text-secondary small' }, t('Effective fw4 verdict for each path, combining specific rules, zone policies, inter-zone forwardings and global defaults.')));
+  const matrixBody = h('div', { className: 'table-responsive' }, tableEl);
+  const mapPane = map ? h('div', { className: 'card-body border-bottom py-2 overflow-auto', onclick: e => { if (e.target === e.currentTarget && focus) onFocus(null); } }, map.svg) : null;
   return h('div', { className: 'card' },
     cardHead({
       iconName: 'shield-check',
@@ -307,10 +313,8 @@ export function matrixCard(fw, ctx = null, { focus = null, onFocus = () => {} } 
         key('warning', t('Amber'), t('default verdict overridden by specific rules'))),
       h('div', { className: 'text-secondary small' }, t('Lines: solid = zone policy or forwarding · dotted (def) = global defaults.* fallback · dashed (*) = overridden by specific rules.'))),
     packetSimulator(fw, m.ends, (key, verdict) => { map?.highlight(key, verdict); highlightCell(key); }, ctx?.jumpItem ? (k, id) => ctx.jumpItem(k, id) : null),
-    map ? h('div', { className: 'card-body border-bottom py-2 overflow-auto', onclick: e => { if (e.target === e.currentTarget && focus) onFocus(null); } }, map.svg) : null,
+    map ? pinnedMap(mapPane, map, [matrixHead, matrixBody]) : null,
     focusedZonePanel(fw, focus, ctx),
-    h('div', { className: 'card-body border-bottom py-2' },
-      h('div', { className: 'subheader mb-0' }, t('Final verdict matrix')),
-      h('div', { className: 'text-secondary small' }, t('Effective fw4 verdict for each path, combining specific rules, zone policies, inter-zone forwardings and global defaults.'))),
-    h('div', { className: 'table-responsive' }, tableEl));
+    matrixHead,
+    matrixBody);
 }
