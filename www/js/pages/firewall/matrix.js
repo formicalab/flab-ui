@@ -79,7 +79,8 @@ function cell(c, ctx, pending, zoneByName, onHover) {
     sub ? h('div', { className: 'small' }, sub) : null);
   td.setAttribute('data-fw-path', pathKey);
   if (onHover) {
-    td.addEventListener('mouseenter', () => onHover(pathKey));
+    // The map sends a packet with the cell's verdict, starred like the map's own labels when rules override it.
+    td.addEventListener('mouseenter', () => onHover(pathKey, c.policy, c.state === 'partial' ? `${c.policy}*` : c.policy));
     td.addEventListener('mouseleave', () => onHover(null));
   }
   if (clickable) {
@@ -288,7 +289,7 @@ export function matrixCard(fw, ctx = null, { focus = null, onFocus = () => {} } 
   const head = end => h('th', { className: 'text-center fw-bold text-body', style: headStyle }, endHeading(end, zoneByName, ctx));
   tableEl = h('table', { className: 'table table-bordered table-vcenter fwm mb-0' },
     h('thead', {}, h('tr', {}, h('th', { className: 'fw-bold text-secondary', style: headStyle }, t('from ↓  to →')), m.ends.map(head))),
-    h('tbody', {}, m.rows.map(r => h('tr', {}, h('th', { className: 'fw-bold text-body' }, endHeading(r.src, zoneByName, ctx)), r.cells.map(c => cell(c, ctx, pending, zoneByName, key => map?.highlight(key)))))));
+    h('tbody', {}, m.rows.map(r => h('tr', {}, h('th', { className: 'fw-bold text-body' }, endHeading(r.src, zoneByName, ctx)), r.cells.map(c => cell(c, ctx, pending, zoneByName, (key, verdict, label) => map?.highlight(key, verdict, label)))))));
   return h('div', { className: 'card' },
     cardHead({
       iconName: 'shield-check',

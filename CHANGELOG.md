@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.30 - 2026-12-26
+
+### Firewall: Watch a Packet Take Its Path
+
+- **Test a packet** and the **verdict matrix:** point at either and a dot travels that path in the traffic map with its verdict: `ACCEPT` arrives, `REJECT` is refused at the destination, `DROP` stops short. A matrix cell that rules override is starred, like the map's labels.
+- **Fixes:** two opposite arrows pushed to the same side, for instance after moving a zone, no longer hide each other, and lines go back to their own width after a highlight.
+
 ## 0.2.29 - 2026-12-26
 
 ### An IPsec Page That Says Where Your Tunnels Lead

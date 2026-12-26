@@ -751,8 +751,8 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
     exportDrop);
 
   // Highlights the SVG arrow(s) matching `pathKey` ("src>dest") when hovering a matrix cell or the packet test, dimming
-  // others slightly. With a `verdict` (the test) a packet is sent along the arrow in place of its usual dots.
-  const highlight = (pathKey, verdict = null) => {
+  // others slightly. With a `verdict` a packet is sent along the arrow in place of its usual dots, labeled `label`.
+  const highlight = (pathKey, verdict = null, label = verdict) => {
     probeLayer.replaceChildren();
     for (const g of edgesLayer.querySelectorAll('[data-fw-path]')) {
       const match = pathKey && g.getAttribute('data-fw-path') === pathKey;
@@ -762,7 +762,7 @@ export function trafficMap(fw, { focus = null, onFocus = () => {}, onInspect = n
       if (!line) continue;
       line.dataset.width ??= line.getAttribute('stroke-width');
       line.setAttribute('stroke-width', match ? '3.2' : line.dataset.width);
-      if (match && verdict && svg.isConnected) probeLayer.append(...testPacket(line, verdict, `${svg.getCurrentTime()}s`));
+      if (match && verdict && svg.isConnected) probeLayer.append(...testPacket(line, verdict, `${svg.getCurrentTime()}s`, label));
     }
   };
 

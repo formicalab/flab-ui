@@ -19,26 +19,27 @@ const cross = ({ x, y }, ...animations) => svgEl('path', {
 }, ...animations);
 
 // The verdict beside the middle of the line, on the side facing up.
-function verdictPill(line, len, verdict) {
+function verdictPill(line, len, verdict, label) {
   const a = line.getPointAtLength(len / 2 - 2), b = line.getPointAtLength(len / 2 + 2);
   const n = Math.hypot(b.x - a.x, b.y - a.y) || 1;
   let nx = -(b.y - a.y) / n, ny = (b.x - a.x) / n;
   if (ny > 0 || (ny === 0 && nx < 0)) { nx = -nx; ny = -ny; }
-  const w = verdict.length * 8 + 18;
+  const w = label.length * 8 + 18;
   // Far enough from the line that a pill next to a steep one does not cover it.
   const off = 24 + Math.abs(nx) * (w / 2 - 10);
   const x = (a.x + b.x) / 2 + nx * off, y = (a.y + b.y) / 2 + ny * off;
   const tone = TONE[verdict] ?? 'info';
   return svgEl('g', { class: 'fw-verdict' },
     svgEl('rect', { x: x - w / 2, y: y - 11, width: w, height: 22, rx: 11, style: `fill: var(--tblr-${tone === 'body' ? 'body-color' : tone})` }),
-    svgEl('text', { x, y: y + 4.5, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, style: `fill: var(--tblr-${tone === 'body' ? 'bg-surface' : `${tone}-fg`}, #fff)` }, verdict));
+    svgEl('text', { x, y: y + 4.5, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 700, style: `fill: var(--tblr-${tone === 'body' ? 'bg-surface' : `${tone}-fg`}, #fff)` }, label));
 }
 
-// The elements that show `verdict` for a packet sent along the path element `line`; `begin` is the SVG time they start at.
-export function testPacket(line, verdict, begin) {
+// The elements that show `verdict` for a packet sent along the path element `line`; `begin` is the SVG time they start at
+// and `label` the text of the pill.
+export function testPacket(line, verdict, begin, label = verdict) {
   const d = line.getAttribute('d');
   const len = line.getTotalLength();
-  const pill = verdictPill(line, len, verdict);
+  const pill = verdictPill(line, len, verdict, label);
   const still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
   const end = line.getPointAtLength(len);
   const short = line.getPointAtLength(len * 0.72);
