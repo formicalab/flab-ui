@@ -16,7 +16,7 @@ reload), and [Services](pages/services.md) starts, stops and restarts services.
 ## Architecture at a glance
 
 ```
-Browser (ES modules, Tabler 1.8.3, no build step)
+Browser (ES modules, Tabler 1.8.6, no build step)
    |  HTTPS POST /ubus   {"jsonrpc":"2.0","method":"call","params":[sid, object, method, args]}
    v
 uhttpd  (ubus_prefix '/ubus', static files from /www/flab)
@@ -69,7 +69,7 @@ flab-ui/
     index.html               Shell page: vendor CSS and JavaScript, css/app.css and js/main.js
     i18n/it-IT.json          Optional Italian language pack (`flab-ui-i18n-it`), discovered at run time
     modules/*.json           One manifest per feature package: the pages it registers
-    vendor/                  Tabler 1.8.3 (CSS and JavaScript), the icon sprite and qrcode.js (qrcode-generator 2.0.4)
+    vendor/                  Tabler 1.8.6, Tabler Icons 3.62.0 sprite and qrcode.js (qrcode-generator 2.0.4)
     css/app.css              The one stylesheet: the few rules Tabler has no class for
     js/
       main.js                Entry point: start() and watchSession()

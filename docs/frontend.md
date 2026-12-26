@@ -124,12 +124,12 @@ typing in a filter box is never interrupted.
 
 ## Styling
 
-- **Tabler 1.8.3** (MIT, vendored in `www/vendor`, Bootstrap 5.3 based) is the whole look: CSS, JavaScript and theme script. Build
+- **Tabler 1.8.6** (MIT, vendored in `www/vendor`, Bootstrap 5.3 based) is the whole look: CSS, JavaScript and theme script. Build
   pages from Tabler's components and utility classes as [docs.tabler.io/ui](https://docs.tabler.io/ui) documents them; never invent a
   class, check that it exists in `tabler.min.css`.
 - **One stylesheet.** `www/css/app.css` holds only what Tabler has no class for (the pinned block, native dialogs, reading sizes,
   the drawer, the form-field layout). Pages have no stylesheet of their own.
-- **Icons** are Tabler Icons: `tools/gen-icons.mjs` generates the sprite from `tools/icons.json` (the name a page uses, mapped to a
+- **Icons** are Tabler Icons 3.62.0: `tools/gen-icons.mjs` generates the sprite from `tools/icons.json` (the name a page uses, mapped to a
   Tabler icon); `core/icons.js` draws `icon(name, px)`.
 - **Light/dark** follows the user's choice through `data-bs-theme`; use Tabler's color classes (`text-*`, `bg-*-lt`, `badge`,
   `status-*`), never hard-coded colors.

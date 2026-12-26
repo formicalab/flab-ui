@@ -100,5 +100,5 @@ Details are in the [security model](docs/architecture.md#security-model).
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The bundled Tabler 1.8.3 (CSS and JavaScript, which include Bootstrap), Tabler Icons and
-qrcode-generator 2.0.4 are also MIT licensed; the [distributed notices](www/LICENSE) are installed with the web files.
+MIT, see [LICENSE](LICENSE). The bundled Tabler 1.8.6 (CSS and JavaScript, which include Bootstrap), Tabler Icons 3.62.0
+and qrcode-generator 2.0.4 are also MIT licensed; the [distributed notices](www/LICENSE) are installed with the web files.

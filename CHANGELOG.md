@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.26 - 2026-12-26
+
+### Tabler 1.8.6 and Tabler Icons 3.62.0
+
+- Updated the vendored Tabler CSS, JavaScript and theme script to 1.8.6, including fixes to form controls, navigation, avatars and modal/offcanvas behavior.
+- Regenerated the 70-icon sprite from Tabler Icons 3.62.0.
+
 ## 0.2.25 - 2026-12-24
 
 ### Backend Hardening
