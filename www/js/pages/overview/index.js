@@ -8,10 +8,10 @@ import { ubus, optional } from '../../core/ubus.js';
 import { healthBanner, statCard, statCards } from '../../core/ui.js';
 import { pauseControl } from '../../core/controls.js';
 import { createSections } from '../../core/sections.js';
-import { fmtBytes, fmtDur } from '../../core/format.js';
+import { fmtBytes, fmtDur, fmtLoad } from '../../core/format.js';
 import { getLocale, t, tn } from '../../core/i18n.js';
 import { temperatureCard, temperatureSummary } from './temperatures.js';
-import { cpuCard, record, hasDelta, busyNow } from './cpu.js';
+import { cpuCard, record, hasDelta } from './cpu.js';
 import { memoryCard } from './memory.js';
 import { systemCard } from './system.js';
 import { connectionSummary, internetCards } from './network.js';
@@ -38,7 +38,9 @@ function stats(d, go) {
   const writable = mount => storage?.filesystems?.find(f => f.mount === mount && !f.readonly);
   const rootfs = writable('/') ?? writable('/overlay');
   const net = connectionSummary(network);
-  const busy = cpu ? busyNow() : null;
+  // The 1-minute load against the cores: amber from 70 % of them busy or waiting, red at full.
+  const load1 = info.load[0] / 65536;
+  const loadTone = !cpu ? 'secondary' : load1 >= cpu.cores ? 'danger' : load1 >= 0.7 * cpu.cores ? 'warning' : 'success';
   const temp = sensors ? temperatureSummary(sensors) : null;
   // The card colors its value when the tone says something (a problem, a state worth noting), else it keeps the default.
   const colored = tone => ['success', 'warning', 'danger'].includes(tone) ? `text-${tone}` : '';
@@ -64,8 +66,8 @@ function stats(d, go) {
   const row = statCards(...[
     jump(statCard(t('Uptime'), fmtDur(info.uptime), t('since {date}', { date: new Date(Date.now() - info.uptime * 1000).toLocaleDateString(getLocale()) }), { iconName: 'clock' }), 'system', t('the system')),
     jump(statCard(t('Internet'), net.text, net.note, { iconName: 'globe2', tone: net.tone, valueClass: colored(net.tone) }), 'network', t('the Internet connection')),
-    cpu ? jump(statCard(t('CPU load'), busy ? t('{pct}% busy', { pct: busy.busy.toFixed(0) }) : t('measuring…'), `${tn('{n} core', '{n} cores', cpu.cores)}${busy ? '' : ` · ${t('utilization needs two samples')}`}`,
-      { iconName: 'cpu', tone: busy?.tone ?? 'secondary', valueClass: busy ? colored(busy.tone) : '' }), 'performance', t('the CPU load')) : null,
+    jump(statCard(t('Load average'), fmtLoad(info.load), [t('1, 5, 15 min'), cpu ? tn('{n} core', '{n} cores', cpu.cores) : null].filter(Boolean).join(' · '),
+      { iconName: 'cpu', tone: loadTone, valueClass: colored(loadTone) }), 'performance', t('the CPU usage')),
     jump(statCard(t('Memory'), t('{pct}% used', { pct: memPct }), t('{used} of {total}', { used: fmtBytes(used), total: fmtBytes(mem.total) }), { iconName: 'memory', tone: fillTone(memPct), valueClass: colored(fillTone(memPct)) }), 'performance', t('the memory')),
     temp ? jump(statCard(t('Temperature'), temp.text, temp.note, { iconName: 'thermometer-half', tone: temp.tone, valueClass: colored(temp.tone) }), 'temperatures', t('the temperatures')) : null,
     rootfs ? jump(statCard(t('Free storage'), fmtBytes(rootfs.available), t('of {total} · {pct}% used on {mount}', { total: fmtBytes(rootfs.total), pct: rootfs.percent, mount: rootfs.mount }),
@@ -107,9 +109,9 @@ export default {
     const { board, info, sensors, cpu, network, storage } = data;
     const mem = info.memory;
     const items = [
-      { id: 'system', title: t('System'), iconName: 'router', blurb: t('Model, build, kernel and load'), group: t('Router') },
+      { id: 'system', title: t('System'), iconName: 'router', blurb: t('Model, build and kernel'), group: t('Router') },
       { id: 'network', title: t('Internet'), iconName: 'globe2', blurb: t('Addresses, DNS and delegation'), group: t('Router') },
-      { id: 'performance', title: t('CPU and memory'), iconName: 'cpu', blurb: t('Load, cores and memory use'), group: t('Resources') },
+      { id: 'performance', title: t('CPU and memory'), iconName: 'cpu', blurb: t('CPU usage, cores and memory'), group: t('Resources') },
       sensors ? { id: 'temperatures', title: t('Temperatures'), iconName: 'thermometer-half', blurb: t('Sensors and throttling'), group: t('Resources') } : null,
       { id: 'storage', title: t('Storage'), iconName: 'hdd-stack', blurb: t('Disks and mount points'), group: t('Resources') },
     ].filter(Boolean);

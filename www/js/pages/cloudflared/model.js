@@ -44,6 +44,7 @@ export function changesOf(base, draft) {
   return out;
 }
 
+// Dirty means there is something to review, so a newly typed token counts.
 export const isDirty = (base, draft) => changesOf(base, draft).length > 0;
 
 // What stops a save, and what only deserves a warning (see core/editpage.js).

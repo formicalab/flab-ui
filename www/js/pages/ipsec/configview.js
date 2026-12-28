@@ -5,6 +5,7 @@ import { h } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import { badge, button, mono, muted } from '../../core/ui.js';
 
+// The sections of a draft map that are not marked for removal.
 const live = map => Object.values(map ?? {}).filter(x => !x._removed);
 
 // The secrets that fit a connection's identities: one with no identity fits any.
@@ -17,6 +18,8 @@ function secretsFor(draft, conn) {
 const usedBy = (draft, field, name) => live(draft.connections).filter(c => c[field]?.includes(name)).length
   + (field === 'crypto_proposal' ? live(draft.children).filter(c => c.crypto_proposal?.includes(name)).length : 0);
 
+// One card per connection of the draft, sorted by name, or null when there is none. `edit(kind, section)` opens a section's panel (`kind` is
+// 'connections', 'children', 'proposals', 'auths' or 'secrets'); the buttons for it show only with `ctx.canEdit`.
 export function connectionViews(ctx, edit) {
   const draft = ctx.draft;
   const conns = live(draft.connections).sort((a, b) => a.name.localeCompare(b.name));

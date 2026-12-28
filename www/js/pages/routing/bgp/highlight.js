@@ -30,6 +30,8 @@ const LEXEMES = [
   ['punct', /[^]/y],
 ];
 
+// Splits `text` into [{ kind, text }] tokens, blanks and newlines included, so that joined they give the text back. The first LEXEMES pattern that
+// matches at a position wins, so their order matters.
 function lex(text) {
   const out = [];
   for (let i = 0; i < text.length;) {

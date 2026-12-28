@@ -35,6 +35,7 @@ function tablesText(row, nav) {
   return h('span', {}, 'IPv4 ', link(row.table4 ?? 'main'), ' · IPv6 ', link(row.table6 ?? 'main'));
 }
 
+// One address per line, or a dash for none.
 const addressList = list => (list.length ? h('div', {}, list.map(a => h('div', { className: 'font-monospace text-break' }, a))) : muted('–'));
 
 // One interface.

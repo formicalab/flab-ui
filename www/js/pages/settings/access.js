@@ -15,6 +15,7 @@ const STRENGTH_KIND = { good: 'success', fair: 'warning', weak: 'danger' };
 // Survives the redraw of every poll: a call in progress and the outcomes of the last key save and password change.
 const keyState = { busy: false, msg: null, pwMsg: null };
 
+// Whether such a call is running; the Settings page does not poll meanwhile.
 export const accessBusy = () => keyState.busy;
 
 // Asks for a new root password (typed twice) and sets it through flab.system.

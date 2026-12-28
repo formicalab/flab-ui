@@ -4,7 +4,7 @@ The page the UI opens with, refreshed every 10 s. It has two parts: **stat cards
 **Stat cards** (six, in a row on a wide screen, two across on a narrow one; each is a link card, in the same order as the sections below):
 - **Uptime**: how long the router has run and since when.
 - **Internet**: Connected, Offline, Upstream router (a repeater or access point behind another router) or Unknown (the router refused the data), with the interface that carries the traffic or why there is none. It is green, red, blue or gray.
-- **CPU load**: the busy share of all cores and the number of cores (it says *measuring…* until two samples exist), colored green, amber from 60 % and red from 85 %. Shown when `flab.system cpu` answers.
+- **Load average**: the 1, 5 and 15 minute load as `uptime` shows it, with the number of cores; amber when the 1-minute load reaches 70 % of the cores, red when it reaches them all. The header shows the same three figures. The load barely counts interrupt work (packet forwarding, Wi-Fi), which the CPU usage card shows.
 - **Memory**: the share in use (without buffers and cache, like `free`) and the amount, green below 75 %, amber from 75 % and red from 90 %.
 - **Temperature**: the hottest sensor with its name and level (Normal, Warm, Hot or Throttling). Shown when `flab.sensors` answers and a sensor reports a reading.
 - **Free storage**: the free space of the writable root file system (`/` or `/overlay`; a read-only root has none, so no card), its size and the share used, green below 75 %, amber from 75 % and red from 90 %.
@@ -14,9 +14,9 @@ A click on a card opens the section that explains it (System, Internet, CPU and 
 Under the stat cards a banner appears only when needed: a TLS certificate that expired or expires within 30 days (from `flab.certs status`), or a UPS that is on battery, low, in alarm or counting down to shutdown (from `flab.ups`).
 
 **Sections** (the one on show is kept across the refresh):
-- **System** (group Router): the model, host name and release in the card header, then the build (the revision; the tooltip has the description and the build time), kernel, processor, target, board name, build date, when the router started and its load average (1, 5 and 15 minutes).
+- **System** (group Router): the model, host name and release in the card header, then the build (the revision; the tooltip has the description and the build time), kernel, processor, target, board name, build date and when the router started.
 - **Internet** (group Router): the *Internet connectivity* card and the *IPv6 delegation* card.
-- **CPU and memory** (group Resources): the *CPU load* card and the *Memory* card.
+- **CPU and memory** (group Resources): the *CPU usage* card (the busy share of all cores now, its history, breakdown and per-core bars) and the *Memory* card.
 - **Temperatures** (group Resources, when `flab.sensors` answers): the *Temperatures* card.
 - **Storage** (group Resources): one card per physical disk and a *Mount points* card.
 
@@ -32,9 +32,9 @@ partition map, each partition with the mount points it holds) and shows each
 mount point with its backing hardware (kind, model, partition, e.g. eMMC), filesystem type, device, read-only state,
 used/free/total bytes and utilization, for the root overlay, flash, temporary and other meaningful mounts; the kinds of storage and file systems listed are explained under the table.
 
-**CPU load** comes from `flab.system cpu`, which returns the kernel's cumulative counters from
-`/proc/stat` (plus load average and task counts). Utilization is a rate, so the browser derives it from
-the difference between two successive samples (`overview/cpu.js`): total busy percentage (the stat card), the busy history of the last minutes as a chart, a stacked bar per
+**CPU usage** comes from `flab.system cpu`, which returns the kernel's cumulative counters from
+`/proc/stat` (plus task counts; the load averages come from `system info`). Utilization is a rate, so the browser derives it from
+the difference between two successive samples (`overview/cpu.js`): total busy percentage (in the card's header), the busy history of the last minutes as a chart, a stacked bar per
 state (user, system, interrupts = irq + softirq, I/O wait, steal) and one bar per core. "Busy" excludes idle and I/O wait, like top and htop. On a router the interrupts share is worth
 watching: packet forwarding and Wi-Fi show up as softirq. The first visit takes a second sample a moment after
 the first; the history restarts after a gap longer than 20 s.
@@ -42,8 +42,7 @@ the first; the history restarts after a gap longer than 20 s.
 **Memory** is one stacked bar of what the memory holds (used, buffers, cached; the rest is free) with each part's amount and share, then the memory programs can still take and the swap in use.
 
 Temperatures come from `flab.sensors`: thermal zones plus hwmon sensors (deduplicated, since the CPU appears
-as both). Health: Normal below 75 C, Warm from 75 C, Hot from 90 C or at a sensor's own throttle/critical
-limit. The card shows a ring per sensor, filled towards the sensor's limit, and under them the throttling state, the CPU trip points and the cooling devices (passive only when no fan is reported).
+as both). Health: Normal below 75 C, Warm from 75 C, Hot from 90 C, within 5 C of a sensor's critical limit or while its driver reports throttling (the mt76 `throttle1` state). The card shows a ring per sensor, filled towards the sensor's limit, and one per fan, filled with its PWM drive level, with its speed from the hwmon tachometer and, on a router with one fan and one fan cooling device, the thermal level that drives it ("off" below the first trip point that drives it is normal). Under them are the throttling state, the CPU trip points and the cooling devices; a running fan does not count as throttling.
 Sensor names are friendly for the drivers seen so far (MediaTek and Qualcomm radios, the SoC thermal zone, MDIO PHYs); others
 show their own label or name.
 

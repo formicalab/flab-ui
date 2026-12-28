@@ -477,6 +477,8 @@ check(mock.log.length === 1 && mock.log[0] === 'set {"local_network":["192.168.1
 const kept = mock.cfg.cfg0;
 check(kept.commit_interval === '12h' && kept.netlink_buffer_size === '1048576' && kept.database_compress === '0' && kept.database_generations === '8' && kept.local_network.length === 5 && kept.database_limit === '10000', 'the router holds the new settings and left the others alone');
 check(mock.daemon.command.join(' ').includes('-i 12h') && mock.daemon.command.includes('-b') && mock.daemon.pid >= 9000 && !mock.daemon.command.includes('-Z'), 'the daemon was restarted with them');
+// The form reloads the saved values a moment after the outcome appears.
+await page.waitForFunction(el => el.value === '12h', await input('Commit interval').elementHandle(), { timeout: 10000 }).catch(() => {});
 check(await input('Commit interval').inputValue() === '12h' && await (await bar()).locator('.set-outcome.ok').count() === 1 && !(await page.locator('.set-pending button:has-text("Save and apply")').last().isVisible()), 'the page shows the saved values, with the outcome and nothing left to save');
 await page.waitForTimeout(500);
 await page.click('.set-bar button[title="Dismiss"]');

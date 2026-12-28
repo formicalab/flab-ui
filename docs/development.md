@@ -42,8 +42,8 @@ Example: an `ntp` page.
    and a `live.mjs` browser pass), or add the plugin to `$plugins` in `tests/network/run.ps1`, scenarios to `tests/network/mkfx.mjs`,
    assertions to `assert.mjs` and a browser section to `live.mjs`. Pure `*.test.mjs` files are picked up by `node tests/run-pure.mjs`.
 6. **Install and test** with `tools/package.ps1`: `-Action Sync` copies `www/` (and with `-Backend` `rpcd/`) to the router
-   in about a second, `-Action Deploy` downloads and installs the CI-built release apks; every file in `rpcd/` and `www/` is picked up
-   automatically (see [Package script](package.md#package-script)).
+   in about a second (every file is picked up), `-Action Deploy` downloads and installs the CI-built release apks
+   (see [Package script](package.md#package-script)).
 
 Reuse before writing new code: if two pages need the same widget, move it to `core/ui.js`; if the same
 parsing is needed by two plugins, move it to `rpcd/lib/flab/`. Comment non-obvious contracts, units and safety constraints,
@@ -53,8 +53,8 @@ filters) in a DOM-free module with a unit test.
 ## Implementation notes
 
 - **rpcd loads plugins and ACL fragments at startup.** The standard init script's `reload` sends SIGHUP, which makes
-  rpcd re-execute and load them again; the package uses that path. Do not reload or restart rpcd during a pending
-  apply: its rollback timer is in process memory.
+  rpcd re-execute and load them again; the package scripts and `Sync -Backend` restart rpcd. Do not reload or restart
+  rpcd during a pending apply: its rollback timer is in process memory.
 - **A session without a password**: `ubus call session create` plus `session grant` (scopes `ubus` and `uci`)
   over ssh gives a session that works through `/ubus` like a real sign-in; the browser tests grant it what the
   ACL fragments list.

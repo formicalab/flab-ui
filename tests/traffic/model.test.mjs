@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 
 const m = await import(pathToFileURL(path.resolve(import.meta.dirname, '../../www/js/pages/traffic/model.js')).href);
+const { stationTotals } = await import(pathToFileURL(path.resolve(import.meta.dirname, '../../www/js/core/stations.js')).href);
 
 let failed = 0;
 // Records one assertion: prints PASS/FAIL with the message (plus `extra` diagnostics on failure) and counts failures.
@@ -43,6 +44,8 @@ check(m.deviceRows(null, null).length === 0 && m.deviceRows({}, []).length === 0
 console.log('\n== WAN, totals, busiest ==');
 let wan = m.wanLinks(ifs, rows);
 check(wan.length === 1 && wan[0].iface === 'wan' && wan[0].row === 'eth1.1036' && wan[0].l3 === 'pppoe-wan', 'the WAN with a default route; the PPPoE device is not tracked, so its VLAN carries it; wan and wan6 share one row', j(wan));
+check(wan[0].counters === 'eth1', 'the figures of a VLAN WAN are the ones of the port under it', j(wan));
+check(m.wanLinks([{ interface: 'wan', up: true, device: 'eth2.2', l3_device: 'eth2.2' }], m.deviceRows({ ...net, vlans: [{ ...dev('eth2.2'), parent: 'eth2' }] }, []))[0].counters === 'eth2.2', 'a VLAN on a CPU conduit keeps its own counters: the conduit also carries the LAN');
 check(m.wanLinks([{ interface: 'wan', up: true, l3_device: 'eth0', device: 'eth0' }], rows)[0].row === 'eth0', 'without a default route an interface called wan counts, and a tracked L3 device is preferred');
 check(m.wanLinks(ifs.slice(0, 2), rows).length === 0, 'no WAN when nothing has a default route');
 check(m.wanLinks([{ interface: 'wwan', up: true, l3_device: 'wwan0', device: 'wwan0', route: [{ target: '0.0.0.0', mask: 0 }] }], rows)[0].row === null, 'a WAN whose device is not tracked has no row');
@@ -59,6 +62,15 @@ check(busy.row.name === 'eth1' && busy.rx === 4000 && busy.tx === 100, 'the busi
 check(m.busiestRow(rows, () => ({ rxNow: 0, txNow: 0 })) === null && m.busiestRow(rows, () => ({ rxNow: null, txNow: null })) === null, 'nothing is busiest while all is idle or unknown');
 check(m.utilization({ speed: 1000 }, { rxNow: 12.5e6, txNow: 1e6 }) === 10 && m.utilization({ speed: 100 }, { rxNow: 50e6, txNow: 0 }) === 100 && m.utilization({ speed: null }, { rxNow: 1 }) === null && m.utilization({ speed: 1000 }, { rxNow: null, txNow: null }) === 0, 'link utilization: the busier direction against the speed, capped, unknown without a speed');
 check(m.kindLabel(by('phy0-ap0')) === 'Wi-Fi · home' && m.kindLabel(by('eth1.1036')) === 'VLAN on eth1' && m.kindLabel(by('br-lan')) === 'Bridge' && m.kindLabel(by('eth2')) === 'CPU port' && m.kindLabel(by('lan1')) === 'Ethernet port' && m.kindLabel(by('tap0')) === 'Bridge member', 'what each kind is called');
+
+console.log('\n== Wi-Fi from station counters ==');
+const acc = new Map();
+stationTotals(acc, { 'phy0-ap0': { a: [100, 1000], b: [50, 500] } });
+const moved = stationTotals(acc, { 'phy0-ap0': { a: [300, 4000], b: [10, 20], c: [900, 900] } });
+check(j(moved) === j({ 'phy0-ap0': { rx: 200, tx: 3000 } }), 'only what stations moved between polls counts: a new one or a reconnected one adds nothing', j(moved));
+check(j(stationTotals(acc, {})) === '{}' && acc.size === 0, 'an interface that is gone is forgotten');
+const marked = m.withStations(rows, { 'phy0-ap0': { a: [300, 4000], c: [900, 900] } }).find(r => r.name === 'phy0-ap0');
+check(marked.clients === 2 && marked.rxBytes === 1200 && marked.txBytes === 4900 && m.withStations(rows, null) === rows, 'the Wi-Fi row shows its connected stations and their bytes', j(marked));
 //#endregion
 
 //#region Connection tracking

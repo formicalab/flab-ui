@@ -210,6 +210,7 @@ const barPercent = (value, max) => Math.min(100, Math.max(0, Number(value) / max
 
 // The pools `birdc show memory` names, which the page shows in the user's language (another name is shown as BIRD says it).
 const MEMORY_POOLS = new Set(['Routing tables', 'Route attributes', 'ROA tables', 'Protocols', 'Current config', 'Standby memory', 'Total']);
+// Only the listed names are translation keys.
 const poolName = name => (MEMORY_POOLS.has(name) ? t(name) : name);
 
 // BIRD memory by pool: stacked bars of effective (used) bytes plus allocator overhead, all scaled to the

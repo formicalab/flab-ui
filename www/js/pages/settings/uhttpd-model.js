@@ -129,6 +129,7 @@ export function changesOf(base, draft) {
   return out;
 }
 
+// Dirty means the review has at least one change to list.
 export const isDirty = (base, draft) => changesOf(base, draft).length > 0;
 
 // Errors and warnings (see core/editpage.js), including the ones that would lock the user out of this page: `isHttps` is

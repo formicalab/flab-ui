@@ -154,7 +154,7 @@ export function hwSummary(p) {
   const hw = p.hardware;
   const module = p.sfp?.present ? [p.sfp.vendor, p.sfp.part].filter(Boolean).join(' ') || t('optical module') : null;
   if (!hw && !module) return [];
-  const phy = hw?.phy ? hw.phy.name ?? 'PHY' : null;
+  const phy = hw?.phy?.name ?? null;
   const port = hw?.switch_port != null ? t('port {port}', { port: hw.switch_port }) : null;
   // A switch's own PHY is named after the switch ("MediaTek MT7531 PHY"): the line of the PHY then carries the port number and the switch has no line.
   const sameChip = Boolean(hw?.switch && phy?.includes(hw.switch));

@@ -9,6 +9,7 @@ import { ipsecLink, oneSided } from './peer.js';
 import { isUp, peerDot, peerTitle, stateKind, stateText } from './util.js';
 import { t } from '../../../core/i18n.js';
 
+// Over all channels of a peer: the sum of one route counter, and the distinct names of the filters in one direction.
 const routes = (p, key) => p.channels.reduce((n, c) => n + (c.routes?.[key] ?? 0), 0);
 const filters = (p, key) => [...new Set(p.channels.map(c => c[key]).filter(Boolean))].join(', ');
 // A countdown as a bar; `urgent` turns it amber in the last quarter (a keepalive counting down is normal).

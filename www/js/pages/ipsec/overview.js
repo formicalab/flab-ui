@@ -21,6 +21,7 @@ const SHOWN = 12;
 // What the state filter offers, as [value, label] pairs.
 export const STATES = [['all', 'All connections'], ['up', 'Established'], ['down', 'Down']];
 
+// Up means the IKE SA is established; `names` lists connections by their titles.
 const isUp = c => c.state === 'ESTABLISHED';
 const names = conns => conns.map(connTitle).join(', ');
 

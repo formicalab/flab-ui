@@ -9,8 +9,10 @@ export const isAnyTs = ts => ts === '0.0.0.0/0' || ts === '::/0';
 // The tunnel interfaces (xfrmN) a connection's child SAs are bound to.
 const tunnelDevs = conn => [...new Set(conn.children.flatMap(c => c.sas.map(sa => sa.iface?.name)).filter(Boolean))];
 
+// Every child SA of the connections, flattened to [{ conn, child, sa }].
 const sas = conns => conns.flatMap(c => c.children.flatMap(ch => ch.sas.map(sa => ({ conn: c, child: ch, sa }))));
 
+// IPv4 before IPv6, then by network address, the shorter prefix first; text that does not parse is compared as text.
 const byAddress = (a, b) => {
   const x = parseCidr(a.prefix), y = parseCidr(b.prefix);
   if (!x || !y) return a.prefix.localeCompare(b.prefix);
@@ -78,6 +80,7 @@ const similarity = (a, b) => {
   return both / (a.size + b.size - both);
 };
 
+// Everything a secret may name the far end by: the configured addresses and the live peer's address and identity.
 const remoteNames = c => [...c.config.remote_addrs, c.ike?.remote_host, c.ike?.remote_id].filter(Boolean);
 
 // The destinations behind the tunnels: connections that carry (mostly) the same networks form one. A connection that

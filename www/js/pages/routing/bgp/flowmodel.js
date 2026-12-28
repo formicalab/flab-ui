@@ -247,6 +247,7 @@ export function buildFlow(data, config, open = new Set()) {
 // or Static put into the table) or 'exported' (what the table hands to a protocol or a BGP peer); `rows` are the entries of
 // data.paths, data.local or the exported lists, limited to LIST_MAX with `capped` set when there were more.
 export const LIST_MAX = 500;
+// The result also has a `title` and `subtitle` for the list and `total`, the number of rows before the cap.
 export function edgeRoutes(data, edge) {
   const names = new Set(edge.names);
   const who = edge.names.length > 1 ? t('{n} sessions ({names})', { n: edge.names.length, names: edge.names.join(', ') }) : edge.names[0];

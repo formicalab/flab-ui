@@ -520,6 +520,7 @@ function keyOf(text) {
 
 // Signature algorithms that are post-quantum: ML-DSA (FIPS 204) and SLH-DSA (FIPS 205), and the names they had before.
 const PQ_SIG_RE = /ML-?DSA|SLH-?DSA|Dilithium|SPHINCS/i;
+// Whether an algorithm name, as OpenSSL prints it, is one of them; false for a missing name.
 export const isPqSig = text => PQ_SIG_RE.test(String(text ?? ''));
 
 // Readable name of an OpenSSL `-trace` group ("ecdh_x25519" -> "X25519", "ecdh_x448" -> "X448").

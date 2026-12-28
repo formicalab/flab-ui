@@ -35,6 +35,7 @@ const fullProblems = (base, draft) => {
   const b = extraProblems(base, draft);
   return { errors: [...a.errors, ...b.errors], warnings: [...a.warnings, ...b.warnings] };
 };
+// The operations of both models, in that order.
 const fullPlan = (base, draft) => [...plan(base, draft), ...extraPlan(base, draft)];
 
 // The configs a save touches (to discard or revert the right ones); every editable one while nothing changed.

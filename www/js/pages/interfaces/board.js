@@ -25,6 +25,7 @@ const SUB = 'text-secondary small text-break nb-sub';
 
 // A Wi-Fi band as the name people use for it.
 const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
+// An unknown band is shown as it comes, a missing one as ''.
 const bandText = band => BAND[band] ?? band ?? '';
 
 // What a firewall policy means in words.

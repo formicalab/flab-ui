@@ -29,7 +29,7 @@
 import { deferred } from 'flab.worker';
 import { connect } from 'ubus';
 import { lsdir } from 'fs';
-import { run, ubus_call, uci_all, sysfs, safe_ifname, num, as_list, security_label, iw_channel_info } from 'flab.util';
+import { run, station_bytes, ubus_call, uci_all, sysfs, safe_ifname, num, as_list, security_label, iw_channel_info } from 'flab.util';
 // secret_option(name, 'wireless'): the WPA passphrase and WEP keys, the SAE password, the RADIUS, accounting and DAE secrets,
 // EAP identity and passwords, the WPS PIN and the 802.11r key-holder lists. Such options are never returned.
 import { secret_option, REDACTED } from 'flab.redact';
@@ -182,7 +182,8 @@ function band_caps(block, band) {
 	out.width = width;
 	let streams = 0;
 	for (let line in split(block, '\n')) {
-		let m = match(line, /^\t\t\t([1-8]) streams: MCS/);
+		// The VHT list is indented by three tabs, the HE lists (the only ones of a 6 GHz band) by four.
+		let m = match(line, /^\t\t\t\t?([1-8]) streams: MCS/);
 		if (m && +m[1] > streams)
 			streams = +m[1];
 	}
@@ -194,17 +195,63 @@ function band_caps(block, band) {
 	return out;
 }
 
+// The band a frequency (MHz) belongs to.
+function band_of(mhz) {
+	return mhz < 2500 ? '2g' : mhz < 5925 ? '5g' : mhz <= 7125 ? '6g' : '60g';
+}
+
+// The 802.11 generations a phy dump (or one band block of it) advertises.
+function standards_of(text) {
+	let out = [];
+	if (match(text, /HT20\/HT40/)) push(out, '802.11n');
+	if (match(text, /VHT Capabilities/)) push(out, '802.11ac');
+	if (match(text, /HE Iftypes/)) push(out, '802.11ax');
+	if (match(text, /EHT Iftypes/)) push(out, '802.11be');
+	return out;
+}
+
+// The radios of a phy that holds several (Wi-Fi 7 chips such as MT7996 register one phy for all their bands), from the
+// "Supported wiphy radios:" list: [{ index, ranges: [[from, to]] }] in MHz. Empty for a phy that is one radio.
+function phy_radios(text) {
+	let out = [];
+	let list = split(text, '\tSupported wiphy radios:')[1] ?? '';
+	for (let block in split(split(list, '\tGlobally valid')[0], '* Idx ')) {
+		let idx = match(block, /^([0-9]+):/);
+		let ranges = map(match(block, /Frequency Range: ([0-9]+) MHz - ([0-9]+) MHz/g) ?? [], (m) => [ +m[1], +m[2] ]);
+		if (idx && length(ranges))
+			push(out, { index: +idx[1], ranges });
+	}
+	return out;
+}
+
+// The frequency ranges of wifi-device `r` on a phy with several radios, or null when the phy is this radio's alone (or the
+// radio cannot be told): the one its `radio` option numbers, else the first whose range is in its band.
+function radio_ranges(info, r) {
+	if (length(info.radios) < 2)
+		return null;
+	let mine = r.radio != null
+		? filter(info.radios, (x) => x.index == +r.radio)[0]
+		: filter(info.radios, (x) => band_of((x.ranges[0][0] + x.ranges[0][1]) / 2) == r.band)[0];
+	return mine?.ranges;
+}
+
+// Whether `mhz` lies in one of `ranges`; every frequency does when there are none.
+function in_ranges(mhz, ranges) {
+	return ranges == null || length(filter(ranges, (x) => mhz >= x[0] && mhz <= x[1])) > 0;
+}
+
 // Capabilities, antennas and the channel list (with DFS and disabled flags) of a phy, parsed from
 // `iw phy <phy> info`. Antenna counts come from the "Available Antennas" bitmasks. `standards` lists
-// the 802.11 generations the phy advertises and `bands` the channel widths each band supports, as the
-// `htmodes` a radio on that band may be configured with.
+// the 802.11 generations the phy advertises, `bands` what each band supports (the `htmodes` a radio on
+// that band may be configured with) and `radios` the radios of a phy that holds several.
 function phy_info(phy) {
-	let out = { channels: [], standards: [], bands: [] };
+	let out = { channels: [], standards: [], bands: [], radios: [] };
 	let text = run('iw phy ' + phy + ' info 2>/dev/null');
 	if (text == '')
 		return out;
 	out.modes = iface_modes(text);
 	out.limits = iface_limits(text);
+	out.radios = phy_radios(text);
 
 	// Each "Band N:" block of the dump describes one band; the text before the first one is the phy header.
 	let blocks = split(text, /\n\tBand [0-9]+:/);
@@ -212,9 +259,8 @@ function phy_info(phy) {
 		let f = match(blocks[i], /\* ([0-9]+)(\.[0-9]+)? MHz/);
 		if (!f)
 			continue;
-		let mhz = +f[1];
-		let band = mhz < 2500 ? '2g' : mhz < 5925 ? '5g' : mhz <= 7125 ? '6g' : '60g';
-		push(out.bands, { band, htmodes: band_htmodes(blocks[i], band), caps: band_caps(blocks[i], band) });
+		let band = band_of(+f[1]);
+		push(out.bands, { band, htmodes: band_htmodes(blocks[i], band), caps: band_caps(blocks[i], band), standards: standards_of(blocks[i]) });
 	}
 
 	let m = match(text, /Available Antennas: TX 0x([0-9a-f]+) RX 0x([0-9a-f]+)/);
@@ -238,17 +284,15 @@ function phy_info(phy) {
 	}
 
 	// Capability markers in the phy dump; each is only present when the phy supports that generation.
-	if (match(text, /HT20\/HT40/)) push(out.standards, '802.11n');
-	if (match(text, /VHT Capabilities/)) push(out.standards, '802.11ac');
-	if (match(text, /HE Iftypes/)) push(out.standards, '802.11ax');
-	if (match(text, /EHT Iftypes/)) push(out.standards, '802.11be');
+	out.standards = standards_of(text);
 	return out;
 }
 
 // Cumulative airtime counters of the channel in use (milliseconds) from `iw dev <if> survey dump`, or
 // null when no channel is marked "[in use]". The UI turns two samples into a utilization percentage,
-// so this stays a plain counter dump.
-function survey(ifname) {
+// so this stays a plain counter dump. A phy with several radios marks one channel in use per radio, so
+// `ranges` (see radio_ranges()) picks this radio's.
+function survey(ifname, ranges) {
 	// `current` is true while inside the survey block of the channel in use.
 	let current = false, out = null;
 	for (let line in split(run('iw dev ' + ifname + ' survey dump 2>/dev/null'), '\n')) {
@@ -258,7 +302,7 @@ function survey(ifname) {
 		}
 		let m = match(line, /frequency:[[:space:]]+([0-9]+) MHz( \[in use\])?/);
 		if (m) {
-			current = m[2] != null;
+			current = m[2] != null && in_ranges(+m[1], ranges);
 			if (current)
 				out = { freq: +m[1] };
 			continue;
@@ -280,8 +324,10 @@ function hardware(ifname) {
 	let out = {};
 	for (let line in split(run('iwinfo ' + ifname + ' info 2>/dev/null'), '\n')) {
 		let m = match(line, /Hardware: (.*[^ ])/);
+		// "0x14c3:0x7990 0x14c3:0x6639 [MediaTek MT7996E]": the name in brackets says it; the ids are in the driver column.
+		let named = m ? match(m[1], /^0x[0-9a-fA-F]+:0x[0-9a-fA-F]+.*\[([^]]+)\]$/) : null;
 		if (m && m[1] != 'unknown')
-			out.hardware = m[1];
+			out.hardware = named ? named[1] : m[1];
 		if ((m = match(line, /HW Mode\(s\): ([^ ]+)/)))
 			out.hwmodes = m[1];
 	}
@@ -356,6 +402,7 @@ function interface_view(conn, s, wl_iface) {
 		view.bss_status = hs?.status;
 		let clients = ubus_call(conn, 'hostapd.' + ifname, 'get_clients')?.clients;
 		view.clients = clients != null ? length(keys(clients)) : null;
+		view.stations = clients != null ? station_bytes(clients) : null;
 		view.rx_bytes = num(sysfs(`/sys/class/net/${ifname}/statistics/rx_bytes`));
 		view.tx_bytes = num(sysfs(`/sys/class/net/${ifname}/statistics/tx_bytes`));
 	}
@@ -408,13 +455,16 @@ function collect() {
 			interfaces: views,
 		};
 
+		let ranges = null;
 		if (phy && safe_ifname(phy)) {
 			let info = phy_info(phy);
-			radio.antennas = info.antennas;
-			radio.standards = info.standards;
-			radio.channels = info.channels;
+			ranges = radio_ranges(info, r);
 			// What the chip can do in this radio's band: the widest channel, streams, beamforming and the like, and what the phy supports as a whole.
 			let mine = filter(info.bands, (b) => b.band == radio.band)[0] ?? (length(info.bands) == 1 ? info.bands[0] : null);
+			// One radio of a phy with several has only its own channels and standards, and as many antennas as its band uses streams.
+			radio.antennas = ranges ? (mine?.caps.streams ? { tx: mine.caps.streams, rx: mine.caps.streams } : null) : info.antennas;
+			radio.standards = ranges && mine ? mine.standards : info.standards;
+			radio.channels = filter(info.channels, (c) => in_ranges(c.freq, ranges));
 			radio.caps = { ...(mine?.caps ?? {}), modes: info.modes, limits: info.limits };
 		}
 
@@ -422,7 +472,7 @@ function collect() {
 		let live_if = filter(views, (v) => v.ifname != null)[0]?.ifname;
 		if (live_if && safe_ifname(live_if)) {
 			radio.live = iw_channel_info(live_if);
-			radio.survey = survey(live_if);
+			radio.survey = survey(live_if, ranges);
 			radio.hardware = hardware(live_if);
 		}
 		// The device the phy sits on (driver, bus, ids) is known whether the radio is up or not.
@@ -431,6 +481,10 @@ function collect() {
 			for (let k, v in phy_device(phy))
 				hw[k] = v;
 		radio.hardware = hw;
+		// Only WED makes the interface counters miss traffic; without it they also count broadcasts, which stations do not.
+		if (!hw.wed)
+			for (let v in views)
+				delete v.stations;
 		push(radios, radio);
 	}
 
@@ -791,7 +845,10 @@ function scan(request) {
 		raw = run('iw dev ' + ifname + ' scan 2>/dev/null');
 	if (raw == null || trim(raw) == '')
 		return fail('The driver did not return any scan results.');
-	return { ok: true, radio: name, ifname, neighbors: parse_scan(raw) };
+	// A phy with several radios may report neighbors of its other bands.
+	let phy = sysfs(`/sys/class/net/${ifname}/phy80211/name`);
+	let ranges = phy && safe_ifname(phy) ? radio_ranges(phy_info(phy), section) : null;
+	return { ok: true, radio: name, ifname, neighbors: filter(parse_scan(raw), (n) => in_ranges(n.freq, ranges)) };
 }
 //#endregion
 

@@ -17,12 +17,16 @@ const acls = JSON.parse(process.env.FLAB_ACLS);   // what that session may call,
 const shots = process.env.FLAB_SHOTS;
 // Reads <scenario>.flab.<plugin>.json from the backend run.
 const scenario = (n, plugin) => JSON.parse(fs.readFileSync(path.join(out, `${n}.flab.${plugin}.json`), 'utf8'));
+// The facts mkfx.mjs read from the capture: every port, switch and radio name comes from there.
+const expect = JSON.parse(fs.readFileSync(path.join(out, 'expect.json'), 'utf8'));
+const { board, use } = expect;
+const [c1, c2, c3, c4, c5] = use.cable;
 
 let failed = 0;
 // Prints PASS/FAIL for one condition (with detail on failure) and counts failures for the exit code.
 const check = (cond, msg, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}${cond ? '' : '  -> ' + extra}`); if (!cond) failed++; };
 
-const mock = { network: null, radio: null, mesh: null, wireguard: null, firewall: null, logs: null };   // null = pass through to the real router
+const mock = { network: null, radio: null, mesh: null, wireguard: null, firewall: null, logs: null, sensors: null };   // null = pass through to the real router
 // undefined = pass the netifd interface dump through; an object answers it; null makes the call fail like a refused ACL.
 let dumpMock;
 // Same idea for flab.system storage: an object answers it, undefined passes it through.
@@ -41,7 +45,7 @@ page.on('pageerror', e => errors.push(String(e)));
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 
 // ubus object name -> the key of `mock` that may answer it.
-const PLUGINS = { 'flab.network': 'network', 'flab.radio': 'radio', 'flab.mesh': 'mesh', 'flab.wireguard': 'wireguard', 'flab.firewall': 'firewall', 'flab.logs': 'logs' };
+const PLUGINS = { 'flab.network': 'network', 'flab.radio': 'radio', 'flab.mesh': 'mesh', 'flab.wireguard': 'wireguard', 'flab.firewall': 'firewall', 'flab.logs': 'logs', 'flab.sensors': 'sensors' };
 // Answers a plugin call with the staged scenario (after applying `tick`), lets every other call through. A cable test is answered
 // from `cableMock` and never reaches the router.
 const handleUbus = async route => {
@@ -107,6 +111,8 @@ const portClass = async name => (await page.locator(`.port-table tr:has(strong:t
 // The ports that are jacks, in table order: the SoC MAC that only feeds a switch is listed last, as "CPU link", and is not a jack.
 const JACK_ROW = '.port-table tbody tr:not(.diag-row):not(:has(.port-role:text-is("CPU link")))';
 const jackNames = () => page.locator(`${JACK_ROW} .port-id strong`).allInnerTexts();
+// The row of port `n` in the port table.
+const portRow = n => page.locator(`.port-table tr:has(strong:text-is("${n}"))`);
 // The tooltip of a port's hardware cell: every fact about it, one "Name: value" per line.
 const hwTitle = async name => (await page.locator(`.port-table tr:has(strong:text-is("${name}")) td[title]`).first().getAttribute('title')) ?? '';
 // The Wi-Fi radios page shows one section at a time; the tests read them all, so a hidden panel is shown by an adopted stylesheet (once per document).
@@ -129,14 +135,15 @@ const statCard = label => page.locator(`.tile:has(.label:text-is("${label}"))`);
 const statText = async label => (await statCard(label).innerText()).replace(/\s+/g, ' ').trim();
 // Whether the section panel of the Overview is on show.
 const shown = id => page.locator(`#ov-panel-${id}`).isVisible();
-check((await page.locator('.tile .label').allTextContents()).join() === 'Uptime,Internet,CPU load,Memory,Temperature,Free storage', 'Overview opens with the stat cards in section order: uptime, Internet, CPU, memory, temperature and free storage', (await page.locator('.tile .label').allTextContents()).join());
+check((await page.locator('.tile .label').allTextContents()).join() === 'Uptime,Internet,Load average,Memory,Temperature,Free storage', 'Overview opens with the stat cards in section order: uptime, Internet, load, memory, temperature and free storage', (await page.locator('.tile .label').allTextContents()).join());
 check(await before('.fl-summary', '.ov-tab') && await page.locator('.ov-hero, .card-gradient').count() === 0, 'the stat cards come first, under the title, and no card is a gradient any more');
 check(/Connected/.test(await statCard('Internet').textContent()) && /Via /.test(await statText('Internet')), 'the Internet card says Connected and which interface carries it', await statText('Internet'));
-check(/\d+% busy/.test(await statText('CPU load')) && /\d+% used/.test(await statText('Memory')) && /[\d.]+ (GiB|MiB) of/i.test(await statText('Free storage')) && /\d+\.\d °C/.test(await statText('Temperature')) && /\d+h \d+m/.test(await statText('Uptime')), 'the cards hold the live figures', (await page.locator('.tile').allInnerTexts()).join(' | '));
+check(/\d+\.\d\d · \d+\.\d\d · \d+\.\d\d/.test(await statText('Load average')) && /\d+% used/.test(await statText('Memory')) && /[\d.]+ (GiB|MiB) of/i.test(await statText('Free storage')) && /\d+\.\d °C/.test(await statText('Temperature')) && /\d+h \d+m/.test(await statText('Uptime')), 'the cards hold the live figures', (await page.locator('.tile').allInnerTexts()).join(' | '));
+check(/Load \d+\.\d\d · \d+\.\d\d · \d+\.\d\d/.test(await page.locator('header.navbar').innerText()), 'the header shows the load averages like uptime', await page.locator('header.navbar').innerText());
 check((await page.locator('.ov-tab').evaluateAll(els => els.map(e => e.id))).join() === 'ov-tab-system,ov-tab-network,ov-tab-performance,ov-tab-temperatures,ov-tab-storage', 'the parts of the router are Tabler\'s settings layout: system, Internet, CPU and memory, temperatures, storage');
-check(await shown('system') && !(await shown('network')) && /Kernel/i.test(await text('.ov-system')) && /Load average/i.test(await text('.ov-system')), 'the system part is on show: model, build, kernel, processor, target and load', await text('.ov-system'));
+check(await shown('system') && !(await shown('network')) && /Kernel/i.test(await text('.ov-system')), 'the system part is on show: model, build, kernel, processor and target', await text('.ov-system'));
 await page.click('#ov-tab-performance');
-check(await shown('performance') && !(await shown('system')) && /Per core/i.test(await text('#ov-panel-performance')) && /Buffers/.test(await text('#ov-panel-performance')) && !/\d+% busy/.test(await text('#ov-panel-performance')), 'picking CPU and memory shows both cards, and not the busy share again', await text('#ov-panel-performance'));
+check(await shown('performance') && !(await shown('system')) && /Per core/i.test(await text('#ov-panel-performance')) && /Buffers/.test(await text('#ov-panel-performance')) && /\d+% busy/.test(await text('#ov-panel-performance')), 'picking CPU and memory shows both cards, the CPU one with the busy share', await text('#ov-panel-performance'));
 await refresh();
 check(await shown('performance'), 'the part on show survives the next poll');
 // A stat card opens the part that explains it, and Back returns to the part that was open.
@@ -222,6 +229,24 @@ check(await page.locator('#ov-panel-temperatures .sparkline').count() >= 1 && /t
   await page.reload();
   await page.waitForSelector('.ov-system');
 }
+// Fans and throttling in the Temperatures part, from the fake sensor trees.
+console.log('== overview: fans and throttling ==');
+{
+  await page.click('#ov-tab-temperatures');
+  const temps = () => text('#ov-panel-temperatures');
+  const fans = () => page.locator('#ov-panel-temperatures .fl-fan');
+  mock.sensors = scenario('s-fan', 'sensors');
+  await refresh();
+  check(await fans().count() === 1 && /2400 rpm · level 2\/3/.test(await fans().innerText()) && /59%/.test(await fans().innerText()), 'one fan tile with its speed, thermal level and drive', (await fans().allInnerTexts()).join(' | '));
+  check(/No thermal throttling/.test(await temps()) && !/Throttling:/.test(await temps()) && !/passive only/.test(await temps()), 'a running fan is not throttling', await temps());
+  mock.sensors = scenario('s-throttle', 'sensors');
+  await refresh();
+  const tiles = (await fans().allInnerTexts()).join(' | ');
+  check(await fans().count() === 2 && /speed not reported/.test(tiles) && /900 rpm/.test(tiles) && !/level/.test(tiles), 'a tile per fan, also without a tachometer or a PWM control', tiles);
+  check(/Throttling: mt7996_phy0\.1 5\/99/.test(await temps()) && !/Throttling: [^\n]*pwm-fan/.test(await temps()), 'the throttling radio is named, the fan is not', await temps());
+  mock.sensors = null;
+  await refresh();
+}
 //#endregion
 //#region Ethernet ports page
 await page.evaluate(() => { location.hash = '#network'; });
@@ -235,85 +260,106 @@ check(/^\d+ \/ \d+$/.test(await tile(0)), 'ports-linked tile', await tile(0));
 await refresh(); await refresh();
 check(await page.locator('.port-table tbody tr:not(.diag-row) .sparkline').count() >= 1, 'a linked port has a usage graph in its row');
 const liveLinked = await tile(0);
+const baseNet = scenario('base', 'network');
+// Link speeds as the page writes them.
+const fmtSpeed = mbit => (mbit >= 1000 ? `${+(mbit / 1000).toFixed(1)} Gbit/s` : `${mbit} Mbit/s`);
+// The ports whose PHY has a name, and those of them it is not shown for (in their Hardware cell or on the line of what ports share).
+const phyPorts = baseNet.ports.filter(p => p.hardware?.phy?.name);
+const phyMissing = async () => {
+  const shared = (await page.locator('.card:has(.port-table) .small:text-matches("^Shared by several ports")').allTextContents()).join();
+  const missing = [];
+  for (const p of phyPorts) if (!shared.includes(p.hardware.phy.name) && !(await portRow(p.name).locator('.port-hw').allInnerTexts()).join().includes(p.hardware.phy.name)) missing.push(`${p.name}: ${p.hardware.phy.name}`);
+  return missing;
+};
 
 await stage('a link goes down', 'network', 'n-linkdown');
-check((await portClass('lan1')).includes('down'), 'lan1 turns into a down icon', await portClass('lan1'));
-check(await tile(0) !== liveLinked || (await portClass('lan1')).includes('down'), 'ports-linked tile follows');
-const noLink = page.locator('.port-table tr:has(strong:text-is("lan1")) .badge:text-is("no link")');
+check((await portClass(use.A)).includes('down'), 'the port turns into a down icon', await portClass(use.A));
+check(await tile(0) !== liveLinked || (await portClass(use.A)).includes('down'), 'ports-linked tile follows');
+const noLink = portRow(use.A).locator('.badge:text-is("no link")');
 check(await noLink.count() === 1 && !/danger|warning/.test(await noLink.getAttribute('class')), 'a missing link is a neutral tag, not an error color', await noLink.getAttribute('class'));
-check(await page.locator('.port-table tr:has(strong:text-is("lan1")) .port-ic.down').count() === 1 && await page.locator('.port-table tr:has(strong:text-is("lan1")) .port-ic.warn').count() === 0, 'its jack icon is the neutral gray one, not an alarm color');
+check(await portRow(use.A).locator('.port-ic.down').count() === 1 && await portRow(use.A).locator('.port-ic.warn').count() === 0, 'its jack icon is the neutral gray one, not an alarm color');
 
 await stage('a port logs errors', 'network', 'n-errors');
-check(/RTL8221B/.test(await text('.port-table')), 'the port table names the external PHY chipset', await text('.port-table'));
-check(/PHY: .*MT7531/.test(await hwTitle('lan2')) && /Switch: MediaTek MT7531/.test(await hwTitle('lan2')) && /Driver: /.test(await hwTitle('lan2')), 'the hardware cell\'s tooltip lists PHY, switch, driver and medium', await hwTitle('lan2'));
+check(phyPorts.length >= 2 && (await phyMissing()).length === 0, 'every PHY chipset the router reports is named', (await phyMissing()).join());
+const bHw = baseNet.ports.find(p => p.name === use.B).hardware;
+check((await hwTitle(use.B)).includes(`PHY: ${bHw.phy.name}`) && (await hwTitle(use.B)).includes(`Switch: ${bHw.switch}`) && /Driver: /.test(await hwTitle(use.B)), 'the hardware cell\'s tooltip lists PHY, switch, driver and medium', await hwTitle(use.B));
 check(await page.locator('.diag').count() === 0, 'the breakdown starts closed');
-await page.click('tr:has(strong:text-is("lan2")) .diag-btn');
+await portRow(use.B).locator('.diag-btn').click();
 await page.waitForTimeout(300);
 check(/CRC errors/.test(await text('.diag')) && /Link is Down/.test(await text('.diag')) && /rx_crc_errors/.test(await text('.diag')), 'Details opens kernel counters, driver counters and log lines', await text('.diag'));
 await refresh();
 check(await page.locator('.diag').count() === 1, 'the open breakdown survives the next poll');
-await page.click('tr:has(strong:text-is("lan2")) .diag-btn');
+await portRow(use.B).locator('.diag-btn').click();
 check(await page.locator('.diag').count() === 0, 'Hide details closes it');
 
 await stage('downshifted link', 'network', 'n-downshift');
 check(/check the cable/.test(await text('.net-health')), 'health banner names the downshifted link', await text('.net-health'));
-check((await portClass('lan2')).includes('warn'), 'its jack icon turns amber');
+check((await portClass(use.B)).includes('warn'), 'its jack icon turns amber');
 
 await stage('router reports no devices', 'network', 'n-nodevices');
 check(await jackCount() === 0 && await tile(0) === '0 / 0', 'page copes with an empty device list', await tile(0));
 
 await stage('back to normal', 'network', 'base');
-check(await jackCount() === livePorts, 'the rows are back (the CPU link is listed last and is not a jack)', `${await jackCount()} / ${livePorts}`);
-check(/CPU link/.test(await text('.port-table tbody tr:last-child')) , 'the SoC MAC that only feeds the switch is the last row, labeled CPU link', await text('.port-table tbody tr:last-child'));
-check(/MT7531 switch/.test(await text('.cpu-link')) && /CPU port 6/.test(await text('.cpu-link')), 'above the table, a line names the switch and its CPU port', await text('.cpu-link'));
-check(/\d+ user ports \(up to [\d.]+ [GM]bit\/s\)/.test(await text('.cpu-link')) && /RTL8221B/.test(await text('.port-table')), 'the line above the table is computed from what the router reports (user ports, fastest speed), not from a table of known chips', await text('.cpu-link'));
-const switchPorts = await page.locator('.port-table tbody tr').evaluateAll(rows => rows.filter(r => /^lan\d/.test((r.querySelector('strong')?.textContent ?? '').trim())).map(r => /Switch: [^\n]*? · port (\d+)/.exec(r.querySelector('td[title]')?.title ?? '')?.[1]));
-check(switchPorts.join() === '5,0,1,2,3', 'the port table gives each jack its switch port number, in jack order', switchPorts.join());
-check((await jackNames()).join() === 'lan1,lan2,lan3,lan4,lan5,eth1' && /WAN/.test(await text('.port-table tr:has(strong:text-is("eth1")) .port-role')), 'rows follow the board order with LAN/WAN labels', (await jackNames()).join());
-check(await page.locator('.port-table .port-hw:has-text("RTL8221B")').count() === 2, 'external PHYs are listed for lan1 and eth1');
+check(await jackCount() === livePorts, 'the rows are back (the CPU links are listed last and are not jacks)', `${await jackCount()} / ${livePorts}`);
+check(/CPU link/.test(await text('.port-table tbody tr:last-child')) , 'the SoC MACs that only feed a switch are the last rows, labeled CPU link', await text('.port-table tbody tr:last-child'));
+const cpuLines = () => page.locator('.cpu-link').allInnerTexts();
+check(baseNet.switches.length === board.switches.length && (await cpuLines()).length === board.switches.length
+  && (await cpuLines()).every((line, i) => { const sw = baseNet.switches[i]; return line.includes(`${sw.label} switch`) && line.includes(`CPU port${sw.cpu_ports.length > 1 ? 's' : ''} ${sw.cpu_ports.map(c => c.port).join(', ')}`); }), 'above the table, a line per switch names it and its CPU port', await text('.cpu-link'));
+check((await cpuLines()).every((line, i) => line.includes(`${baseNet.switches[i].ports.length} user ports`) && /\(up to [\d.]+ [GM]bit\/s\)/.test(line)) && (await phyMissing()).length === 0, 'the lines above the table are computed from what the router reports (user ports, fastest speed), not from a table of known chips', await text('.cpu-link'));
+const switchPorts = await page.locator('.port-table tbody tr:not(.diag-row)').evaluateAll((rows, dsa) => rows.filter(r => dsa.includes((r.querySelector('strong')?.textContent ?? '').trim())).map(r => /Switch: [^\n]*? · port (\d+)/.exec(r.querySelector('td[title]')?.title ?? '')?.[1]), board.dsa);
+check(switchPorts.join() === board.jacks.filter(n => board.dsa.includes(n)).map(n => board.switchPort[n]).join(), 'the port table gives each jack its switch port number, in jack order', switchPorts.join());
+check((await jackNames()).join() === board.jacks.join() && /WAN/.test(await text(`.port-table tr:has(strong:text-is("${board.wan}")) .port-role`)), 'rows follow the board order with LAN/WAN labels', (await jackNames()).join());
 
 await stage('another router: four LAN ports, no external PHY', 'network', 'n-board');
-check((await jackNames()).join() === 'lan4,lan3,lan2,lan1,eth1', 'row order follows the other board', (await jackNames()).join());
-check(/RTL8221B/.test(await hwTitle('eth1')), 'the port table names the PHY of the port that has one');
+const otherJacks = [...board.copper.slice(0, 4).reverse(), ...board.jacks.filter(n => !board.dsa.includes(n))];
+check((await jackNames()).join() === otherJacks.join(), 'row order follows the other board', (await jackNames()).join());
+const wanPhy = baseNet.ports.find(p => p.name === board.wan).hardware?.phy?.name;
+check(!wanPhy || (await hwTitle(board.wan)).includes(wanPhy), 'the port table names the PHY of the port that has one', await hwTitle(board.wan));
 
 await stage('a router without a switch', 'network', 'n-nodsa');
-check(await page.locator('.cpu-link').count() === 0 && await jackCount() === 2, 'no switch line, two plain port rows', `${await page.locator('.cpu-link').count()} / ${await jackCount()}`);
+const macPorts = expect.ports.length - board.dsa.length;
+check(await page.locator('.cpu-link').count() === 0 && await jackCount() === macPorts, 'no switch line, a plain row per SoC MAC', `${await page.locator('.cpu-link').count()} / ${await jackCount()}`);
 
 await stage('back to normal again', 'network', 'base');
 check(await jackCount() === livePorts, 'ports are back');
 
 console.log('\n== MAC addresses ==');
-const baseNet = scenario('base', 'network');
 // The MAC address of port `n` in the captured data.
 const macOf = n => baseNet.ports.find(p => p.name === n).mac;
-const rowMacs = await Promise.all(['lan1', 'lan2', 'lan3', 'lan4', 'lan5', 'eth1', 'eth0'].map(async n => [n, (await text(`.port-table tr:has(strong:text-is("${n}")) .port-id .font-monospace`)).trim()]));
+const rowMacs = await Promise.all(expect.ports.map(async n => [n, (await text(`.port-table tr:has(strong:text-is("${n}")) .port-id .font-monospace`)).trim()]));
 check(rowMacs.every(([n, mac]) => mac === macOf(n)), 'every row shows its own MAC, including the switch ports that inherit the SoC port\'s', JSON.stringify(rowMacs));
-check((await page.locator('.port-table tr:has(strong:text-is("lan1")) .port-ic').getAttribute('title')).includes(macOf('lan1')), 'the tooltip of every jack icon gives its MAC and hardware');
+check((await portRow(use.A).locator('.port-ic').getAttribute('title')).includes(macOf(use.A)), 'the tooltip of every jack icon gives its MAC and hardware');
 
 console.log('\n== the CPU link ==');
 check(/CPU link [\d.]+ [GM]bit\/s · [\d.]+% used/.test(await text('.cpu-link')), 'the switch line says how much of the CPU link is used', await text('.cpu-link'));
+// The last switch of the router, and its line.
+const busySwitch = baseNet.switches.at(-1), busyCpu = busySwitch.cpu_ports[0];
+const busyLine = page.locator('.cpu-link').filter({ hasText: `${busySwitch.label} switch` });
 const busy = scenario('base', 'network');
-tick = (plugin, d) => { if (plugin === 'network') for (const p of d.ports) { p.stats.rx_bytes += p.name === 'eth0' ? 600_000_000 : 1000; p.stats.tx_bytes += 1000; } };
+// Each poll adds five seconds' worth of the CPU link's capacity, so any shorter poll interval reads as a full link.
+tick = (plugin, d) => { if (plugin === 'network') for (const p of d.ports) { p.stats.rx_bytes += p.name === busyCpu.conduit ? busyCpu.speed * 625_000 : 1000; p.stats.tx_bytes += 1000; } };
 mock.network = busy;
 await refresh(); await refresh(); await refresh();
-check(/9\d% used|100% used/.test(await text('.cpu-link')) && /text-danger/.test(await page.locator('.cpu-link').last().getAttribute('class')) && /CPU is|between MediaTek MT7531 and the SoC is \d+% used/.test(await text('.net-health')), 'a busy CPU link is called out in the line and in the health banner', `${await text('.cpu-link')} | ${await text('.net-health')}`);
+check(/9\d% used|100% used/.test(await busyLine.innerText()) && /text-danger/.test(await busyLine.getAttribute('class')) && (await text('.net-health')).includes(`between ${busySwitch.label} and the SoC is`), 'a busy CPU link is called out in the line and in the health banner', `${await text('.cpu-link')} | ${await text('.net-health')}`);
 tick = null;
 mock.network = scenario('base', 'network');
 await refresh();
 const oversub = scenario('base', 'network');
-for (const p of oversub.ports) if (p.role === 'switch') { p.carrier = true; p.speed = 2500; }
+// Every user port linked at the speed of its switch's CPU link: it is then oversubscribed as many times as there are ports.
+for (const sw of oversub.switches) for (const p of oversub.ports) if (sw.ports.includes(p.name)) { p.carrier = true; p.speed = sw.cpu_ports[0].speed; }
 mock.network = oversub;
 await refresh();
-check(/linked ports can send up to 12\.5 Gbit\/s \(5\.0× oversubscribed\)/.test(await text('.cpu-link')), 'ports that could send more than the CPU link carries are called oversubscribed', await text('.cpu-link'));
+const overLines = await cpuLines();
+check(oversub.switches.every((sw, i) => overLines[i].includes(`linked ports can send up to ${fmtSpeed(sw.ports.length * sw.cpu_ports[0].speed)} (${sw.ports.length.toFixed(1)}× oversubscribed)`)), 'ports that could send more than the CPU link carries are called oversubscribed', overLines.join(' | '));
 
 await stage('an optical module with an alarm', 'network', 'n-sfp');
-check(/SFP/.test(await text('.port-table tr:has(strong:text-is("eth1")) .port-id')) && (await portClass('eth1')).includes('warn'), 'the port with a module is tagged SFP and its icon turns amber on an alarm', await portClass('eth1'));
-check(/optical module in eth1 reports: Laser rx power low/.test(await text('.net-health')), 'the health banner names the alarm', await text('.net-health'));
-const eth1Row = page.locator('.port-table tr:has(strong:text-is("eth1"))');
-check(/Module: FS SFP-GE-LX · Ethernet: 1000BASE-LX · LC · 1310 nm/.test(await hwTitle('eth1')) && /Optics: Tx -3\.0 dBm · Rx -30\.0 dBm · 41\.5 °C · 3\.30 V · 18\.5 mA/.test(await hwTitle('eth1')), 'the port table lists the module and its optics', await hwTitle('eth1'));
-check(await eth1Row.locator('.badge.bg-danger-lt:text-is("optical alarm")').count() === 1 && await eth1Row.locator('.cable-btn').count() === 0, 'an alarm badge in the Link column, and no cable test for an optical port');
-check(/Module: none inserted/.test(await hwTitle('lan3')) && /DAC-Maker DAC-10G-1M/.test(await hwTitle('lan4')), 'an empty cage says so, a direct-attach cable shows its part', await hwTitle('lan4'));
-check(await page.locator('.port-table tr:has(strong:text-is("lan4")) .cable-btn').count() === 0 && await page.locator('.port-table tr:has(strong:text-is("lan3")) .cable-btn').count() === 0, 'optical cages have no cable test, even when empty');
+const moduleRow = portRow(use.sfpModule);
+check(/SFP/.test(await moduleRow.locator('.port-id').innerText()) && (await portClass(use.sfpModule)).includes('warn'), 'the port with a module is tagged SFP and its icon turns amber on an alarm', await portClass(use.sfpModule));
+check((await text('.net-health')).includes(`optical module in ${use.sfpModule} reports: Laser rx power low`), 'the health banner names the alarm', await text('.net-health'));
+check(/Module: FS SFP-GE-LX · Ethernet: 1000BASE-LX · LC · 1310 nm/.test(await hwTitle(use.sfpModule)) && /Optics: Tx -3\.0 dBm · Rx -30\.0 dBm · 41\.5 °C · 3\.30 V · 18\.5 mA/.test(await hwTitle(use.sfpModule)), 'the port table lists the module and its optics', await hwTitle(use.sfpModule));
+check(await moduleRow.locator('.badge.bg-danger-lt:text-is("optical alarm")').count() === 1 && await moduleRow.locator('.cable-btn').count() === 0, 'an alarm badge in the Link column, and no cable test for an optical port');
+check(/Module: none inserted/.test(await hwTitle(use.C)) && /DAC-Maker DAC-10G-1M/.test(await hwTitle(use.D)), 'an empty cage says so, a direct-attach cable shows its part', await hwTitle(use.D));
+check(await portRow(use.D).locator('.cable-btn').count() === 0 && await portRow(use.C).locator('.cable-btn').count() === 0, 'optical cages have no cable test, even when empty');
 
 console.log('\n== energy-efficient Ethernet ==');
 await stage('back to normal', 'network', 'base');
@@ -326,13 +372,15 @@ check(await page.locator('.vlan-table').count() === 0 && !/VLANs/.test(await tex
 
 console.log('\n== a switch driven through swconfig ==');
 await stage('an older board with swconfig', 'network', 'n-swconfig');
-check(/AR8327 switch/.test(await text('.cpu-link')) && (await jackNames()).join() === 'port1,port2,port3,port4,port5,eth1', 'the switch line names it and its user ports are the jack rows (eth0, the CPU netdev, is not one)', (await jackNames()).join());
+const cpuDev = board.conduits[0];
+const swcJacks = ['port1', 'port2', 'port3', 'port4', 'port5', ...expect.ports.filter(n => !board.dsa.includes(n) && n !== cpuDev)];
+check(/AR8327 switch/.test(await text('.cpu-link')) && (await jackNames()).join() === swcJacks.join(), 'the switch line names it and its user ports are the jack rows (the CPU netdev is not one)', (await jackNames()).join());
 const swcPorts = await page.locator('.port-table tbody tr').evaluateAll(rows => rows.filter(r => /^port\d/.test((r.querySelector('strong')?.textContent ?? '').trim())).map(r => /port (\d+)/.exec(r.querySelector('td[title]')?.title ?? '')?.[1]));
 check(swcPorts.join() === '1,2,3,4,5' && /CPU port 0/.test(await text('.cpu-link')) && /CPU link [\d.]+ [GM]bit\/s/.test(await text('.cpu-link')), 'switch port numbers, the CPU port and the CPU link follow swconfig', `${swcPorts.join()} | ${await text('.cpu-link')}`);
 check(/WAN/.test(await text('.port-table tr:has(strong:text-is("port1")) .port-role')) && (await portClass('port2')).includes('up') && (await portClass('port3')).includes('down'), 'roles from board.json, link state from the switch');
 const p2row = page.locator('.port-table tr:has(strong:text-is("port2"))');
 check(await p2row.locator('.sparkline').count() === 0 && /no counters/.test(await p2row.locator('.port-rate').first().innerText()), 'a port without counters says so instead of drawing an empty graph', await p2row.locator('.port-rate').first().innerText());
-check(await p2row.locator('.status-green').count() === 1 && /100 Mbit\/s half/.test(await p2row.innerText()) && !/total/.test(await p2row.innerText()) && await p2row.locator('.cable-btn').count() === 0 && /br-lan/.test(await p2row.innerText()) && /eth0\.1/.test(await p2row.innerText()), 'the port table shows what swconfig reports, no counters, no cable test, and the bridge and VLAN device', await p2row.innerText());
+check(await p2row.locator('.status-green').count() === 1 && /100 Mbit\/s half/.test(await p2row.innerText()) && !/total/.test(await p2row.innerText()) && await p2row.locator('.cable-btn').count() === 0 && (await p2row.innerText()).includes(expect.bridge) && (await p2row.innerText()).includes(`${cpuDev}.1`), 'the port table shows what swconfig reports, no counters, no cable test, and the bridge and VLAN device', await p2row.innerText());
 await stage('back to normal', 'network', 'base');
 check(await page.locator('.vlan-table').count() === 0 && await jackCount() === livePorts, 'and the DSA board is back');
 
@@ -347,49 +395,50 @@ const runCable = async n => {
   await dlg.locator('button:has-text("Run the test")').click();
   await page.locator(`.cable-panel:has-text("Cable test of ${n}")`).locator('table, .text-danger').first().waitFor();
 };
-check(await page.locator('.port-table .cable-btn').count() === baseNet.ports.filter(p => p.role !== 'conduit').length && await cableBtn('eth0').count() === 0, 'a cable test button on every twisted-pair port, none on the internal link to the switch');
-await cableBtn('lan1').click();
+const copperCount = baseNet.ports.filter(p => p.role !== 'conduit' && !p.sfp).length;
+check(await page.locator('.port-table .cable-btn').count() === copperCount && await cableBtn(cpuDev).count() === 0, 'a cable test button on every twisted-pair port, none on an internal link to a switch or an optical cage');
+await cableBtn(c1).click();
 await dlg.waitFor();
 if (shots) await page.screenshot({ path: path.join(shots, 'network-cable-test-dialog.png') });
-check(/drops the link on lan1 for several seconds/.test(await dlg.innerText()) && /your connection to the router/.test(await dlg.innerText()) && cableCalls.length === 0, 'the confirmation says what the test does to a link that is up, and nothing has been asked yet', await dlg.innerText());
+check((await dlg.innerText()).includes(`drops the link on ${c1} for several seconds`) && /your connection to the router/.test(await dlg.innerText()) && cableCalls.length === 0, 'the confirmation says what the test does to a link that is up, and nothing has been asked yet', await dlg.innerText());
 await dlg.locator('button:has-text("Cancel")').click();
 check(await dlg.count() === 0 && cableCalls.length === 0, 'Cancel runs nothing');
 await stage('a link goes down', 'network', 'n-linkdown');
-await cableBtn('lan1').click();
+await cableBtn(c1).click();
 await dlg.waitFor();
-check(/lan1 has no link, so nothing is interrupted/.test(await dlg.innerText()), 'for a port without link the confirmation says nothing is interrupted', await dlg.innerText());
+check((await dlg.innerText()).includes(`${c1} has no link, so nothing is interrupted`), 'for a port without link the confirmation says nothing is interrupted', await dlg.innerText());
 await dlg.locator('button:has-text("Cancel")').click();
 await stage('back to normal', 'network', 'base');
-await runCable('lan1');
-check(cableCalls.join() === 'lan1' && await page.locator('.cable-panel tbody tr').count() === 4 && await page.locator('.cable-panel .badge.bg-success-lt').count() === 4 && /All four pairs are intact/.test(await text('.cable-panel')), 'the result lists the four pairs and says the cable is intact', await text('.cable-panel'));
+await runCable(c1);
+check(cableCalls.join() === c1 && await page.locator('.cable-panel tbody tr').count() === 4 && await page.locator('.cable-panel .badge.bg-success-lt').count() === 4 && /All four pairs are intact/.test(await text('.cable-panel')), 'the result lists the four pairs and says the cable is intact', await text('.cable-panel'));
 await refresh();
 check(await page.locator('.cable-panel').count() === 1, 'the result survives the next poll');
 await page.click('.cable-panel button:has-text("Close")');
 check(await page.locator('.cable-panel').count() === 0, 'Close hides it');
-await runCable('lan2');
+await runCable(c2);
 check(await page.locator('.cable-panel .badge.bg-warning-lt:text-is("Open Circuit")').count() === 2 && /enough for 10 and 100 Mbit\/s/.test(await text('.cable-panel')), 'open pairs C and D on a gigabit link are a plain warning', await text('.cable-panel'));
 await page.click('.cable-panel button:has-text("Close")');
 await stage('downshifted link', 'network', 'n-downshift');
 check(/A cable test on its row shows which pair is at fault/.test(await text('.net-health')), 'a downshifted link points to the cable test');
-await runCable('lan2');
+await runCable(c2);
 check(/cannot carry 1 Gbit\/s/.test(await text('.cable-panel')) && /Pairs A and B are intact and C and D are open/.test(await text('.cable-panel')), 'on a downshifted link open C and D are named as the reason', await text('.cable-panel'));
 await page.click('.cable-panel button:has-text("Close")');
-await runCable('lan3');
+await runCable(c3);
 check(await page.locator('.cable-panel .badge.bg-danger-lt:text-is("Short within Pair")').count() === 1 && /fault at about 12\.5 m/.test(await text('.cable-panel')), 'a fault is shown with its distance', await text('.cable-panel'));
 await page.click('.cable-panel button:has-text("Close")');
-await runCable('lan4');
+await runCable(c4);
 check(/does not support cable testing/.test(await text('.cable-panel')), 'a PHY that cannot test is told so', await text('.cable-panel'));
 await page.click('.cable-panel button:has-text("Close")');
-await runCable('lan5');
+await runCable(c5);
 check(/did not complete: something odd happened/.test(await text('.cable-panel')), 'output that is not a result is an error');
 await page.click('.cable-panel button:has-text("Close")');
-check(cableCalls.join() === 'lan1,lan2,lan2,lan3,lan4,lan5' && unsafeCable.length === 0, 'every test went to the mock, none to the router', cableCalls.join());
+check(cableCalls.join() === [c1, c2, c2, c3, c4, c5].join() && unsafeCable.length === 0, 'every test went to the mock, none to the router', cableCalls.join());
 // A port that the plugin has found cannot be tested loses its button.
 const noTest = scenario('base', 'network');
-noTest.ports.find(p => p.name === 'lan4').cable_test = false;
+noTest.ports.find(p => p.name === c4).cable_test = false;
 mock.network = noTest;
 await refresh();
-check(await cableBtn('lan4').count() === 0 && await cableBtn('lan5').count() === 1, 'a port known not to support the test has no button');
+check(await cableBtn(c4).count() === 0 && await cableBtn(c5).count() === 1, 'a port known not to support the test has no button');
 // A login that may read but not run the test sees no buttons.
 const ro = await ctx.newPage();
 await ro.route('**/ubus', handleUbus);
@@ -415,20 +464,20 @@ check((await page.locator('.tile .label').allTextContents()).join() === 'Ports l
 
 console.log('\n== port settings (the side panel) ==');
 await stage('back to normal', 'network', 'base');
-const gear = n => page.locator(`.port-table tr:has(strong:text-is("${n}")) .port-set-btn`);
+const gear = n => portRow(n).locator('.port-set-btn');
 const drawer = page.locator('.fl-drawer.show');
-check(await gear('lan1').count() === 1 && await gear('eth1').count() === 1 && await gear('eth0').count() === 0, 'every front-panel port has a cogwheel, the internal CPU link has none');
-await gear('lan1').click();
+check(await gear(use.A).count() === 1 && await gear(board.wan).count() === 1 && (await Promise.all(board.conduits.map(c => gear(c).count()))).every(n => n === 0), 'every front-panel port has a cogwheel, the internal CPU links have none');
+await gear(use.A).click();
 await drawer.waitFor();
-check(/lan1/.test(await drawer.locator('.fl-drawer-title').innerText()) && await drawer.locator('.ne-form').count() >= 1 && await page.locator('#port-row-lan1.table-active').count() === 1, 'the cogwheel opens the port\'s settings in the side panel and marks its row', await drawer.locator('.fl-drawer-title').innerText());
+check((await drawer.locator('.fl-drawer-title').innerText()).includes(use.A) && await drawer.locator('.ne-form').count() >= 1 && await page.locator(`#port-row-${use.A}.table-active`).count() === 1, 'the cogwheel opens the port\'s settings in the side panel and marks its row', await drawer.locator('.fl-drawer-title').innerText());
 await refresh();
 check(await drawer.count() === 1 && await drawer.locator('.ne-form').count() >= 1, 'the panel survives the next poll');
 await page.goBack();
 await page.waitForTimeout(600);
 check(await drawer.count() === 0 && (await page.evaluate(() => location.hash)) === '#network' && await page.locator('.port-table tr.table-active').count() === 0, 'Back closes the panel and stays on the page');
-await page.locator('.port-table tr:has(strong:text-is("lan2")) .port-id').click();
+await portRow(use.B).locator('.port-id').click();
 await drawer.waitFor();
-check(/lan2/.test(await drawer.locator('.fl-drawer-title').innerText()), 'a click on the row opens the panel too', await drawer.locator('.fl-drawer-title').innerText());
+check((await drawer.locator('.fl-drawer-title').innerText()).includes(use.B), 'a click on the row opens the panel too', await drawer.locator('.fl-drawer-title').innerText());
 await drawer.locator('.btn-close').click();
 await page.waitForTimeout(600);
 check(await drawer.count() === 0 && await page.locator('.port-table tr.table-active').count() === 0, 'closing the panel unmarks the row');
@@ -468,9 +517,26 @@ check(await bridgeLive('no-such-bridge').then(b => b.locator('.bl').count()) ===
 await stage('this bridge becomes STP root', 'network', 'n-root');
 check(await (await bridgeLive(lanBridgeName)).locator('.bl-stp.root').count() === 1 && /spanning-tree root/.test(await text('#bl-test .bl-stp.root')) && /STP root/.test(await text('#bl-test .bl-head')), 'the bridge information says it is the root');
 await stage('mesh peers from the capture', 'mesh', 'base');
-check(await (await bridgeLive(lanBridgeName)).locator('.bl-stp.root .bl-peer').count() >= 1 && /^([0-9a-f]{2}:){5}[0-9a-f]{2}/.test(await text('#bl-test .bl-stp.root .bl-peer')) && /via phy\d+-mesh\d+/.test(await text('#bl-test .bl-stp.root .bl-peer')) && /ESTAB/.test(await text('#bl-test .bl-stp.root .bl-peer')), 'the root bridge lists the mesh peers that reach the network through it', await text('#bl-test .bl-stp.root'));
+check(await (await bridgeLive(lanBridgeName)).locator('.bl-stp.root .bl-peer').count() >= 1 && /^([0-9a-f]{2}:){5}[0-9a-f]{2}/.test(await text('#bl-test .bl-stp.root .bl-peer')) && (await text('#bl-test .bl-stp.root .bl-peer')).includes(`via ${expect.mesh.ifname}`) && /ESTAB/.test(await text('#bl-test .bl-stp.root .bl-peer')), 'the root bridge lists the mesh peers that reach the network through it', await text('#bl-test .bl-stp.root'));
 check(/Mesh/.test(await text('#bl-test .bl-member')) && /\d+ peers?/.test(await text('#bl-test .bl-member')), 'a mesh member port is labeled Mesh with its number of peers', await text('#bl-test .bl-member'));
 await stage('back to the live router', 'mesh', null);
+
+await stage('kernel spanning tree with a root elsewhere', 'network', 'n-kstp');
+const kLive = await bridgeLive(lanBridgeName);
+check(await kLive.locator('.bl-stp:not(.root):not(.off)').count() === 1 && /Root bridge/.test(await kLive.locator('.bl-stp').innerText()) && (await kLive.locator('.bl-stp').innerText()).includes(`via ${use.A}`) && /STP: not root/.test(await kLive.locator('.bl-head').innerText()), 'the bridge information shows the root and the port leading to it', await kLive.innerText());
+
+await stage('spanning tree in user space', 'network', 'n-ustp');
+const uLive = await bridgeLive(lanBridgeName);
+check(await uLive.locator('.bl-stp.root, .bl-stp.off').count() === 0 && /runs in user space/.test(await uLive.locator('.bl-stp').innerText()) && /STP on/.test(await uLive.locator('.bl-head').innerText()) && !/STP root|STP: not root/.test(await uLive.locator('.bl-head').innerText()) && !/Root bridge/.test(await uLive.locator('.bl-stp').innerText()), 'user-space spanning tree claims no root and no role', await uLive.innerText());
+await page.evaluate(() => document.getElementById('bl-test')?.remove());
+const bridgeDrawer = page.locator('.fl-drawer.show');
+await page.locator('.nb-lane-devices .nb-card:has(.badge:text-is("bridge"))').first().click();
+const stpTopic = bridgeDrawer.locator('.np-topic:has(.np-topic-title:text-is("Spanning tree"))');
+await stpTopic.waitFor();
+const stpText = await stpTopic.textContent();
+check(/Not reported: spanning tree runs in user space/.test(stpText) && !/This bridge is the root|Not the root/.test(stpText) && await stpTopic.locator('.badge:text-is("on")').count() >= 1, 'the bridge panel says the role is not reported', stpText);
+await bridgeDrawer.locator('.btn-close').click();
+await page.waitForTimeout(600);
 
 await stage('blocked port and topology change', 'network', 'n-blocked');
 check(/blocked by spanning tree/.test(await text('.net-health')), 'health banner reports the blocked port', await text('.net-health'));
@@ -502,17 +568,18 @@ const ifCard = n => page.locator(`.nb-lane-interfaces .nb-card:has(.nb-name:text
 const related = lane => page.locator(`.nb-lane-${lane} .nb-card.nb-rel`);
 check(await page.locator('.port-table').count() === 0 && await page.locator('#bl-test').count() === 0, 'no port table on this page');
 await ifCard('lan').hover();
-check(/on br-lan/.test(await ifCard('lan').innerText()) && await related('ports').count() >= 3 && await related('devices').count() >= 1, 'lan sits on br-lan, which groups ports and Wi-Fi: hovering it highlights them');
+check((await ifCard('lan').innerText()).includes(`on ${expect.bridge}`) && await related('ports').count() >= 3 && await related('devices').count() >= 1, 'lan sits on the bridge, which groups ports and Wi-Fi: hovering it highlights them');
 check(/radio\d/.test(await text('.nb-lane-ports .nb-radio')) && await page.locator('.nb-lane-ports .nb-radio .nb-chip').count() >= 1, 'Wi-Fi interfaces are grouped in the card of the radio they are on');
 check(await page.locator('.nb-lane-ports a.nb-chip[href="#radios"]').count() >= 2, 'the mesh interface and the Wi-Fi interfaces are chips that link to the Wi-Fi radios page, where they are configured');
 check(/wi-fi/i.test(await text('.tile')) && /radios up · \d+ interface/.test(await text('.tile')), 'the Wi-Fi stat card counts radios and wireless interfaces');
-check(/pppoe-wan/.test(await ifCard('wan').innerText()) && /on eth1\.1036/.test(await ifCard('wan').innerText()) && /VLAN 1036 on eth1/.test(await text('.nb-lane-devices')), 'wan is PPPoE over the VLAN on eth1');
+const wanVlan = expect.wanVlan;
+check(wanVlan && /pppoe-wan/.test(await ifCard('wan').innerText()) && (await ifCard('wan').innerText()).includes(`on ${wanVlan.device}`) && (await text('.nb-lane-devices')).includes(`VLAN ${wanVlan.vid} on ${wanVlan.parent}`), 'wan is PPPoE over a VLAN on the WAN port', JSON.stringify(wanVlan));
 check(/on the PPPoE session of wan/.test(await ifCard('wan6').innerText()) && /shared/.test(await ifCard('wan6').innerText()), 'wan6 is shown riding on the PPPoE session of wan');
 check(/runs over wan/.test(await ifCard('xfrm0').innerText()), 'the IPsec interface runs over wan');
 check(/^\d+ \/ \d+$/.test(await tile(0)), 'interfaces-up tile', await tile(0));
 check(await before('.nb-legend', '.nb') && /Hover a card/.test(await text('.nb-legend')), 'the one-line caption is above the board');
 await ifCard('lan100').hover();
-check(await related('ports').count() >= 3 && /VLAN 100 on br-lan/.test(await text('.nb-lane-devices .nb-rel')), 'lan100 sits on the same ports through the VLAN 100 device on the bridge');
+check(await related('ports').count() >= 3 && (await text('.nb-lane-devices .nb-rel')).includes(`VLAN 100 on ${expect.bridge}`), 'lan100 sits on the same ports through the VLAN 100 device on the bridge');
 await page.mouse.move(0, 0);
 const zoneCard = n => page.locator(`.nb-lane-zones .nb-card:has(.nb-name:text-is("${n}"))`);
 check(/\blan\b/.test(await zoneCard('lan').innerText()) && /DHCP/.test(await zoneCard('lan').innerText()), 'zone and DHCP service of lan');
@@ -522,7 +589,7 @@ check(/route\s+10\.0\.0\.0\/8 via/.test(await ifCard('voip').textContent()) && /
 check(/prefix\s+[0-9a-f:]+\/60/.test(await ifCard('lan').textContent()), 'delegated prefixes are listed');
 
 await stage('router reports no devices', 'network', 'n-nodevices');
-check(await page.locator('.nb-lane-devices .nb-card:has-text("br-lan")').count() >= 1 && /not present|does not describe/.test(await text('.nb-lane-devices')), 'a device the router no longer reports is kept (marked not present, or as an unknown device), not dropped', await text('.nb-lane-devices'));
+check(await page.locator(`.nb-lane-devices .nb-card:has-text("${expect.bridge}")`).count() >= 1 && /not present|does not describe/.test(await text('.nb-lane-devices')), 'a device the router no longer reports is kept (marked not present, or as an unknown device), not dropped', await text('.nb-lane-devices'));
 
 await stage('back to normal', 'network', 'base');
 
@@ -578,6 +645,14 @@ check(await page.locator('.mesh-live').count() === 0 && await meshTiles().count(
 
 await stage('back to normal', 'mesh', 'base');
 check(await meshRow.count() === 1 && await meshTiles().count() === 1, 'the mesh point is back');
+// What the mesh panel says about the bridge the mesh is a port of.
+await openMeshStatus();
+await stage('a mesh port under kernel spanning tree', 'network', 'n-kstp');
+check((await radioDrawer.innerText()).includes(`This mesh port is a member of ${expect.bridge} (`), 'the mesh panel names the bridge and the port\'s role', await radioDrawer.innerText());
+await stage('a mesh port under user-space spanning tree', 'network', 'n-ustp');
+check((await radioDrawer.innerText()).includes(`This mesh port is a member of ${expect.bridge}.`) && !/spanning-tree root|root port/.test(await radioDrawer.innerText()), 'under user-space spanning tree it claims no role', await radioDrawer.innerText());
+await radioDrawer.locator('.btn-close').click();
+mock.network = null;
 //#endregion
 //#region WireGuard page
 await page.evaluate(() => { location.hash = '#wireguard'; });
@@ -773,8 +848,9 @@ await stage('DFS availability check', 'radio', 'r-dfs');
 check(/radar channel availability check/.test(await text('.net-health')), 'DFS wait is explained', await text('.net-health'));
 
 await stage('channel change', 'radio', 'r-channel');
-check(/Running on channel 11 but configured for 6/.test(await text('.net-health')), 'channel mismatch reported', await text('.net-health'));
-check(await page.locator('.rd-chan .chans .bg-primary').filter({ hasText: /^11\b/ }).count() === 1, 'channel strip highlights the new channel');
+const { config: oldChannel, live: newChannel } = expect.channel;
+check((await text('.net-health')).includes(`Running on channel ${newChannel} but configured for ${oldChannel}`), 'channel mismatch reported', await text('.net-health'));
+check(await page.locator('.rd-chan .chans .bg-primary').filter({ hasText: new RegExp(`^${newChannel}\\b`) }).count() === 1, 'channel strip highlights the new channel');
 
 await stage('radio disabled', 'radio', 'r-disabled');
 check(/disabled in the configuration/.test(await text('.net-health')), 'disabled radio explained', await text('.net-health'));

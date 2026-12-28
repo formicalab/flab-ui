@@ -27,6 +27,7 @@ import { t, tn } from '../../core/i18n.js';
 const panel = { handle: null, key: null };
 export const hooks = { show: () => {}, openTable: null, openRule: null };
 let shown = null;
+// The Routing page pauses its polling while this is true.
 export const staticDrawerOpen = () => Boolean(panel.handle?.isOpen());
 
 // Asks before a change to a default route: lists what it does to the router's way out and resolves to whether the admin wants to go on.

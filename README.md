@@ -4,20 +4,21 @@ A lightweight web administration UI for OpenWrt: a static single-page app served
 through the standard `ubus` JSON-RPC endpoint and `rpcd` ucode plugins. No build step, no framework and no external CDN
 (Tabler, which includes Bootstrap, is bundled).
 
-Developed and tested on a GL.iNet GL-MT6000 running an OpenWrt snapshot. Ports, bridges, radios, tunnels, zones and
-peers are discovered at run time, so other boards are shown as they are, but they are untested.
+Developed and tested on a GL.iNet GL-BE14000 running an OpenWrt snapshot; earlier releases were developed on a
+GL-MT6000. Ports, bridges, radios, tunnels, zones and peers are discovered at run time, so other boards are shown as
+they are, but they are untested.
 
 ## Pages
 
 | Page | What it does |
 |---|---|
-| Overview | WAN connectivity, IPv6 delegated prefixes, uptime, CPU, memory, temperatures and storage. |
+| Overview | WAN connectivity, IPv6 delegated prefixes, uptime, load averages, CPU usage, memory, temperatures, fans and storage. |
 | Ethernet ports | Link, negotiation, traffic, errors, optical modules and cable test; port device settings (MTU, MAC address, speed, flow control). |
 | Wi-Fi radios | State, channel utilization and neighbor scan; radio settings; the access points, client networks and 802.11s mesh points on each radio, with their clients and peers; edit them. |
 | Devices and Interfaces | The network as a board, from cable to interface, with bridges; edit it. Also the bridge/switch VLAN tables (editable) and the connected devices with a per-client view. |
 | DHCP | odhcpd and dnsmasq leases joined to static leases, prefixes, network boot and pools; edit them. |
 | DNS | Resolver status, options and zones; ddns-scripts services, status and logs. |
-| Routing | Kernel routes, rules and next-hop lookup; static routes (editable); BGP when BIRD is installed (read only). |
+| Routing | Kernel routes, rules and next-hop lookup; static routes (editable); BGP when BIRD is installed (configuration read only; peer actions). |
 | Traffic | Bandwidth, connections, MediaTek PPE/WED hardware offload and nlbwmon usage and settings. |
 | Firewall | Zones, rules and port forwards with live nftables counters, a path inspector and packet simulator; edit them. |
 | VPN: IPsec | Whether the tunnels work and where they lead (map, what-if, follow a packet), security grades and how to raise them; rekey/initiate/terminate; configuration editor. |
@@ -78,7 +79,7 @@ pwsh -File tools/package.ps1 -Action Remove -Router root@192.168.1.1
   `sessionStorage`, expires after 15 minutes without RPC activity (an open, polling page keeps it alive) and after at
   most 8 hours. Sign out explicitly on a shared browser.
 - **Changes use rpcd's rollback.** Editing pages show a review list, stage changes, apply with a rollback timer
-  (normally 30 seconds; 90 for Devices and Interfaces), read the configuration back and confirm. Saves are refused while
+  (normally 30 seconds; 90 for Devices and Interfaces and Ethernet ports), read the configuration back and confirm. Saves are refused while
   other changes are staged in the session. This does not prove that the internet or every service still works, so keep
   another way in for network changes; see the [limitations](docs/architecture.md#configuration-change-limitations).
 - **Stored credentials are filtered.** Plugins omit recognized secret options and logs redact secret-looking text. This

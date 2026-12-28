@@ -12,8 +12,10 @@ const animate = (attributeName, values, keyTimes, begin) => svgEl('animate', { a
 // Motion along `path`: at each of `keyTimes` the element is at the share `keyPoints` of the way.
 const motion = (path, keyPoints, keyTimes, begin) => svgEl('animateMotion', { path, keyPoints, keyTimes, calcMode: 'linear', dur: `${CYCLE}s`, begin, repeatCount: 'indefinite' });
 
+// The moving packet; `animations` are SMIL children (animate, motion).
 const dot = (color, ...animations) => svgEl('circle', { r: 6, style: `fill: var(--tblr-${color}); stroke: var(--tblr-bg-surface)`, 'stroke-width': 2 }, ...animations);
 
+// The red X centered at the point where a packet is stopped.
 const cross = ({ x, y }, ...animations) => svgEl('path', {
   d: `M${x - 6} ${y - 6} l12 12 m0 -12 l-12 12`, fill: 'none', style: 'stroke: var(--tblr-danger)', 'stroke-width': 3, 'stroke-linecap': 'round',
 }, ...animations);

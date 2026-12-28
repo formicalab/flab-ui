@@ -182,6 +182,7 @@ function boardTools() {
 // The board's controls in the command bar, at the right: the density of the cards (a drop-down) and the network-wide settings (the cogwheel). They show on the board only;
 // `boardBar.settings` is hidden for a login or router without the editable config.
 const boardBar = { node: null, settings: null };
+// Builds them anew, keeping in `boardBar` the nodes whose visibility is changed later; returns the group for the command bar.
 function boardControls() {
   const density = h('select', { className: 'form-select w-auto nb-density', title: t('Card density') },
     [['detailed', 'Detailed'], ['compact', 'Compact']].map(([value, label]) => h('option', { value }, t(label))));

@@ -7,6 +7,8 @@ import { fmtBps, fmtSpan } from '../../core/format.js';
 import { authName, connTitle, encName, hashName, kexName, stateKind } from './names.js';
 import { rateOf } from './rates.js';
 
+// Cell helpers: perChild and perSa join the distinct values `fn` gives for a connection's children or child SAs ('' when there is none, shown as a
+// dash); span is seconds in words or null; authOf takes the remote side's method, else the local one.
 const uniq = list => [...new Set(list.filter(x => x != null && x !== ''))];
 const perChild = (c, fn) => uniq(c.children.map(fn)).join(', ');
 const perSa = (c, fn) => uniq(c.children.flatMap(ch => ch.sas.map(fn))).join(', ');
@@ -49,6 +51,7 @@ function rows(data) {
 // The most frequent value.
 const commonest = values => [...values].sort((a, b) => values.filter(v => v === b).length - values.filter(v => v === a).length)[0];
 
+// The connections side by side, one column each: a compared setting that differs from the commonest value is highlighted and named above the table.
 export function compareCard(data) {
   const conns = data.connections;
   // Settings of a connection that is down are unknown, not different.

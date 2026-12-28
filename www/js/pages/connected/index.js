@@ -44,6 +44,7 @@ function showClientsOf(radio, iface = null) {
   state.q = '';
   jumped = true;
 }
+// Whether such a link was just followed; reading it clears it, so the host switches to this view only once.
 export const takeJump = () => { const was = jumped; jumped = false; return was; };
 
 // The link that opens the Connected devices view for a radio or one of its networks; `label` is what it shows (a badge or text).
@@ -84,6 +85,7 @@ function shown(d) {
 
 // The color of a band's badge, by its label.
 const BAND_COLOR = { '2.4 GHz': 'orange', '5 GHz': 'azure', '6 GHz': 'purple' };
+// `r` is the device's radio ({ name, band }); an unknown band is gray.
 const bandBadge = r => h('span', { className: `badge bg-${BAND_COLOR[r.band] ?? 'secondary'}-lt text-nowrap` }, `${r.name} · ${r.band ?? '?'}`);
 
 // The cell of a device, as in Tabler's users table: an avatar (azure for Wi-Fi) and the name over its MAC address.

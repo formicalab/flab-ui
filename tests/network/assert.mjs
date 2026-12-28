@@ -20,6 +20,7 @@ const fwr = n => read(`${n}.flab.firewall.json`);
 // The flab.logs output of scenario `n`.
 const lgs = n => read(`${n}.flab.logs.json`);
 const expect = read('expect.json');
+const { board, use } = expect;
 let failed = 0;
 // Prints PASS/FAIL for one condition (with detail on failure) and counts failures for the exit code.
 const check = (cond, msg, extra = '') => { console.log(`${cond ? 'PASS' : 'FAIL'}  ${msg}${cond ? '' : '  -> ' + extra}`); if (!cond) failed++; };
@@ -40,7 +41,7 @@ console.log('== network: base (real captured state) ==');
 const base = net('base');
 const bridge = bridgeOf(base);
 check(same(base.ports.map(p => p.name), expect.ports), 'every Ethernet device is a port', base.ports.map(p => p.name).join());
-check(/^(switch,)+nic,conduit$/.test(base.ports.map(p => p.role).join()), 'switch ports first, then the adapter, then the CPU link', base.ports.map(p => p.role).join());
+check(/^(switch,)+(nic,)*conduit(,conduit)*$/.test(base.ports.map(p => p.role).join()) && same(base.ports.filter(p => p.role === 'switch').map(p => p.name), board.dsa) && same(base.ports.filter(p => p.role === 'conduit').map(p => p.name), board.conduits), 'switch ports first, then the adapters, then the CPU links', base.ports.map(p => `${p.name}:${p.role}`).join());
 check(base.ports.filter(p => p.role === 'switch').map(p => p.name).join() === [...base.ports.filter(p => p.role === 'switch').map(p => p.name)].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).join(), 'switch ports in natural order (lan2 before lan10)');
 check(base.ports.every(p => typeof p.carrier === 'boolean' && p.stats && typeof p.stats.rx_bytes === 'number'), 'every port has link state and counters');
 check(base.ports.every(p => !p.downshifted), 'no link is downshifted');
@@ -49,11 +50,8 @@ check(bridge.members.every(m => m.kind === (/^phy/.test(m.name) ? 'wifi' : 'ethe
 check(bridge.members.filter(m => m.kind === 'wifi').every(m => /^phy\d+$/.test(m.phy)), 'Wi-Fi members know their phy');
 check(bridge.members.every(m => m.macs === (expect.learned[m.name] ?? 0) && m.local_macs === 2), 'learned and local MACs per member parsed from the forwarding table', JSON.stringify(bridge.members.map(m => [m.name, m.macs, m.local_macs])));
 check(bridge.macs === sum(expect.learned), 'bridge total of learned MACs', String(bridge.macs));
-check(bridge.stp === true && bridge.bridge_id && bridge.root_id, 'STP data present');
-const rootMember = bridge.members.find(m => m.brport?.port_no === bridge.root_port);
-check(bridge.is_root === false && rootMember && bridge.root_port_name === rootMember.name && rootMember.brport.role === 'root', 'root port found by port number', `${bridge.root_port_name} / ${rootMember?.name}`);
-check(bridge.members.filter(m => m !== rootMember).every(m => ['designated', 'disabled'].includes(m.brport.role)), 'other members are designated or disabled');
-check(bridge.ageing_time === 300 && bridge.forward_delay === 8 && bridge.hello_time === 1 && bridge.max_age === 10, 'STP timers converted from kernel ticks to seconds', JSON.stringify([bridge.ageing_time, bridge.forward_delay, bridge.hello_time, bridge.max_age]));
+check(bridge.stp === ['1', '2'].includes(expect.stpState) && bridge.stp_userspace === (expect.stpState === '2') && bridge.bridge_id && (bridge.stp_userspace ? bridge.root_id === null && bridge.is_root === null : typeof bridge.root_id === 'string'), 'STP data as the router runs it (kernel or user space)', JSON.stringify([bridge.stp, bridge.stp_userspace, bridge.root_id, bridge.is_root]));
+check(JSON.stringify([bridge.ageing_time, bridge.forward_delay, bridge.hello_time, bridge.max_age]) === JSON.stringify(expect.timers), 'STP timers converted from kernel ticks to seconds', JSON.stringify([bridge.ageing_time, bridge.forward_delay, bridge.hello_time, bridge.max_age]));
 check(base.vlans.length >= 1 && base.vlans.every(v => v.parent && v.vid), 'VLAN devices listed with parent and VID');
 check(base.ports.filter(p => p.vlans.length).every(p => p.vlans.every(v => v.parent === p.name)) && bridge.vlans.every(v => v.parent === bridge.name), 'VLAN devices attached to their parent');
 check(bridge.members.some(m => m.kind === 'wifi' && m.ssid), 'Wi-Fi members show their SSID from hostapd');
@@ -65,54 +63,76 @@ check(!JSON.stringify(base).includes(expect.canary), 'no secret in the network o
 
 console.log('== network: hardware of the ports ==');
 check(base.ports.every(p => p.hardware?.driver), 'every port reports its driver', JSON.stringify(base.ports.map(p => p.hardware?.driver)));
-check(base.ports.filter(p => p.role === 'switch').every(p => /MT7531/.test(p.hardware.switch ?? '')), 'switch ports name their switch chip from the device tree', JSON.stringify(base.ports.filter(p => p.role === 'switch').map(p => p.hardware.switch)));
-check(/RTL8221B/.test(port(base, 'lan1').hardware.phy?.name ?? '') && ['lan2', 'lan3', 'lan4', 'lan5'].every(n => /MT7531 PHY/.test(port(base, n).hardware.phy?.name ?? '')), 'PHYs matched by address, internal ones preferred over the same address on the other bus', JSON.stringify(['lan1', 'lan2', 'lan3'].map(n => port(base, n).hardware.phy)));
+const conduitPorts = base.ports.filter(p => p.role === 'conduit');
+check(board.dsa.every(n => (port(base, n).hardware.switch ?? '').includes(board.switches.find(s => s.ports.includes(n)).chip)), 'switch ports name their switch chip from the device tree', JSON.stringify(base.ports.filter(p => p.role === 'switch').map(p => p.hardware.switch)));
+// Whether the reported PHY of port `n` is the one expected (see expect.board.phy).
+const phyOk = n => {
+  const want = board.phy[n], got = port(base, n).hardware.phy;
+  if (!want) return got === undefined;
+  return got != null && got.address === want.address && (want.name ? got.name === want.name && got.bus === want.bus : got.name.includes(want.chip));
+};
+check(board.dsa.every(phyOk), 'PHYs matched by phy-handle, else the switch\'s own at the port\'s address; an optical cage gets none', JSON.stringify(board.dsa.filter(n => !phyOk(n)).map(n => [n, board.phy[n], port(base, n).hardware.phy])));
 check(base.ports.filter(p => p.role !== 'switch' && p.hardware.phy).every(p => p.hardware.phy.name), 'adapters with an attached PHY name it');
-const conduit = base.ports.find(p => p.role === 'conduit');
-check(!conduit.hardware.phy && /MT7986/.test(conduit.hardware.soc ?? ''), 'the CPU link has no PHY and names the SoC MAC (it must not borrow a switch PHY with the same address)', JSON.stringify(conduit.hardware));
+check(conduitPorts.every(p => !p.hardware.phy && (p.hardware.soc ?? '').includes(board.soc)), 'the CPU links have no PHY and name the SoC MAC (they must not borrow a switch PHY with the same address)', JSON.stringify(conduitPorts.map(p => p.hardware)));
 
 console.log('== network: wiring (topology data) ==');
-const sw = base.switches[0];
-check(base.switches.length === 1 && /MT7531/.test(sw.label) && same(sw.ports, base.ports.filter(p => p.role === 'switch').map(p => p.name)), 'one switch with all the DSA ports', JSON.stringify(base.switches));
-check(sw.cpu_ports.length === 1 && sw.cpu_ports[0].port === 6 && sw.cpu_ports[0].conduit === 'eth0' && sw.cpu_ports[0].speed === 2500 && sw.cpu_ports[0].mode === '2500base-x', 'CPU port, its conduit, mode and speed from the device tree', JSON.stringify(sw.cpu_ports));
-check(['lan2', 'lan3', 'lan4', 'lan5'].every((n, i) => port(base, n).hardware.switch_port === i) && port(base, 'lan1').hardware.switch_port === 5, 'switch port numbers (reg) per user port: lan2-5 on 0-3, lan1 on 5', JSON.stringify(base.ports.map(p => [p.name, p.hardware.switch_port])));
-check(port(base, 'lan1').hardware.external_phy === true && ['lan2', 'lan3', 'lan4', 'lan5'].every(n => port(base, n).hardware.external_phy === false), 'external PHY only where the device tree has a phy-handle');
-check(base.ports.filter(p => p.board).every(p => p.board.role === 'lan' || p.board.role === 'wan') && port(base, 'lan1').board.index === 0 && port(base, 'lan5').board.index === 4 && port(base, 'eth1').board.role === 'wan', 'LAN/WAN role and order from /etc/board.json', JSON.stringify(base.ports.map(p => [p.name, p.board])));
+check(base.switches.length === board.switches.length && board.switches.every(s => { const got = base.switches.find(x => x.node === s.node); return got && got.label.includes(s.chip) && same(got.ports, s.ports); }), 'one switch per switch chip with its DSA ports', JSON.stringify(base.switches));
+check(board.switches.every(s => JSON.stringify(base.switches.find(x => x.node === s.node).cpu_ports.map(c => [c.port, c.conduit, c.speed, c.mode])) === JSON.stringify(s.cpu.map(c => [c.port, c.conduit, c.speed, c.mode]))), 'CPU ports, their conduits, mode and speed from the device tree', JSON.stringify(base.switches.map(s => s.cpu_ports)));
+check(board.dsa.every(n => port(base, n).hardware.switch_port === board.switchPort[n]), 'switch port numbers (reg) per user port', JSON.stringify(base.ports.map(p => [p.name, p.hardware.switch_port])));
+check(base.ports.every(p => JSON.stringify(p.board ?? null) === JSON.stringify(board.roles[p.name] ?? null)), 'LAN/WAN role and order from /etc/board.json', JSON.stringify(base.ports.map(p => [p.name, p.board])));
 check(base.model && typeof base.model === 'string', 'board model name', String(base.model));
 check(typeof base.tunlinks === 'object' && Object.values(base.tunlinks).every(v => typeof v === 'string') && Object.keys(base.tunlinks).every(k => /^xfrm\d+$|^[a-z]/.test(k)), 'tunnel underlays (tunlink) from UCI, interface names only', JSON.stringify(base.tunlinks));
 
+console.log('== network: PHY matching ==');
+const phys = net('n-phyhandle');
+const synth = port(phys, use.A).hardware.phy;
+check(synth?.name === use.synth.name && synth.bus === use.synth.bus && synth.address === use.synth.address, 'a PHY named by phy-handle wins over the port\'s PHY address, and an MDIO bus with a colon in its name is listed', JSON.stringify(synth));
+check(port(phys, use.B).hardware.sfp_dt === true && port(phys, use.B).hardware.phy === undefined && port(phys, use.C).hardware.phy?.name === use.synth.name, 'an SFP cage gets no PHY guessed from its address (a plain port at the same address does)', JSON.stringify([port(phys, use.B).hardware, port(phys, use.C).hardware.phy]));
+
 console.log('== network: a different router ==');
 const other = net('n-board');
-check(other.model === 'Other Router' && other.switches[0].ports.length === 4, 'model and port count follow the board', JSON.stringify([other.model, other.switches[0].ports]));
-check(['lan4', 'lan3', 'lan2', 'lan1'].every((n, i) => port(other, n).board.index === i) && port(other, 'eth1').board.index === 4, 'jack order follows the board file', JSON.stringify(other.ports.map(p => [p.name, p.board?.index])));
-check(other.ports.every(p => p.hardware.external_phy !== true), 'no external PHY without phy-handle');
+const four = board.copper.slice(0, 4);
+check(other.model === 'Other Router' && same(other.switches.flatMap(s => s.ports), four), 'model and port count follow the board', JSON.stringify([other.model, other.switches.map(s => s.ports)]));
+check([...four].reverse().every((n, i) => port(other, n).board.index === i) && port(other, board.wan).board.index === 4, 'jack order follows the board file', JSON.stringify(other.ports.map(p => [p.name, p.board?.index])));
 
 console.log('== network: a router without ethtool (small repeater) ==');
 const bare = net('n-noethtool');
-check(bare.ports.every(p => p.role === 'switch' || p.role === 'nic' || p.role === 'conduit') && bare.ports.filter(p => p.role === 'switch').every(p => p.hardware?.driver === 'test-switch' && /MT7531/.test(p.hardware.switch ?? '')), 'the driver comes from the device link and the switch is still found', JSON.stringify(bare.ports.map(p => [p.name, p.role, p.hardware?.driver])));
-const bareConduit = bare.ports.find(p => p.role === 'conduit');
-check(bareConduit.hardware?.driver === 'test-mac' && bareConduit.hardware.of_node === conduit.hardware.of_node, 'the SoC MAC finds its device-tree node through its parent device', JSON.stringify(bareConduit.hardware));
-check(bare.switches.length === 1 && bare.switches[0].cpu_ports[0]?.conduit === 'eth0', 'the switch still reaches its conduit', JSON.stringify(bare.switches));
+check(bare.ports.every(p => p.role === 'switch' || p.role === 'nic' || p.role === 'conduit') && bare.ports.filter(p => p.role === 'switch').every(p => p.hardware?.driver === 'test-switch' && p.hardware.switch === port(base, p.name).hardware.switch), 'the driver comes from the device link and the switches are still found', JSON.stringify(bare.ports.map(p => [p.name, p.role, p.hardware?.driver])));
+const bareConduit = port(bare, board.conduits[0]);
+check(bareConduit.hardware?.driver === 'test-mac' && bareConduit.hardware.of_node === port(base, board.conduits[0]).hardware.of_node, 'the SoC MAC finds its device-tree node through its parent device', JSON.stringify(bareConduit.hardware));
+check(bare.switches.length === base.switches.length && bare.switches.every(s => JSON.stringify(s.cpu_ports.map(c => c.conduit)) === JSON.stringify(base.switches.find(x => x.node === s.node).cpu_ports.map(c => c.conduit))), 'each switch still reaches its conduit', JSON.stringify(bare.switches));
 
 console.log('== network: a router without a switch ==');
 const nodsa = net('n-nodsa');
-check(nodsa.switches.length === 0 && same(nodsa.ports.map(p => p.name), ['eth0', 'eth1']) && nodsa.ports.every(p => p.role === 'nic'), 'plain MACs, no switch', JSON.stringify([nodsa.switches, nodsa.ports.map(p => [p.name, p.role])]));
+check(nodsa.switches.length === 0 && same(nodsa.ports.map(p => p.name), expect.ports.filter(n => !board.dsa.includes(n))) && nodsa.ports.every(p => p.role === 'nic'), 'plain MACs, no switch', JSON.stringify([nodsa.switches, nodsa.ports.map(p => [p.name, p.role])]));
 const withProblems = base.ports.filter(p => (p.stats.rx_errors + p.stats.tx_errors + p.stats.rx_crc_errors + p.stats.rx_dropped + p.stats.tx_dropped) > 0);
 check(withProblems.length >= 1 && withProblems.every(p => p.diagnostics && Object.keys(p.diagnostics.counters).length), 'ports with errors or drops carry a breakdown of non-zero counters', withProblems.map(p => p.name).join());
 check(base.ports.filter(p => !withProblems.includes(p)).every(p => p.diagnostics === undefined), 'clean ports carry none (no needless work)');
 check(withProblems.every(p => !('rx_bytes' in p.diagnostics.counters) && !('tx_packets' in p.diagnostics.counters)), 'traffic totals are not mistaken for errors');
 check(base.ports.every(p => p.stats && Object.keys(p.stats).length > 11), 'all kernel counters are passed through', String(Object.keys(base.ports[0].stats).length));
 
+console.log('== network: kernel spanning tree with a root elsewhere ==');
+const kbridge = bridgeOf(net('n-kstp'));
+check(kbridge.stp === true && kbridge.stp_userspace === false && kbridge.bridge_id && kbridge.root_id && kbridge.root_id !== kbridge.bridge_id, 'STP data present', JSON.stringify([kbridge.stp, kbridge.root_id]));
+const rootMember = kbridge.members.find(m => m.brport?.port_no === kbridge.root_port);
+check(kbridge.is_root === false && rootMember?.name === use.A && kbridge.root_port_name === use.A && rootMember.brport.role === 'root', 'root port found by port number', `${kbridge.root_port_name} / ${rootMember?.name}`);
+check(kbridge.members.filter(m => m !== rootMember).every(m => ['designated', 'disabled'].includes(m.brport.role)), 'other members are designated or disabled', JSON.stringify(kbridge.members.map(m => m.brport.role)));
+
+console.log('== network: spanning tree in user space ==');
+const ubridge = bridgeOf(net('n-ustp'));
+check(ubridge.stp === true && ubridge.stp_userspace === true && ubridge.root_id === null && ubridge.is_root === null && ubridge.root_port === null && ubridge.root_path_cost === null && ubridge.root_port_name === null, 'stp_state 2 is STP run in user space: no root is claimed from the kernel fields', JSON.stringify([ubridge.stp, ubridge.stp_userspace, ubridge.root_id, ubridge.is_root, ubridge.root_port_name]));
+check(ubridge.members.every(m => m.brport.role === (m.brport.state === 0 ? 'disabled' : null)) && ubridge.members.some(m => m.name === use.E && m.brport.role === 'disabled'), 'no port roles are inferred, apart from a disabled port', JSON.stringify(ubridge.members.map(m => [m.name, m.brport.role])));
+
 console.log('== network: link down ==');
 const down = net('n-linkdown');
-check(port(down, 'lan1').carrier === false && port(down, 'lan1').speed === null && port(down, 'lan1').duplex === null, 'port reports no link, no speed');
-check(port(down, 'lan1').brport.state_name === 'disabled' && port(down, 'lan1').brport.role === 'disabled', 'STP state follows the link');
-check(down.ports.length === base.ports.length && port(down, 'lan2').carrier === true, 'other ports unchanged');
+check(port(down, use.A).carrier === false && port(down, use.A).speed === null && port(down, use.A).duplex === null, 'port reports no link, no speed');
+check(port(down, use.A).brport.state_name === 'disabled' && port(down, use.A).brport.role === 'disabled', 'STP state follows the link');
+check(down.ports.length === base.ports.length && port(down, use.B).carrier === true, 'other ports unchanged');
 
 console.log('== network: downshifted link ==');
 const slow = net('n-downshift');
-check(port(slow, 'lan2').downshifted === true && port(slow, 'lan2').speed === 100, 'a 100 Mbit/s link on a gigabit-capable pair is flagged', JSON.stringify([port(slow, 'lan2').speed, port(slow, 'lan2').downshifted]));
-check(!port(slow, 'lan1').downshifted, 'healthy links are not flagged');
+check(port(slow, use.B).downshifted === true && port(slow, use.B).speed === 100, 'a 100 Mbit/s link on a gigabit-capable pair is flagged', JSON.stringify([port(slow, use.B).speed, port(slow, use.B).downshifted]));
+check(!port(slow, use.A).downshifted, 'healthy links are not flagged');
 
 console.log('== network: this bridge is the STP root ==');
 const root = net('n-root');
@@ -121,7 +141,7 @@ check(bridgeOf(root).members.every(m => m.brport.role !== 'root'), 'no member is
 
 console.log('== network: blocked port and topology change ==');
 const blocked = net('n-blocked');
-check(memberOf(blocked, 'phy1-ap0').brport.state_name === 'blocking' && memberOf(blocked, 'phy1-ap0').brport.role === 'alternate', 'blocked port is an alternate port');
+check(memberOf(blocked, use.ap5g).brport.state_name === 'blocking' && memberOf(blocked, use.ap5g).brport.role === 'alternate', 'blocked port is an alternate port');
 check(bridgeOf(blocked).topology_change === true, 'topology change flag');
 
 console.log('== network: STP off ==');
@@ -134,24 +154,28 @@ check(bridgeOf(net('n-vlanfilter')).vlan_filtering === true && bridgeOf(net('n-v
 console.log('== network: a second bridge appears ==');
 const two = net('n-newbridge');
 check(two.bridges.length === 2 && two.bridges.some(b => b.name === 'br-guest'), 'new bridge discovered');
-check(bridgeOf(two, 'br-guest').members.map(m => m.name).join() === 'lan5' && !bridgeOf(two).members.some(m => m.name === 'lan5'), 'lan5 moved to the new bridge');
-check(port(two, 'lan5').bridge === 'br-guest', 'the port reports its new bridge');
+check(bridgeOf(two, 'br-guest').members.map(m => m.name).join() === use.E && !bridgeOf(two).members.some(m => m.name === use.E), 'a port moved to the new bridge');
+check(port(two, use.E).bridge === 'br-guest', 'the port reports its new bridge');
 check(bridgeOf(two, 'br-guest').is_root === true, 'new bridge computed from its own data');
 
 console.log('== network: bridge port number above 255 ==');
 const high = net('n-highport');
-check(memberOf(high, 'lan5').macs === 4 && memberOf(high, 'lan2').macs === 1, 'high byte of the port number is honored', JSON.stringify([memberOf(high, 'lan5').macs, memberOf(high, 'lan2').macs]));
+check(memberOf(high, use.E).macs === 4 && memberOf(high, use.B).macs === expect.learned[use.B], 'high byte of the port number is honored', JSON.stringify([memberOf(high, use.E).macs, memberOf(high, use.B).macs]));
+
+console.log('== network: a MAC in two VLANs ==');
+const dup = bridgeOf(net('n-dupmac'));
+check(dup.members.every(m => m.local_macs === expect.local && m.macs === (expect.learned[m.name] ?? 0) + (m.name === use.B ? 1 : 0)) && dup.macs === sum(expect.learned) + 1, 'each port and MAC counts once, a MAC seen on two ports once on each', JSON.stringify([dup.macs, dup.members.map(m => [m.name, m.macs, m.local_macs])]));
 
 console.log('== network: netifd reports nothing ==');
 const none = net('n-nodevices');
 check(none.ports.length === 0 && none.bridges.length === 0 && none.vlans.length === 0, 'empty lists, no crash');
 
 console.log('== network: a port starts logging errors ==');
-const err = port(net('n-errors'), 'lan2');
+const err = port(net('n-errors'), use.B);
 check(err.diagnostics?.counters.rx_crc_errors === 5 && err.diagnostics.counters.rx_errors === 5, 'kernel counters', JSON.stringify(err.diagnostics));
 check(err.diagnostics.driver.rx_crc_errors === 5 && !('rx_pp_alloc_slow' in err.diagnostics.driver) && !('tx_packets' in err.diagnostics.driver), 'driver counters: error-like ones only', JSON.stringify(err.diagnostics.driver));
 check(err.diagnostics.log.length === 2 && /Link is Down/.test(err.diagnostics.log[0]), 'recent log lines about the port', JSON.stringify(err.diagnostics.log));
-check(port(net('n-errors'), 'lan3').diagnostics === undefined, 'other ports unaffected');
+check(port(net('n-errors'), use.cleanPort).diagnostics === undefined, 'other ports unaffected');
 
 console.log('== network: EEE, optical modules, cable test state (captured router) ==');
 check(base.ports.every(p => p.eee === null || (typeof p.eee.enabled === 'boolean' && typeof p.eee.active === 'boolean')), 'the EEE state is a pair of booleans, or absent when the PHY has none', JSON.stringify(base.ports.map(p => [p.name, p.eee])));
@@ -161,37 +185,38 @@ check(base.ports.every(p => p.type !== 'swconfig') && base.switches.every(s => s
 
 console.log('== network: optical modules ==');
 const sfp = net('n-sfp');
-const mod = port(sfp, 'eth1').sfp;
+const mod = port(sfp, use.sfpModule).sfp;
 check(mod.present && mod.vendor === 'FS' && mod.part === 'SFP-GE-LX' && mod.revision === 'A' && mod.serial === 'G2010001234' && mod.date === '200101' && mod.identifier === 'SFP' && mod.connector === 'LC' && mod.type === 'Ethernet: 1000BASE-LX' && mod.wavelength_nm === 1310, 'the module is identified (vendor, part, serial, type, connector, wavelength); a repeated key keeps its first value', JSON.stringify(mod));
 check(mod.diagnostics === true && mod.tx_power_dbm === -3.01 && mod.rx_power_dbm === -30 && mod.temperature_c === 41.5 && mod.voltage_v === 3.2958 && mod.tx_bias_ma === 18.502, 'the optical diagnostics are numbers');
 check(JSON.stringify(mod.alarms) === '["Laser rx power low"]' && JSON.stringify(mod.warnings) === '["Laser rx power low"]', 'flags that read On are listed without the word alarm or warning; Off ones are not', JSON.stringify([mod.alarms, mod.warnings]));
-check(JSON.stringify(port(sfp, 'lan3').sfp) === '{"present":false}', 'an empty cage is reported as no module');
-const dac = port(sfp, 'lan4').sfp;
+check(JSON.stringify(port(sfp, use.C).sfp) === '{"present":false}', 'an empty cage is reported as no module');
+const dac = port(sfp, use.D).sfp;
 check(dac.present && dac.vendor === 'DAC-Maker' && dac.connector === 'Copper pigtail' && dac.diagnostics === false && dac.tx_power_dbm === null && dac.temperature_c === null, 'a direct-attach cable has no diagnostics, and what it lacks is null');
-check(['lan1', 'lan2', 'lan5'].every(n => port(sfp, n).sfp === null), 'ports that are not optical cages are never asked for a module');
+check(sfp.ports.filter(p => ![use.sfpModule, use.C, use.D, ...board.cages].includes(p.name)).every(p => p.sfp === null), 'ports that are not optical cages are never asked for a module');
 
 console.log('== network: VLAN tables ==');
 const vtab = bridgeOf(net('n-vlantable')).vlan_table;
 // VLAN `v` of the kernel table.
 const vlan = v => vtab.vlans.find(x => x.vid === v);
 check(vtab.source === 'kernel' && vtab.vlans.map(v => v.vid).join() === '1,20,30', 'the kernel table (bridge vlan show) lists each VLAN once, with continuation lines', JSON.stringify(vtab));
-check(vlan(1).ports.map(p => `${p.name}${p.pvid ? ':pvid' : ''}${p.tagged ? ':t' : ':u'}`).join() === `lan1:pvid:u,lan2:pvid:u,${expect.bridge}:pvid:u`, 'untagged and PVID flags of VLAN 1, the bridge itself included, a port that is not a member (eth9) left out', JSON.stringify(vlan(1).ports));
-check(JSON.stringify(vlan(20).ports.map(p => [p.name, p.tagged])) === '[["lan1",true],["lan2",false]]' && JSON.stringify(vlan(30).ports.map(p => [p.name, p.tagged])) === '[["lan5",true]]', 'a port without the Untagged flag is tagged in that VLAN');
+check(vlan(1).ports.map(p => `${p.name}${p.pvid ? ':pvid' : ''}${p.tagged ? ':t' : ':u'}`).join() === `${use.A}:pvid:u,${use.B}:pvid:u,${expect.bridge}:pvid:u`, 'untagged and PVID flags of VLAN 1, the bridge itself included, a port that is not a member (eth9) left out', JSON.stringify(vlan(1).ports));
+check(JSON.stringify(vlan(20).ports.map(p => [p.name, p.tagged])) === JSON.stringify([[use.A, true], [use.B, false]]) && JSON.stringify(vlan(30).ports.map(p => [p.name, p.tagged])) === JSON.stringify([[use.E, true]]), 'a port without the Untagged flag is tagged in that VLAN');
 const vconf = bridgeOf(net('n-vlanconfig')).vlan_table;
 check(vconf.source === 'config' && vconf.vlans.map(v => v.vid).join() === '10,20', 'without the bridge tool the table comes from the bridge-vlan sections, and another bridge\'s sections are ignored', JSON.stringify(vconf));
-check(JSON.stringify(vconf.vlans[0].ports.map(p => `${p.name}:${p.tagged ? 't' : 'u'}${p.pvid ? '*' : ''}`)) === '["lan1:t","lan2:u*","lan3:u"]', 'flags of a bridge-vlan port: t tagged, u untagged, * PVID', JSON.stringify(vconf.vlans[0].ports));
+check(JSON.stringify(vconf.vlans[0].ports.map(p => `${p.name}:${p.tagged ? 't' : 'u'}${p.pvid ? '*' : ''}`)) === JSON.stringify([`${use.A}:t`, `${use.B}:u*`, `${use.C}:u`]), 'flags of a bridge-vlan port: t tagged, u untagged, * PVID', JSON.stringify(vconf.vlans[0].ports));
 check(JSON.stringify(bridgeOf(net('n-vlanfilter')).vlan_table) === '{"source":null,"vlans":[]}', 'VLAN filtering without any VLAN is an empty table, not a missing one');
 
 console.log('== network: a switch driven through swconfig ==');
 const swc = net('n-swconfig');
 const sw0 = swc.switches[0];
+const cpuDev = board.conduits[0];
 check(swc.switches.length === 1 && sw0.kind === 'swconfig' && sw0.label === 'AR8327' && sw0.node === 'swconfig:switch0' && sw0.vlan_enabled === true, 'the swconfig switch is found (no DSA switch remains), named after its driver', JSON.stringify(swc.switches.map(s => [s.node, s.label])));
-check(sw0.ports.join() === 'port1,port2,port3,port4,port5' && sw0.cpu_ports.length === 1 && sw0.cpu_ports[0].port === 0 && sw0.cpu_ports[0].conduit === 'eth0', 'its user ports are the switch ports except the CPU port, whose netdev (eth0) is the conduit', JSON.stringify([sw0.ports, sw0.cpu_ports]));
-check(port(swc, 'eth0').role === 'conduit' && swc.ports.filter(p => p.type === 'swconfig').length === 5 && swc.ports.filter(p => p.role === 'switch').length === 5, 'the CPU netdev is a conduit, not a jack, and each user port is a switch port');
+check(sw0.ports.join() === 'port1,port2,port3,port4,port5' && sw0.cpu_ports.length === 1 && sw0.cpu_ports[0].port === 0 && sw0.cpu_ports[0].conduit === cpuDev, 'its user ports are the switch ports except the CPU port, whose netdev is the conduit', JSON.stringify([sw0.ports, sw0.cpu_ports]));
+check(port(swc, cpuDev).role === 'conduit' && swc.ports.filter(p => p.type === 'swconfig').length === 5 && swc.ports.filter(p => p.role === 'switch').length === 5, 'the CPU netdev is a conduit, not a jack, and each user port is a switch port');
 const [p1, p2, p3] = ['port1', 'port2', 'port3'].map(n => port(swc, n));
 check(p1.carrier && p1.speed === 1000 && p1.duplex === 'full' && p2.carrier && p2.speed === 100 && p2.duplex === 'half' && !p3.carrier && p3.speed === null && p3.duplex === null, 'link, speed and duplex come from the link attribute', JSON.stringify([p1, p2, p3].map(p => [p.carrier, p.speed, p.duplex])));
 check(p1.board.role === 'wan' && p2.board.role === 'lan' && p1.pvid === 2 && p2.pvid === 1, 'roles come from board.json and the PVID from the port');
-check(p2.vlans.map(v => v.name).join() === 'eth0.1' && p2.bridge === expect.bridge && p1.vlans.map(v => v.name).join() === 'eth0.2' && !p1.bridge, 'a port takes its bridge and VLAN devices from the VLAN devices that carry its VLAN groups');
+check(p2.vlans.map(v => v.name).join() === `${cpuDev}.1` && p2.bridge === expect.bridge && p1.vlans.map(v => v.name).join() === `${cpuDev}.2` && !p1.bridge, 'a port takes its bridge and VLAN devices from the VLAN devices that carry its VLAN groups');
 check(JSON.stringify(sw0.vlans) === '[{"vid":1,"ports":[{"name":"port2","tagged":false},{"name":"port3","tagged":false},{"name":"port4","tagged":false},{"name":"port5","tagged":false}]},{"vid":2,"ports":[{"name":"port1","tagged":false}]}]', 'VLAN groups list the user ports (the CPU port is left out)', JSON.stringify(sw0.vlans));
 check(swc.ports.filter(p => p.type === 'swconfig').every(p => p.stats && Object.keys(p.stats).length === 0 && p.hardware.driver === 'swconfig' && p.hardware.switch_node === 'swconfig:switch0'), 'swconfig ports have no counters and say which switch they belong to');
 
@@ -199,12 +224,13 @@ console.log('== network: cable test (fixtures: no command runs) ==');
 const cab = read('cable.json');
 // The pairs of a cable-test result as "A:OK,B:OK,...".
 const pairsOf = r => r.pairs?.map(p => `${p.pair}:${p.code}`).join();
-check(cab.lan1.ok && cab.lan1.supported === true && pairsOf(cab.lan1) === 'A:OK,B:OK,C:OK,D:OK', 'an intact cable reads OK on all four pairs', JSON.stringify(cab.lan1));
-check(cab.lan2.ok && pairsOf(cab.lan2) === 'A:OK,B:OK,C:Open Circuit,D:Open Circuit', 'open pairs are reported');
-check(cab.lan3.ok && pairsOf(cab.lan3) === 'A:OK,B:Short within Pair,C:OK,D:OK' && cab.lan3.pairs[1].length_m === 12.5 && cab.lan3.pairs[0].length_m === null, 'a fault is reported with its distance', JSON.stringify(cab.lan3));
-check(!cab.lan4.ok && cab.lan4.supported === false && /does not support cable testing/.test(cab.lan4.error) && !cab.lan4.pairs && cab['lan4-again'].supported === false && cab['lan4-again'].error === cab.lan4.error, 'a PHY that cannot test says so, and is remembered');
-check(!cab.lan5.ok && cab.lan5.supported === null && /did not complete: something odd happened/.test(cab.lan5.error), 'output that is not a result is an error that quotes it');
-const refused = [['conduit', /internal link/, 'eth0'], ['bridge', /not a physical/, 'br-lan'], ['unknown', /not a physical/, 'nosuch'], ['injection', /not valid/, null], ['newline', /not valid/, null], ['number', /not valid/, null], ['none', /not valid/, null]];
+const [c1, c2, c3, c4, c5] = use.cable.map(p => cab[p]);
+check(c1.ok && c1.supported === true && pairsOf(c1) === 'A:OK,B:OK,C:OK,D:OK', 'an intact cable reads OK on all four pairs', JSON.stringify(c1));
+check(c2.ok && pairsOf(c2) === 'A:OK,B:OK,C:Open Circuit,D:Open Circuit', 'open pairs are reported');
+check(c3.ok && pairsOf(c3) === 'A:OK,B:Short within Pair,C:OK,D:OK' && c3.pairs[1].length_m === 12.5 && c3.pairs[0].length_m === null, 'a fault is reported with its distance', JSON.stringify(c3));
+check(!c4.ok && c4.supported === false && /does not support cable testing/.test(c4.error) && !c4.pairs && cab.again.supported === false && cab.again.error === c4.error, 'a PHY that cannot test says so, and is remembered');
+check(!c5.ok && c5.supported === null && /did not complete: something odd happened/.test(c5.error), 'output that is not a result is an error that quotes it');
+const refused = [['conduit', /internal link/, board.conduits[0]], ['bridge', /not a physical/, expect.bridge], ['unknown', /not a physical/, 'nosuch'], ['injection', /not valid/, null], ['newline', /not valid/, null], ['number', /not valid/, null], ['none', /not valid/, null]];
 check(refused.every(([id, re, name]) => cab[id].ok === false && re.test(cab[id].error) && cab[id].port === name && !cab[id].pairs), 'the SoC link, a bridge, an unknown name, a name with shell characters or a line break and missing or wrongly typed arguments are refused before any command (each has a fixture that would read intact), and an invalid name is not echoed', JSON.stringify(refused.map(([id]) => cab[id])));
 
 console.log('== radio: base (real captured state) ==');
@@ -217,7 +243,10 @@ check(rb.radios.every(r => r.survey?.freq === r.live.freq && r.survey.active > 0
 check(rb.radios.every(r => r.antennas?.tx > 0 && r.standards.length && r.channels.length), 'antennas, standards and allowed channels');
 check(rb.radios.every(r => r.channels.some(c => c.freq === r.live.freq)), 'the running channel is in the allowed list');
 check(rb.radios.some(r => r.channels.some(c => c.dfs)) && rb.radios.some(r => r.channels.some(c => c.disabled)), 'DFS and disabled channels flagged');
-check(rb.radios.every(r => /MediaTek/.test(r.hardware?.hardware ?? '')), 'hardware name from iwinfo');
+check(rb.radios.every(r => /MediaTek/.test(r.hardware?.hardware ?? '') && !/0x[0-9a-f]{4}|\[/i.test(r.hardware.hardware)), 'chip name from iwinfo, without its PCI ids', JSON.stringify(rb.radios.map(r => r.hardware?.hardware)));
+// The band a frequency (MHz) belongs to.
+const bandOf = f => (f < 2500 ? '2g' : f < 5925 ? '5g' : f <= 7125 ? '6g' : '60g');
+check(rb.radios.every(r => r.channels.every(c => bandOf(c.freq) === r.band) && bandOf(r.survey.freq) === r.band), 'each radio lists only its own band\'s channels, also on a phy with several radios', JSON.stringify(rb.radios.map(r => [r.band, r.channels.map(c => c.freq)])));
 check(rb.radios.every(r => r.interfaces.length >= 1 && r.interfaces.every(i => i.up && i.ifname && i.bssid)), 'interfaces up with BSSID');
 check(rb.radios.flatMap(r => r.interfaces).filter(i => i.mode === 'ap').every(i => i.bss_status === 'ENABLED' && typeof i.clients === 'number'), 'AP interfaces: BSS status and client count');
 check(rb.radios.flatMap(r => r.interfaces).some(i => i.mode === 'mesh' && i.ssid), 'mesh interface listed with its mesh id');
@@ -227,7 +256,7 @@ const filtered = rb.radios.flatMap(r => r.interfaces).find(i => i.macfilter);
 check(!expect.maclist.length || (filtered && filtered.macfilter.entries === expect.maclist.length && !('maclist' in filtered)), 'MAC filter: only the number of entries', JSON.stringify(filtered?.macfilter));
 
 console.log('== radio: secrets ==');
-const radioScenarios = ['base', 'r-down', 'r-dfs', 'r-channel', 'r-disabled', 'r-newssid', 'r-pci'];
+const radioScenarios = ['base', 'r-down', 'r-dfs', 'r-channel', 'r-disabled', 'r-newssid', 'r-pci', 'r-multiradio'];
 for (const n of radioScenarios) {
   const text = JSON.stringify(rad(n));
   check(!text.includes(expect.canary) && !/"(key|sae_password|r0kh|r1kh|maclist)"/.test(text) && !expect.maclist.some(m => text.includes(m)), `${n}: no key, FT key material or MAC list in the output`);
@@ -235,32 +264,46 @@ for (const n of radioScenarios) {
 
 console.log('== radio: a radio is down ==');
 const rdown = rad('r-down');
-const r1 = radio(rdown, 'radio1');
-check(r1.up === false && r1.interfaces.length === 1 && r1.interfaces[0].up === false && !r1.interfaces[0].ifname, 'radio and its SSID are reported down');
-check(r1.phy === 'phy1' && r1.channels.length > 0 && r1.live === undefined, 'phy found from the device path; capabilities listed, no live data');
-check(radio(rdown, 'radio0').up === true && radio(rdown, 'radio0').live.channel > 0, 'the other radio is unaffected');
+const r1 = radio(rdown, use.radio5g);
+const others = rdown.radios.filter(r => r.name !== use.radio5g);
+check(r1.up === false && r1.interfaces.length === radio(rb, use.radio5g).interfaces.length && r1.interfaces.every(i => i.up === false && !i.ifname), 'radio and its SSID are reported down');
+check(r1.phy === expect.radioPhy[use.radio5g] && r1.channels.length > 0 && r1.channels.every(c => bandOf(c.freq) === '5g') && r1.live === undefined, 'phy found from the device path; capabilities listed, no live data', JSON.stringify([r1.phy, r1.channels.length]));
+check(others.every(r => r.up === true && r.live.channel > 0), 'the other radios are unaffected');
 
 console.log('== radio: DFS availability check ==');
-check(radio(rad('r-dfs'), 'radio1').interfaces[0].bss_status === 'DFS', 'BSS status DFS surfaced');
+check(radio(rad('r-dfs'), use.radio5g).interfaces[0].bss_status === 'DFS', 'BSS status DFS surfaced');
 
 console.log('== radio: channel change ==');
-const ch = radio(rad('r-channel'), 'radio0');
-check(ch.live.channel === 11 && ch.live.freq === 2462 && ch.live.width === 20 && ch.survey.freq === 2462, 'live channel follows the driver while the configuration still says 6', JSON.stringify([ch.live, ch.survey?.freq]));
-check(ch.config.channel === '6', 'configured channel is reported separately');
+const ch = radio(rad('r-channel'), use.radio2g);
+const want = expect.channel;
+check(ch.live.channel === want.live && ch.live.freq === want.freq && ch.live.width === 20 && ch.survey.freq === want.freq, 'live channel follows the driver while the configuration still says the old one', JSON.stringify([ch.live, ch.survey?.freq]));
+check(ch.config.channel === want.config, 'configured channel is reported separately');
 
 console.log('== radio: radio disabled in the configuration ==');
-const dis = radio(rad('r-disabled'), 'radio1');
+const dis = radio(rad('r-disabled'), use.radio5g);
 check(dis.enabled === false && dis.up === false, 'disabled radio reported as such');
 
 console.log('== radio: a new SSID appears in the configuration ==');
-const ns = radio(rad('r-newssid'), 'radio0');
+const ns = radio(rad('r-newssid'), use.radio2g);
 const guest = ns.interfaces.find(i => i.ssid === 'guest');
-check(ns.interfaces.length === 3 && guest && guest.up === false && guest.security === 'Open/None' && guest.networks.join() === 'guest', 'new SSID listed as not running, open, on its network', JSON.stringify(guest));
+check(ns.interfaces.length === radio(rb, use.radio2g).interfaces.length + 1 && guest && guest.up === false && guest.security === 'Open/None' && guest.networks.join() === 'guest', 'new SSID listed as not running, open, on its network', JSON.stringify(guest));
 
 console.log('== radio: a PCIe radio whose UCI path has no platform/ prefix ==');
-const pci = radio(rad('r-pci'), 'radio1');
-check(pci.phy === 'phy1' && pci.channels.length > 0 && pci.antennas && pci.live === undefined, 'the phy is found although the UCI path lacks the platform/ prefix of the sysfs path', JSON.stringify([pci.phy, pci.channels?.length]));
-check(radio(rad('r-pci'), 'radio0').phy === 'phy0', 'the other radio is unaffected');
+const pci = radio(rad('r-pci'), use.radio5g);
+check(pci.phy === expect.radioPhy[use.radio5g] && pci.channels.length > 0 && pci.antennas && pci.live === undefined, 'the phy is found although the UCI path lacks the platform/ prefix of the sysfs path', JSON.stringify([pci.phy, pci.channels?.length]));
+check(radio(rad('r-pci'), use.radio2g).phy === expect.radioPhy[use.radio2g], 'the other radio is unaffected');
+
+console.log('== radio: one phy with three radios ==');
+const multiRadio = rad('r-multiradio');
+const own = [['radio0', [2412, 2437], ['802.11n', '802.11ax', '802.11be'], 2, 2437], ['radio1', [5180, 5500], ['802.11n', '802.11ac', '802.11ax', '802.11be'], 3, 5180], ['radio2', [5955, 6135], ['802.11ax', '802.11be'], 4, 6135]];
+for (const [name, freqs, standards, streams, inUse] of own) {
+  const r = radio(multiRadio, name);
+  check(r.channels.map(c => c.freq).join() === freqs.join() && r.standards.join() === standards.join() && r.antennas?.tx === streams && r.antennas.rx === streams && r.caps.streams === streams,
+    `${name}: only its own channels, standards and antennas`, JSON.stringify([r.channels.map(c => c.freq), r.standards, r.antennas]));
+  check(r.survey?.freq === inUse && r.survey.active === inUse && r.hardware.hardware === 'MediaTek MT7996E', `${name}: the survey of its own channel and the chip name without ids`, JSON.stringify([r.survey, r.hardware.hardware]));
+}
+const scans = read('scan.json');
+check(own.every(([name], i) => scans[name].ok && scans[name].neighbors.map(n => n.freq).join() === String([2412, 5500, 5955][i])), 'a scan lists only the neighbors of the radio\'s own band', JSON.stringify(Object.values(scans).map(s => s.neighbors?.map(n => n.freq) ?? s.error)));
 
 console.log('== mesh: base (real captured state) ==');
 const mb = mesh('base');
@@ -388,6 +431,15 @@ check(le.system.length === 0 && le.kernel.length === 0, 'empty logs give empty l
 const big = lgs('l-big'), fewer = Math.max(1, Math.floor((lb.system.length - 1) * 0.6));
 check(big.limit === fewer && big.system.length === fewer && big.system.at(-1).message === lb.system.at(-1).message, 'a system log over the output cap is asked for again with fewer lines, newest kept, and the limit says how many', JSON.stringify([big.limit, big.system.length, fewer]));
 check(big.kernel.length === lb.kernel.length, 'a kernel log over the output cap is read again through tail', JSON.stringify([big.kernel.length, lb.kernel.length]));
+
+console.log('== sensors: fans and throttling (fake sysfs trees) ==');
+const sens = n => read(`${n}.flab.sensors.json`);
+const sf = sens('s-fan'), st = sens('s-throttle');
+check(sf.sensors.map(s => s.name).join() === 'cpu-thermal,mt7996_phy0.0' && sf.sensors[1].throttling === false, 'the thermal zone is reported once (not also its hwmon twin) and a radio with throttle state 0 does not throttle', JSON.stringify(sf.sensors));
+check(JSON.stringify(sf.fans.map(f => [f.name, f.rpm, f.pwm])) === '[["pwmfan",2400,150]]', 'a fan with its tachometer and PWM drive', JSON.stringify(sf.fans));
+check(sf.cooling.map(c => `${c.type}:${c.fan}:${c.cur}/${c.max}`).join() === 'pwm-fan:true:2/3,mt7996_phy0.0:false:0/99', 'cooling devices say which is a fan', JSON.stringify(sf.cooling));
+check(st.sensors.find(s => s.name === 'mt7996_phy0.1')?.throttling === true, 'a non-zero throttle state is throttling', JSON.stringify(st.sensors));
+check(JSON.stringify(st.fans.map(f => [f.name, f.rpm, f.pwm])) === '[["case-fan",null,80],["tach",900,null]]', 'a fan without a tachometer and one without a PWM control', JSON.stringify(st.fans));
 
 if (failed) { console.log(`\n${failed} check(s) FAILED`); process.exit(1); }
 console.log('\nall Network / Wi-Fi radio backend checks passed');

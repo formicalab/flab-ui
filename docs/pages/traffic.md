@@ -12,7 +12,8 @@ option group.
 ## Live tab
 Reads `flab.network status` and netifd's interface dump, the same calls and the same rate tracker as the Ethernet ports page
 (`network/shared.js`, `network/util.js`), so a counter sampled by one page serves the other, and `flab.traffic status` for the
-connection count (optional: without the plugin the tab still works and is the only one). No counter is read a second time.
+connection count, the offload state and the Wi-Fi station counters (optional: without the plugin the tab still works and is
+the only one).
 - **Interfaces** (`model.deviceRows`): every device `flab.network` reports, once each: Ethernet ports, the CPU conduit of a
   switch, bridges, their members (wired, Wi-Fi with the SSID, VLAN) and VLAN devices. They come from the router on every
   poll, with the logical interface names (`wan`, `lan`) from the interface dump. A PPPoE or tunnel device that
@@ -20,11 +21,19 @@ connection count (optional: without the plugin the tab still works and is the on
   runs on, which is listed.
 - **WAN**: the interfaces that are up and have a default route (IPv4 or IPv6); a router without one falls back to an interface
   named `wan`. The row that carries it is the L3 device when it is listed, else the device it runs on (`pppoe-wan` runs on
-  `eth1.1036`); links that share a device are listed once and the row is marked WAN and sorts first.
+  `eth1.1036`); links that share a device are listed once. Its figures come from the physical port under it (`eth1`) when it
+  is a VLAN device: with hardware offload, forwarded traffic bypasses the CPU and the VLAN device counts only a small part of
+  it, the port all of it (with the port's other VLANs, which the card says). Both rows are marked WAN and sort first.
 - **Table**: link state and speed (an unplugged port is neutral gray, not red), download and upload in line units
   (Mbit/s), a sparkline of both directions (60 samples), the share of the link speed the busier direction uses, and the
   counters since boot. A bridge, a VLAN device and the CPU conduit repeat what the ports under them carry, so they are
-  dimmed and left out of the totals. A long list draws its first 40 rows with a "Show all" button.
+  dimmed and left out of the totals. A long list draws its first 40 rows with a "Show all" button. With hardware offload
+  or WED (`offload_hw`), a note says that VLAN and bridge rows miss offloaded traffic.
+- **Wi-Fi with WED**: WED hands frames to the radio past the Wi-Fi interfaces, which then count little of it. `status`
+  returns each client's byte counters from hostapd (`stations`), and those Wi-Fi rows' rates are the sum of what the
+  stations moved between polls (`model.stationTotals`; a station that joins or reconnects adds nothing that poll);
+  "since boot" becomes the bytes of the connected clients. Without WED, and for a mesh interface (no hostapd), the
+  interface counters are used.
 - **Stat cards**: WAN throughput (and which device carries it), all interfaces (ports, Wi-Fi and other members that count; routed
   traffic is counted on both sides, and the card says so), the busiest interface, the connection count against the limit
   (amber from 80%, red from 95%) and what the WAN device moved since boot.
@@ -143,7 +152,8 @@ table) and `settings-model.js` (pure: draft, validation, effects, the UCI plan, 
 `flab.traffic` only reads the router. Its ACL fragment (`rpcd/acl.d/flab-traffic.json`) grants its six methods and `uci get` and
 `changes` on `nlbwmon` under `read`, and the `uci` write methods on `nlbwmon` under `write`. Live throughput is not here: it is the
 counters `flab.network` already reads.
-- `status`: `conntrack`, `count`, `max`, `acct`, `nlbw`, `nlbwmon_running`, `offload`.
+- `status`: `conntrack`, `count`, `max`, `acct`, `nlbw`, `nlbwmon_running`, `offload`, `offload_hw`, `stations`
+  (`{ ifname: { mac: [rx_bytes, tx_bytes] } }` with WED, else null).
 - `connections` (`q`, `limit`, `sort`, `proto`, `scope`): streams `/proc/net/nf_conntrack`, analyzing at most 20000 lines and
   stopping after 3 s so a huge table does not hold up rpcd. `total`, `parsed`, `truncated` and `matched` say what was covered,
   `entries` are the first `limit` sorted matches, `names` the addresses they mention, `aggregates` the counts per protocol and

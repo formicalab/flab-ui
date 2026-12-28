@@ -414,6 +414,7 @@ function keysOf(r) {
 
 // The kernel's names for route protocols, as numbers: a route read back may carry either.
 const PROTOCOL_NUMBERS = { unspec: '0', kernel: '2', boot: '3', static: '4', ra: '9', dhcp: '16', bird: '192' };
+// A number, or a name that is not listed, stays as it is.
 const protocolNumber = p => PROTOCOL_NUMBERS[p] ?? String(p ?? '');
 
 // A test of kernel routes against a configured route's full identity (not just its destination). What the configured route alone decides

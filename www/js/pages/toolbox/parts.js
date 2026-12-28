@@ -4,11 +4,8 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { AuthError } from '../../core/ubus.js';
-import { accordion, accordionItem, alert, spinner } from '../../core/ui.js';
+import { accordion, accordionItem, alert, spinner, tr } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
-
-// Translates a string; nodes pass through.
-const tr = v => (typeof v === 'string' ? t(v) : v);
 
 // Puts nodes (or text) in the {name} places of a translated sentence, so its word order can change with the language.
 export const rich = (text, parts) => text.split(/\{(\w+)\}/).map((part, i) => (i % 2 ? parts[part] ?? `{${part}}` : part));

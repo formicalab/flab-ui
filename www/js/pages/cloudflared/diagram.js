@@ -5,6 +5,7 @@ import { t, tn } from '../../core/i18n.js';
 import { svgEl } from '../../core/dom.js';
 import { packets } from '../../core/packets.js';
 
+// SVG text does not truncate by itself: at most `n` characters, the last one an ellipsis; '' for null.
 const trunc = (s, n) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : (s ?? ''));
 
 // The <svg> for a flab.cloudflared status reply (layout in the file header); links are dashed and red while down.

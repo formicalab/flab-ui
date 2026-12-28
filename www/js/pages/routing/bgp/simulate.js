@@ -23,6 +23,7 @@ function choose(data, prefix, down, merge) {
   return { peers: new Set(tied.map(c => c.peer)), local: false, lost: false };
 }
 
+// Set equality.
 const same = (a, b) => a.size === b.size && [...a].every(x => b.has(x));
 
 // One row per learned prefix: { prefix, offers: Map peer -> path, now: Set, after: Set, status } with status 'same',

@@ -18,6 +18,7 @@ const ROLE_TEXT = {
 };
 const TABLE_ICON = { main: 'list-ul', local: 'router', default: 'archive', 220: 'shield-lock' };
 
+// `name` is a routing table's name or number; all other tables share one icon.
 export const tableIcon = name => TABLE_ICON[name] ?? 'diagram-3';
 
 // The rules that send lookups to the table, as links that show the rule.

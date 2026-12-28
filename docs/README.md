@@ -9,7 +9,7 @@ How flab-ui is built, how each page works and how it is tested. For what flab-ui
 - [Backend](backend.md): the rpcd plugins, their ACL fragments, the shared ucode modules and the backend rules.
 - [Pages](pages/README.md): what every page shows and edits, and how it works.
 - [Package](package.md): the unmerged feed definition, what it installs, how to build it, the package script
-  (build, deploy, remove, release), submission requirements and the license.
+  (sync, deploy, remove, check, release), submission requirements and the license.
 - [Development](development.md): how to add a page, implementation notes and coding conventions.
 - [Testing](testing.md): the test suites, what each covers and how to run it.
 

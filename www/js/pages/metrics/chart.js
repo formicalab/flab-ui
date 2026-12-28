@@ -17,6 +17,7 @@ export function fmtMetricValue(v, unit) {
   if (unit === 's') return fmtDur(Math.round(v));
   if (unit === '%') return `${v.toFixed(1)}%`;
   if (unit === 'C') return `${v.toFixed(1)} °C`;
+  if (unit === 'rpm') return `${Math.round(v)} rpm`;
   if (unit === 'V') return `${v.toFixed(1)} V`;
   if (unit === 'Hz') return `${v.toFixed(1)} Hz`;
   if (unit === 'W') return `${v.toFixed(0)} W`;

@@ -160,6 +160,7 @@ function unit_of(file) {
 	if (file == 'if_packets.rrd') return 'pkt/s';
 	if (file == 'if_errors.rrd' || file == 'if_dropped.rrd') return 'err/s';
 	if (match(file, /^temperature-/)) return 'C';
+	if (match(file, /^fanspeed-/)) return 'rpm';
 	if (match(file, /^voltage-/)) return 'V';
 	if (match(file, /^frequency-/)) return 'Hz';
 	if (match(file, /^timeleft-/)) return 's';
@@ -172,7 +173,7 @@ function unit_of(file) {
 
 // The series name of an RRD file: its name without ".rrd" and the type prefix.
 function label_of(file) {
-	return replace(replace(file, /\.rrd$/, ''), /^percent-|^memory-|^temperature-/, '');
+	return replace(replace(file, /\.rrd$/, ''), /^percent-|^memory-|^temperature-|^fanspeed-/, '');
 }
 
 // Combines multiple single-column RRDs (e.g. memory-*.rrd or percent-*.rrd) into one multi-series chart.

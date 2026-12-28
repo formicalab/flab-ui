@@ -29,6 +29,7 @@ const ADVICE = {
 };
 
 const BAR = { good: 'bg-success', fair: 'bg-warning', weak: 'bg-danger' };
+// Points are shown with at most one decimal.
 const round = n => Math.round(n * 10) / 10;
 
 // The parts of one rating as segments as wide as their maximum, filled by the points earned.
@@ -36,6 +37,7 @@ const scoreBar = rating => h('div', { className: 'ipsec-scorebar', role: 'img', 
   rating.parts.map(p => h('div', { className: 'ipsec-seg', style: `flex-basis:${p.max}%`, title: `${t(p.label)}: ${t('{score}/{max} pts', { score: round(p.score), max: p.max })}` },
     h('div', { className: BAR[p.level] ?? 'bg-primary', style: `width:${p.max ? p.score / p.max * 100 : 0}%` }))));
 
+// A score bar, grade and lost points for each connection, with the key to the numbered parts.
 function scoresCard(data) {
   return h('div', { className: 'card ipsec-scores' },
     cardHead({ iconName: 'shield-check', title: t('Where each tunnel wins and loses points'), subtitle: t('Seven parts, 100 points; hover a part for its name') }),
@@ -55,6 +57,7 @@ const lostText = rating => {
   return short.length ? t('Points lost: {list}', { list: short.join(', ') }) : t('No points lost.');
 };
 
+// The advice grouped by change across the connections (orphans left out), with the largest gain in points and the lowest score reached.
 function raiseCard(data) {
   const changes = new Map();
   for (const c of data.connections) {
@@ -64,9 +67,11 @@ function raiseCard(data) {
       changes.get(change.id).push({ conn: c, ...change });
     }
   }
-  const list = [...changes].sort((a, b) => b[1][0].gain - a[1][0].gain);
+  // The largest gain a change brings to any of its connections, as shown; the changes are listed by it.
+  const gainOf = hits => Math.max(...hits.map(x => x.gain));
+  const list = [...changes].sort((a, b) => gainOf(b[1]) - gainOf(a[1]));
   const item = ([id, hits]) => {
-    const gain = Math.max(...hits.map(x => x.gain));
+    const gain = gainOf(hits);
     const worst = hits.reduce((a, x) => (x.score < a.score ? x : a));
     return h('li', { className: 'list-group-item d-flex flex-wrap align-items-center gap-3 ipsec-advice' },
       badge(t('+{n} pts', { n: gain }), 'success'),
@@ -79,6 +84,7 @@ function raiseCard(data) {
       : h('div', { className: 'card-body' }, muted(t('Every connection has the highest score.'))));
 }
 
+// The scoring rules and grade thresholds, folded away; `state` remembers whether the fold is open.
 function modelCard(state) {
   return h('div', { className: 'card' }, h('div', { className: 'card-body' },
     fold(state, 'score-model', t('How the score is calculated'), h('div', { className: 'mt-3' },
@@ -88,6 +94,7 @@ function modelCard(state) {
       h('p', { className: 'text-secondary mb-0' }, t('Grades: A+ ≥ 95, A ≥ 85, B ≥ 70, C ≥ 50, otherwise D. The negotiated algorithms are rated; weaker algorithms that the configuration also offers are listed as warnings.'))), '')));
 }
 
+// The content of the Security view; without connections only the model card (the other entries are null).
 export function securityCards(data, state) {
   return [data.connections.length ? scoresCard(data) : null, data.connections.length ? raiseCard(data) : null, modelCard(state)];
 }

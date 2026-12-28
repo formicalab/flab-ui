@@ -16,6 +16,7 @@ export const replyText = (reply, fallback) => (reply?.key ? t(reply.key, reply.v
 
 // Soft pill. kind: '' | success | warning | danger | info. Tabler's "light" badge variants give the tint in both color schemes.
 const BADGE = { success: 'bg-success-lt', warning: 'bg-warning-lt', danger: 'bg-danger-lt', info: 'bg-info-lt' };
+// `text` may be a string (translated) or nodes; `title` is a translation key.
 export const badge = (text, kind = '', title = '') => h('span', { className: `badge ${BADGE[kind] ?? 'bg-secondary-lt'}`, title: title ? t(title) : '' }, tr(text));
 
 // Subtle pill shown in the header of editable sections that save through the pending-changes bell with UCI rollback.

@@ -27,7 +27,7 @@ function facts(b, id) {
     if (!b.stp) return [];
     return [
       [t('Bridge ID'), mono(b.bridge_id ?? '–')],
-      [t('Role'), b.is_root ? t('This bridge is the root') : t('Not the root: root port {port}, path cost {cost}', { port: b.root_port_name ?? b.root_port, cost: b.root_path_cost })],
+      [t('Role'), b.stp_userspace ? t('Not reported: spanning tree runs in user space') : b.is_root ? t('This bridge is the root') : t('Not the root: root port {port}, path cost {cost}', { port: b.root_port_name ?? b.root_port, cost: b.root_path_cost })],
       [t('Priority'), t('{priority} (lower wins)', { priority: b.priority })],
       [t('Timers'), timersText(b)],
     ];
@@ -48,7 +48,7 @@ function facts(b, id) {
 function summary(b, id, ports, wireless) {
   if (id === 'ports') return [badge(tn('{n} port', '{n} ports', ports)), wireless ? badge(t('{n} wireless', { n: wireless })) : null, b ? badge(t('{n} of {total} linked', { n: b.members.filter(m => m.carrier).length, total: b.members.length }), 'success') : null];
   if (!b) return [];
-  if (id === 'stp') return [b.stp ? badge(b.is_root ? t('root') : t('not root'), b.is_root ? 'success' : 'info') : badge(t('off'), 'warning')];
+  if (id === 'stp') return [!b.stp ? badge(t('off'), 'warning') : b.stp_userspace ? badge(t('on'), 'success') : badge(b.is_root ? t('root') : t('not root'), b.is_root ? 'success' : 'info')];
   if (id === 'vlan') return [b.vlan_filtering ? badge(t('VLAN filtering on'), 'info') : badge(t('no VLAN filtering')), badge(t('{n} MACs', { n: fmtNum(b.macs) }))];
   if (id === 'multicast') return [onOff(b.igmp_snooping, t('IGMP snooping on'), t('IGMP snooping off'))];
   if (id === 'packet') return [badge(`MTU ${b.mtu ?? '–'}`)];

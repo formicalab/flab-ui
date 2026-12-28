@@ -31,6 +31,7 @@ const DOMAIN_RE = /^(\*\.)?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9](
 
 // Survives the redraw of every poll: a running renew or abort and its outcome, and the open profile drawer.
 const acmeState = { busy: false, result: null, drawer: null, active: null };
+// An open profile drawer counts as busy, so that the page does not poll under it.
 export const certsBusy = () => acmeState.busy || Boolean(acmeState.drawer?.isOpen());
 
 // Days left until expiry, red when expired or within a week, amber within 30 days.

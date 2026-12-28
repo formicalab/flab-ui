@@ -33,6 +33,7 @@ const fromTo = (a, b, fromFallback = 'router', toFallback = 'router') => h('div'
 
 // Packets and bytes seen, and a live rate while something is flowing (a pulsing status dot colored by rule verdict).
 const HIT_DOT = { ACCEPT: 'green', REJECT: 'red', DROP: 'secondary' };
+// A rule without counters (unsaved, removed, disabled or not loaded) shows a note or a dash instead.
 function hitsCell(r) {
   if (r.pending || r.removed) return muted(r.removed ? '–' : t('not saved yet'));
   if (!r.hits) return muted(r.enabled ? t('not loaded') : '–');

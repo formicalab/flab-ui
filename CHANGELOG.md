@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.32 - 2026-12-28
+
+### The GL-BE14000, and Traffic Figures That Count Offloaded Traffic
+
+flab-ui is now developed on a GL-BE14000 (two switches, SFP, one Wi-Fi 7 chip with three radios, a fan). Hardware is detected, so other boards, including the GL-MT6000, behave as before.
+
+- **Traffic:** hardware offload forwards most traffic past the CPU, so VLAN, PPPoE and Wi-Fi interfaces counted only a small part of it. The WAN is now measured on the port under its VLAN, and with WED the Wi-Fi rows, *All interfaces* and the Radios page's networks are measured from the connected clients.
+- **Wi-Fi radios:** on a chip that shares one phy between several radios, each radio shows only its own channels, survey, scan results, standards and antennas.
+- **Temperatures:** fans have their own gauge (speed and level), and a running fan no longer counts as throttling. Idle MediaTek radios are no longer shown as *Hot*.
+- **Overview and header:** load averages for 1, 5 and 15 minutes, as `uptime` shows them; the busy share is in the *CPU usage* card.
+- **Spanning tree:** STP run by `ustpd` is shown as on, without claiming a root bridge or port roles.
+- **Ethernet ports and devices:** each switch port names the right PHY (none for an SFP cage), and a device learned in several VLANs is listed once.
+- **Metrics:** fan speed has its unit.
+
 ## 0.2.31 - 2026-12-26
 
 ### Firewall: Everything Happens Inside the Router

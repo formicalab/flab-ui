@@ -65,6 +65,7 @@ function confirmSave(base, draft) {
 
 // What the review's Show button does, set by the page (it opens the item in the drawer).
 let jumpHandler = null;
+// `fn(key)` gets the key of the change whose Show button was pressed.
 export const onJump = fn => { jumpHandler = fn; };
 
 // The editor: the draft, the review banner, saving and discarding (core/editpage.js).

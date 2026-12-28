@@ -14,6 +14,7 @@ const HUB = { x: 8, w: 150 };
 const PILL = { x: 320, w: 190, h: 40 };
 const SITE = { x: 650, w: 222 };
 
+// SVG text neither wraps nor truncates: at most `n` characters, the last one an ellipsis.
 const clip = (text, n) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 
 const text = (x, y, value, { size = 12, weight = 400, fill = 'var(--tblr-body-color)', anchor = 'middle' } = {}) =>

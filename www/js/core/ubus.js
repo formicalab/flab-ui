@@ -44,6 +44,7 @@ let meta = (() => {
   const now = Date.now();
   return { user: null, timeoutS: SESSION_TIMEOUT_S, maxAgeS: SESSION_MAX_AGE_S, startedAt: now, lastAt: now };
 })();
+// Keeps the session's user and timing across a reload of the page.
 const saveMeta = () => globalThis.sessionStorage?.setItem('sessionMeta', JSON.stringify(meta));
 
 // Raised when the session is gone (expired or destroyed); the shell answers by showing the sign-in screen, so pages let it propagate.
@@ -62,6 +63,7 @@ export const hasSession = () => Boolean(sid);
 // The user name recorded at sign-in, or null when unknown or signed out.
 export const sessionUser = () => (sid ? meta?.user ?? null : null);
 
+// `code` is the JSON-RPC error code or the ubus status that showed the target is missing.
 const unavailable = (message, code) => {
   const error = new UnavailableError(message);
   error.code = code;

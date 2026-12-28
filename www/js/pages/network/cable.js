@@ -90,6 +90,7 @@ function summary(p, pairs) {
   return t('At least one pair has a fault; the lengths are measured from this port.');
 }
 
+// Why a test gave no result: the reply's message, translated, or a generic one.
 const failureText = res => (res?.key ? t(res.key, res.vars) : res?.error ? t(res.error) : t('The test failed.'));
 
 // The result panel of port `p` (under its row), or null when it has not been tested or the result was closed.

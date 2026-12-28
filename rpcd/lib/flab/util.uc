@@ -253,6 +253,16 @@ export function num(v) {
 	return (v == null || v == '') ? null : +v;
 };
 
+// The byte counters of the stations in a hostapd get_clients reply's `clients`, { mac: [rx, tx] } as the access point
+// counts them; they include traffic offloaded past the Wi-Fi netdev (WED).
+export function station_bytes(clients) {
+	let out = {};
+	for (let mac, c in clients)
+		if (c.bytes)
+			out[lc(mac)] = [ c.bytes.rx, c.bytes.tx ];
+	return out;
+};
+
 // The first running instance of the procd service `name` ({ pid, respawn_count, ... }), or null. `conn` is a ubus connection
 // (or null when connecting failed).
 export function procd_instance(conn, name) {

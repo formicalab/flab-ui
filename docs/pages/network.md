@@ -30,14 +30,14 @@ The Ethernet ports as hardware, to read and to change: a page of its own (`netwo
   uses now (a link above 90% is also a finding in the banner) and, when the linked user ports could send more than it carries, how many times it is
   oversubscribed (for example five 2.5 Gbit/s ports into a 2.5 Gbit/s CPU port). The hardware column gives each switch port's
   number. A switch's CPU port and the SoC MAC behind it come from the device tree (`ports/port@N` with an `ethernet`
-  property, matched to the MAC by phandle); a port has an external PHY when its node has a `phy-handle`, otherwise the
-  switch's internal one. Nothing is assumed about the chips: the line and the rows are computed from the router's data, so any
+  property, matched to the MAC by phandle). Nothing is assumed about the chips: the line and the rows are computed from the router's data, so any
   hardware is described the same way.
 - **Hardware** (when known): the PHY chip (driver name, ID, MDIO address and bus), the switch chip (from the
   device tree of the DSA switch node), the SoC Ethernet MAC, the kernel driver and bus, and the medium, read with
   `ethtool`, `/sys/class/mdio_bus` and the device tree. `ethtool` is optional: without it the driver comes from
   sysfs and the switch is still found from the device tree. The SoC MAC that only feeds a switch is shown as the CPU
-  link, not as a port, and a DSA port keeps the switch's internal PHY rather than a SoC-bus PHY with the same address.
+  link, not as a port. A DSA port's PHY is the one its device-tree `phy-handle` names, else the switch's internal PHY at
+  the port's address (never a SoC-bus PHY with the same address); an SFP cage gets none.
 - **Error breakdown**: a port with errors or drops gets a Details button that opens a panel under it (it
   stays open across refreshes): the non-zero kernel counters with an explanation of each, the driver's own
   error counters (`ethtool -S`, error-like names only), recent system-log lines that mention the port, and

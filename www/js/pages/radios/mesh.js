@@ -101,6 +101,7 @@ function bridgeNote(n, link) {
   const rootMac = bridgeMac(b.root_id);
   const via = root ? (n.peers ?? []).find(p => sameDevice(p.mac, rootMac)) : null;
   const bridge = h('b', {}, b.name);
+  if (b.stp_userspace) return alert('info', 'info-circle', null, fill(t('This mesh port is a member of {bridge}.'), { bridge }), null, { className: 'mb-0' });
   return alert('info', 'info-circle', null,
     root
       ? fill(t('This mesh port is the root port of {bridge}: the spanning-tree root bridge {root} is reached through the mesh{via}, path cost {cost}.'),

@@ -17,6 +17,9 @@ export const fmtBytes = n => {
 // Bytes per second, e.g. "12.3 KiB/s".
 export const fmtBps = n => n == null ? '–' : `${fmtBytes(n)}/s`;
 
+// The load averages of `system info` (1, 5 and 15 minutes, fixed point with 65536 = 1) as `uptime` shows them.
+export const fmtLoad = load => load.map(l => (l / 65536).toFixed(2)).join(' · ');
+
 // Days/hours/minutes for long spans, e.g. "4d 2h 48m".
 export const fmtDur = s => {
   const d = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);

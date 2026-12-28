@@ -42,6 +42,8 @@ const treeLink = (text, peers) => h('div', { className: 'vstack gap-2 text-cente
 export function stpDiagram(b, mesh) {
   if (!b.stp) return h('div', { className: 'bl-stp off text-secondary' }, t('Spanning tree is disabled: the bridge forwards on every linked port and cannot detect loops.'));
   const me = treeNode('diagram-2', b.name, h('div', { className: 'font-monospace small text-break' }, b.bridge_id), true);
+  if (b.stp_userspace) return h('div', { className: 'bl-stp vstack gap-2' }, me,
+    h('div', { className: 'text-secondary' }, t('Spanning tree runs in user space (ustpd): the kernel does not record the root bridge or the port roles.')));
   if (b.is_root) {
     const peers = b.members.flatMap(m => (mesh.get(m.name)?.peers ?? []).map(p => ({ ...p, port: m.name })));
     const note = h('div', { className: 'text-secondary' }, t('This bridge is the spanning-tree root: all other bridges reach the network through it.'));
@@ -65,7 +67,7 @@ export function stpDiagram(b, mesh) {
 // The badges that say how the bridge is now: up, its spanning-tree role, VLAN filtering and a topology change.
 export const bridgeBadges = b => [
   badge(b.up ? (b.carrier ? t('up') : t('up · no carrier')) : t('down'), b.up && b.carrier ? 'success' : b.up ? 'warning' : 'danger'),
-  b.stp ? badge(b.is_root ? t('STP root') : t('STP: not root'), b.is_root ? 'success' : 'info') : badge(t('STP off'), 'warning'),
+  !b.stp ? badge(t('STP off'), 'warning') : b.stp_userspace ? badge(t('STP on'), 'success') : badge(b.is_root ? t('STP root') : t('STP: not root'), b.is_root ? 'success' : 'info'),
   b.vlan_filtering ? badge(t('VLAN filtering'), 'info') : null,
   b.topology_change ? badge(t('topology change'), 'warning') : null,
 ];
@@ -76,7 +78,7 @@ export const filteringValue = b => (b.vlan_filtering ? h('span', {}, onOff(true)
 export const vlanDevicesValue = b => (b.vlans?.length ? h('span', { className: 'badge-list' }, b.vlans.map(v => badge(`${v.name} (${v.vid})`, v.up ? 'success' : 'danger'))) : muted(t('none')));
 export function bridgeRates(b) {
   const rate = traffic(b.name);
-  return [icon('arrow-down', 12), fmtLine(rate.rxNow), '  ', icon('arrow-up', 12), fmtLine(rate.txNow)];
+  return h('span', {}, icon('arrow-down', 12), fmtLine(rate.rxNow), '  ', icon('arrow-up', 12), fmtLine(rate.txNow), muted(` ${t('(without hardware-offloaded traffic)')}`));
 }
 
 // The facts of the bridge's configuration and live traffic; the STP rows only appear when STP is on.
@@ -111,7 +113,7 @@ export function memberLine(m) {
   return h('div', { className: 'bl-member-line d-flex flex-wrap align-items-center gap-1 column-gap-2 text-secondary small' },
     bp ? badge(t(bp.state_name), stpKind(bp.state_name)) : null, bp?.role ? h('span', {}, t(STP_ROLE[bp.role])) : null, bp ? h('span', {}, t('cost {cost}', { cost: bp.path_cost })) : null,
     h('span', {}, t('{n} MACs', { n: fmtNum(m.macs) })),
-    m.carrier ? h('span', {}, icon('arrow-down', 12), fmtLine(rate.rxNow), ' ', icon('arrow-up', 12), fmtLine(rate.txNow)) : null);
+    m.carrier ? h('span', {}, icon('arrow-down', 12), fmtLine(rate.rxNow), ' ', icon('arrow-up', 12), fmtLine(rate.txNow), m.kind === 'wifi' ? muted(` ${t('(without hardware-offloaded traffic)')}`) : null) : null);
 }
 
 // One member port: link, then its line.

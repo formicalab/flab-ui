@@ -15,7 +15,7 @@
 import { optional, ubus } from '../../core/ubus.js';
 import { pauseControl, searchControl, selectControl, tabsControl } from '../../core/controls.js';
 import { loadWired } from '../network/shared.js';
-import { liveView } from './live.js';
+import { liveView, recordStations } from './live.js';
 import { connectionsView } from './connections.js';
 import { offloadView } from './offload.js';
 import { usageView } from './usage.js';
@@ -80,6 +80,7 @@ async function load() {
   forced = false;
   if (state.tab === 'live') {
     const [wired, status] = await Promise.all([loadWired(), optional(ubus('flab.traffic', 'status'))]);
+    recordStations(status?.stations);
     return { tab: 'live', wired, status };
   }
   const key = state.tab === 'connections' ? JSON.stringify([state.q, state.proto, state.scope, state.sort, state.limit]) : state.tab === 'usage' ? state.period : state.tab;

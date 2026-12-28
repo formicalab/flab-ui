@@ -12,6 +12,7 @@
 // The live interface list comes from flab.network status and netifd's interface dump (see network/shared.js).
 import { fmtBytes, fmtNum, fmtSpan } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
+import { stationBytes } from '../../core/stations.js';
 
 //#region Thresholds
 
@@ -84,6 +85,18 @@ export function deviceRows(net, ifs) {
   return [...rows.values()];
 }
 
+// The rows with the Wi-Fi ones that have station counters marked (`clients`: the number connected) and their since-boot
+// bytes replaced by the sum of the connected stations', as the interface's own miss offloaded traffic.
+export function withStations(rows, stations) {
+  if (!stations) return rows;
+  return rows.map(r => {
+    const list = r.kind === 'wifi' && Object.hasOwn(stations, r.name) ? stations[r.name] : null;
+    if (!list) return r;
+    const [rxBytes, txBytes] = stationBytes(list);
+    return { ...r, clients: Object.keys(list).length, rxBytes, txBytes };
+  });
+}
+
 // The kinds whose traffic is counted in the totals: a bridge, a VLAN device and the CPU conduit carry what their
 // ports already carry.
 const LEAF = new Set(['port', 'wifi', 'other']);
@@ -101,10 +114,21 @@ export function orderRows(rows, wan) {
   return [...rows].sort((a, b) => rank(a) - rank(b) || natural(a.name, b.name));
 }
 
+// The physical port a VLAN device (or a stack of them) runs on, else `name` itself. Hardware offload forwards past
+// the CPU, so a VLAN device counts little of what it carries; the port's counters count all of it. A CPU conduit is not
+// taken: it also carries the LAN.
+function physicalPort(name, rows) {
+  const by = new Map(rows.map(r => [r.name, r]));
+  let row = by.get(name);
+  while (row?.kind === 'vlan' && ['port', 'vlan'].includes(by.get(row.parent)?.kind)) row = by.get(row.parent);
+  return row?.kind === 'port' ? row.name : name;
+}
+
 // The WAN links: the interfaces that are up and have a default route (IPv4 or IPv6), or else one called "wan", as
-// [{ iface, l3, device, row }]. `row` is the tracked device that carries the link: the L3 device (pppoe-wan, eth0) when
-// the page tracks it, else the device it runs on (eth1.1036); null when neither is tracked. Links that share a
-// device are listed once.
+// [{ iface, l3, device, row, counters }]. `row` is the tracked device that carries the link: the L3 device (pppoe-wan,
+// eth0) when the page tracks it, else the device it runs on (eth1.1036); null when neither is tracked. `counters` is the
+// row whose traffic figures are the WAN's: the port under a VLAN row (see physicalPort). Links that share a device are
+// listed once.
 export function wanLinks(ifs, rows) {
   const names = new Set(rows.map(r => r.name));
   // True when the interface has an IPv4 or IPv6 default route (a route with prefix length 0).
@@ -118,7 +142,7 @@ export function wanLinks(ifs, rows) {
     const key = row ?? `${i.interface}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ iface: i.interface, l3: i.l3_device ?? null, device: i.device ?? null, row });
+    out.push({ iface: i.interface, l3: i.l3_device ?? null, device: i.device ?? null, row, counters: row && physicalPort(row, rows) });
   }
   return out;
 }

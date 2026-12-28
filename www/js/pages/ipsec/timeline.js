@@ -20,6 +20,7 @@ function events(conn) {
   return out;
 }
 
+// The timeline of those renewals (layout in the file header), or null when no connection has one ahead.
 export function rekeyCard(conns) {
   const rows = conns.map(c => [c, events(c)]).filter(([, list]) => list.length);
   if (!rows.length) return null;

@@ -108,7 +108,7 @@ async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], m
     }),
     './login.js': await synthetic({ showLogin: callback => { onLogin = callback; app.replaceChildren('LOGIN'); } }),
     './freshness.js': await synthetic({ ensureCurrent: async () => false }),
-    './format.js': await synthetic({ fmtDur: () => '', fmtInterval: ms => (ms > 0 ? `${Math.round(ms / 1000)}s` : '') }),
+    './format.js': await synthetic({ fmtDur: () => '', fmtInterval: ms => (ms > 0 ? `${Math.round(ms / 1000)}s` : ''), fmtLoad: () => '' }),
     './prefs.js': await synthetic({
       REFRESH_CHOICES: [3000, 5000, 10000, 30000, 60000],
       getRefreshOverride: () => null,

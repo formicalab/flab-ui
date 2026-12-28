@@ -33,8 +33,8 @@ A browser script opens Edge with `launchBrowser()` (`tests/pw-helpers.mjs`), whi
   deliberately on a real router with alternate management access.
 - Temporary sessions use grants from the checkout's ACL JSON, not the installed fragments. A package that omitted an ACL can still pass; verify
   package contents and a normal login on a fresh image separately.
-- Fixtures and `ucode -c` do not establish compatibility with every board, ucode version or optional daemon. The hardware baseline is one GL-MT6000;
-  browser automation uses Edge.
+- Fixtures and `ucode -c` do not establish compatibility with every board, ucode version or optional daemon. The hardware baseline is one GL-BE14000
+  (the network suite was first written on a GL-MT6000 and takes every board fact from the capture); browser automation uses Edge.
 - `.github/workflows/ci.yml` runs `node tests/run-pure.mjs`, BusyBox `shellcheck`, `tools/check-openwrt-feed.mjs` and OpenWrt's
   `check_formalities.sh` on every push and pull request, without compiling APKs. `.github/workflows/release.yml` (used by `Cut` and
   `Release [-DryRun]`) builds the APKs with the OpenWrt 25.12.6 SDK and runs OpenWrt's `Dockerfile.feeds` / `test_entrypoint.sh` per-package checks
@@ -54,7 +54,7 @@ A browser script opens Edge with `launchBrowser()` (`tests/pw-helpers.mjs`), whi
 | `ipsec` | `flab.ipsec`, the page, throughput history |
 | `netboard` | Board model and drawer; the board against the router's data at several widths and both themes |
 | `netpanels` | Interface panels and New network wizard models; with `-Browser` against a stateful mock (no router) |
-| `network` | `flab.network`, `flab.radio`, `flab.mesh`, `flab.wireguard`, `flab.firewall`, `flab.logs`; Ethernet ports, board, radios, WireGuard, Firewall and Logs pages; navigation; shared helpers |
+| `network` | `flab.network`, `flab.radio`, `flab.mesh`, `flab.wireguard`, `flab.firewall`, `flab.logs`, `flab.sensors`; Ethernet ports, board, radios, WireGuard, Firewall and Logs pages; navigation; shared helpers |
 | `nlbwedit` | nlbwmon settings model, `flab.traffic nlbwmon_paths`, the Settings tab |
 | `routeedit` | Static-route model and editor |
 | `routing` | Routing model, `flab.routing`, the Routes tab, lookup and BGP tab |
@@ -112,9 +112,11 @@ against the router read only or a mock (`dhcp`, `vlanedit` and `routeedit` read 
   browser answers the lookup's Ping and Traceroute with a mock.
 - **IPsec**: captures `swanctl --raw` output and `ip -s xfrm state` (key material redacted). Scenarios `base`, `down`, `rekey`, `multi`, `orphan`,
   `ipv6`, `daemondown`, `unconfigured`; `rates.test.mjs` covers the throughput history.
-- **Network**: scenarios are prefixed by area (`n-` network, `r-` radios, `m-` mesh, `w-` WireGuard, `f-` firewall, `l-` logs), including a board with
-  other ports and no DSA, a swconfig board, optical modules and over-long logs. `cable-harness.uc` covers the cable test from fixtures only, so no
-  link ever drops.
+- **Network**: scenarios are prefixed by area (`n-` network, `r-` radios, `m-` mesh, `w-` WireGuard, `f-` firewall, `l-` logs, `s-` sensors), including
+  a board with other ports and no DSA, a swconfig board, optical modules and over-long logs. Port, switch and radio names come from the capture; what
+  a board lacks (kernel or user-space STP, a phy with several radios, fans) is synthesized, so it is tested on every router. The router needs five
+  twisted-pair LAN switch ports, a 2.4 and a 5 GHz radio and a mesh. `cable-harness.uc` makes the cable-test and scan calls from fixtures only, so no
+  link ever drops; `flab.sensors` reads sysfs directly and runs as a copy pointed at fake trees.
 - **Toolbox**: `samples.mjs`, `samples-tools.mjs` and `fixtures/` hold real tool output shared by the unit and browser tests. `flab.diag` is tested
   for real: jobs against loopback (ping, traceroute, DNS, mtr, iperf3, capture, Wake-on-LAN), a DNS trace from the root servers, the router's own
   certificate, a connectivity check, stop, offsets, the three-job cap, CRLF source, job-id traversal, and every line of `refusals.txt` and

@@ -73,7 +73,8 @@ function natural_less(a, b) {
 
 // Learned and local MAC entries per bridge port number, from the kernel's binary forwarding table
 // (16 bytes per entry: MAC[6], port, is_local, aging timer[4], high port byte, padding[3]).
-// The full port number is port + (high byte << 8).
+// The full port number is port + (high byte << 8). The table has no VLAN column, so a MAC learned in
+// more than one VLAN appears once for each: every port and MAC is reported once.
 function fdb_entries(bridge) {
 	let raw = fixture('brforward_' + bridge);
 	if (raw == null) {
@@ -81,13 +82,18 @@ function fdb_entries(bridge) {
 		record_file('brforward_' + bridge, raw);
 	}
 
-	let out = [];
+	let out = [], seen = {};
 	for (let i = 0; i + 16 <= length(raw); i += 16) {
 		let port = ord(raw, i + 6) + (ord(raw, i + 12) << 8);
 		let mac = sprintf('%02x:%02x:%02x:%02x:%02x:%02x',
 			ord(raw, i), ord(raw, i + 1), ord(raw, i + 2),
 			ord(raw, i + 3), ord(raw, i + 4), ord(raw, i + 5));
-		push(out, { port, mac, local: ord(raw, i + 7) != 0 });
+		let local = ord(raw, i + 7) != 0;
+		let key = `${port} ${mac} ${local}`;
+		if (seen[key])
+			continue;
+		seen[key] = true;
+		push(out, { port, mac, local });
 	}
 	return out;
 }
@@ -158,8 +164,10 @@ function brport_view(name, bridge) {
 	};
 
 	if (bridge.stp) {
-		// Role is not exported by the kernel, so infer it from the state and the bridge-level root data.
+		// Role is not exported by the kernel, so infer it from the state and the bridge-level root data (unknown under a
+		// user-space daemon, apart from a disabled port).
 		bp.role = bp.state == 0 ? 'disabled'
+			: bridge.stp_userspace ? null
 			: bridge.root_port == port_no ? 'root'
 			: bp.state == 4 ? 'alternate'
 			: sys(name, base + 'designated_bridge') == bridge.bridge_id ? 'designated'
@@ -176,12 +184,17 @@ function bridge_view(name, d, devices, conn) {
 	let ticks = (file) => { let v = num(sys(name, b + file)); return v == null ? null : v / 100; };
 	let view = device_view(name, d);
 
-	view.stp = sys(name, b + 'stp_state') == '1';
+	// 1: the kernel runs spanning tree; 2: a user-space daemon (ustpd) does, and the kernel then records neither the root
+	// bridge nor port roles, so they are left out rather than read as "this bridge is the root".
+	let stp_state = sys(name, b + 'stp_state');
+	view.stp = stp_state == '1' || stp_state == '2';
+	view.stp_userspace = stp_state == '2';
+	let kernel = (file) => view.stp_userspace ? null : sys(name, b + file);
 	view.bridge_id = sys(name, b + 'bridge_id');
-	view.root_id = sys(name, b + 'root_id');
-	view.is_root = view.bridge_id != null && view.bridge_id == view.root_id;
-	view.root_port = num(sys(name, b + 'root_port'));
-	view.root_path_cost = num(sys(name, b + 'root_path_cost'));
+	view.root_id = kernel('root_id');
+	view.is_root = view.stp_userspace ? null : view.bridge_id != null && view.bridge_id == view.root_id;
+	view.root_port = num(kernel('root_port'));
+	view.root_path_cost = num(kernel('root_path_cost'));
 	view.priority = num(sys(name, b + 'priority'));
 	view.forward_delay = ticks('forward_delay');
 	view.hello_time = ticks('hello_time');
@@ -217,7 +230,7 @@ function bridge_view(name, d, devices, conn) {
 
 	// Only a non-root bridge has a root port; match it to a member by port number.
 	let root_member = filter(members, (m) => m.brport?.port_no != null && m.brport.port_no == view.root_port)[0];
-	view.root_port_name = view.stp && !view.is_root ? root_member?.name : null;
+	view.root_port_name = view.stp && view.is_root === false ? root_member?.name : null;
 	view.macs = 0;
 	for (let k, v in fdb)
 		view.macs += v.macs;
@@ -462,18 +475,20 @@ function mdio_phys() {
 		if (!safe_ifname(bus))
 			continue;
 		for (let ent in split(run(`ls /sys/class/mdio_bus/${bus} 2>/dev/null`), '\n')) {
-			// PHY devices are named "<bus>:<address as two hex digits>".
-			let m = match(ent, /^[A-Za-z0-9_.-]+:([0-9a-f][0-9a-f])$/);
+			// PHY devices are named "<bus>:<address as two hex digits>"; a bus of a switch has a colon of its own ("mdio-bus:1d:04").
+			let m = match(ent, /^[A-Za-z0-9_.:-]+:([0-9a-f][0-9a-f])$/);
 			if (!m || !safe_ifname(ent))
 				continue;
 			let dir = `/sys/class/mdio_bus/${bus}/${ent}`;
 			let id = sysfs(dir + '/phy_id');
 			if (id == null)
 				continue;
+			let of_name = match(sysfs(dir + '/uevent') ?? '', /OF_FULLNAME=(\/[A-Za-z0-9,._+@\/-]+)/);
 			push(out, {
 				bus, address: hex(m[1]), id: id == '0x00000000' ? null : id,
 				name: last_part(run(`readlink ${dir}/driver 2>/dev/null`)),
 				attached: last_part(run(`readlink ${dir}/attached_dev 2>/dev/null`)),
+				phandle: of_name ? dt_u32(of_name[1] + '/phandle') : null,
 			});
 		}
 	}
@@ -521,9 +536,11 @@ function hardware(name, d) {
 	// refused explicitly: the capture above stops at a line feed, and the anchored pattern would take the first line of a longer string).
 	if (node && (index(node[1], '\r') >= 0 || !match(node[1], /^(\/[A-Za-z0-9,._+@-]+)+$/)))
 		node = null;
+	let phy_handle = null;
 	if (node) {
 		let dt = (path) => compat_label(sysfs('/proc/device-tree' + path + '/compatible'));
 		hw.of_node = node[1];
+		phy_handle = dt_u32(node[1] + '/phy-handle');
 		// A `sfp` property points at the optical cage that the port is wired to.
 		hw.sfp_dt = dt_exists(node[1] + '/sfp');
 		if (d.devtype == 'dsa') {
@@ -532,17 +549,18 @@ function hardware(name, d) {
 			hw.switch = dt(sw);
 			hw.switch_node = sw;
 			hw.switch_port = pn ? +pn[1] : null;
-			// A port with a phy-handle uses a PHY outside the switch; otherwise the switch's own PHY.
-			hw.external_phy = dt_exists(node[1] + '/phy-handle');
 		}
 		else
 			hw.soc = dt(replace(node[1], /\/[^\/]+$/, ''));
 	}
 
-	// A PHY is either attached to this netdev, or (DSA ports) is the unattached one at the PHY address.
+	// The PHY attached to this netdev, else (DSA ports) the one the port's phy-handle names, else the switch's own PHY at
+	// the port's address. An optical cage (SFP) has no PHY, and the same address on another bus belongs to another switch.
 	let phys = mdio_phys();
 	let phy = filter(phys, (p) => p.attached == name)[0];
-	if (!phy && phyad != null && d.devtype == 'dsa')
+	if (!phy && phy_handle != null)
+		phy = filter(phys, (p) => p.phandle == phy_handle)[0];
+	else if (!phy && phyad != null && d.devtype == 'dsa' && !hw.sfp_dt)
 		phy = filter(phys, (p) => p.address == phyad && !p.attached)[0];
 	if (phy)
 		hw.phy = { name: phy.name, id: phy.id, address: phy.address, bus: phy.bus };
@@ -859,7 +877,7 @@ function swconfig_switches(board_switch) {
 				downshifted: false, flow: link.flow, carrier_changes: null, stats: {},
 				role: 'switch', conduit, pvid: attrs.pvid != null ? +attrs.pvid : null,
 				board: role?.role ? { role: role.role, index: 500 + position } : { index: 500 + position },
-				hardware: { driver: 'swconfig', switch: label, switch_node: node, switch_port: num, external_phy: false },
+				hardware: { driver: 'swconfig', switch: label, switch_node: node, switch_port: num },
 			});
 			position++;
 		}
@@ -1079,6 +1097,7 @@ function sections_of(all, kind) {
 // full: their options hold no secret. Rules and WireGuard peers are not here.
 const SECTION_TYPES = ['route', 'route6', 'bridge-vlan', 'switch', 'switch_vlan', 'switch_port'];
 
+// `generated` is the router's time in epoch seconds; `globals` is null without such a section.
 function network_config() {
 	let all = uci_all('network');
 	let other = {}, bridge_vlans = [], sections = {};

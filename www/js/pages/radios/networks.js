@@ -7,20 +7,23 @@ import { badge, datagrid, mono } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
 import { latest } from '../../core/rates.js';
 import { fmtBytes, fmtLine, fmtNum } from '../../core/format.js';
+import { stationBytes } from '../../core/stations.js';
 import { tracker } from './parts.js';
 import { meshBadges, meshLive } from './mesh.js';
 import { wpsControls } from './wps.js';
 import { clientsLink } from '../connected/index.js';
 
 // What an access point or a client network (`i`, an interface of the radio's status) is doing now: its interface, BSSID, the traffic now and the totals. The rates come from the byte counters the page records on every poll.
+// With `stations` (WED) the interface's own totals miss offloaded traffic, so the connected clients' are shown.
 function networkLive(i) {
   const k = `if:${i.ifname}`;
   const rx = latest(tracker.rates(k, 'rx')), tx = latest(tracker.rates(k, 'tx'));
+  const [rxTotal, txTotal] = i.stations ? stationBytes(i.stations) : [i.rx_bytes, i.tx_bytes];
   const facts = [
     i.ifname ? ['Interface', mono(i.ifname)] : null,
     i.bssid ? ['BSSID', mono(i.bssid)] : null,
     i.ifname ? ['Traffic now', h('span', {}, icon('arrow-down', 12), fmtLine(rx), ' ', icon('arrow-up', 12), fmtLine(tx))] : null,
-    i.rx_bytes != null ? ['Total', `↓ ${fmtBytes(i.rx_bytes)} ↑ ${fmtBytes(i.tx_bytes)}`] : null,
+    rxTotal != null ? [i.stations ? 'Total of connected clients' : 'Total', `↓ ${fmtBytes(rxTotal)} ↑ ${fmtBytes(txTotal)}`] : null,
   ].filter(Boolean);
   return facts.length ? datagrid(facts) : null;
 }

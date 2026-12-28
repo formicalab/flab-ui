@@ -20,6 +20,7 @@ const TOKEN_CLASS = {
 
 // The highlighting of the last text, so a redraw on every poll does not lex an unchanged file again.
 let memo = { text: null, hl: null };
+// highlight(text), taken from `memo` when the text is unchanged.
 const highlighted = text => {
   if (memo.text !== text) memo = { text, hl: highlight(text) };
   return memo.hl;

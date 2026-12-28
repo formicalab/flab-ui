@@ -112,6 +112,7 @@ export const textNotKept = (fields, before, draft, after) => fields.find(([key])
 const HOSTNAME = /^(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 const LABEL = /^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
 export const MAC = /^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$/;
+// Bare addresses only: a CIDR is neither.
 const isIp4 = s => parseAddress(s)?.family === 4;
 const isIp6 = s => parseAddress(s)?.family === 6;
 

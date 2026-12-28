@@ -1,11 +1,9 @@
 // Small pieces the Routing page's cards share, in Tabler's components: the outline badge that tags a value, the badge that is a button,
 // the narrow label/value list, the titled block, the progress bar, the sortable column heading and the footer that offers the rest of a long list.
 import { h } from '../../core/dom.js';
-import { button, sortHead as uiSortHead } from '../../core/ui.js';
+import { button, sortHead as uiSortHead, tr } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
 import { ORIGINS } from './model.js';
-
-const tr = v => (typeof v === 'string' ? t(v) : v);
 
 // A translated sentence with nodes in place of its {name} placeholders. A name used twice gets a copy of its node, since a
 // node can only be in one place.

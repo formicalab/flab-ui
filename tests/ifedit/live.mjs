@@ -32,15 +32,18 @@ const SECRET_OPTION = /^(password|passwd|pin|pincode|[a-z0-9_]*(passw|secret|psk
 
 // A section of the mock config.
 const S = (name, type, values, anonymous = false) => ({ name, type, anonymous, values });
-// The network config of the mock router: the shape of a real router with a bridge on five ports, PPPoE over a VLAN, a second VLAN network, an IPsec
+// The router's own ports, set from the real router before the mock is used: the LAN bridge's ports, the netdev the WAN
+// runs on and the switches' CPU links.
+const board = { lan: [], wan: null, conduits: [] };
+// The network config of the mock router: the shape of a real router with a bridge on its LAN ports, PPPoE over a VLAN, a second VLAN network, an IPsec
 // and a WireGuard interface, and a route (which the page must never touch).
 const baseCfg = () => [
   S('loopback', 'interface', { device: 'lo', proto: 'static', ipaddr: '127.0.0.1', netmask: '255.0.0.0' }),
   S('globals', 'globals', { ula_prefix: 'fd92:cdf9:fb3f::/48', packet_steering: '2', dhcp_default_duid: '0004abcd', custom_opt: 'x' }),
-  S('cfg030f15', 'device', { name: 'br-lan', type: 'bridge', ports: ['lan1', 'lan2', 'lan3', 'lan4', 'lan5'], stp: '1' }, true),
+  S('cfg030f15', 'device', { name: 'br-lan', type: 'bridge', ports: [...board.lan], stp: '1' }, true),
   S('lan', 'interface', { device: 'br-lan', proto: 'static', ipaddr: '192.168.1.1', netmask: '255.255.255.0', ip6assign: '60', ip6hint: '0' }),
-  S('cfg040f15', 'device', { type: '8021q', ifname: 'eth1', vid: '1036', name: 'eth1.1036', macaddr: '74:36:6D:C0:9B:83' }, true),
-  S('wan', 'interface', { device: 'eth1.1036', proto: 'pppoe', username: 'user1', password: SECRET, ipv6: '0', peerdns: '0', vlandid: '1036', odd_option: 'x' }),
+  S('cfg040f15', 'device', { type: '8021q', ifname: board.wan, vid: '1036', name: `${board.wan}.1036`, macaddr: '74:36:6D:C0:9B:83' }, true),
+  S('wan', 'interface', { device: `${board.wan}.1036`, proto: 'pppoe', username: 'user1', password: SECRET, ipv6: '0', peerdns: '0', vlandid: '1036', odd_option: 'x' }),
   S('wan6', 'interface', { proto: 'dhcpv6', device: '@wan', reqaddress: 'try', reqprefix: 'auto', norelease: '1' }),
   S('cfg050f15', 'device', { type: '8021q', ifname: 'br-lan', vid: '100', name: 'br-lan.100' }, true),
   S('lan100', 'interface', { proto: 'static', device: 'br-lan.100', ipaddr: '192.168.100.1', netmask: '255.255.255.0', ip6assign: '64', ip6hint: '64' }),
@@ -49,7 +52,7 @@ const baseCfg = () => [
   S('voip_private', 'route', { interface: 'wan', target: '10.0.0.0/8', gateway: '1.2.3.4' }),
 ];
 const mock = {
-  on: false, cfg: baseCfg(), staged: [], restage: [], snapshot: null, calls: [], applyArgs: [], dropWrites: false, confirmFails: false, expired: false,
+  on: false, cfg: [], staged: [], restage: [], snapshot: null, calls: [], applyArgs: [], dropWrites: false, confirmFails: false, expired: false,
   noConfig: false, configIsStatus: false, reads: [], unsafe: [], dumpDown: [], realStatus: null, realDump: null, statusEdit: null,
 };
 let nextId = 1;
@@ -308,6 +311,15 @@ check(mock.unsafe.length === 0 && !mock.reads.some(r => r.startsWith('real:netwo
 //#endregion
 
 //#region Mock: the Devices and Interfaces page
+const lanBridgeSection = real.cfg.interfaces.find(i => i.section === 'lan')?.values.device;
+board.lan = real.cfg.devices.find(d => d.values.type === 'bridge' && d.values.name === lanBridgeSection)?.values.ports ?? [];
+board.wan = real.status.ports.find(p => p.board?.role === 'wan')?.name;
+board.conduits = real.status.ports.filter(p => p.role === 'conduit').map(p => p.name);
+check(board.lan.length >= 3 && board.wan, 'the router has a LAN bridge of at least three ports and a WAN port', JSON.stringify(board));
+// The LAN port that leaves br-lan first and the one that stays last, and the ports in between.
+const [portA, portZ, portsKept] = [board.lan[0], board.lan.at(-1), board.lan.slice(1, -1)];
+const W = board.wan, wanRe = W.replace(/\./g, '\\.');
+mock.cfg = baseCfg();
 mock.on = true;
 // The firewall zones of the mock router are its own, so which interfaces count as the management network does not depend on the real router.
 mock.statusEdit = s => { s.zones = [{ name: 'lan', networks: ['lan'], input: 'ACCEPT', output: 'ACCEPT', forward: 'ACCEPT', masq: false, forwards: ['wan'] }, { name: 'wan', networks: ['wan', 'wan6'], input: 'REJECT', output: 'ACCEPT', forward: 'REJECT', masq: true, forwards: [] }]; };
@@ -318,8 +330,8 @@ console.log('\n== reading (mock router) ==');
 const ifNames = await page.locator('.nb-lane-interfaces .nb-name').allInnerTexts();
 check(['lan', 'wan', 'wan6', 'lan100', 'xfrm0', 'wg0'].every(n => ifNames.includes(n)) && !ifNames.includes('loopback'), 'one card per logical interface, the loopback left out', ifNames.join());
 const devNames = await page.locator('.nb-lane-devices .nb-name').allInnerTexts();
-check(devNames.includes('eth1.1036') && devNames.includes('br-lan.100') && devNames.includes('br-lan'), 'the bridge and the VLAN devices have cards in the devices lane', devNames.join());
-check(/PPPoE/.test(await ifaceCard('wan').innerText()) && /on eth1\.1036/.test(await ifaceCard('wan').innerText()) && /on the PPPoE session of wan|on the device of wan/.test(await ifaceCard('wan6').innerText()) && /runs over wan/.test(await ifaceCard('xfrm0').innerText()), 'an interface card says what it sits on: a VLAN device, the session of another interface, the interface a tunnel runs over');
+check(devNames.includes(`${W}.1036`) && devNames.includes('br-lan.100') && devNames.includes('br-lan'), 'the bridge and the VLAN devices have cards in the devices lane', devNames.join());
+check(/PPPoE/.test(await ifaceCard('wan').innerText()) && new RegExp(`on ${wanRe}\\.1036`).test(await ifaceCard('wan').innerText()) && /on the PPPoE session of wan|on the device of wan/.test(await ifaceCard('wan6').innerText()) && /runs over wan/.test(await ifaceCard('xfrm0').innerText()), 'an interface card says what it sits on: a VLAN device, the session of another interface, the interface a tunnel runs over');
 check(await page.locator('.nb-lane-zones .nb-card:has(.nb-name:text-is("wan"))').count() === 1 && /NAT/.test(await page.locator('.nb-lane-zones').innerText()), 'the firewall zones are on the last lane, the WAN zone with NAT');
 await openIf('lan');
 check(await drawerTitle() === 'lan' && await boardCard('if:lan').evaluate(e => e.classList.contains('nb-sel')) && await page.locator('.nb-card.nb-rel').count() >= 4, 'a click opens the interface in the drawer and highlights what it is connected to');
@@ -407,10 +419,10 @@ console.log('\n== adding and removing interfaces (the wizard) ==');
 await startWizard();
 check(/New network/.test(await wizard().innerText()) && await wizard().locator('.np-steps .step-item').count() === 3 && await page.locator('.nb-lane-interfaces .nb-card.nb-new').count() === 0, '+ Network opens the wizard, and nothing is in the draft before Finish');
 await wizard().locator('[data-where=vlan]').click();
-await wizard().locator('.np-opt', { has: page.locator('strong', { hasText: /^eth1$/ }) }).click();
+await wizard().locator('.np-opt', { has: page.locator('strong', { hasText: new RegExp(`^${wanRe}$`) }) }).click();
 await wizard().locator('input[placeholder="1 to 4094"]').fill('300');
 await page.waitForTimeout(250);
-check(await wizard().locator('input[placeholder="eth1.200"]').inputValue() === 'eth1.300' && await wizBtn('Next').isEnabled(), 'a new VLAN device: the base device and ID give its name');
+check(await wizard().locator('input[placeholder="eth1.200"]').inputValue() === `${W}.300` && await wizBtn('Next').isEnabled(), 'a new VLAN device: the base device and ID give its name');
 await wizBtn('Next').click();
 await wizBtn('Next').click();
 await page.waitForTimeout(250);
@@ -420,7 +432,7 @@ check(/already a section called "lan"/.test(await wizard().locator('.np-problems
 await wname.fill('guest');
 await wizard().locator('input[placeholder="192.168.10.1/24"]').fill('10.9.9.1/24');
 await page.waitForTimeout(250);
-check(await wizBtn('Finish').isEnabled() && /A new VLAN device eth1\.300: VLAN 300 of eth1/.test(await wizard().innerText()), 'a valid network can be finished, and the wizard says what it adds');
+check(await wizBtn('Finish').isEnabled() && new RegExp(`A new VLAN device ${wanRe}\\.300: VLAN 300 of ${wanRe}`).test(await wizard().innerText()), 'a valid network can be finished, and the wizard says what it adds');
 await shot('mock-wizard');
 await wizBtn('Finish').click();
 await page.waitForTimeout(500);
@@ -428,7 +440,7 @@ check(/Nothing is saved yet/.test(await wizard().innerText()) && await wizard().
 await wizBtn(/^Open /).click();
 await page.waitForTimeout(500);
 check(await page.locator('.nb-lane-interfaces .nb-card.nb-new').count() === 1 && await drawerTitle() === 'guest' && /Not saved yet|not saved yet/.test(await card().innerText()), 'the new interface is on the board marked new, and its panel is open');
-check(/on eth1\.300/.test(await page.locator('.nb-lane-interfaces .nb-card.nb-new').innerText()) && await page.locator('.nb-lane-devices .nb-card.nb-new .nb-name:text-is("eth1.300")').count() === 1, 'the board shows the new interface on the new VLAN device');
+check(new RegExp(`on ${wanRe}\\.300`).test(await page.locator('.nb-lane-interfaces .nb-card.nb-new').innerText()) && await page.locator(`.nb-lane-devices .nb-card.nb-new .nb-name:text-is("${W}.300")`).count() === 1, 'the board shows the new interface on the new VLAN device');
 const nameBox = card().locator('input[placeholder="guest"]');
 await nameBox.fill('my-net');
 check(/letters, digits and underscores/.test(await notes()) && await saveBtn().isDisabled(), 'in the panel a name with a dash is refused', await notes());
@@ -461,9 +473,9 @@ check(/Removing the interface wan6/.test(await dialogText()) && mock.applyArgs.l
 await page.click('dialog.fl-dialog button:has-text("Apply the change")');
 check(/^Saved/.test(await outcome()), 'saving the new and the removed interface works');
 const guest = mock.cfg.find(s => s.name === 'guest');
-const vlan300 = mock.cfg.find(s => s.type === 'device' && s.values.name === 'eth1.300');
-check(guest?.type === 'interface' && guest.values.proto === 'static' && guest.values.device === 'eth1.300' && JSON.stringify(guest.values.ipaddr) === '["10.9.9.1/24"]' && !mock.cfg.some(s => s.name === 'wan6'), 'the new interface was added with its options and the removed one is gone', JSON.stringify(guest));
-check(vlan300?.anonymous && vlan300.values.type === '8021q' && vlan300.values.ifname === 'eth1' && vlan300.values.vid === '300', 'the wizard\'s VLAN device was added as an anonymous device section', JSON.stringify(vlan300));
+const vlan300 = mock.cfg.find(s => s.type === 'device' && s.values.name === `${W}.300`);
+check(guest?.type === 'interface' && guest.values.proto === 'static' && guest.values.device === `${W}.300` && JSON.stringify(guest.values.ipaddr) === '["10.9.9.1/24"]' && !mock.cfg.some(s => s.name === 'wan6'), 'the new interface was added with its options and the removed one is gone', JSON.stringify(guest));
+check(vlan300?.anonymous && vlan300.values.type === '8021q' && vlan300.values.ifname === W && vlan300.values.vid === '300', 'the wizard\'s VLAN device was added as an anonymous device section', JSON.stringify(vlan300));
 check(mock.cfg.some(s => s.name === 'voip_private') && mock.cfg.some(s => s.name === 'globals'), 'sections the page does not know were not touched');
 check(await ifaceCard('guest').count() === 1 && await ifaceCard('wan6').count() === 0, 'the board lists the saved interfaces');
 check(await page.locator('.fl-drawer').count() === 0, 'the panel of an interface that is gone closes by itself');
@@ -472,17 +484,17 @@ await shot('mock-added');
 console.log('\n== VLAN devices ==');
 await addDevice('VLAN device');
 const vl = card();
-await vl.locator('input[placeholder="eth1.200"]').first().fill('eth1.200');
+await vl.locator('input[placeholder="eth1.200"]').first().fill(`${W}.200`);
 check(/base device/.test(await notes()) && /VLAN ID/.test(await notes()), 'a VLAN device needs its base device and ID', await notes());
-await input(vl, 'Base device').selectOption('eth1');
+await input(vl, 'Base device').selectOption(W);
 await input(vl, 'VLAN ID').fill('1036');
-check(/already is VLAN 1036 on eth1|VLAN 1036 on eth1/.test(await notes()), 'the same VLAN twice on a device is refused', await notes());
+check(new RegExp(`VLAN 1036 on ${wanRe}`).test(await notes()), 'the same VLAN twice on a device is refused', await notes());
 await input(vl, 'VLAN ID').fill('200');
 check(await errorCount() === 0, 'a valid VLAN device has no errors', await notes());
-check(await page.locator('.nb-lane-devices .nb-card.nb-new').count() === 1 && /VLAN 200 on eth1/.test(await page.locator('.nb-lane-devices .nb-card.nb-new').innerText()), 'the new VLAN device is on the board, marked new, with its ID and base device');
+check(await page.locator('.nb-lane-devices .nb-card.nb-new').count() === 1 && new RegExp(`VLAN 200 on ${wanRe}`).test(await page.locator('.nb-lane-devices .nb-card.nb-new').innerText()), 'the new VLAN device is on the board, marked new, with its ID and base device');
 await saveBtn().click();
 check(/^Saved/.test(await outcome()), 'saving the VLAN device works');
-const newDevs = mock.cfg.filter(s => s.type === 'device' && s.values.name === 'eth1.200');
+const newDevs = mock.cfg.filter(s => s.type === 'device' && s.values.name === `${W}.200`);
 check(newDevs.length === 1 && newDevs[0].values.type === '8021q' && newDevs[0].values.vid === '200' && newDevs[0].anonymous, 'it was added as an anonymous device section', JSON.stringify(newDevs));
 await openDevice('br-lan.100');
 await tap(card().locator('button:has-text("Remove VLAN device")'));
@@ -591,25 +603,25 @@ await openDevice('br-lan');
 const br = card();
 check(/STP/.test(await deviceCardOf('br-lan').innerText()) && /\d+ ports?/.test(await deviceCardOf('br-lan').innerText()), 'the board card of a bridge shows its ports and spanning tree');
 const portState = () => tickedPorts(br);
-check(JSON.stringify(await portState()) === JSON.stringify(['lan1', 'lan2', 'lan3', 'lan4', 'lan5']), 'the ports of the bridge are ticked');
+check(JSON.stringify(await portState()) === JSON.stringify(board.lan), 'the ports of the bridge are ticked', JSON.stringify(await portState()));
 check(/Wireless members/.test(await br.innerText()), 'the Wi-Fi interfaces of the bridge are explained, not listed as ports');
 check(await box(br, 'Spanning tree').isChecked(), 'spanning tree is on, and it is an essential option');
 check(await page.locator('.fl-drawer .bl').count() === 1, 'the live bridge information (members, spanning tree, learned MACs) is in the panel');
-check(!(await br.locator('.ne-port strong').allInnerTexts()).some(n => n === 'eth0' || n === 'br-lan' || n === 'br-lan.100'), 'the CPU link, the bridge itself and a VLAN device on it are not offered as ports');
+check(!(await br.locator('.ne-port strong').allInnerTexts()).some(n => board.conduits.includes(n) || n === 'br-lan' || n === 'br-lan.100'), 'the CPU links, the bridge itself and a VLAN device on it are not offered as ports');
 await shot('mock-bridges');
 
 console.log('\n== moving a port between bridges ==');
-await tap(portRow(br, 'lan5'));
-check(/Removing lan5 from br-lan, which carries the management network/.test(await notes()), 'taking a port out of the management bridge is flagged', await notes());
+await tap(portRow(br, portZ));
+check(new RegExp(`Removing ${portZ} from br-lan, which carries the management network`).test(await notes()), 'taking a port out of the management bridge is flagged', await notes());
 await addDevice('Bridge');
 const gb = card();
 await gb.locator('input[placeholder="br-guest"]').first().fill('br-guest');
-await tap(portRow(gb, 'lan5'));
-check(JSON.stringify(await tickedPorts(gb)) === '["lan5"]', 'the new bridge takes lan5');
-await tap(portRow(gb, 'lan1'));
-check(await portRow(gb, 'lan1').locator('.badge:text-is("in br-lan")').count() === 0, 'ticking a port that is in another bridge takes it');
+await tap(portRow(gb, portZ));
+check(JSON.stringify(await tickedPorts(gb)) === JSON.stringify([portZ]), 'the new bridge takes the port');
+await tap(portRow(gb, portA));
+check(await portRow(gb, portA).locator('.badge:text-is("in br-lan")').count() === 0, 'ticking a port that is in another bridge takes it');
 await openDevice('br-lan');
-check(JSON.stringify(await portState()) === '["lan2","lan3","lan4"]', 'and moves it out of that one', JSON.stringify(await portState()));
+check(JSON.stringify(await portState()) === JSON.stringify(portsKept), 'and moves it out of that one', JSON.stringify(await portState()));
 check(await errorCount() === 0 && /unsaved change/.test(await summaryText()) && /br-guest/.test(await changes()), 'a port in one bridge only: no error', await notes());
 check(await page.locator('.nb-lane-devices .nb-card.nb-new').count() === 1 && /2 ports/.test(await page.locator('.nb-lane-devices .nb-card.nb-new').innerText()) && /\d+ ports/.test(await deviceCardOf('br-lan').innerText()), 'the board follows: the new bridge is a card marked new with its ports');
 await openDevice('br-guest');
@@ -630,8 +642,8 @@ await shot('mock-bridge-edited');
 await saveAndConfirm();
 check(/^Saved/.test(await outcome()), 'the bridge changes are saved');
 const lanDev = mock.cfg.find(s => s.name === 'cfg030f15').values, guestDev = mock.cfg.find(s => s.type === 'device' && s.values.name === 'br-guest');
-check(lanDev.ports.join() === 'lan2,lan3,lan4' && lanDev.vlan_filtering === '1' && lanDev.stp === '1', 'br-lan lost lan1 and lan5, gained VLAN filtering, and kept the rest', JSON.stringify(lanDev));
-check(guestDev?.values.type === 'bridge' && guestDev.values.ports.join() === 'lan5,lan1' && guestDev.anonymous, 'br-guest was added with its ports', JSON.stringify(guestDev));
+check(lanDev.ports.join() === portsKept.join() && lanDev.vlan_filtering === '1' && lanDev.stp === '1', 'br-lan lost the two ports, gained VLAN filtering, and kept the rest', JSON.stringify(lanDev));
+check(guestDev?.values.type === 'bridge' && guestDev.values.ports.join() === `${portZ},${portA}` && guestDev.anonymous, 'br-guest was added with its ports', JSON.stringify(guestDev));
 check(await deviceCardOf('br-guest').count() === 1 && await page.locator('.nb-lane-devices .nb-card.nb-new').count() === 0, 'the new bridge is a saved card on the board');
 
 console.log('\n== a login that may not write, a missing plugin method, an expired session ==');
@@ -678,24 +690,25 @@ check(await bar().isVisible() && /1 unsaved change/.test(await summaryText()) &&
 
 console.log('\n== the settings of a port are on the Ethernet ports page ==');
 check(await page.locator('.port-table tr:has(.port-role:text-is("CPU link")) .port-set-btn').count() === 0 && await page.locator('.port-table .port-set-btn').count() >= 5, 'every front-panel port has a Settings cogwheel, the internal CPU link has none');
-await page.locator('.port-set-btn[title^="Settings of lan1"]').click();
+await page.locator(`.port-set-btn[title^="Settings of ${portA}"]`).click();
 await page.waitForSelector('.fl-drawer .ne-form');
 check(await page.locator('.fl-drawer').count() === 1 && await page.locator('.fl-drawer button:has-text("Add settings")').count() === 0 && await page.locator('.fl-drawer .ne-form input').count() > 0, 'it opens in the side panel; a port without a device section shows the form at once, with no step to add settings');
-check(await bar().isHidden() || !/Add settings of device lan1/.test(await changes()), 'opening the form changes nothing in the draft');
+const addedSettings = new RegExp(`Add settings of device ${portA}`);
+check(await bar().isHidden() || !addedSettings.test(await changes()), 'opening the form changes nothing in the draft');
 const ps = page.locator('.fl-drawer .ne-form');
 await input(ps, 'MTU').fill('1500');
 await page.waitForTimeout(100);
 await box(ps, 'Isolate port').click();
-check(await errorCount() === 0 && /Add settings of device lan1/.test(await changes()) && /br-guest: MAC aging time/.test(await changes()) && /\d+ unsaved changes/.test(await summaryText()), 'device settings for a port are accepted and join the pending change of the draft', await notes());
+check(await errorCount() === 0 && addedSettings.test(await changes()) && /br-guest: MAC aging time/.test(await changes()) && /\d+ unsaved changes/.test(await summaryText()), 'device settings for a port are accepted and join the pending change of the draft', await notes());
 check(await page.locator('.fl-drawer button:has-text("Drop the new settings")').count() === 1 && /not saved yet/.test(await page.locator('.fl-drawer .np-foot-note').innerText()), 'the button that undoes new settings says what it does and the note explains it');
 await page.keyboard.press('Escape');
 await page.waitForTimeout(300);
 check(await page.locator('.fl-drawer').count() === 0, 'the side panel closes again (the draft keeps the settings)');
 await page.evaluate(() => { location.hash = '#interfaces'; });
 await page.waitForSelector('.nb-card');
-check(await bar().isVisible() && /\d+ unsaved changes/.test(await summaryText()) && /br-guest: MAC aging time/.test(await changes()) && /Add settings of device lan1/.test(await changes()), 'unsaved edits of both pages are still pending when the board is opened again');
-check(/new settings/.test(await portCardOf('lan1').innerText()), 'the settings show as a mark on the port\'s board card');
-await portCardOf('lan1').click();
+check(await bar().isVisible() && /\d+ unsaved changes/.test(await summaryText()) && /br-guest: MAC aging time/.test(await changes()) && addedSettings.test(await changes()), 'unsaved edits of both pages are still pending when the board is opened again');
+check(/new settings/.test(await portCardOf(portA).innerText()), 'the settings show as a mark on the port\'s board card');
+await portCardOf(portA).click();
 await page.waitForFunction(() => location.hash === '#network', null, { timeout: 5000 });
 await page.waitForSelector('.port-table');
 check(await page.locator('.fl-drawer').count() === 0, 'a click on the port\'s card opens the Ethernet ports page, not a drawer');

@@ -10,8 +10,7 @@ the parsers skip lines they do not know.
 Stat cards on top, then Tabler's settings layout (`core/sections.js`) with the parts of the view listed at the left. Overview holds
 the Asterisk daemon; Transports under *Network*; Registrations, Signalling, Endpoints, AORs and Contacts under *SIP*; Calls in
 progress and Recent calls; Warnings and errors and the PJSIP Logger. Dialplan holds the Routing map, the Number tester, All
-extensions, one section per context and the global
-variables) and Configuration files (one per file).
+extensions, one section per context and the global variables. Configuration files has one section per file.
 
 ## Reload
 Beside the view drop-down, labeled "Reload:", on every tab: **All** (`core reload`), **Dialplan** (`dialplan reload`, extensions.conf

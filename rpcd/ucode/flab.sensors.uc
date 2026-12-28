@@ -1,6 +1,6 @@
 #!/usr/bin/ucode
 //
-// rpcd ucode plugin reporting hardware temperatures as JSON: ubus call flab.sensors status
+// rpcd ucode plugin reporting hardware temperatures and fans as JSON: ubus call flab.sensors status
 //
 // Reads sysfs only (/sys/class/thermal and /sys/class/hwmon); no other tool is
 // involved. Sensors that appear both as a thermal zone and as its hwmon twin are reported once.
@@ -65,7 +65,7 @@ function thermal_zones(sensors, seen) {
 
 // Appends one sensor per tempN_input of every hwmon device to `sensors`, skipping devices already
 // reported as a thermal zone (matched by name). The driver comes from the device's uevent file and
-// `throttle` from the optional throttleN attribute.
+// `throttling` from the optional throttleN attribute.
 function hwmon_sensors(sensors, seen) {
 	for (let hw in entries(HWMON, /^hwmon[0-9]+$/)) {
 		let dir = HWMON + '/' + hw;
@@ -87,14 +87,36 @@ function hwmon_sensors(sensors, seen) {
 				temp,
 				max: celsius(`${dir}/temp${n}_max`),
 				crit: celsius(`${dir}/temp${n}_crit`),
-				throttle: num(read(`${dir}/throttle${n}`)),
+				// The mt76 drivers' throttleN is the current throttle state (0 = not throttling), not a temperature.
+				throttling: num(read(`${dir}/throttle${n}`)) > 0,
 			});
 		}
 	}
 }
 
-// Builds the flab.sensors status reply: temperature sensors plus the thermal cooling devices
-// (type, current and maximum state).
+// The fans of every hwmon device: a tachometer (fanN_input, in RPM) and/or a PWM output (pwmN, 0 to 255) with the
+// same number. `rpm` is null for a fan without a tachometer, `pwm` for one whose speed cannot be set.
+function hwmon_fans() {
+	let fans = [];
+	for (let hw in entries(HWMON, /^hwmon[0-9]+$/)) {
+		let dir = HWMON + '/' + hw;
+		let numbers = {};
+		for (let file in entries(dir, /^(fan[0-9]+_input|pwm[0-9]+)$/))
+			numbers[match(file, /[0-9]+/)[0]] = true;
+		for (let n in sort(keys(numbers)))
+			push(fans, {
+				id: `${hw}/fan${n}`,
+				name: read(dir + '/name'),
+				label: read(`${dir}/fan${n}_label`),
+				rpm: num(read(`${dir}/fan${n}_input`)),
+				pwm: num(read(`${dir}/pwm${n}`)),
+			});
+	}
+	return fans;
+}
+
+// Builds the flab.sensors status reply: temperature sensors, fans and the thermal cooling devices (type, current
+// and maximum state). `fan` marks a cooling device that is a fan, whose activity is not throttling.
 function collect() {
 	let sensors = [];
 	let seen = {};
@@ -104,10 +126,11 @@ function collect() {
 	let cooling = [];
 	for (let dev in entries(THERMAL, /^cooling_device[0-9]+$/)) {
 		let dir = THERMAL + '/' + dev;
-		push(cooling, { type: read(dir + '/type'), cur: num(read(dir + '/cur_state')), max: num(read(dir + '/max_state')) });
+		let type = read(dir + '/type');
+		push(cooling, { type, fan: match(type ?? '', /fan/i) != null, cur: num(read(dir + '/cur_state')), max: num(read(dir + '/max_state')) });
 	}
 
-	return { generated: time(), sensors, cooling };
+	return { generated: time(), sensors, fans: hwmon_fans(), cooling };
 }
 
 // rpcd registration: ubus object flab.sensors with the single method `status` (no arguments).

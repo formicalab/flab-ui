@@ -22,6 +22,7 @@ const NS = 'http://www.w3.org/2000/svg';
 // opaque (a tint mixed into the surface), because the lines run under it.
 const BOX = 'fill: var(--tblr-bg-surface); stroke: var(--tblr-border-color)';
 const BOX_HOT = 'var(--tblr-primary)';
+// `color` is a Tabler color name; 16% of it over the surface gives an opaque pale fill.
 const tint = color => `color-mix(in srgb, var(--tblr-${color}) 16%, var(--tblr-bg-surface))`;
 const TAG = {
   accept: { fill: tint('success'), text: 'text-success' },

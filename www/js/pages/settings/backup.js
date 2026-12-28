@@ -21,6 +21,7 @@ const state = {
   status: null,
 };
 
+// Whether a step is running; the Settings page does not poll meanwhile.
 export const busy = () => Boolean(state.busy);
 
 // Deletes a transfer's temporary file on the router; failing only leaves it until the router reboots.
@@ -142,6 +143,7 @@ async function chooseFile(file, rerender) {
 
 // The files of the archive that replace credentials or run as root, which the user has to name in the confirmation (the router reports them).
 const SENSITIVE_SHOWN = 12;
+// Lists the first SENSITIVE_SHOWN of them and says how many more there are.
 const sensitiveFiles = upload => h('pre', { className: 'small mb-0 overflow-auto border rounded bg-surface-secondary p-2', style: 'max-height: 10rem' },
   upload.sensitive.slice(0, SENSITIVE_SHOWN).join('\n') + (upload.sensitive.length > SENSITIVE_SHOWN ? `\n${t('… and {n} more', { n: upload.sensitive.length - SENSITIVE_SHOWN })}` : ''));
 
@@ -157,7 +159,7 @@ function confirmRestore(rerender) {
     body: [
       h('p', {}, t('This replaces the router configuration with the selected OpenWrt backup and then reboots the router.')),
       upload.sensitive.length ? [
-        h('p', { className: 'text-danger fw-semibold' }, tn('This backup replaces {n} system file that hold passwords and keys or run as root:', 'This backup replaces {n} system files that hold passwords and keys or run as root:', upload.sensitive.length)),
+        h('p', { className: 'text-danger fw-semibold' }, tn('This backup replaces {n} system file that holds passwords and keys or runs as root:', 'This backup replaces {n} system files that hold passwords and keys or run as root:', upload.sensitive.length)),
         sensitiveFiles(upload),
         h('p', { className: 'mt-2' }, t('Restore it only if you made this backup or trust whoever did. Anyone who can change these files can take over the router.')),
       ] : null,
@@ -190,7 +192,7 @@ function review(upload) {
   return h('div', { className: 'vstack gap-2' },
     h('div', { className: 'fw-semibold text-break' }, t('{name} · {files} files · {size} bytes', { name: upload.name, files: upload.files.length, size: upload.size.toLocaleString(appLocale()) })),
     upload.sensitive.length ? alert('danger', 'shield-exclamation', null, [
-      tn('This backup replaces {n} system file that hold passwords and keys or run as root. Restore it only if you trust where it came from.', 'This backup replaces {n} system files that hold passwords and keys or run as root. Restore it only if you trust where it came from.', upload.sensitive.length),
+      tn('This backup replaces {n} system file that holds passwords and keys or runs as root. Restore it only if you trust where it came from.', 'This backup replaces {n} system files that hold passwords and keys or run as root. Restore it only if you trust where it came from.', upload.sensitive.length),
       sensitiveFiles(upload),
     ]) : null,
     h('pre', { className: 'small mb-0 overflow-auto border rounded bg-surface-secondary p-2', style: 'max-height: 14rem' }, upload.files.join('\n')));

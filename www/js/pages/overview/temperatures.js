@@ -4,7 +4,7 @@ import { h } from '../../core/dom.js';
 import { badge, cardHead, ring } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
 
-// Health thresholds in °C. A sensor is also "hot" once it reaches its own throttle or critical limit.
+// Health thresholds in °C. A sensor is also "hot" while its driver is throttling or once it is near its critical limit.
 const WARM = 75;
 const HOT = 90;
 
@@ -13,7 +13,8 @@ const HOT = 90;
 // sensors fall back to their own label or name.
 export function sensorLabel(s) {
   const name = s.name ?? '';
-  let m = name.match(/^mt79\d+_phy(\d+)$/);
+  // One sensor per radio; a chip with several radios on one phy (Wi-Fi 7) names them phy0.0, phy0.1, ...
+  let m = name.match(/^mt79\d+_phy(\d+(?:\.\d+)?)$/);
   if (m) return { title: t('Wi-Fi radio phy{n}', { n: m[1] }), sub: t('MediaTek {chip} radio', { chip: name.split('_')[0].toUpperCase() }) };
   if (/^ath\d+k_hwmon$/.test(name)) return { title: t('Wi-Fi radio (Qualcomm)'), sub: [s.driver, s.id?.split('/')[0]].filter(Boolean).join(' · ') };
   if (/^cpu[-_]thermal$/.test(name)) return { title: t('CPU (SoC)'), sub: t('SoC thermal zone') };
@@ -25,11 +26,11 @@ export function sensorLabel(s) {
 // The sensors that report a temperature (a sensor without a reading has nothing to show).
 export const readable = sensors => (sensors ?? []).filter(s => s.temp != null);
 
-// 'weak' (hot) at 90 °C, at the sensor's throttle limit or within 5 °C of its critical limit; 'fair' (warm)
+// 'weak' (hot) at 90 °C, while the sensor's driver throttles or within 5 °C of its critical limit; 'fair' (warm)
 // from 75 °C; otherwise 'good'.
 export function sensorLevel(s) {
   if (s.temp >= HOT) return 'weak';
-  if (s.throttle != null && s.temp >= s.throttle) return 'weak';
+  if (s.throttling) return 'weak';
   if (s.crit != null && s.temp >= s.crit - 5) return 'weak';
   return s.temp >= WARM ? 'fair' : 'good';
 }
@@ -43,10 +44,9 @@ export const hottest = sensors => readable(sensors).reduce((a, s) => (!a || s.te
 // Temperature in °C with one decimal, "–" without a reading.
 export const fmtTemp = t => t == null ? '–' : `${t.toFixed(1)} °C`;
 
-// The limits a sensor reports as one line, e.g. "throttle 80 °C · critical 110 °C".
+// The limits a sensor reports as one line, e.g. "max 120 °C · critical 110 °C".
 function limitsText(s) {
   const parts = [];
-  if (s.throttle != null) parts.push(t('throttle {temp} °C', { temp: s.throttle }));
   if (s.max != null) parts.push(t('max {temp} °C', { temp: s.max }));
   if (s.crit != null) parts.push(t('critical {temp} °C', { temp: s.crit }));
   return parts.join(' · ') || t('no limits reported');
@@ -63,23 +63,59 @@ function sensorTile(s) {
     h('div', { style: 'min-width: 0' }, h('div', { className: 'fw-medium text-truncate' }, label.title), h('div', { className: 'text-secondary small text-truncate' }, label.sub)));
 }
 
-// The Temperatures card from a flab.sensors status reply: the sensor grid plus a footer with throttling
-// state (a cooling device with cur > 0 is active), the CPU zone's trip points and the cooling devices.
+// The cooling devices that are limiting the hardware right now; a running fan is not throttling.
+export const throttling = cooling => (cooling ?? []).filter(c => c.cur > 0 && !c.fan);
+
+// What a fan is doing: whether it is off (neither turns nor is driven), its share of full PWM drive (null without PWM
+// control) and its speed in words.
+export function fanState(f) {
+  return {
+    off: !f.rpm && f.pwm === 0,
+    percent: f.pwm == null ? null : Math.round(f.pwm / 255 * 100),
+    speed: f.rpm == null ? t('speed not reported') : t('{rpm} rpm', { rpm: f.rpm }),
+  };
+}
+
+// One fan as a tile like a sensor's: the ring fills with the drive level; beside it the speed and, when the router has one
+// fan and one fan cooling device, the thermal level that drives it.
+function fanTile(f, data) {
+  const s = fanState(f);
+  const coolers = data.cooling.filter(c => c.fan);
+  const level = data.fans.length === 1 && coolers.length === 1 ? t('level {cur}/{max}', { cur: coolers[0].cur, max: coolers[0].max }) : null;
+  const title = data.fans.length > 1 ? t('Fan {name}', { name: f.label || f.name || f.id }) : t('Fan');
+  const sub = [s.speed, level].filter(Boolean).join(' · ');
+  const label = s.off ? t('off') : s.percent != null ? `${s.percent}%` : String(f.rpm ?? '–');
+  return h('div', { className: 'fl-fan d-flex align-items-center gap-3', style: 'flex: 1 1 13rem; min-width: 0', title: f.name ?? f.id },
+    h('span', { className: 'flex-shrink-0' }, ring(s.percent ?? (s.off ? 0 : 100), { label, cls: s.off ? 'text-secondary' : 'text-primary', size: 64, stroke: 5, title: `${title}: ${sub}` })),
+    h('div', { style: 'min-width: 0' }, h('div', { className: 'fw-medium text-truncate' }, title), h('div', { className: 'text-secondary small text-truncate' }, sub)));
+}
+
+// The footer text about the cooling devices; without any fan it says that cooling is passive.
+function coolingText(data) {
+  if (!data.cooling.length) return null;
+  const list = data.cooling.map(c => `${c.type} (${c.cur}/${c.max})`).join(', ');
+  return data.fans?.length || data.cooling.some(c => c.fan) ? t('Cooling devices: {list}', { list }) : t('Cooling devices: {list} · passive only, no fan reported', { list });
+}
+
+// The Temperatures card from a flab.sensors status reply: the sensor and fan grid plus a footer with throttling
+// state (a cooling device other than a fan with cur > 0 is active), the CPU zone's trip points and the cooling devices.
 export function temperatureCard(data) {
   const zoneTrips = data.sensors.find(s => s.kind === 'zone' && s.trips?.length);
-  const throttled = data.cooling.filter(c => c.cur > 0);
+  const throttled = throttling(data.cooling);
   const sensors = readable(data.sensors);
+  const cooling = coolingText(data);
+  const fans = (data.fans ?? []).map(f => fanTile(f, data));
 
   const footer = h('div', { className: 'card-footer d-flex flex-wrap align-items-center gap-2 text-secondary' },
     throttled.length
       ? badge(t('Throttling: {list}', { list: throttled.map(c => `${c.type} ${c.cur}/${c.max}`).join(', ') }), 'warning')
       : badge(data.cooling.length ? t('No thermal throttling') : t('No cooling devices'), data.cooling.length ? 'success' : ''),
     zoneTrips ? h('span', {}, t('CPU trip points: {trips} · policy {policy}', { trips: [...zoneTrips.trips].sort((a, b) => a.temp - b.temp).map(tr => `${tr.type} ${tr.temp} °C`).join(' · '), policy: zoneTrips.policy ?? '–' })) : null,
-    data.cooling.length ? h('span', {}, t('Cooling devices: {list} · passive only, no fan reported', { list: data.cooling.map(c => `${c.type} (${c.cur}/${c.max})`).join(', ') })) : null);
+    cooling ? h('span', {}, cooling) : null);
 
   return h('div', { className: 'card' },
     cardHead({ iconName: 'thermometer-half', title: t('Temperatures'), subtitle: tn('{n} sensor; the ring fills towards each sensor\'s limit', '{n} sensors; the ring fills towards each sensor\'s limit', sensors.length) }),
-    h('div', { className: 'card-body d-flex flex-wrap gap-4' }, sensors.length ? sensors.map(sensorTile) : h('span', { className: 'text-secondary' }, t('No sensor reports a temperature.'))),
+    h('div', { className: 'card-body d-flex flex-wrap gap-4' }, sensors.length ? sensors.map(sensorTile) : h('span', { className: 'text-secondary' }, t('No sensor reports a temperature.')), fans),
     footer);
 }
 
@@ -88,6 +124,6 @@ export function temperatureSummary(data) {
   const top = hottest(data.sensors);
   if (!top) return null;
   const lvl = sensorLevel(top);
-  const throttled = (data.cooling ?? []).some(c => c.cur > 0);
+  const throttled = throttling(data.cooling).length > 0;
   return { text: fmtTemp(top.temp), tone: levelColor[lvl], note: `${sensorLabel(top).title} · ${throttled ? t('throttling') : levelText(lvl)}` };
 }

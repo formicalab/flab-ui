@@ -12,6 +12,7 @@ import { showFilterSource } from './config.js';
 import { configOf, findBlock } from './configmodel.js';
 import { t, tn } from '../../../core/i18n.js';
 
+// `unique` also drops empty values; `sum` counts a missing figure as 0.
 const unique = list => [...new Set(list.filter(Boolean))];
 const sum = (list, f) => list.reduce((n, x) => n + (f(x) ?? 0), 0);
 

@@ -17,6 +17,7 @@ const busy = new Map();
 // The page's reload function (a poll that reads the radios again), handed over by the page, and the timer that polls while something is in progress.
 let reloadPage = () => {};
 let timer = null;
+// Sets that reload function.
 export const bindPower = reload => { reloadPage = reload; };
 
 // Whether the login may use the menu and the radio can be started: a radio that is disabled in the configuration is changed in its settings.
@@ -24,6 +25,7 @@ const hasPower = r => can('flab.radio', 'power') && r.enabled;
 
 // The words for the state badge of a radio that is being acted on.
 const DOING = { stop: 'stopping…', start: 'starting…', restart: 'restarting…' };
+// The untranslated badge text of the radio called `name`, or null when nothing is in progress.
 export const doingText = name => (busy.get(name)?.action ? DOING[busy.get(name).action] : null);
 
 // Forgets the radios whose state now is the one asked for, and the ones that took too long; polls again while any is left. Called with the radios of every view.

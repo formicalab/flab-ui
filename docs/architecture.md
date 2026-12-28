@@ -1,17 +1,16 @@
 # Architecture
 
 flab-ui is a static single-page app served by `uhttpd`, talking to the router through the
-standard `ubus` JSON-RPC endpoint and a few small `rpcd` ucode plugins. It was developed and tested on the GL.iNet GL-MT6000
-(1 GB RAM).
+standard `ubus` JSON-RPC endpoint and a few small `rpcd` ucode plugins.
 
 > **Hard rule: standalone.** flab-ui must never depend on the ubus objects or libraries of another web UI. Read data
 > directly from `swanctl`, `asterisk`, `netifd`, `procd`, `nft`, `wg`, sysfs, the kernel (`ip`, `iw`, `hostapd_cli`) and `uci`. rpcd's
 > own `uci` object (staged edits, apply with rollback) is part of rpcd and is what configuration changes use.
 
 It is installed as the `flab-ui` package (see [OpenWrt package](package.md#openwrt-package)) and signs in with the router's own
-`root` login; it creates no login of its own. Overview, Asterisk, UPS, Metrics, Toolbox and Logs never edit UCI configuration. The other pages do,
-each in its own configs (see [the ACL fragments](backend.md#acl-fragments)). IPsec and Asterisk also offer confirmed actions (tunnel control,
-reload), and [Services](pages/services.md) starts, stops and restarts services.
+`root` login; it creates no login of its own. Overview, Asterisk, UPS, Services, Metrics, Toolbox and Logs never edit UCI configuration. The other pages do,
+each in its own configs (see [the ACL fragments](backend.md#acl-fragments)). Some pages also run actions on the router (for example IPsec tunnel
+control, BGP peer actions, Asterisk reloads, UPS commands and [Services](pages/services.md) control).
 
 ## Architecture at a glance
 
@@ -86,6 +85,8 @@ flab-ui/
         drawer.js, modal.js, backnav.js, focus.js, clientdrawer.js   Side panel, dialog, Back-button history, focus restore, Client 360°
         dom.js               h() and svgEl() builders, byId(), sleep(), onEnter(), onActivate(), disposeWidgets()
         format.js, ip.js, rates.js, prefs.js, i18n.js, theme.js, icons.js, login.js, freshness.js, download.js, clipboard.js, qr.js
+        stations.js          Wi-Fi traffic from the stations' byte counters (WED)
+        packets.js, path.js  Moving packet dots; a packet's path drawn as stops and lines
       pages/
         index.js             Page registry and page contract (read this first)
         <page>/index.js      One folder per page; pure logic in *model.js files, views and editors beside them.

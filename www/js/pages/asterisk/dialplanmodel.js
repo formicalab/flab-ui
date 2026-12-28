@@ -11,6 +11,7 @@ const isPattern = name => typeof name === 'string' && name.startsWith('_');
 
 // The digits, and the set of those from `from` to `to` (for the X, Z and N elements).
 const DIGITS = '0123456789';
+// Both ends included; the members are characters, not numbers.
 const range = (from, to) => new Set([...DIGITS.slice(+from, +to + 1)]);
 
 // The elements of a pattern after its "_": { kind: 'lit', ch } | { kind: 'set', set, label } | { kind: 'any' } ("." one or more of anything) |

@@ -7,10 +7,13 @@ import { h } from '../../core/dom.js';
 import { badge, datagrid, datagridItem, trend, muted } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
 import { createTracker, latest } from '../../core/rates.js';
+import { stationTotals } from '../../core/stations.js';
 import { runningBlock } from '../wifi/channels.js';
 
 // Module-level so rate history survives the redraw on every poll (keys: airtime per radio and channel, byte counters per interface).
 export const tracker = createTracker();
+// Running totals of the stations' counters, for the interfaces whose own counters miss offloaded traffic (WED).
+const stationSums = new Map();
 
 // Band code from the radio plugin -> label.
 const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
@@ -23,7 +26,10 @@ const airKey = r => `air:${r.name}:${r.survey?.freq}`;
 // Feeds one poll into the tracker and drops series of radios or interfaces that disappeared.
 export function recordRadios(hw) {
   const seen = new Set();
-  for (const r of hw?.radios ?? []) {
+  const radios = hw?.radios ?? [];
+  const stations = Object.fromEntries(radios.flatMap(r => r.interfaces).filter(i => i.ifname && i.stations).map(i => [i.ifname, i.stations]));
+  const totals = stationTotals(stationSums, stations);
+  for (const r of radios) {
     if (r.survey?.active != null) {
       seen.add(airKey(r));
       tracker.record(airKey(r), { active: r.survey.active, busy: r.survey.busy, rx: r.survey.rx, tx: r.survey.tx });
@@ -31,7 +37,7 @@ export function recordRadios(hw) {
     for (const i of r.interfaces) {
       if (!i.ifname) continue;
       seen.add(`if:${i.ifname}`);
-      tracker.record(`if:${i.ifname}`, { rx: i.rx_bytes, tx: i.tx_bytes });
+      tracker.record(`if:${i.ifname}`, totals[i.ifname] ?? { rx: i.rx_bytes, tx: i.tx_bytes });
     }
   }
   tracker.keep(seen);
@@ -94,6 +100,7 @@ export function hardwareText(r) {
 
 // Tabler's gradient color of a radio's card, one per band (a disabled radio has none): the band is what tells the radios apart at a glance.
 const BAND_COLOR = { '2g': 'orange', '5g': 'azure', '6g': 'purple', '60g': 'indigo' };
+// null for a disabled radio; an unknown band is azure.
 export const bandColor = r => (r.enabled ? BAND_COLOR[r.band] ?? 'azure' : null);
 
 // The live figures of a radio, as [{ label, value, subs }]: channel, width, TX power, noise floor, antenna chains. What is configured is not repeated when the radio

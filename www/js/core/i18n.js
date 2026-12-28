@@ -11,6 +11,7 @@ let current = 'en-US';
 let catalog = {};
 const cache = new Map([['en-US', {}]]);
 
+// The installed locales as { id, label }[].
 export const getLocales = () => locales;
 
 // Updates the list of installed locales from `flab.system modules` ({ id, label }[]).
@@ -46,6 +47,7 @@ export function detectLocale(storage = globalThis.localStorage, nav = globalThis
   return matchLocale(preferred);
 }
 
+// The id of the chosen locale; it stays set when its catalog could not be loaded (texts are then English).
 export const getLocale = () => current;
 
 // Loads the catalog for `locale` (en-US needs no fetch). Falls back to en-US if the file is unavailable.

@@ -4,11 +4,9 @@
 // stay as hooks for the tests.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { badge } from '../../core/ui.js';
+import { badge, tr } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
 import { PROTO_CARDS } from './panelmodel.js';
-
-const tr = v => (typeof v === 'string' ? t(v) : v);
 
 // A section of a panel: an optional number, a title, a plain-words lead and the body.
 export function section(num, title, lead, ...body) {

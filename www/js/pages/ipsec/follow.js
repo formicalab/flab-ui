@@ -17,9 +17,11 @@ function examples(data) {
   return [...inside, ['1.1.1.1', t('on the Internet')]];
 }
 
+// The stops of a path joined by legs in `color` (`opts` go to each leg); a column on narrow screens.
 const strip = (nodes, color, opts) => h('div', { className: 'rt-path ipsec-path d-flex flex-column flex-md-row align-items-center align-items-md-start gap-3 gap-md-2' },
   nodes.flatMap((node, i) => (i ? [leg(color, opts), node] : [node])));
 
+// The explanation under a path, a paragraph per text; empty ones are skipped.
 const lines = (...texts) => h('div', { className: 'vstack gap-1 text-secondary' }, texts.filter(Boolean).map(text => h('p', { className: 'mb-0' }, text)));
 
 // The way through a tunnel.

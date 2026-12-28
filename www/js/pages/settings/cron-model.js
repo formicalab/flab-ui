@@ -65,6 +65,7 @@ export function validateCronSchedule(schedule) {
   return null;
 }
 
+// Two digits for clock times, whatever leading zeros the field has.
 const pad2 = n => String(Number(n)).padStart(2, '0');
 
 // A field of names (weekdays or months) in words, keeping steps as "(every N)".

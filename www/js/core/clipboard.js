@@ -4,6 +4,7 @@ import { icon } from './icons.js';
 import { button } from './ui.js';
 import { t } from './i18n.js';
 
+// A function, because every button needs a node of its own.
 const copyIcon = () => icon('copy', 14, 'icon-inline');
 
 // Copies `text` to the clipboard (the async API where the page may use it, a selected textarea otherwise). Resolves to

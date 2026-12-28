@@ -15,6 +15,7 @@ const FIELDS = ['user', 'nice', 'system', 'idle', 'iowait', 'irq', 'softirq', 's
 // History depth, and the largest uptime gap (seconds) between samples that still counts as continuous.
 // Scales with the active refresh override so slower intervals do not reset the chart on every poll.
 const MAX_SAMPLES = 60;
+// The expected seconds between samples: the page's 10 s or the refresh override, and 10 while polling is off.
 const sampleSeconds = () => {
   const ms = effectiveInterval(10000);
   return ms > 0 ? Math.max(1, Math.round(ms / 1000)) : 10;
@@ -118,8 +119,8 @@ function breakdown(total, data) {
       data.procs_blocked ? badge(t('{n} blocked', { n: data.procs_blocked }), 'warning', t('Tasks waiting for I/O')) : null) : null);
 }
 
-// The CPU load card; shows a placeholder until the first utilization can be computed. The busy share of the whole CPU is the figure of the CPU stat card above the
-// page (see `busyNow`), so the card holds what the figure does not say: the history, where the time goes and each core.
+// The CPU usage card; shows a placeholder until the first utilization can be computed. The subtitle has the busy share of the whole CPU now, the body the history,
+// where the time goes and each core. (The load averages, which barely count interrupts, are the figure of the stat card above the page.)
 export function cpuCard(data) {
   const total = current('cpu');
   const busy = busyHistory();
@@ -129,12 +130,7 @@ export function cpuCard(data) {
         trend(busy, { min: 0, max: 100, height: '3rem', label: t('Busy share of the CPU over time'), cls: `text-${tone(total.busy)}` })) : null,
       breakdown(total, data))
     : h('div', { className: 'card-body text-secondary' }, t('Measuring… (utilization needs two samples)'));
-  return h('div', { className: 'card' }, cardHead({ iconName: 'cpu', title: t('CPU load'), subtitle: tn('{n} core', '{n} cores', data.cores) }), body);
-}
-
-// The busy share of the whole CPU now and its Tabler color, or null until two samples exist: the CPU stat card's figure.
-export function busyNow() {
-  const total = current('cpu');
-  return total ? { busy: total.busy, tone: tone(total.busy) } : null;
+  const subtitle = [tn('{n} core', '{n} cores', data.cores), total ? t('{pct}% busy', { pct: total.busy.toFixed(0) }) : null].filter(Boolean).join(' · ');
+  return h('div', { className: 'card' }, cardHead({ iconName: 'cpu', title: t('CPU usage'), subtitle }), body);
 }
 //#endregion

@@ -44,6 +44,7 @@ export function changesOf(base, draft) {
   return out;
 }
 
+// Dirty means the review has at least one change to list.
 export const isDirty = (base, draft) => changesOf(base, draft).length > 0;
 
 // What stops a save: a bad port or a relative path (squid.conf itself is checked by the router with squid -k parse).

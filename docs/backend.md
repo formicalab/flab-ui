@@ -29,9 +29,9 @@ Each plugin is `rpcd/ucode/flab.<name>.uc` and serves the object `flab.<name>`. 
 | `asterisk` | `status`; `pjsip`; `endpoint`; `dialplan`; `resolve`; `config`; `calls`; `active`; `pjsip_history`, `pjsip_history_entry`; `pjsip_history_control`, `reload` (write) | `asterisk -rx`, the CDR CSV file, `messages.log` tail and `/etc/asterisk/*.conf`. Secret-looking values are redacted; see [Asterisk](pages/asterisk.md) |
 | `bgp` | `status`; `config`; `check`; `action` (write) | `birdc`, `ip route show proto bird`, `/etc/bird.conf` (`password` and `secret` values redacted). `check` only parses; `action` runs one fixed `restart`, `enable`, `disable`, `reload bgp in` or `out` on a BGP protocol BIRD lists |
 | `routing` | `status`, `lookup` (`dst`, `src`, `iif`) | `ip route` and `ip rule` (all tables), `rt_tables`, uci network `rule`/`rule6`; `lookup` runs `ip route get` on validated addresses |
-| `traffic` | `status`; `connections`; `offload`; `usage_periods`; `usage`; `nlbwmon_paths` | procfs conntrack, PPE/WED debugfs, `nlbw`, lease, host and neighbor files; see [Traffic](pages/traffic.md#the-plugin) |
+| `traffic` | `status`; `connections`; `offload`; `usage_periods`; `usage`; `nlbwmon_paths` | procfs conntrack, PPE/WED debugfs, uci firewall, ubus `network.wireless` and `hostapd.<if>` (station counters with WED), `nlbw`, lease, host and neighbor files; see [Traffic](pages/traffic.md#the-plugin) |
 | `dns` | `status` | procd, `unbound-control`, generated Unbound config, `ubus dnsmasq metrics`, uci unbound and dhcp, `netstat`; see [DNS](pages/dns.md#the-plugin) |
-| `sensors` | `status` | sysfs thermal and hwmon |
+| `sensors` | `status` | sysfs thermal zones and cooling devices, hwmon temperatures and fans |
 | `system` | `cpu`; `build`; `modules`; `storage`; `access_config`; `ssh_keys_save`; `tasks`; `cron_save`; `startup_save`; `password_set`; `reboot`; `ntp_sync`; `access`; `signin`, `signin_failed` | procfs, block and flash data, `/www/flab` file list, dropbear and uhttpd settings, root crontab and `rc.local`, the system log |
 | `backup` | `create`, `download`, `begin`, `upload`, `inspect`, `restore`, `cancel` | `sysupgrade`, `gzip`, `tar`. Backup files live under `/var/run/flab-backup` (root only, expiring); see [System settings](pages/settings.md) |
 | `certs` | `status`; `renew`, `abort` (write) | public certificate fields (`openssl x509`), uci uhttpd and acme (credential names only), `/etc/init.d/acme` |
@@ -86,7 +86,7 @@ does) therefore has `uci get` from the fragments of `system`, `dhcp`, `unbound`,
 - **`util`**: `run(cmd)`, `command_result(cmd, options)`, `ubus_call()`, `uci_all(config)`, `sysfs()` / `sysfs_raw()`, `process_age(pid)`,
   `proc_rss_kb(pid)`, `procd_instance(conn, name)`, `installed_commands(names)`, `fixture()`, `fixture_time()`, `record_file()`, the validators
   `one_line()`, `whole()` and `safe_ifname()`, `normalize_mac()`, `odhcpd_leases()`, `dhcpv6_by_mac()`, `num()`, `key_of()`, `as_list()`,
-  `iw_channel_info()`, `security_label()`, `invalid()` (a refused request with a translatable sentence) and `MONTHS`. They are also the test seam: with `FLAB_FIXTURES=<dir>` set (never inside rpcd) commands, ubus, UCI and
+  `iw_channel_info()`, `station_bytes()` (per-client byte counters of a hostapd reply), `security_label()`, `invalid()` (a refused request with a translatable sentence) and `MONTHS`. They are also the test seam: with `FLAB_FIXTURES=<dir>` set (never inside rpcd) commands, ubus, UCI and
   sysfs reads come from files in that folder, and with `FLAB_RECORD=<dir>` the real reads are saved there, keys blanked.
 - **`exec`**: `command_result()` runs one command through `sh -c` under `timeout` (20 s at most, 256 KiB output, within the request budget started by
   `begin_budget()`) and returns `{ ok, code, output, truncated, timed_out }`; also `quote()` (one single-quoted shell word) and `stem()`.

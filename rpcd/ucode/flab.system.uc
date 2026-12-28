@@ -56,8 +56,8 @@ function parse_stat(text) {
 function collect() {
 	let parsed = parse_stat(readfile('/proc/stat'));
 
-	// "0.01 0.03 0.05 2/210 16460": three averages, runnable/total tasks, last pid.
-	let la = match(readfile('/proc/loadavg') ?? '', /^([0-9.]+) ([0-9.]+) ([0-9.]+) ([0-9]+)\/([0-9]+)/);
+	// "0.01 0.03 0.05 2/210 16460": three averages (which `system info` reports), runnable/total tasks, last pid.
+	let la = match(readfile('/proc/loadavg') ?? '', /^[0-9.]+ [0-9.]+ [0-9.]+ ([0-9]+)\/([0-9]+)/);
 	let up = match(readfile('/proc/uptime') ?? '', /^([0-9.]+)/);
 
 	return {
@@ -67,9 +67,8 @@ function collect() {
 		cores: length(filter(parsed.cpus, (c) => c.id != 'cpu')),
 		cpus: parsed.cpus,
 		procs_blocked: parsed.procs_blocked,
-		load: la ? [+la[1], +la[2], +la[3]] : null,
-		runnable: la ? +la[4] : null,
-		tasks: la ? +la[5] : null,
+		runnable: la ? +la[1] : null,
+		tasks: la ? +la[2] : null,
 	};
 }
 

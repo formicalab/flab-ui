@@ -15,6 +15,7 @@ const taskState = {
   activeId: null,
 };
 
+// The page does not poll while the task editor is open.
 export const tasksBusy = () => Boolean(taskState.drawer?.isOpen());
 
 // The side editor of one cron job (`existing` null adds one); accepting rewrites the crontab of the draft.

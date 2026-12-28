@@ -94,7 +94,7 @@ function statusFor(real) {
   net.ports = [conduit, ...[1, 2, 3, 4].map(n => ({
     ...clone(template), name: `port${n}`, type: 'swconfig', mac: null, mtu: null, autoneg: null, max_speed: null, partner_max: null, downshifted: false, flow: [], carrier_changes: null,
     link_ups: null, link_downs: null, stats: {}, conduit: conduit.name, pvid: n === 4 ? 1036 : 1, board: { role: n === 4 ? 'wan' : 'lan', index: 500 + n }, diagnostics: null, sfp: null,
-    bridge: null, brport: null, macs: null, vlans: [], hardware: { driver: 'swconfig', switch: 'AR8327', switch_node: 'swconfig:switch0', switch_port: n, external_phy: false },
+    bridge: null, brport: null, macs: null, vlans: [], hardware: { driver: 'swconfig', switch: 'AR8327', switch_node: 'swconfig:switch0', switch_port: n },
   }))];
   net.bridges = [];
   net.vlans = [];

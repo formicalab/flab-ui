@@ -22,7 +22,7 @@ import { showLogin } from './login.js';
 import { ensureCurrent } from './freshness.js';
 import { alert, button, card, spinner } from './ui.js';
 import { openDialog } from './modal.js';
-import { fmtDur, fmtInterval } from './format.js';
+import { fmtDur, fmtInterval, fmtLoad } from './format.js';
 import { REFRESH_CHOICES, effectiveInterval, getRefreshOverride, setRefreshOverride } from './prefs.js';
 import { getLocale, getLocales, loadLocale, setInstalledLocales, setLocale, t, tn } from './i18n.js';
 import { uci } from './uci.js';
@@ -287,7 +287,7 @@ function buildShell(menu) {
       h('div', { className: 'navbar-nav flex-row order-md-last align-items-center' },
         h('div', { className: 'd-none d-md-flex align-items-center column-gap-4 me-4 text-nowrap' },
           readout('clock', uptime, 'How long the router has been running', 'd-none d-lg-inline-flex'),
-          readout('activity', load, 'Load average over the last minute', 'd-none d-lg-inline-flex'),
+          readout('activity', load, 'Load average over 1, 5 and 15 minutes, as uptime shows it', 'd-none d-lg-inline-flex'),
           h('span', { className: 'd-inline-flex align-items-center' },
             readout('clock-history', stamp, 'When this page last read the router'),
             stampCue)),
@@ -404,7 +404,7 @@ function buildShell(menu) {
     setStatus: ({ info, pending }) => {
       if (info && Number.isFinite(info.uptime)) {
         uptime.textContent = `${t('Up')} ${fmtDur(info.uptime)}`;
-        load.textContent = Number.isFinite(info.load?.[0]) ? `${t('Load')} ${(info.load[0] / 65536).toFixed(2)}` : '';
+        load.textContent = info.load?.length ? `${t('Load')} ${fmtLoad(info.load)}` : '';
       }
       if (pending != null) { bellState.staged = pending; paintBell(); }
     },

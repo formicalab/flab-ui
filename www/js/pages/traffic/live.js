@@ -3,27 +3,53 @@
 // The counters come from flab.network (the same call, and the same rate tracker, as the Ethernet ports view: see
 // network/shared.js and network/util.js), so rates are derived in the browser from successive polls and a short
 // history is kept per interface (drawn with Tabler's sparkline). Interfaces are whatever the router reports; nothing is named here.
+// With WED the Wi-Fi interfaces miss offloaded traffic, so their rates come from the stations' counters (flab.traffic).
 import { h } from '../../core/dom.js';
 import { badge, button, cardHead, healthBanner, muted, statCard, statCards, trend } from '../../core/ui.js';
-import { t } from '../../core/i18n.js';
+import { t, tn } from '../../core/i18n.js';
 import { legend } from '../../core/forms.js';
+import { createTracker, latest } from '../../core/rates.js';
 import { fmtBytes, fmtLine, fmtNum } from '../../core/format.js';
 import { fmtSpeed, traffic } from '../network/util.js';
-import { busiestRow, deviceRows, fmtPct, isLeaf, kindLabel, liveFindings, liveTotals, orderRows, tableLoad, utilization, wanLinks } from './model.js';
+import { busiestRow, deviceRows, fmtPct, isLeaf, kindLabel, liveFindings, liveTotals, orderRows, tableLoad, utilization, wanLinks, withStations } from './model.js';
+import { stationTotals } from '../../core/stations.js';
 import { moreFooter, shareBar } from './parts.js';
 
 // The most interface rows drawn before "Show all".
 const ROW_LIMIT = 40;
 
+// Station counters of Wi-Fi interfaces (see core/stations.js), fed once per poll.
+const stationRates = createTracker();
+const stationSums = new Map();
+
+// Feeds the station counters of one poll (null without WED) into their tracker; call it once per poll.
+export function recordStations(stations) {
+  const totals = stationTotals(stationSums, stations ?? {});
+  for (const [name, counters] of Object.entries(totals)) stationRates.record(name, counters);
+  stationRates.keep(Object.keys(totals));
+}
+
+// The rate of a row: from its stations when it is a Wi-Fi interface with them, else from its own counters.
+function rowRate(rows) {
+  const stationRows = new Set(rows.filter(r => r.clients != null).map(r => r.name));
+  return name => {
+    if (!stationRows.has(name)) return traffic(name);
+    const rx = stationRates.rates(name, 'rx'), tx = stationRates.rates(name, 'tx');
+    return { rx, tx, rxNow: latest(rx), txNow: latest(tx) };
+  };
+}
+
 // The stat cards: the WAN rate, everything the interfaces carry, the busiest interface, the connection table's
-// fill and what the WAN moved since boot. `wan` is the WAN links, `rows` the device rows.
-function summary(rows, wan, status) {
-  const totals = liveTotals(rows, traffic);
-  const busy = busiestRow(rows, traffic);
-  const wanRows = wan.map(w => rows.find(r => r.name === w.row)).filter(Boolean);
+// fill and what the WAN moved since boot. `wan` is the WAN links, `rows` the device rows, `rateOf(name)` a row's rates.
+function summary(rows, wan, status, rateOf) {
+  const totals = liveTotals(rows, rateOf);
+  const busy = busiestRow(rows, rateOf);
+  const wanRows = [...new Set(wan.map(w => w.counters))].map(n => rows.find(r => r.name === n)).filter(Boolean);
+  // A port under a VLAN WAN that other VLAN devices share counts their traffic too.
+  const shared = wan.some(w => w.counters !== w.row && rows.filter(r => r.kind === 'vlan' && r.parent === w.counters).length > 1);
   let wrx = 0, wtx = 0, sinceRx = 0, sinceTx = 0;
   for (const r of wanRows) {
-    const rate = traffic(r.name);
+    const rate = rateOf(r.name);
     wrx += rate.rxNow ?? 0;
     wtx += rate.txNow ?? 0;
     sinceRx += r.rxBytes ?? 0;
@@ -39,7 +65,7 @@ function summary(rows, wan, status) {
     statCard(t('All interfaces'), `↓ ${fmtLine(totals.rx)}`, t('↑ {rate} · {n} ports (routed traffic counts on both sides)', { rate: fmtLine(totals.tx), n: totals.n }), { iconName: 'ethernet' }),
     statCard(t('Busiest interface'), busy ? busy.row.name : t('idle'), busy ? `↓ ${fmtLine(busy.rx)} · ↑ ${fmtLine(busy.tx)}` : t('no traffic right now'), { iconName: 'activity' }),
     statCard(t('Connections'), status?.count != null ? fmtNum(status.count) : t('n/a'), status?.max ? t('of {max} · {pct}% used', { max: fmtNum(status.max), pct: fmtPct(load.pct) }) : t('no connection tracking'), { iconName: 'diagram-3', tone, valueClass: load.level === 'bad' ? 'text-danger' : load.level === 'warn' ? 'text-warning' : '' }),
-    statCard(t('WAN since boot'), wanRows.length ? `↓ ${fmtBytes(sinceRx)}` : '–', wanRows.length ? t('↑ {bytes} · the counters of the WAN device', { bytes: fmtBytes(sinceTx) }) : t('no WAN counters'), { iconName: 'download' }));
+    statCard(t('WAN since boot'), wanRows.length ? `↓ ${fmtBytes(sinceRx)}` : '–', wanRows.length ? t(shared ? '↑ {bytes} · the port under the WAN, with its other VLANs' : '↑ {bytes} · the counters of the WAN device', { bytes: fmtBytes(sinceTx) }) : t('no WAN counters'), { iconName: 'download' }));
 }
 
 // The link cell of a row: a badge with the speed when the carrier is up, or a neutral "down" (an unplugged port is normal).
@@ -83,12 +109,19 @@ function historyCell(rate) {
     line(rate.tx, scale, 'success', t('Upload history')));
 }
 
+// The since-boot cell: the interface's counters, or for Wi-Fi with station counters the sum of the connected ones.
+function bytesCell(r) {
+  if (r.rxBytes == null) return muted('–');
+  return h('span', {}, `↓ ${fmtBytes(r.rxBytes)}`, h('br'), h('span', { className: 'text-secondary' }, `↑ ${fmtBytes(r.txBytes)}`),
+    r.clients == null ? null : h('div', { className: 'text-secondary small' }, tn('{n} client connected', '{n} clients connected', r.clients)));
+}
+
 // The interface table. A bridge, a VLAN device and the CPU port repeat what their ports carry, so they are dimmed and
-// left out of the totals.
-function interfaceTable(rows, wanSet, state, rerender) {
+// left out of the totals. With `offload` (hardware flow offload or WED) the software devices miss what bypasses the CPU.
+function interfaceTable(rows, wanSet, offload, rateOf, state, rerender) {
   const shown = state.liveAll ? rows : rows.slice(0, ROW_LIMIT);
   const body = shown.map(r => {
-    const rate = traffic(r.name);
+    const rate = rateOf(r.name);
     return h('tr', { className: isLeaf(r) ? '' : 'tr-dim opacity-50' },
       h('td', {}, nameCell(r, wanSet)),
       h('td', {}, linkCell(r)),
@@ -96,12 +129,14 @@ function interfaceTable(rows, wanSet, state, rerender) {
       h('td', { className: 'text-end num' }, h('span', { className: 'text-success fw-semibold' }, rate.txNow == null ? '…' : fmtLine(rate.txNow))),
       h('td', {}, historyCell(rate)),
       h('td', {}, loadCell(r, rate)),
-      h('td', { className: 'text-end num text-nowrap' }, r.rxBytes == null ? muted('–') : h('span', {}, `↓ ${fmtBytes(r.rxBytes)}`, h('br'), h('span', { className: 'text-secondary' }, `↑ ${fmtBytes(r.txBytes)}`))));
+      h('td', { className: 'text-end num text-nowrap' }, bytesCell(r)));
   });
   return h('div', { className: 'card' }, cardHead({ iconName: 'speedometer2', title: 'Interfaces', subtitle: t('{n} devices · refreshed every few seconds', { n: rows.length }) }),
     legend([[t('Rates are measured in this browser from the interface counters between polls: '),
       h('span', { className: 'text-primary fw-semibold' }, t('↓ download')), t(' and '), h('span', { className: 'text-success fw-semibold' }, t('↑ upload')), t(' as the router sees them on that port. '),
-      t('Dimmed rows (bridges, VLANs, the CPU port) repeat the traffic of the ports under them and are not added to the totals. The chart covers the last minutes the page was open.')]]),
+      t('Dimmed rows (bridges, VLANs, the CPU port) repeat the traffic of the ports under them and are not added to the totals. The chart covers the last minutes the page was open.'),
+      offload ? ' ' + t('Offloaded traffic bypasses the CPU, so VLAN and bridge rows count only part of it; the Ethernet ports count all of it.') : null,
+      rows.some(r => r.clients != null) ? ' ' + t('Wi-Fi rows are counted from their connected clients.') : null]]),
     h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover tr-live', style: 'min-width: 52rem' },
       h('thead', {}, h('tr', {}, ['Interface', 'Link', 'Download', 'Upload', 'History', 'Link load', 'Since boot'].map((c, i) => h('th', { className: i === 2 || i === 3 || i === 6 ? 'text-end' : '' }, t(c))))),
       h('tbody', {}, body.length ? body : h('tr', {}, h('td', { colSpan: 7, className: 'text-secondary' }, t('The router reports no network devices')))))),
@@ -112,12 +147,13 @@ function interfaceTable(rows, wanSet, state, rerender) {
 // The nodes of the Live tab for one poll: `wired` is { net, ifs } from loadWired(), `status` the flab.traffic status
 // (null when the plugin is not installed).
 export function liveView({ wired, status }, state, rerender) {
-  const rows = deviceRows(wired.net, wired.ifs);
+  const rows = withStations(deviceRows(wired.net, wired.ifs), status?.stations);
   const wan = wanLinks(wired.ifs, rows);
-  const wanSet = new Set(wan.map(w => w.row).filter(Boolean));
+  const wanSet = new Set(wan.flatMap(w => [w.row, w.counters]).filter(Boolean));
+  const rateOf = rowRate(rows);
   return [
-    summary(rows, wan, status),
+    summary(rows, wan, status, rateOf),
     healthBanner(liveFindings(status), 'Nothing needs attention.'),
-    interfaceTable(orderRows(rows, wanSet), wanSet, state, rerender),
+    interfaceTable(orderRows(rows, wanSet), wanSet, status?.offload_hw, rateOf, state, rerender),
   ];
 }

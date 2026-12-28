@@ -36,7 +36,7 @@
 import { deferred } from 'flab.worker';
 import { connect } from 'ubus';
 import { realpath, lsdir, stat, open } from 'fs';
-import { run, fixture, sysfs, sysfs_raw, ubus_call, uci_all, normalize_mac, as_list, odhcpd_leases } from 'flab.util';
+import { run, fixture, sysfs, sysfs_raw, station_bytes, ubus_call, uci_all, normalize_mac, as_list, odhcpd_leases } from 'flab.util';
 
 // The kernel's connection table and the netfilter settings next to it.
 const CT_FILE = '/proc/net/nf_conntrack';
@@ -325,10 +325,27 @@ function fw4_offload() {
 	return { sw: false, hw: false };
 }
 
-// The reply of `status`: what exists on this router.
+// Each Wi-Fi client's byte counters, { ifname: { mac: [rx, tx] } }, from hostapd's client list (ubus, no command).
+// With WED the Wi-Fi netdevs miss offloaded traffic, the stations' counters include it. A mesh interface has no hostapd
+// object and keeps its own counters.
+function wifi_stations() {
+	let conn = connect();
+	let out = {};
+	for (let _, radio in ubus_call(conn, 'network.wireless', 'status') ?? {})
+		for (let i in radio.interfaces ?? []) {
+			let clients = i.ifname ? ubus_call(conn, 'hostapd.' + i.ifname, 'get_clients')?.clients : null;
+			if (clients != null)
+				out[i.ifname] = station_bytes(clients);
+		}
+	return out;
+}
+
+// The reply of `status`: what exists on this router. `offload_hw`: hardware flow offloading or WED forwards traffic past
+// the CPU, so software devices (VLAN, bridge, Wi-Fi) do not count it; with WED, `stations` has the Wi-Fi counters that do.
 function status() {
 	let ct = conntrack_info();
 	let fw = fw4_offload();
+	let wed = wed_status();
 	return {
 		generated: time(),
 		conntrack: ct.count != null,
@@ -337,7 +354,9 @@ function status() {
 		acct: ct.acct,
 		nlbw: has_nlbw(),
 		nlbwmon_running: nlbwmon_running(),
-		offload: length(debugfs_dirs(/^ppe[0-9]+$/)) > 0 || length(debugfs_dirs(/^wed[0-9]+$/)) > 0 || wed_status().supported || fw.sw,
+		offload: length(debugfs_dirs(/^ppe[0-9]+$/)) > 0 || length(debugfs_dirs(/^wed[0-9]+$/)) > 0 || wed.supported || fw.sw,
+		offload_hw: fw.hw || wed.enabled,
+		stations: wed.enabled ? wifi_stations() : null,
 	};
 }
 

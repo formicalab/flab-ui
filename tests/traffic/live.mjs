@@ -92,7 +92,7 @@ function answer(body) {
   if (obj === 'network.interface' && method === 'dump') return ok(DUMP);
   if (obj === 'flab.traffic') {
     if (mock.noPlugin) return { jsonrpc: '2.0', id: body.id, result: [6] };
-    if (method === 'status') { mock.calls.status++; return ok(clone(mock.status)); }
+    if (method === 'status') { mock.calls.status++; return ok({ ...clone(mock.status), ...(mock.stations ? { stations: mock.stations(mock.ticks) } : {}) }); }
     if (method === 'connections') return ok(connectionsAnswer(args));
     if (method === 'usage_periods') { mock.calls.periods++; return ok(clone(mock.periods)); }
     if (method === 'usage') return ok(usageAnswer(args));
@@ -166,7 +166,7 @@ check((await page.locator('.page-title').innerText()).trim() === 'Traffic', 'the
 check((await tabNames()).join() === 'Live,Connections,Usage,Settings' && (await activeTab()) === 'Live', 'four tabs, Live open (the router has nlbw and conntrack)', (await tabNames()).join());
 for (let i = 0; i < 4; i++) await refresh();
 const live = await tile('WAN throughput');
-check(/^↓ /.test(live.value) && /↑ .*· wan \(eth1\.1036\)/.test(live.sub), 'WAN throughput: the interface with the default route, carried by its VLAN device', `${live.value} | ${live.sub}`);
+check(/^↓ /.test(live.value) && /↑ .*· wan \(eth1\)/.test(live.sub), 'WAN throughput: the interface with the default route, measured on the port under its VLAN device', `${live.value} | ${live.sub}`);
 check((await tile('All interfaces')).sub.includes('5 ports'), 'all interfaces: the ports and Wi-Fi interfaces that count (not the bridge, the VLAN or the CPU port)', (await tile('All interfaces')).sub);
 const busy = await tile('Busiest interface');
 check(busy.value === 'eth1' && /↓ .* · ↑ /.test(busy.sub), 'the busiest interface is eth1', `${busy.value} | ${busy.sub}`);
@@ -178,13 +178,23 @@ check(await page.locator('.net-health.ok').count() === 1 && /Nothing needs atten
 
 const rowTexts = await texts(page.locator('.tr-live tbody tr'));
 const names = await page.locator('.tr-live tbody tr td:first-child strong').allInnerTexts();
-check(rowTexts.length === 8 && rowTexts[0].startsWith('eth1.1036') && rowTexts[0].includes('WAN') && rowTexts[0].includes('wan') && rowTexts[0].includes('wan6') && rowTexts[0].includes('VLAN on eth1'), 'eight devices, the WAN first with its badge and logical interfaces', rowTexts.map(t => t.slice(0, 30)).join(' | '));
-check(names.join() === 'eth1.1036,eth1,lan1,lan2,phy0-ap0,phy1-ap0,br-lan,eth0', 'then ports, Wi-Fi, the bridge and the CPU port', names.join());
+check(rowTexts.length === 8 && rowTexts[0].startsWith('eth1 ') && rowTexts[0].includes('WAN') && rowTexts[1].startsWith('eth1.1036') && rowTexts[1].includes('WAN') && rowTexts[1].includes('wan') && rowTexts[1].includes('wan6') && rowTexts[1].includes('VLAN on eth1'), 'eight devices, the WAN port and its VLAN first, marked, with the logical interfaces', rowTexts.map(t => t.slice(0, 30)).join(' | '));
+check(names.join() === 'eth1,eth1.1036,lan1,lan2,phy0-ap0,phy1-ap0,br-lan,eth0', 'then ports, Wi-Fi, the bridge and the CPU port', names.join());
 check(await page.locator('.tr-live tr.tr-dim').count() === 3, 'bridges, VLANs and the CPU port are dimmed', String(await page.locator('.tr-live tr.tr-dim').count()));
 check(rowTexts.find(t => t.startsWith('phy0-ap0')).includes('Wi-Fi · home') && rowTexts.find(t => t.startsWith('lan2')).includes('down') && rowTexts.find(t => t.startsWith('eth1 ')).includes('2.5 Gbit/s'), 'Wi-Fi rows name the SSID, an unplugged port is "down", links show their speed');
 check(await page.locator('.tr-live .sparkline').count() >= 7 && !/measuring/.test(await page.locator('.tr-live').innerText()), 'every interface has a history chart once a few samples exist');
 check(/Mbit\/s|Gbit\/s|kbit\/s/.test(rowTexts[1]) && await page.locator('.tr-live .tr-share').count() >= 4, 'rates in line units, and a load bar for links with a known speed');
 check(/Rates are measured in this browser/.test(await page.locator('.card-body.border-bottom.text-secondary').first().innerText()) && (await page.locator('.card-body.border-bottom.text-secondary').first().boundingBox()).y < (await page.locator('.tr-live').boundingBox()).y, 'the legend sits above the table');
+mock.status.offload_hw = true;
+await refresh();
+check(/Offloaded traffic bypasses the CPU/.test(await page.locator('.card-body.border-bottom.text-secondary').first().innerText()), 'with hardware offload the legend says which rows miss it');
+mock.status.offload_hw = false;
+// Stations that only send, while the interface's own counters grow both ways: the row must follow the stations.
+mock.stations = ticks => ({ 'phy0-ap0': { 'aa:bb:cc:00:00:01': [1000, 1000 + ticks * 5000000] } });
+for (let i = 0; i < 3; i++) await refresh();
+const wifiRow = (await texts(page.locator('.tr-live tbody tr'))).find(r => r.startsWith('phy0-ap0'));
+check(wifiRow.includes('1 client connected') && / 0 bit\/s .*Mbit\/s|0 bit\/s [\d.]+ (M|G)bit\/s/.test(wifiRow) && /Wi-Fi rows are counted from their connected clients/.test(await page.locator('.card-body.border-bottom.text-secondary').first().innerText()), 'a Wi-Fi row with station counters is measured from them', wifiRow);
+mock.stations = null;
 await shot('live');
 
 console.log('\n== Live findings ==');

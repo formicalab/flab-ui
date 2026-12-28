@@ -31,7 +31,7 @@ other content type to block cross-origin simple-POST requests.
 - Routing is hash based (`#overview`, `#radios`, ...). The first entry in `pages/index.js` is the default. DNS uses `#dns` for the
   resolver and `#ddns` for Dynamic DNS, so refresh and browser navigation preserve the view.
 - The shell builds its horizontal Tabler frame once and fills its slots on each route change:
-  - `header.navbar` (top row): hostname and model; uptime, load average and the time of the last read; Refresh, Pause and the
+  - `header.navbar` (top row): hostname and model; uptime, load averages (1, 5 and 15 minutes) and the time of the last read; Refresh, Pause and the
     auto-refresh interval (a browser-local override, `core/prefs.js`); the light/dark switch, the pending-changes bell and the user
     menu (language, keyboard shortcuts, Sign out).
   - `header.fl-menu`: the menu of page groups (`Overview`, `Network`, `Security`, `Apps`, `System`), kept on one line by Tabler's
@@ -111,6 +111,8 @@ typing in a filter box is never interrupted.
   (`pushEntry(restore)`). Use it for every in-page move the user expects Back to undo.
 - **`rates.js`**: `createTracker()` turns cumulative counters into per-second rates. A series restarts after a gap, a counter that
   goes backwards counts as zero, and `keep()` drops keys that disappeared.
+- **`stations.js`**: `stationTotals()` turns the per-client byte counters of Wi-Fi interfaces into per-interface running totals
+  (for WED, where the interface counters miss offloaded traffic); `stationBytes()` sums the connected clients' counters.
 - **`ubus.js`**: `ubus(object, method, args)`. JSON-RPC `-32002` means an expired session or an ACL denial, so it asks
   `session.access` which: `AuthError` or `AccessError`. `optional(promise)` resolves to `null` only for ACL or missing
   object/method errors. `can(object, method)` answers from the ACLs returned at sign-in. Native requests have a 5 s timeout, plugin
