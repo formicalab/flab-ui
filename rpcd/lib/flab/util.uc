@@ -28,6 +28,18 @@ const RECORD = getenv('FLAB_RECORD');
 // Turns an "object method" string into the file-name stem used by ubus fixtures.
 const slug = (s) => replace(s, /[^A-Za-z0-9]+/g, '_');
 
+// Why a save is refused when the file is no longer the text the editor started from.
+export const STALE_FILE = 'The file changed on the router since it was opened. Discard your edits to load it, then make them again.';
+
+// Whether `path` no longer holds `base`, the text an editor started from (line endings and final newlines aside). False
+// without a `base`.
+export function file_changed(path, base) {
+	if (type(base) != 'string')
+		return false;
+	let norm = s => rtrim(replace(s, /\r\n?/g, '\n'), '\n');
+	return norm(readfile(path) ?? '') != norm(base);
+};
+
 // Saves data as <FLAB_RECORD>/<name>; does nothing unless recording.
 export function record_file(name, data) {
 	if (RECORD && data != null)

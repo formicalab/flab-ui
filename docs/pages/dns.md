@@ -72,11 +72,22 @@ pauses while a text box has the focus or the side panel of a zone is open. Top t
     change is rolled back and the edit stays.
 - **Activity** (the Statistics group): the engine's counters and, with Unbound extended statistics, the answer codes. A counter the
   engine does not report is left out, never shown as zero, and the card says how to turn them on.
+- **Files** (the Advanced group, Unbound only; `dns/files.js`): `unbound_srv.conf` and `unbound_ext.conf` of `/etc/unbound`
+  (with `manual_conf` also `unbound.conf`) in the shared editor ([Files as text](../frontend.md#files-as-text)), marked when
+  the copy Unbound reads is older. A login that may save edits them; else they are read only with a **Check** button
+  (`flab.dns files_check`). Edits join the page's review:
+  - A changed text is checked when typing pauses (`draft_check`: `unbound-checkconf` on a copy of the configuration that
+    reads it), and errors block Save.
+  - **Save** (`file_save`) checks all edited files together, writes them and restarts Unbound in a detached job, which
+    puts the previous files back and restarts again when Unbound does not stay listening. The page waits for the outcome
+    (`save_status`).
 
 ## The plugin
-`flab.dns` is read only; its ACL fragment (`rpcd/acl.d/flab-dns.json`) grants `status` and, for editing, the `uci` methods on
-`unbound` and `dhcp` only. `status` takes no arguments and every command it runs is a fixed string (a test checks). A command that
-fails leaves its part null and adds a warning. The reply:
+`flab.dns` changes only the user's Unbound files (`file_save`); its ACL fragment (`rpcd/acl.d/flab-dns.json`) grants `status`,
+`files`, `files_check`, `save_status`, `draft_check` and `file_save` (writes) and, for editing, the `uci` methods on `unbound`
+and `dhcp` only. Only `draft_check` and `file_save` take arguments (file names from a fixed list and their texts), and every
+command is built from fixed strings and those names (a test checks). A command that fails leaves its part null and adds a
+warning. The reply of `status`:
 - `engine` (the running engine on port 53, else any running one, Unbound first), `configured` (the one described when none runs)
   and `engines.unbound` / `engines.dnsmasq` (`installed`, `running`, `pid`, `version`, `uptime`, `port`, `stats`, and `control` for
   Unbound);

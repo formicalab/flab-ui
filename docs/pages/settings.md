@@ -4,6 +4,8 @@ reads through rpcd's `uci` object (`uci get system` and `uhttpd`), `system info`
 `ntpd` and `uhttpd` run with), `network.interface dump`, the `flab.system` methods `access_config` and `tasks` and
 `flab.certs status`; the ACL fragments `rpcd/acl.d/flab-settings.json`, `flab-acme.json`, `flab-certs.json` and `flab-backup.json` also grant the writes. The crontab and
 `/etc/rc.local` are files, saved through `flab.system cron_save` and `startup_save` after the UCI changes are confirmed.
+Both use the shared editor ([Files as text](../frontend.md#files-as-text)): the crontab is checked in the browser,
+`rc.local` with `sh -n` (`flab.system startup_check`), which `startup_save` runs again before writing.
 - **Stat cards**: the hostname and description, the router's clock with its UTC offset, the time zone and its POSIX
   rule, and the NTP client (on or off, whether `ntpd` runs, and the servers it uses).
 - **The options are data.** `settings/schema.js` lists every field (key, section, card, type, label, hint,

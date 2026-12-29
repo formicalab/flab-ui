@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.33 - 2026-12-29
+
+### A New Squid Page, and Configuration Files You Can Edit
+
+- **Squid:** rebuilt around what an operator decides. A live diagram shows who can use the proxy, its ports and the access rules in order; sections for *Status*, *Access* (networks, blocked sites, ports, protections, custom rules and a tester), *Clients* (with names, requests and denials), *Settings* (port, name, cache, transparent HTTP, access log) and *Advanced*.
+- **Editors:** configuration files share one editor with colors and line numbers that checks the syntax when you pause typing. Edits join the bell, with *View changes* and *Discard edits*, and the router refuses to overwrite a file that changed since you opened it.
+  - `squid.conf`, `rc.local` and the raw crontab are editable.
+  - **BGP:** `bird.conf` is editable and applied with BIRD's timeout: it is kept only once the sessions that were up are back.
+  - **DNS:** a *Files* section edits Unbound's own files and restarts Unbound, putting the previous files back if it does not start.
+  - **Firewall:** a *Custom nftables files* section shows `/etc/nftables.d` and checks it.
+- **Stylesheet:** trimmed, using Tabler's classes where they do the job.
+
 ## 0.2.32 - 2026-12-28
 
 ### The GL-BE14000, and Traffic Figures That Count Offloaded Traffic

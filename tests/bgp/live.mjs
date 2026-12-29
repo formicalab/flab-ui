@@ -49,10 +49,13 @@ const errors = [];
 page.on('pageerror', e => errors.push(String(e)));
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
 
-// Answers the page's flab.bgp status ubus call with the current scenario and every action with a canned reply; the configuration
-// file and its check are the real router's (read only). Everything else goes to the real router.
+// Answers the page's flab.bgp status ubus call with the current scenario and every action and save with a canned reply (nothing is
+// ever written to the router); the configuration file and the checks of texts are the real router's. Everything else goes to the
+// real router.
 let realConfigText = '';
 let configOverride = null;
+// The configuration saves the page asked for.
+const saves = [];
 await page.route('**/ubus', async route => {
   const req = route.request();
   let body = null;
@@ -62,6 +65,10 @@ await page.route('**/ubus', async route => {
   if (object === 'flab.bgp' && method === 'action') {
     actions.push(args);
     return reply(actionReply ?? { name: args.name, action: args.action, ok: true, output: `${args.name}: done (mock)`, error: null });
+  }
+  if (object === 'flab.bgp' && ['config_save', 'config_confirm', 'config_rollback'].includes(method)) {
+    saves.push(method);
+    return reply(method === 'config_save' ? { ok: true, seconds: 90 } : { ok: true });
   }
   if (current && object === 'flab.bgp' && method === 'status') return reply(current);
   if (object === 'flab.bgp' && method === 'config') {
@@ -105,47 +112,64 @@ check(Object.keys(liveColors).length === 4, '4 peers drawn from the live router'
 check(await tile(0) === '4 / 4', 'sessions tile 4 / 4', await tile(0));
 const baseline = { ...liveColors };
 
-console.log('\n== configuration file (read only) ==');
+console.log('\n== configuration file ==');
 const cfgCard = page.locator('.card', { has: page.locator('.card-header', { hasText: 'BIRD configuration' }) });
+// The colored lines of the whole file in the editor (a peer's excerpt has its own box), and the highlighted ones.
+const cfgRows = () => page.locator('.cfg-code .fl-code-view .fl-code-line');
+const cfgHits = () => page.locator('.cfg-code .fl-code-view .fl-code-line.hit');
+const area = page.getByRole('textbox', { name: '/etc/bird.conf' });
 check(await cfgCard.count() === 1 && await cfgCard.locator('[aria-expanded]').count() === 0, 'the configuration card is a plain card, with no fold');
-check(await cfgCard.locator('.cfg-line').count() >= 170 && /router id 192\.168\.1\.1/.test(await cfgCard.innerText()), 'it shows the file with line numbers');
+check(await cfgRows().count() >= 170 && /router id 192\.168\.1\.1/.test(await area.inputValue()) && await page.locator('.cfg-code .fl-code-gutter').innerText().then(t => /\b170\b/.test(t)), 'it shows the file in the editor with line numbers');
 const chipsText = await cfgCard.locator('.cfg-chip').allInnerTexts();
 check(chipsText.includes('template azure_vwan') && chipsText.includes('azure_xfrm0') && chipsText.includes('filter bgp_azure_import'), 'the block index lists protocols, template and filters', chipsText.join());
 await cfgCard.locator('.cfg-chip', { hasText: 'azure_xfrm1' }).click();
-const hit = await page.locator('.cfg-hit').allInnerTexts();
+const hit = await cfgHits().allInnerTexts();
 check(hit.length >= 5 && hit.length <= 8 && hit.some(t => /10\.0\.0\.13/.test(t)), 'a click on a block highlights its lines', hit.join(' | '));
-check(await page.evaluate(() => { const b = document.querySelector('.cfg-code'); return b.scrollTop > 0; }), 'and scrolls the file to them');
-await page.click('#bgp-cfg-check');
-await page.waitForSelector('.cfg-check.ok, .cfg-check.bad');
-check(await page.locator('.cfg-check.ok').count() === 1 && /accepts this configuration/.test(await page.locator('.cfg-check').innerText()), 'Check asks BIRD to parse the file and reports that it is accepted', await page.locator('.cfg-check').innerText());
+await page.waitForTimeout(100);
+check(await area.evaluate(e => e.scrollTop > 0), 'and scrolls the file to them');
 await firePolls(page);
-check(await page.locator('.cfg-check.ok').count() === 1 && await page.locator('.cfg-line').count() >= 170 && await page.locator('.cfg-hit').count() > 0, 'the outcome, the highlight and the file survive the redraw of a poll');
-await page.click('#bgp-cfg-outcome-close');
-check(await page.locator('.cfg-check').count() === 0 && await page.locator('.cfg-line').count() >= 170, 'the check outcome can be closed, and the file stays');
-await firePolls(page);
-check(await page.locator('.cfg-check').count() === 0, 'a closed outcome does not come back with the next poll');
+check(await cfgRows().count() >= 170 && await cfgHits().count() > 0, 'the highlight and the file survive the redraw of a poll');
+check(await cfgCard.getByRole('button', { name: 'Check' }).count() === 0, 'there is no Check button: the editor checks by itself');
+
+console.log('\n== editing the configuration ==');
+const original = await area.inputValue();
+const bell = page.locator('a[aria-label^="Show pending changes"]');
+const status = () => page.locator('.bgp-config [role=status]').innerText();
+await area.fill(`${original}bogus;\n`);
+await page.realWait(2500);
+check(/syntax error/.test(await status()) && await page.locator('.cfg-code .fl-code-view .fl-code-line.error').count() === 1 && /with errors/.test(await bell.getAttribute('aria-label')), 'an edited text is checked by BIRD; an error marks its line and shows in the bell', `${await status()} | ${await bell.getAttribute('aria-label')}`);
+await area.fill(`${original}# a note\n`);
+await page.realWait(2500);
+check(/1 added, 0 removed/.test(await status()) && /✓ The check passes/.test(await status()), 'a good change passes', await status());
+// A save after which one session does not come back.
+current = scenario('down');
+await bell.click();
+await page.getByRole('button', { name: 'Save and apply' }).click();
+const keep = page.locator('.fl-dialog');
+await keep.waitFor({ timeout: 90000 });
+check(/azure_xfrm1 did not come back/.test(await keep.innerText()), 'a session that does not come back is named, with the choice to keep or put back', await keep.innerText());
+await keep.getByRole('button', { name: 'Put the previous one back' }).click();
+await page.locator('.set-outcome', { hasText: 'was put back' }).waitFor({ timeout: 30000 });
+check(saves.join() === 'config_save,config_rollback', 'and putting it back rolls the change back without confirming it', saves.join());
+current = null;
+await bell.click();
+await page.getByRole('button', { name: 'Discard edits' }).click();
+await refresh();
+check(await area.inputValue() === original && !/unsaved/.test(await bell.getAttribute('aria-label')), 'Discard edits restores the file');
 
 console.log('\n== where a peer comes from ==');
 const peerCfg = page.locator('.bgp-card').first().locator('.vstack', { has: page.locator('> .subheader', { hasText: /^Configuration$/ }) });
 check(await peerCfg.count() === 1 && /azure_vwan/.test(await peerCfg.innerText()) && /lines 14\d–14\d/.test(await peerCfg.innerText()), 'each peer card names its template and its lines in the file', await peerCfg.innerText());
 check(await peerCfg.locator('details, summary').count() === 0 && /neighbor 10\.0\.0\.12 as AZURE_AS/.test(await peerCfg.locator('.cfg-snippet').innerText()), 'it shows its own protocol block, highlighted, without folds');
 await peerCfg.locator('button', { hasText: 'Protocol block' }).click();
-check((await onShow()).join() === 'bgp-panel-config' && (await page.locator('.cfg-hit').allInnerTexts()).some(t => /neighbor 10\.0\.0\.12 as AZURE_AS/.test(t)), 'the Protocol block button puts the Configuration section on show with the block highlighted', (await onShow()).join());
+check((await onShow()).join() === 'bgp-panel-config' && (await cfgHits().allInnerTexts()).some(t => /neighbor 10\.0\.0\.12 as AZURE_AS/.test(t)), 'the Protocol block button puts the Configuration section on show with the block highlighted', (await onShow()).join());
 await peerCfg.locator('button', { hasText: 'Filter bgp_azure_export' }).click();
-check((await page.locator('.cfg-hit').allInnerTexts()).some(t => /net = 192\.168\.0\.0\/16/.test(t)), 'and the Filter button highlights the source of its export filter');
+check((await cfgHits().allInnerTexts()).some(t => /net = 192\.168\.0\.0\/16/.test(t)), 'and the Filter button highlights the source of its export filter');
 await firePolls(page);
-check((await onShow()).join() === 'bgp-panel-config' && await page.locator('.cfg-hit').count() > 0, 'the section on show and the highlight stay across a poll');
+check((await onShow()).join() === 'bgp-panel-config' && await cfgHits().count() > 0, 'the section on show and the highlight stay across a poll');
 
 console.log('\n== highlighting ==');
-check(await cfgCard.locator('.cfg-line .text-purple').count() > 20 && await cfgCard.locator('.cfg-line .text-cyan', { hasText: '10.0.0.0/16{16,24}' }).count() === 1, 'keywords and prefixes are colored');
-const allLines = await cfgCard.locator('.cfg-line').count();
-await cfgCard.locator('.cfg-hide input').click();
-check(await cfgCard.locator('.cfg-line').count() < allLines - 80, 'Hide comments leaves out the comment lines', `${allLines} -> ${await cfgCard.locator('.cfg-line').count()}`);
-await cfgCard.locator('.cfg-hide input').click();
-await cfgCard.locator('.cfg-line .cfg-ref', { hasText: 'bgp_azure_import' }).first().click();
-check((await page.locator('.cfg-hit').allInnerTexts()).some(t => /filter bgp_azure_import/.test(t)), 'a filter name goes to the filter');
-await cfgCard.locator('.cfg-line .cfg-ref', { hasText: '10.0.0.13' }).click();
-check((await onShow()).join() === 'bgp-panel-peer-azure_xfrm1', 'a neighbor address opens its session', (await onShow()).join());
+check(await page.locator('.cfg-code .text-purple').count() > 20 && await page.locator('.cfg-code .text-cyan', { hasText: '10.0.0.0/16{16,24}' }).count() === 1, 'keywords and prefixes are colored');
 
 console.log('\n== how routes flow, who carries what, side by side ==');
 await page.locator('#bgp-tab-overview').click();
@@ -195,7 +219,7 @@ check(await protoCard.locator('.bgp-legend').evaluate(e => e.getBoundingClientRe
 check(await protoCard.locator('table.table-hover > thead th[title]').count() === 8, 'every column heading has a tooltip');
 await importChip.click();
 await page.waitForTimeout(300);
-check((await onShow()).join() === 'bgp-panel-config' && (await page.locator('.cfg-hit').allInnerTexts()).some(t => /filter bgp_azure_import/.test(t)), 'a click on a filter chip opens the configuration at that filter');
+check((await onShow()).join() === 'bgp-panel-config' && (await page.locator('.cfg-code .fl-code-view .fl-code-line.hit').allInnerTexts()).some(t => /filter bgp_azure_import/.test(t)), 'a click on a filter chip opens the configuration at that filter');
 await page.locator('#bgp-tab-protocols').click();
 
 console.log('\n== the flow diagram ==');
@@ -236,7 +260,7 @@ check(await flowSvg.locator('.flow-count.link').count() === 5, 'every count is a
 check(/BIRD's default/.test(await flowSvg.locator('.flow-tag[data-edge="direct1:ipv4:in"] title').textContent()), 'a tag\'s tooltip explains it');
 await flowSvg.locator('.flow-tag.link', { hasText: 'bgp_azure_import' }).click();
 await page.waitForTimeout(300);
-check((await onShow()).join() === 'bgp-panel-config' && (await page.locator('.cfg-hit').allInnerTexts()).some(t => /filter bgp_azure_import/.test(t)), 'a click on a filter tag opens the configuration at that filter');
+check((await onShow()).join() === 'bgp-panel-config' && (await page.locator('.cfg-code .fl-code-view .fl-code-line.hit').allInnerTexts()).some(t => /filter bgp_azure_import/.test(t)), 'a click on a filter tag opens the configuration at that filter');
 await page.locator('#bgp-tab-protocols').click();
 await flowSvg.locator('.flow-lane', { hasText: '×4' }).click();
 check(await flowSvg.locator('.flow-lane').count() === 8 && await flowSvg.locator('.flow-edge').count() === 14, 'a click on the group shows its four sessions with their own edges');

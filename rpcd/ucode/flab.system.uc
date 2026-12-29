@@ -18,7 +18,7 @@
 
 'use strict';
 import { deferred } from 'flab.worker';
-import { as_list, command_result, invalid, one_line, uci_all, MONTHS } from 'flab.util';
+import { as_list, command_result, invalid, one_line, uci_all, file_changed, MONTHS, STALE_FILE } from 'flab.util';
 
 import { mkdir, popen, readfile, writefile, lsdir, stat, chmod, readlink, rename, unlink } from 'fs';
 import { openlog, syslog, LOG_PID, LOG_AUTHPRIV, LOG_NOTICE, LOG_WARNING } from 'log';
@@ -792,6 +792,8 @@ function cron_save(request) {
 	}
 	if (length(norm) > 0 && substr(norm, length(norm) - 1, 1) != '\n')
 		norm += '\n';
+	if (file_changed(CRONTAB_PATH, request.args.base))
+		return { ok: false, error: STALE_FILE };
 	mkdir('/etc/crontabs', 0755);
 	let tmp = `${CRONTAB_PATH}.flab.tmp`;
 	if (!writefile(tmp, norm))
@@ -809,7 +811,26 @@ function cron_save(request) {
 	return { ok: true };
 }
 
-// The `startup_save` method: atomically replaces /etc/rc.local.
+// Runs `sh -n` on a copy of a script, which reads it without running it: the command's result, or null when the copy could
+// not be written.
+function parse_script(file, text) {
+	if (!writefile(file, text))
+		return null;
+	let r = command_result(`sh -n ${file} 2>&1`, { timeout: 5 });
+	unlink(file);
+	return r;
+}
+
+// The `startup_check` method: what the shell says about { content }. Returns { ok, output } or { error }.
+function startup_check(request) {
+	let content = request?.args?.content;
+	if (type(content) != 'string' || length(content) > 32768 || index(content, '\0') >= 0)
+		return { error: 'Startup script exceeds 32 KiB limit.' };
+	let r = parse_script('/var/run/flab-rc-lint', replace(content, /\r\n?/g, '\n'));
+	return r ? { ok: r.ok, output: r.output } : { error: 'Could not write temporary validation file.' };
+}
+
+// The `startup_save` method: atomically replaces /etc/rc.local after `sh -n` accepted it.
 function startup_save(request) {
 	let content = request?.args?.content;
 	if (type(content) != 'string')
@@ -822,6 +843,13 @@ function startup_save(request) {
 	norm = replace(norm, /\r/g, '\n');
 	if (length(norm) > 0 && substr(norm, length(norm) - 1, 1) != '\n')
 		norm += '\n';
+	if (file_changed(RCLOCAL_PATH, request.args.base))
+		return { ok: false, error: STALE_FILE };
+	let checked = parse_script('/var/run/flab-rc-check', norm);
+	if (!checked)
+		return { ok: false, error: 'Could not write temporary validation file.' };
+	if (!checked.ok)
+		return { ok: false, error: trim(replace(checked.output ?? '', '/var/run/flab-rc-check', '/etc/rc.local')) };
 	let tmp = `${RCLOCAL_PATH}.flab.tmp`;
 	if (!writefile(tmp, norm))
 		return { ok: false, error: 'Could not write temporary /etc/rc.local file.' };
@@ -876,8 +904,10 @@ return deferred({
 		ssh_keys_save: { args: { keys: [] }, write: true, call: ssh_keys_save },
 		// Crontab and rc.local.
 		tasks: { call: tasks },
-		cron_save: { args: { content: '' }, write: true, call: cron_save },
-		startup_save: { args: { content: '' }, write: true, call: startup_save },
+		cron_save: { args: { content: '', base: '' }, write: true, call: cron_save },
+		startup_save: { args: { content: '', base: '' }, write: true, call: startup_save },
+		// What the shell says about a startup script, without saving it; its own lock, so a check never holds up a save.
+		startup_check: { args: { content: '' }, write: true, alone: true, call: startup_check },
 		password_set: { args: { password: '' }, write: true, call: password_set },
 		reboot: { write: true, call: do_reboot },
 		// Restart the NTP client.

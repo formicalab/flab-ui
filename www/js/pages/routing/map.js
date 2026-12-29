@@ -91,6 +91,6 @@ export function mapCard(groups, nav) {
   return h('div', { className: 'card rt-map' },
     cardHead({ iconName: 'diagram-2', title: t('Where your traffic goes'), subtitle: tn('{n} destination · click one to follow a packet there', '{n} destinations · click one to follow a packet there', destinations) }),
     h('div', { className: 'card-body d-flex flex-column flex-lg-row align-items-stretch' },
-      groups.length ? [router, links(groups), h('div', { className: 'rt-exits flex-fill min-w-0' }, groups.map(g => exitCard(g, nav)))]
+      groups.length ? [router, links(groups), h('div', { className: 'rt-exits d-grid flex-fill min-w-0' }, groups.map(g => exitCard(g, nav)))]
         : h('div', { className: 'text-secondary' }, t('The main table has no routes.'))));
 }

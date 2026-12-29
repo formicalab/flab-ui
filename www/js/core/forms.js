@@ -5,6 +5,7 @@ import { h } from './dom.js';
 import { icon } from './icons.js';
 import { alert, button, closeButton, mono, muted } from './ui.js';
 import { t, tn } from './i18n.js';
+import { openDiff } from './diffview.js';
 
 // The explanation at the top of a card: Tabler's secondary text under the header, divided from what follows (body size, matching docs/frontend.md).
 export const legend = paragraphs => h('div', { className: 'card-body border-bottom text-secondary' }, paragraphs.map((p, i) => h('p', { className: i === paragraphs.length - 1 ? 'mb-0' : 'mb-2' }, typeof p === 'string' ? t(p) : p)));
@@ -142,7 +143,10 @@ export function reviewBanner({ onSave, onDiscard, seconds = 30 }) {
       summaryNode.replaceChildren(changes.length ? h('b', {}, tn('{n} unsaved change', '{n} unsaved changes', changes.length)) : muted('No unsaved changes'));
       detailsNode.textContent = t('Save applies the change and checks that the router kept it. If the check fails, or the page is closed before it finishes, the router puts the previous settings back by itself within {seconds} seconds.', { seconds: resolveSeconds(view.seconds) });
       const jump = (key, text, fromBell = false) => (view.jump && key ? button(text, 'arrow-right', () => { if (fromBell) closeBell(pending); view.jump(key); }, 'btn-ghost-secondary btn-sm', { title: t('Show where this is') }) : null);
-      list.replaceChildren(...changes.map(c => h('li', {}, h('b', {}, c.label), ': ', mono(c.from), ' → ', mono(c.to), ' ', jump(c.key, 'Show', true))));
+      // A change is "from → to"; an edited file instead says how much changed and offers to show it.
+      list.replaceChildren(...changes.map(c => h('li', {}, h('b', {}, c.label), ': ', ...(c.summary ? [c.summary] : [mono(c.from), ' → ', mono(c.to)]), ' ',
+        c.diff ? button('View changes', 'journal-text', () => { closeBell(pending); openDiff(c.diff); }, 'btn-ghost-secondary btn-sm') : null,
+        jump(c.key, 'Show', true))));
       notes.replaceChildren(...errors.map(e => note('bad', e.text, jump(e.key, 'Show'))), ...warningNotes(warnings));
       pending.hidden = !changes.length;
       blocked.hidden = !errors.length;

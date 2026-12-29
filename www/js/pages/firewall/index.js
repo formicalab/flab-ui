@@ -13,7 +13,7 @@
 // read the config back and check that nftables still has the ruleset loaded, confirm. The model is in edit.js (draft), validate.js, plan.js and
 // view.js; this file wires them to the cards. A login that may not read or write the config, or a reply of the plugin that does not match the config,
 // gets the read-only page.
-import { statCard, statCards, emptyState, healthBanner, button } from '../../core/ui.js';
+import { statCard, statCards, emptyState, healthBanner, button, cardHead } from '../../core/ui.js';
 import { h, sleep } from '../../core/dom.js';
 import { can, optional, ubus } from '../../core/ubus.js';
 import { pauseControl } from '../../core/controls.js';
@@ -29,6 +29,7 @@ import { openPathDrawer } from './pathdrawer.js';
 import { zonesCard } from './zones.js';
 import { rulesCard, redirectsCard, clearRuleFilter } from './rules.js';
 import { defaultPoliciesCard, defaultsBody, defaultsHead } from './defaults.js';
+import { customBody } from './custom.js';
 import { openItemDrawer } from './itemdrawer.js';
 import { findings, recordFirewall, packetsPerSec, fmtPps, wanZones } from './util.js';
 import { CONFIG, adminNetworks, commitItem, draftFrom, findItem, moveItem, readFirewall, removeItem, removeZone, restoreItem, restoreZone, setForwardLinks, toggleForwarding, zoneName, live } from './edit.js';
@@ -232,9 +233,12 @@ function actionsFor(canEdit) {
   };
 }
 
-// The sections of the page for the firewall `fw`: `ctx` carries the edit actions (null: read only), `defaults` the controls of the global settings.
-function sectionsOf(fw, ctx, defaults) {
-  const layout = createSections({ prefix: 'fw', label: t('Firewall sections'), items: sectionItems(fw, Boolean(defaults)), current: ui.section, onPick: id => { ui.section = id; } });
+// The sections of the page for the firewall `fw`: `ctx` carries the edit actions (null: read only), `defaults` the controls of the global settings,
+// `custom` the custom nftables files (undefined when they cannot be read).
+function sectionsOf(fw, ctx, defaults, custom) {
+  const items = sectionItems(fw, Boolean(defaults));
+  if (custom) items.push({ id: 'custom', title: 'Custom nftables files', iconName: 'journal-text', blurb: tn('{n} file', '{n} files', custom.length), group: 'Advanced' });
+  const layout = createSections({ prefix: 'fw', label: t('Firewall sections'), items, current: ui.section, onPick: id => { ui.section = id; } });
   layout.panelOf('matrix',
     defaults ? defaultPoliciesCard(defaults) : null,
     matrixCard(fw, ctx, { focus: ui.focusZone, onFocus: z => { ui.focusZone = z; editor.redraw(); } }));
@@ -242,15 +246,16 @@ function sectionsOf(fw, ctx, defaults) {
   layout.panelOf('rules', rulesCard(fw, ctx));
   layout.panelOf('redirects', redirectsCard(fw, ctx));
   if (defaults) layout.panel('defaults', defaultsHead(defaults.draft), defaultsBody(defaults));
+  if (custom) layout.panel('custom', cardHead({ iconName: 'journal-text', title: 'Custom nftables files', subtitle: 'firewall4 includes these files in its table' }), customBody(custom));
   return layout;
 }
 
 // The read-only page: what the plugin reports, as before editing existed (a login that may not read the config, or a reply that does not match it).
-function readOnlyView(fw) {
+function readOnlyView(fw, custom) {
   return [
     summary(fw),
     healthBanner(findings(fw), 'The firewall is running.'),
-    sectionsOf(fw, null, null).build(),
+    sectionsOf(fw, null, null, custom).build(),
   ];
 }
 
@@ -262,9 +267,12 @@ export default {
 
   // Counters are fed to the rate tracker before rendering so hit rates are live. The config is read when the login may (null otherwise).
   load: async () => {
-    const [fw, cfg] = await Promise.all([ubus('flab.firewall', 'status'), can('uci', 'get') ? optional(uci.get(CONFIG)) : null]);
+    const [fw, cfg, custom] = await Promise.all([ubus('flab.firewall', 'status'), can('uci', 'get') ? optional(uci.get(CONFIG)) : null,
+      can('flab.firewall', 'custom') ? optional(ubus('flab.firewall', 'custom')) : null]);
     recordFirewall(fw);
-    return editor.withStaged(readFirewall(fw, cfg));
+    const data = await editor.withStaged(readFirewall(fw, cfg));
+    data.custom = custom?.files;
+    return data;
   },
 
   controls({ reload }) {
@@ -275,7 +283,7 @@ export default {
   view(data, rerender) {
     const status = data.status;
     if (!status.zones.length && !status.running) return [healthBanner(findings(status), ''), emptyState(t('No firewall configuration was found.'))];
-    if (!data.editable || !consistent(data)) return readOnlyView(status);
+    if (!data.editable || !consistent(data)) return readOnlyView(status, data.custom);
 
     const canEdit = editor.begin(data, rerender);
     const fw = effectiveView(data, editor.state.draft);
@@ -295,7 +303,7 @@ export default {
       touched: () => { editor.state.message = null; sync(); },
       redraw: () => editor.redraw(),
     };
-    layout = sectionsOf(fw, ctx, defaults);
+    layout = sectionsOf(fw, ctx, defaults, data.custom);
     shown = { layout, ctx: { ...ctx, inputs } };
 
     const page = [

@@ -115,7 +115,7 @@ export function protocolsCard(data, state, rerender) {
     const { text, block } = filterHelp(p, dir, name, config);
     const kind = name === 'ACCEPT' ? 'success' : name === 'REJECT' ? 'warning' : 'info';
     if (!block) return badge(name, kind, text);
-    const button = badgeButton(name, `${text} ${t('Click to see it in the configuration.')}`, () => showFilterSource(state, rerender, name, block), kind);
+    const button = badgeButton(name, `${text} ${t('Click to see it in the configuration.')}`, () => showFilterSource(state, rerender, name), kind);
     button.classList.add('cfg-chip-link');
     return button;
   };

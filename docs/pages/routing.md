@@ -191,14 +191,18 @@ Peers, filters, prefixes, IPsec tunnels and the kernel's routes are links, and *
   did not learn through BGP (the `direct` routes of the tunnel interfaces, the `static` blackhole aggregate, ...) are
   listed under the row of the protocol that made them, behind an arrow that hides or shows them (a protocol with eight
   routes or fewer starts open; what the user hides is remembered across polls).
-- **Configuration** (`bgp/config.js`; shown with the "BIRD is not running" message too, since the file is the first
-  place to look): `/etc/bird.conf` with line numbers and syntax highlighting (`bgp/highlight.js`, a small tokenizer: a
-  word it does not know stays plain). The name of a filter, template or constant goes to its definition, a neighbor
-  address or protocol name to its session. An **outline** lists protocols, templates, filters, functions and constants,
-  and **Hide comments** leaves only the code. The badges say the size, the modification time and whether **BIRD has
-  read the file since it was last changed**. **Check** runs `birdc configure check`, which parses the file without
-  applying it, shows BIRD's answer and marks the line of an error. Secrets never reach the browser: the backend
-  replaces what follows `password` and `secret` with `"<redacted>"` and says how many it hid. Nothing edits the file.
+- **Configuration** (`bgp/config.js`, `bgp/editor.js`; shown with the "BIRD is not running" message too, since the file
+  is the first place to look): `/etc/bird.conf` in the shared editor ([Files as text](../frontend.md#files-as-text)),
+  colored by `bgp/highlight.js` (a small tokenizer: a word it does not know stays plain). An **outline** lists
+  protocols, templates, filters, functions and constants. The badges say the size, the modification time and whether
+  **BIRD has read the file since it was last changed**. Secrets never reach the browser: the backend replaces the value
+  after `password` and `secret` with a numbered `"<redacted:N>"` and puts the real one back on save.
+  - A login that may save it edits it while BIRD runs (else it is read only, with a **Check** button that runs
+    `birdc configure check`). A changed text is checked when typing pauses (`flab.bgp draft_check`).
+  - **Save** (`config_save`) checks again, writes the file and applies it with `birdc configure timeout 90`. The page
+    waits for the sessions that were up to come back, then confirms (`config_confirm`); when some do not, it asks
+    whether to keep the change. Without a confirmation BIRD returns to the previous configuration and a detached job
+    puts the previous file back, also when the page was closed or lost the router.
 - **Daemon:** BIRD's version, router ID, uptime, table size and memory by pool.
 
 Each peer keeps one color (`pc-0..5`) across the whole tab; colors are assigned on first sight and never reshuffled when

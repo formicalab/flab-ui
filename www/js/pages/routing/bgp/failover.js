@@ -32,7 +32,7 @@ function cell(data, row, peer, down) {
       title: active ? t('In use: {hops} AS in the path', { hops }) : t('Standing by: {hops} AS in the path', { hops }),
       onclick: () => openRouteDetail(row.prefix, data),
     },
-    h('span', { className: `bgp-mark ${active ? `text-${color}` : 'text-secondary'}` }, active ? '●' : '○'),
+    h('span', { className: `fs-2 lh-1 ${active ? `text-${color}` : 'text-secondary'}` }, active ? '●' : '○'),
     h('span', { className: 'small text-secondary' }, taken ? t('takes over') : `${hops} AS`)));
 }
 

@@ -344,7 +344,7 @@ function buildShell(menu) {
     // Spins the Refresh icon and prevents double-clicks while a manual reload is in flight.
     setRefreshing: busy => {
       refreshBtn.disabled = Boolean(busy);
-      refreshIcon?.classList?.toggle('fl-spin', Boolean(busy));
+      refreshIcon?.classList?.toggle('icon-rotate', Boolean(busy));
     },
     // The active page's auto-refresh period, shown beside Pause (disables Pause when Off; dims the label only when paused).
     setRefreshInterval: (pageMs, paused = false) => {

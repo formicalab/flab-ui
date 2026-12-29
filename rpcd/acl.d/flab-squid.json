@@ -1,19 +1,19 @@
 {
   "flab": {
-    "description": "flab-ui Squid proxy module (status, UCI settings, and squid -k parse validated squid.conf editing)",
+    "description": "flab-ui Squid proxy module (status, UCI settings, squid -k parse validated squid.conf editing, and the firewall redirect of transparent mode)",
     "read": {
       "ubus": {
         "flab.squid": ["status"],
         "uci": ["changes"]
       },
-      "uci": ["squid"]
+      "uci": ["squid", "firewall"]
     },
     "write": {
       "ubus": {
-        "flab.squid": ["config_save"],
+        "flab.squid": ["config_save", "config_check", "restart"],
         "uci": ["set", "add", "delete", "revert", "apply", "confirm", "rollback"]
       },
-      "uci": ["squid"]
+      "uci": ["squid", "firewall"]
     }
   }
 }

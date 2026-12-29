@@ -147,8 +147,8 @@ const tok = (line, text) => hl.lines[line - 1].find(x => x.text === text) ?? {};
 check(tok(1, 'define').kind === 'keyword' && tok(1, 'AZURE_AS').kind === 'name' && tok(1, '65515').kind === 'number' && tok(1, '# the peer').kind === 'comment', 'keywords, names, numbers, comments');
 check(tok(2, '/* a block').kind === 'comment' && tok(3, '   comment */').kind === 'comment', 'a block comment over two lines');
 check(tok(5, '10.0.0.0/16{16,24}').kind === 'address' && tok(5, '2001:db8::/32').kind === 'address' && tok(5, '"no"').kind === 'string' && tok(5, '!~').kind === 'operator', 'prefixes with a length range, IPv6, strings, operators', j(hl.lines[4]));
-check(tok(4, 'bgp_in').ref?.kind === 'filter' && tok(6, 'azure_vwan').ref?.kind === 'template' && tok(6, 'AZURE_AS').ref?.kind === 'define' && tok(6, '10.0.0.12').ref?.address === '10.0.0.12' && tok(6, 'p1').ref?.name === 'p1', 'uses of filters, templates and constants, neighbors and protocol names point somewhere', j(hl.lines[5]));
-check(tok(5, 'bgp_in').kind === 'name' && !tok(5, 'bgp_in').ref && hl.defines.get('AZURE_AS') === 1, 'a definition is a name, and constants know their line');
+check(tok(4, 'bgp_in').kind === 'constant' && tok(6, 'azure_vwan').kind === 'constant' && tok(6, 'AZURE_AS').kind === 'constant' && tok(6, 'p1').kind === 'name', 'uses of filters, templates and constants are colored as constants, a protocol name as a name', j(hl.lines[5]));
+check(tok(5, 'bgp_in').kind === 'name' && hl.defines.get('AZURE_AS') === 1, 'a definition is a name, and constants know their line');
 
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
 console.log('\nall BGP model checks passed');

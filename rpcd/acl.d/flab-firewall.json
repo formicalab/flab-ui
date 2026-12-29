@@ -3,7 +3,7 @@
     "description": "flab-ui Firewall page: what the firewall has loaded (flab.firewall status) and the firewall config through staged uci edits with automatic rollback",
     "read": {
       "ubus": {
-        "flab.firewall": ["status"],
+        "flab.firewall": ["status", "custom", "custom_check"],
         "uci": ["get", "changes"]
       },
       "uci": ["firewall"]

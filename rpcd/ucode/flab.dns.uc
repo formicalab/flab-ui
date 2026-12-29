@@ -9,16 +9,22 @@
 // forwarders (the default ones and the conditional zones), the resolvers learned from the WAN, the configuration
 // options that are set and whether DNSSEC validation is available and on.
 //
-// Read-only: the plugin never writes anything (the page changes settings through rpcd's own `uci` object).
-// `status` takes no arguments (anything sent is ignored), so no value from a request ever reaches a shell; every
-// command below is a fixed string, and the only paths read from router data are checked against a strict pattern.
+// `files` returns the user's Unbound files and `files_check` runs `unbound-checkconf` on copies of them in /var/run;
+// `draft_check` does so on edited texts, and `file_save` writes them and restarts Unbound, putting the previous files
+// back when it does not start (`save_status` tells the outcome).
+//
+// Apart from `file_save` the plugin never changes the configuration (the page changes settings through rpcd's own `uci`
+// object). Only draft_check and file_save take arguments, file names from a fixed list and texts that are written to
+// files, never to a shell: every command is built from fixed strings and those names, and the only paths read from router
+// data are checked against a strict pattern.
 // A command that fails or prints nothing leaves its part of the reply null and adds a warning, it never fails the call.
 
 'use strict';
 import { deferred } from 'flab.worker';
 
 import { connect } from 'ubus';
-import { run, process_age, sysfs_raw, ubus_call, uci_all, num, one_line } from 'flab.util';
+import { run, command_result, process_age, sysfs_raw, ubus_call, uci_all, num, one_line, file_changed, STALE_FILE } from 'flab.util';
+import { chmod, mkdir, readfile, rename, rmdir, stat, unlink, writefile } from 'fs';
 
 // Forwarders, listening sockets and values of one list option returned at most.
 const MAX_FORWARDS = 500;
@@ -694,13 +700,216 @@ function status() {
 
 //#endregion
 
-// rpcd registration: ubus object flab.dns. `status` takes no arguments.
+//#region Unbound files
+
+// The most bytes of one of the user's files that `files` returns and `file_save` accepts.
+const MAX_FILE = 65536;
+const CHECK_DIR = '/var/run/flab-unbound-check';
+// Where `file_save` keeps the previous files and the outcome of the restart.
+const APPLY_DIR = '/var/run/flab-unbound-apply';
+// Seconds a restart may take before `file_save` accepts another change anyway.
+const APPLY_SECONDS = 120;
+
+// Whether Unbound runs the user's own unbound.conf instead of the one generated from UCI.
+function manual_conf() {
+	for (let _, s in uci_all('unbound'))
+		if (s['.type'] == 'unbound' && s.manual_conf == '1')
+			return true;
+	return false;
+}
+
+// The user's files Unbound reads, in /etc/unbound.
+function file_names() {
+	let names = ['unbound_srv.conf', 'unbound_ext.conf'];
+	if (manual_conf())
+		unshift(names, 'unbound.conf');
+	return names;
+}
+
+// The `files` method: the user's Unbound files as { files: [{ name, path, exists, text, truncated, pending }] }.
+// `pending`: the copy Unbound reads (made when it starts) differs, so a restart applies the change.
+function files() {
+	let out = [];
+	for (let name in file_names()) {
+		let path = `/etc/unbound/${name}`;
+		let text = sysfs_raw(path);
+		push(out, {
+			name, path, exists: text != null, text: text == null ? null : substr(text, 0, MAX_FILE), truncated: length(text ?? '') > MAX_FILE,
+			pending: text != null && sysfs_raw(`/var/lib/unbound/${name}`) != text,
+		});
+	}
+	return { files: out };
+}
+
+// `unbound-checkconf` on a copy of the configuration that reads the files of /etc/unbound, or the texts of `drafts`
+// ({ name: text }) instead of them. Returns { ok, output, unused } with the temporary paths replaced by the real ones,
+// `unused` naming the files the configuration does not include; or { error }.
+function check_files(drafts) {
+	let source = manual_conf() ? '/etc/unbound/unbound.conf' : '/var/lib/unbound/unbound.conf';
+	let conf = drafts['unbound.conf'] ?? readfile(source);
+	if (conf == null)
+		return { error: 'Unbound has no configuration to check.' };
+	// One directory per call, as two logins may check at the same time.
+	let now = clock(true);
+	let dir = `${CHECK_DIR}-${now[0]}-${now[1]}`;
+	if (!mkdir(dir, 0700))
+		return { error: 'Could not write temporary validation file.' };
+	conf = replace(conf, /(include:[ \t]*"?)\/(var\/lib|etc)\/unbound\/(unbound_(srv|ext)\.conf)/g, `$1${dir}/$3`);
+	let unused = [], written = [`${dir}/main.conf`];
+	for (let name in ['unbound_srv.conf', 'unbound_ext.conf']) {
+		let text = drafts[name] ?? readfile(`/etc/unbound/${name}`);
+		if (text != null && index(conf, `${dir}/${name}`) < 0)
+			push(unused, name);
+		writefile(`${dir}/${name}`, text ?? '');
+		push(written, `${dir}/${name}`);
+	}
+	let r = writefile(`${dir}/main.conf`, conf) != null ? command_result(`unbound-checkconf ${dir}/main.conf 2>&1`, { timeout: 10 }) : null;
+	for (let file in written)
+		unlink(file);
+	rmdir(dir);
+	if (!r)
+		return { error: 'Could not write temporary validation file.' };
+	if (r.code == 127)
+		return { error: 'unbound-checkconf is not installed.' };
+	let output = replace(r.output ?? '', `${dir}/main.conf`, source);
+	return { ok: r.ok, output: replace(output, `${dir}/`, '/etc/unbound/'), unused };
+}
+
+// The files of a request as { name: text with LF and a final newline }, or a message why not.
+function drafts_of(list) {
+	let names = file_names(), drafts = {};
+	if (type(list) != 'array' || !length(list))
+		return 'No file was given.';
+	for (let f in list) {
+		if (type(f?.name) != 'string' || index(names, f.name) < 0)
+			return 'This file cannot be changed here.';
+		if (type(f.content) != 'string' || length(f.content) > MAX_FILE)
+			return 'The text is missing or larger than 64 KiB.';
+		let text = replace(f.content, /\r\n?/g, '\n');
+		drafts[f.name] = text != '' && substr(text, -1) != '\n' ? text + '\n' : text;
+	}
+	return drafts;
+}
+
+// The `draft_check` method: what unbound-checkconf says about { files: [{ name, content }] }, without saving them.
+function draft_check(request) {
+	let drafts = drafts_of(request?.args?.files);
+	return type(drafts) == 'string' ? { error: drafts } : check_files(drafts);
+}
+
+// The `save_status` method: { state: 'idle' | 'applying' | 'ok' | 'restored' | 'failed' } of the last `file_save`.
+function save_status() {
+	let state = trim(readfile(`${APPLY_DIR}/state`) ?? '') || 'idle';
+	let since = stat(`${APPLY_DIR}/state`)?.mtime;
+	if (state == 'applying' && since != null && time() - since > APPLY_SECONDS)
+		state = 'failed';
+	return { state };
+}
+
+// Restarts Unbound with the new files; when it does not stay listening, puts the previous files back and restarts it
+// again. Detached, as this takes longer than a request and interrupts name resolution. `restore` are shell commands built
+// from fixed file names only.
+function restart_job(restore) {
+	command_result(`(restart() { /etc/init.d/unbound restart; }; ` +
+		`listening() { netstat -lnup 2>/dev/null | grep -q '/unbound'; }; ` +
+		`up() { i=0; while [ $i -lt 30 ]; do sleep 1; if listening; then sleep 4; listening && return 0; fi; i=$((i+1)); done; return 1; }; ` +
+		`restart; if up; then r=ok; else ${join('; ', restore)}; restart; if up; then r=restored; else r=failed; fi; fi; ` +
+		`echo $r >${APPLY_DIR}/state) </dev/null >/dev/null 2>&1 &`);
+}
+
+// The `file_save` method: checks { files: [{ name, content, base }] } together, writes them and restarts Unbound, which
+// `save_status` then reports. { ok } or { ok: false, error }.
+function file_save(request) {
+	let list = request?.args?.files;
+	let drafts = drafts_of(list);
+	if (type(drafts) == 'string')
+		return { ok: false, error: drafts };
+	if (save_status().state == 'applying')
+		return { ok: false, error: 'Unbound is still restarting after the last change.' };
+	for (let f in list) {
+		let path = `/etc/unbound/${f.name}`;
+		if ((stat(path)?.size ?? 0) > MAX_FILE)
+			return { ok: false, error: 'The file is larger than 64 KiB; edit it on the router.' };
+		if (type(f.base) != 'string' || file_changed(path, f.base))
+			return { ok: false, error: STALE_FILE };
+	}
+	let checked = check_files(drafts);
+	if (checked.error)
+		return { ok: false, error: checked.error };
+	if (!checked.ok)
+		return { ok: false, error: trim(checked.output) };
+
+	mkdir(APPLY_DIR, 0700);
+	let restore = [], staged = [];
+	for (let name in file_names()) {
+		if (drafts[name] == null)
+			continue;
+		let path = `/etc/unbound/${name}`, info = stat(path), old = readfile(path);
+		if (old != null && writefile(`${APPLY_DIR}/${name}`, old) == null)
+			return { ok: false, error: 'Could not keep a copy of the current file.' };
+		// `cat`, not `cp`, so that the file keeps its permissions.
+		push(restore, old != null ? `cat ${APPLY_DIR}/${name} >${path}` : `rm -f ${path}`);
+		let tmp = `${path}.flab.tmp`;
+		if (writefile(tmp, drafts[name]) == null) {
+			for (let s in staged)
+				unlink(s.tmp);
+			return { ok: false, error: 'Could not write the new file.' };
+		}
+		chmod(tmp, info != null ? info.mode & 0777 : 0600);
+		push(staged, { tmp, path });
+	}
+	writefile(`${APPLY_DIR}/state`, 'applying\n');
+	for (let s in staged)
+		if (!rename(s.tmp, s.path)) {
+			command_result(join('; ', restore));
+			writefile(`${APPLY_DIR}/state`, 'restored\n');
+			return { ok: false, error: 'Could not replace the file.' };
+		}
+	restart_job(restore);
+	return { ok: true };
+}
+
+//#endregion
+
+// rpcd registration: ubus object flab.dns. Only draft_check and file_save take arguments ({ files }).
 return deferred({
 	'flab.dns': {
 		// Resolver engines, forwarders, counters and settings.
 		status: {
 			call: function(request) {
 				return status();
+			},
+		},
+		// The user's Unbound files and their check.
+		files: {
+			call: function(request) {
+				return files();
+			},
+		},
+		files_check: {
+			call: function(request) {
+				return check_files({});
+			},
+		},
+		// Checking edited texts is a write: an `include` in them could show file contents in the errors.
+		draft_check: {
+			args: { files: [] },
+			write: true,
+			alone: true,
+			call: function(request) {
+				return draft_check(request);
+			},
+		},
+		file_save: {
+			args: { files: [] },
+			write: true,
+			call: function(request) {
+				return file_save(request);
+			},
+		},
+		save_status: {
+			call: function(request) {
+				return save_status();
 			},
 		},
 	},

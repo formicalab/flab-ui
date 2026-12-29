@@ -11,7 +11,7 @@
     "write": {
       "ubus": {
         "uci": ["set", "add", "delete", "revert", "apply", "confirm", "rollback"],
-        "flab.system": ["ntp_sync", "ssh_keys_save", "cron_save", "startup_save", "password_set", "reboot"]
+        "flab.system": ["ntp_sync", "ssh_keys_save", "cron_save", "startup_save", "startup_check", "password_set", "reboot"]
       },
       "uci": ["system", "dropbear", "uhttpd"]
     }

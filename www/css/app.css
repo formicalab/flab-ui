@@ -29,6 +29,31 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
 }
 .pinned > div:not(:has(*:not([hidden]))) { display: none; }
 
+/* The shared code editor and viewer (core/codeeditor.js, core/diffview.js). The editor is a textarea with invisible text over a
+   colored copy, line numbers on the left, so all three layers must lay their lines out alike. The viewer and the list of
+   changes have one row per line, scrolling together. --fl-code-h sets the height of both. */
+.fl-code > *, .fl-code-ro { font-family: var(--tblr-font-monospace); font-size: .8125rem; line-height: 1.25rem; white-space: pre; tab-size: 8; }
+.fl-code { position: relative; height: var(--fl-code-h, 28rem); resize: vertical; overflow: hidden; background: var(--tblr-bg-forms);
+  border: var(--tblr-border-width) solid var(--tblr-border-color); border-radius: var(--tblr-border-radius); }
+.fl-code:focus-within { border-color: var(--tblr-primary); }
+.fl-code > * { position: absolute; top: 0; bottom: 0; left: 3.5rem; right: 0; margin: 0; padding: .5rem .75rem; overflow: hidden; letter-spacing: 0; }
+.fl-code-gutter { left: 0; right: auto; width: 3.5rem; padding-inline: .5rem; text-align: right; user-select: none;
+  color: var(--tblr-secondary-color); border-right: var(--tblr-border-width) solid var(--tblr-border-color); }
+.fl-code > textarea { width: calc(100% - 3.5rem); height: 100%; border: 0; outline: 0; resize: none; overflow: auto;
+  background: transparent; color: transparent; caret-color: var(--tblr-body-color); }
+.fl-code > textarea::selection { background: rgba(var(--tblr-primary-rgb), .25); color: transparent; }
+.fl-code-ro { position: relative; max-height: var(--fl-code-h, 28rem); overflow: auto; background: var(--tblr-bg-surface); padding: .5rem 0; }
+.fl-code-line { min-height: 1.25rem; }
+.fl-code-row { display: flex; min-width: max-content; min-height: 1.25rem; }
+.fl-code-num { flex: none; width: 3.5rem; padding-right: .75rem; text-align: right; user-select: none; color: var(--tblr-secondary-color); }
+:is(.fl-code-line, .fl-code-row).hit { background: rgba(var(--tblr-primary-rgb), .14); }
+:is(.fl-code-line, .fl-code-row).uci { background: rgba(var(--tblr-info-rgb), .14); }
+:is(.fl-code-line, .fl-code-row):is(.error, .removed) { background: rgba(var(--tblr-danger-rgb), .16); }
+:is(.fl-code-line, .fl-code-row).warning { background: rgba(var(--tblr-warning-rgb), .2); }
+.fl-code-row.added { background: rgba(var(--tblr-success-rgb), .16); }
+.fl-code-short { --fl-code-h: 14rem; }
+.fl-code-tall { --fl-code-h: 70vh; }
+
 /* Sticky left sidebar for core/sections.js on lg+ viewports, staying below the sticky navbar or full .fl-pin block. */
 @media (min-width: 992px) {
   .fl-sections-nav { position: sticky; top: 4.75rem; max-height: calc(100vh - 5.75rem); overflow-y: auto; }
@@ -37,14 +62,9 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
   .fl-sections-nav { top: 12.25rem; max-height: calc(100vh - 13.25rem); }
 }
 
-/* Refresh icon spin while a manual reload is in flight. */
-@keyframes fl-spin { to { transform: rotate(360deg); } }
-.fl-spin { animation: fl-spin .8s linear infinite; }
-
 /* Routing page. The traffic map: exits in equal rows, so the stretched connectors meet each card's middle. */
 .rt-router { width: min(100%, 12rem); }
 .rt-map-links { width: 6rem; min-height: 6rem; }
-.rt-exits { display: grid; }
 @media (min-width: 992px) { .rt-exits { grid-auto-rows: 1fr; } }
 .rt-exit-name { flex: 0 1 12rem; }
 .rt-exit-dests { flex-basis: 16rem !important; }
@@ -64,13 +84,9 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
 .bgp-flowrow > .bgp-stage { flex: 1 1 0; min-width: 0; }
 .bgp-flowleg { flex: .35 1 1.5rem; align-items: flex-start; padding-top: .75rem; }
 .bgp-flowleg > .rt-leg { width: 100%; }
-/* A peer's actions go under its name when there is no room beside it. */
-.bgp-card > .card-header { flex-wrap: wrap; row-gap: .5rem; }
+/* A peer's actions go under its name when there is no room beside it (the header wraps, see peer.js). */
 .bgp-card > .card-header > .flex-fill { flex-basis: 12rem; }
 @media (max-width: 575.98px) { .bgp-card .card-actions .btn-group > .btn { padding-inline: .375rem; } }
-.bgp-mark { font-size: 1.25rem; line-height: 1; }
-.cfg-ref.btn { min-height: 0; min-width: 0; font: inherit; line-height: inherit; vertical-align: baseline; text-decoration: underline dotted; box-shadow: none; }
-.cfg-snippet { max-height: 18rem; }
 .cfg-outline .list-group-item.active { z-index: 0; }
 
 /* Firewall: the traffic map kept at the top of the window while the matrix below is read (pages/firewall/pin.js). */

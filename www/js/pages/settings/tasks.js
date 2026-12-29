@@ -3,10 +3,12 @@
 import { h, onActivate } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
 import { icon } from '../../core/icons.js';
-import { can } from '../../core/ubus.js';
+import { can, ubus } from '../../core/ubus.js';
 import { badge, button, mono } from '../../core/ui.js';
 import { openDrawer } from '../../core/drawer.js';
-import { CRON_PRESETS, describeCron, formatCrontab, parseCrontab, validateCronSchedule } from './cron-model.js';
+import { codeEditor } from '../../core/codeeditor.js';
+import { CRON_PRESETS, cronLineError, describeCron, formatCrontab, parseCrontab, validateCronSchedule } from './cron-model.js';
+import { highlightCron, highlightShell, shellDiagnostics } from './highlight.js';
 
 // `rawMode` shows the crontab text instead of the table; `drawer` and `activeId` are the open task editor and its job.
 const taskState = {
@@ -128,18 +130,22 @@ export function tasksPanel(ctx, cronLogControl) {
       }, 'btn-outline-secondary'),
       canCron && !taskState.rawMode ? button('Add task', 'plus-lg', () => openTaskDrawer(ctx, entries, null), 'btn-outline-primary') : null));
 
+  const crontabCheck = text => text.split('\n').flatMap((l, i) => {
+    const line = l.trim();
+    const error = line && !line.startsWith('#') ? cronLineError(line) : null;
+    return error ? [{ line: i + 1, level: 'error', message: error }] : [];
+  });
+
   let cronBody;
   if (taskState.rawMode) {
-    const rawIn = h('textarea', {
-      className: 'form-control font-monospace small',
-      rows: 8,
-      value: dv.crontab,
-      disabled: !canCron,
-      spellcheck: false,
-      oninput: e => { dv.crontab = e.target.value; ctx.touched(); },
+    const editorView = codeEditor({
+      id: 'crontab', label: '/etc/crontabs/root', value: dv.crontab, saved: info.crontab, highlight: highlightCron, check: crontabCheck,
+      onInput: canCron ? v => { dv.crontab = v; ctx.touched(); } : undefined,
+      reason: canCron ? null : t('This login may not change it.'),
+      onChecked: () => ctx.sync(), className: 'fl-code-short',
     });
-    ctx.inputs['tasks.crontab'] = rawIn;
-    cronBody = rawIn;
+    if (editorView.input) ctx.inputs['tasks.crontab'] = editorView.input;
+    cronBody = editorView.node;
   } else {
     cronBody = jobs.length
       ? h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter table-hover mb-0' },
@@ -181,21 +187,24 @@ export function tasksPanel(ctx, cronLogControl) {
       : h('div', { className: 'text-secondary small' }, t('No cron jobs are configured in /etc/crontabs/root.'));
   }
 
-  const startupIn = h('textarea', {
-    className: 'form-control font-monospace small',
-    rows: 7,
-    value: dv.rc_local,
-    disabled: !canStartup,
-    spellcheck: false,
-    oninput: e => { dv.rc_local = e.target.value; ctx.touched(); },
+  const startup = codeEditor({
+    id: 'rc-local', label: '/etc/rc.local', value: dv.rc_local, saved: info.rc_local, highlight: highlightShell,
+    check: async content => {
+      const reply = await ubus('flab.system', 'startup_check', { content });
+      if (reply?.error) throw new Error(reply.error);
+      return shellDiagnostics(reply);
+    },
+    onInput: canStartup ? v => { dv.rc_local = v; ctx.touched(); } : undefined,
+    reason: canStartup ? null : t('This login may not change it.'),
+    onChecked: () => ctx.sync(), className: 'fl-code-short',
   });
-  ctx.inputs['tasks.rc_local'] = startupIn;
+  if (startup.input) ctx.inputs['tasks.rc_local'] = startup.input;
 
   const startupBlock = h('div', { className: 'vstack gap-2 pt-3 border-top' },
     h('div', {},
       h('div', { className: 'subheader mb-0' }, t('Local startup script')),
       h('div', { className: 'text-secondary small' }, mono('/etc/rc.local'), ' · ', t('Commands executed once after system boot completes. Keep exit 0 at the end.'))),
-    startupIn);
+    startup.node);
 
   return h('div', { className: 'vstack gap-3' },
     cronHeader,

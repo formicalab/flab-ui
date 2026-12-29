@@ -159,6 +159,19 @@ try {
   await retry.save();
   assert.equal(retry.editor.state.message.kind, 'ok', 'the lock is released after session expiry');
   console.log('PASS  expired sessions during dialogs/verification retain sign-in behavior and release locks');
+
+  reset();
+  const order = [];
+  uci.apply = async () => { order.push('apply'); };
+  const first_ = makeEditor({ extraFirst: () => true, saveExtra: async () => { order.push('extra'); } });
+  await first_.save();
+  assert.deepEqual(order, ['extra', 'apply'], 'extraFirst writes the file before the change that depends on it');
+  order.length = 0;
+  const failed = makeEditor({ extraFirst: () => true, saveExtra: async () => 'not listening' });
+  await failed.save();
+  assert.deepEqual(order, [], 'a warning from an early saveExtra stops the uci change');
+  assert.equal(failed.editor.state.message.kind, 'bad');
+  console.log('PASS  extraFirst orders saveExtra before the apply and stops on its warning');
 } finally {
   Object.assign(uci, original);
 }

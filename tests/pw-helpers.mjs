@@ -45,7 +45,7 @@ function idleWaits(page) {
     const start = Date.now();
     while (Date.now() - start < ms) {
       const quietFor = Date.now() - Math.max(last, start);
-      if (open <= 0 && quietFor >= QUIET_MS && await page.locator('.cmd-refresh .fl-spin').count() === 0) return;
+      if (open <= 0 && quietFor >= QUIET_MS && await page.locator('.cmd-refresh .icon-rotate').count() === 0) return;
       await realWait(50);
     }
   };
@@ -108,7 +108,7 @@ export async function installPollHook(page) {
 // Trigger one polling cycle immediately and wait for any resulting in-flight refresh to settle.
 export async function firePolls(page, settleMs = 120) {
   await page.evaluate(() => window.__flabFirePolls?.());
-  await page.waitForFunction(() => !document.querySelector('.cmd-refresh .fl-spin'), null, { timeout: 10000 }).catch(() => {});
+  await page.waitForFunction(() => !document.querySelector('.cmd-refresh .icon-rotate'), null, { timeout: 10000 }).catch(() => {});
   if (settleMs > 0) await page.waitForTimeout(settleMs);
 }
 
@@ -130,6 +130,6 @@ export async function waitRefresh(page, trigger = null) {
   const resp = page.waitForResponse(r => r.url().includes('/ubus'), { timeout: 10000 }).catch(() => null);
   await act();
   await resp;
-  await page.waitForFunction(() => !document.querySelector('.cmd-refresh .fl-spin'), null, { timeout: 10000 }).catch(() => {});
+  await page.waitForFunction(() => !document.querySelector('.cmd-refresh .icon-rotate'), null, { timeout: 10000 }).catch(() => {});
   await page.waitForTimeout(60);
 }

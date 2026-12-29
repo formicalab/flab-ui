@@ -2,8 +2,8 @@
 //
 // Data comes from one ubus call, flab.bgp status (see rpcd/ucode/flab.bgp.uc), and everything shown is
 // derived from it on every poll, so peers, routes and announcements that come and go are reflected on the
-// next refresh without any page-side configuration. The BIRD configuration file comes from flab.bgp config and is
-// read only. Each section is a card builder in a sibling module:
+// next refresh without any page-side configuration. The BIRD configuration file comes from flab.bgp config and can be
+// edited and applied (editor.js). Each section is a card builder in a sibling module:
 //   story.js        "How routes flow": both directions, from the neighbors to the kernel and back
 //   failover.js     which peer carries each prefix, the what-if (simulate.js) and what each failure would do
 //   sessions.js     the topology (topology.js) and the sessions side by side
@@ -19,7 +19,7 @@
 // The page (../index.js) owns the view state this tab uses: the routes filter text (q), the selected peer
 // ('all' or a protocol name), best-paths-only, the routes view (by prefix or every path) and its sort, the opened
 // prefixes, whether every row is drawn (bgpAll), the sessions switched off in the what-if (down), what the
-// configuration card remembers (scroll, selected block, hidden comments, the last check), and the section on show
+// configuration card remembers (the selected block and where to scroll), and the section on show
 // (`bsec`). The tab is Tabler's settings layout (core/sections.js): the sections are listed on the left (how routes
 // flow, who carries what, the sessions, the learned and announced routes, BIRD) and the one picked is on the right.
 
@@ -37,6 +37,7 @@ import { routesCard } from './routes.js';
 import { announcedCard } from './announced.js';
 import { healthCard, healthFindings, protocolsCard, daemonCard, memoryCard } from './system.js';
 import { configCard } from './config.js';
+import { birdEditable, birdEditor, hooks as birdHooks } from './editor.js';
 import { ipsecAvailable } from '../../index.js';
 import { t, tn } from '../../../core/i18n.js';
 
@@ -89,6 +90,7 @@ function banner(data) {
 // routes table for sorting). When BIRD is not running the backend returns daemon.running = false and only an
 // explanatory message is shown, with the configuration file below it.
 export function bgpView(data, state, rerender) {
+  birdEditor.begin(data, rerender);
   if (!data.daemon.running) {
     // The file is shown when BIRD is down too: it is the first place to look for the reason.
     return [emptyState(data.daemon.error ? t('BIRD is not running or its control socket is unreachable: {error}', { error: data.daemon.error }) : t('BIRD is not running or its control socket is unreachable.')), configCard(data, state, rerender)].filter(Boolean);
@@ -101,13 +103,19 @@ export function bgpView(data, state, rerender) {
     { id: 'routes', title: t('Learned routes'), iconName: 'download', blurb: tn('{n} path', '{n} paths', data.paths.length, { n: fmtNum(data.paths.length) }), group: 'Routes' },
     { id: 'announced', title: t('Announced routes'), iconName: 'upload', blurb: t('What each peer is sent'), group: 'Routes' },
     { id: 'protocols', title: t('Protocols'), iconName: 'list-ul', blurb: data.protocols ? tn('{n} protocol', '{n} protocols', data.protocols.length) : '–', group: 'BIRD' },
-    ...(data.config ? [{ id: 'config', title: t('Configuration'), iconName: 'journal-text', blurb: t('The file, read only'), group: 'BIRD' }] : []),
+    ...(data.config ? [{ id: 'config', title: t('Configuration'), iconName: 'journal-text', blurb: birdEditable(data) ? t('Edit the file') : t('The file, read only'), group: 'BIRD' }] : []),
     { id: 'daemon', title: t('Daemon'), iconName: 'cpu', blurb: `BIRD ${data.daemon.version ?? '?'}`, group: 'BIRD' },
   ];
   const layout = createSections({ prefix: 'bgp', label: t('BGP sections'), items, current: state.bsec, onPick: id => { state.bsec = id; } });
   // Links between the sections put one on show and record a Back step.
   state.showSection = id => layout.jump(id);
   state.showConfig = () => layout.jump('config');
+  // The review's Show button, which may be used from the other tab.
+  birdHooks.show = () => {
+    state.bsec = 'config';
+    if (state.tab === 'bgp') layout.jump('config');
+    else state.goTab('bgp');
+  };
   const config = configCard(data, state, rerender);
   const ctx = { state, rerender };
   layout.panelOf('overview', banner(data), storyCard(data, ctx), healthCard(data));

@@ -1,15 +1,16 @@
 {
   "flab": {
-    "description": "flab-ui DNS page: the state of the router's DNS resolver, Unbound or dnsmasq (flab.dns reads), and the resolver's options through staged uci edits with automatic rollback",
+    "description": "flab-ui DNS page: the state of the router's DNS resolver, Unbound or dnsmasq (flab.dns reads), the resolver's options through staged uci edits with automatic rollback, and the user's Unbound files (checked, saved with a restart that falls back to the previous files)",
     "read": {
       "ubus": {
-        "flab.dns": ["status"],
+        "flab.dns": ["status", "files", "files_check", "save_status"],
         "uci": ["get", "changes"]
       },
       "uci": ["unbound", "dhcp"]
     },
     "write": {
       "ubus": {
+        "flab.dns": ["draft_check", "file_save"],
         "uci": ["set", "add", "delete", "revert", "apply", "confirm", "rollback"]
       },
       "uci": ["unbound", "dhcp"]

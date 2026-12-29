@@ -130,7 +130,7 @@ typing in a filter box is never interrupted.
   pages from Tabler's components and utility classes as [docs.tabler.io/ui](https://docs.tabler.io/ui) documents them; never invent a
   class, check that it exists in `tabler.min.css`.
 - **One stylesheet.** `www/css/app.css` holds only what Tabler has no class for (the pinned block, native dialogs, reading sizes,
-  the drawer, the form-field layout). Pages have no stylesheet of their own.
+  the drawer, the form-field layout, the code editor and viewer). Pages have no stylesheet of their own.
 - **Icons** are Tabler Icons 3.62.0: `tools/gen-icons.mjs` generates the sprite from `tools/icons.json` (the name a page uses, mapped to a
   Tabler icon); `core/icons.js` draws `icon(name, px)`.
 - **Light/dark** follows the user's choice through `data-bs-theme`; use Tabler's color classes (`text-*`, `bg-*-lt`, `badge`,
@@ -183,3 +183,13 @@ This is the one place that says how shared UI looks and behaves.
 - **Traffic on diagrams** is always moving round dots ("packets") on a line, from `packets(d, { both })` in `core/packets.js`;
   never animate dashes or bars. A two-way link (tunnel, BGP session, call) gets dots in both directions, a one-way path in its
   direction. A link that carries nothing has no dots: it is static (dashed when down or on hold).
+- <a id="files-as-text"></a>**Files as text** (configuration files, scripts) are shown with `codeEditor()` from
+  `core/codeeditor.js`: line numbers and colors from the page's highlighter (tokens per line that join back to the line).
+  - Without `onInput` it is read only: it says why, and has a **Check** button when the router can check the file
+    (`onCheckFile`). It shows the file as it is on the router, never a summary.
+  - With `onInput` it edits the page's draft. A changed text is checked once typing pauses (`check`, each text once);
+    errors and warnings mark their lines. Without a checker it says the text is not checked.
+  - The change goes into the pending bell with `fileChange()` of `core/filedraft.js` (lines added and removed, **View
+    changes**); Discard edits restores the file. `checkProblems()` makes a check's errors block Save; warnings do not.
+  - The save sends the text the editor started from (`base`); the router refuses when the file changed since, and
+    checks the text again before writing it.

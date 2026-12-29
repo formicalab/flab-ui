@@ -1,125 +1,140 @@
-// Squid HTTP proxy page (route #squid, optional module flab-ui-mod-squid):
-// live service status, active client connections, parsed ACL / http_access posture, rollback-protected
-// /etc/config/squid editing, and syntax-validated (`squid -k parse`) /etc/squid/squid.conf editing.
+// Squid HTTP proxy page (route #squid, optional module flab-ui-mod-squid). Summary cards and what needs attention, then the
+// sections: Status (service and a diagram), Access (who may use it, what is blocked, a tester), Clients, Settings and
+// Advanced (squid.conf). UCI changes are rollback protected; squid.conf is syntax checked before it replaces the file.
 import { h } from '../../core/dom.js';
+import { icon } from '../../core/icons.js';
 import { t, tn } from '../../core/i18n.js';
 import { can, ubus } from '../../core/ubus.js';
-import { badge, cardHead, datagrid, emptyState, mono, muted, rollbackBadge, statCard, statCards } from '../../core/ui.js';
+import { badge, button, cardHead, datagrid, emptyState, healthBanner, mono, muted, rollbackBadge, spinner, statCard, statCards } from '../../core/ui.js';
+import { openDialog } from '../../core/modal.js';
 import { copyValue } from '../../core/clipboard.js';
 import { pauseControl } from '../../core/controls.js';
 import { createSections } from '../../core/sections.js';
 import { createEditor } from '../../core/editpage.js';
-import { fmtRss } from '../../core/format.js';
+import { fmtDur, fmtRss } from '../../core/format.js';
 import { CONFIG, changesOf, checkApplied, confStr, draftFrom, isDirty, plan, problems } from './model.js';
+import { firewallVerdict, parseConf, transparentPort } from './rules.js';
+import { blockedSites, findings, lanNetworks, networkState, protections } from './policy.js';
+import { proxyDiagram } from './diagram.js';
+import { PROTECTION_TEXT, accessPanel } from './access.js';
+import { advancedPanel, settingsPanel } from './settings.js';
+import { clientRows, confOf, live, portOf, proxyHost, table } from './shared.js';
 
-const live = { paused: false, section: 'overview' };
 let shown = null;
 
+const ADVANCED = ['squid_conf', 'http_port_options', 'config_file', 'coredump_dir', 'mime_table', 'ssldb', 'ssldb_options'];
+const sectionOf = key => (ADVANCED.includes(key) ? 'advanced' : 'settings');
+
 const editor = createEditor({
-  config: CONFIG,
+  // The firewall belongs to the save only while the redirect of transparent mode changes.
+  config: () => {
+    const { base, draft } = editor.state;
+    return base && draft && plan(base, draft).some(o => o.config === 'firewall') ? [CONFIG, 'firewall'] : CONFIG;
+  },
   readAfter: () => ubus('flab.squid', 'status'),
   model: { draftFrom, changesOf, isDirty, problems, plan },
   verify: (base, draft, after) => checkApplied(base, after, draft),
+  // The intercept port must be listening before the firewall sends port 80 to it.
+  extraFirst: (base, draft) => transparentPort(draft.squid_conf) != null,
   saveExtra: async (base, draft) => {
     const next = confStr(draft?.squid_conf);
-    if (confStr(base?.squid_conf) === next) return;
-    const r = await ubus('flab.squid', 'config_save', { content: next });
-    if (!r?.ok) throw new Error(r?.error || t('Could not save squid.conf.'));
-    // Saved, but squid did not take it on reload.
-    return r.warning;
+    const changed = confStr(base?.squid_conf) !== next;
+    if (changed) {
+      const r = await ubus('flab.squid', 'config_save', { content: next, base: confStr(base?.squid_conf) });
+      if (!r?.ok) throw new Error(r?.error ? t(r.error) : t('Could not save squid.conf.'));
+      // Saved: a retry after a later failure starts from this text.
+      base.squid_conf = next;
+      // Saved, but squid did not take it on reload.
+      if (r.warning) return r.warning;
+    }
+    // Squid restarts to take the new file; wait for it, so the page is not reloaded while it looks down.
+    const port = transparentPort(next);
+    const wanted = port ?? (changed && base?.service?.running ? Number(draft.http_port) : null);
+    if (!wanted) return null;
+    for (let i = 0; i < 20; i++) {
+      if ((await ubus('flab.squid', 'status')).listening?.includes(wanted)) return null;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+    return port
+      ? t('Squid is not listening on port {port}, so the firewall redirect was not added. Check the system log.', { port })
+      : t('squid.conf was saved, but Squid is not listening on port {port}. Check the system log.', { port: wanted });
   },
   jump: key => {
-    shown?.layout.jump(key === 'squid_conf' ? 'conf' : 'uci');
+    shown?.layout.jump(sectionOf(key));
     const el = shown?.inputs[key];
     el?.scrollIntoView({ block: 'center' });
     el?.focus({ preventScroll: true });
   },
 });
 
-// The read-only section: service facts, connected clients, and the access rules and ACLs parsed from squid.conf.
-function overviewPanel(data) {
-  const acls = data.parsed?.acls ?? [];
-  const rules = data.parsed?.http_access ?? [];
-  const clients = data.active?.clients ?? [];
+// The sentence of one finding, naming the section where it is fixed.
+function findingText(f) {
+  if (f.key.startsWith('missing-')) return `${t(PROTECTION_TEXT[f.key.slice(8)][1])} ${t('Add the protection in Access.')}`;
+  switch (f.key) {
+    case 'ipv6': return `${t('{network}: devices that connect over IPv6 are refused.', { network: f.iface })} ${f.bySwitch ? t('Allow the network again in Access.') : t('Change it in Advanced.')}`;
+    case 'dupport': return t('squid.conf also listens on port {port}, which the UCI settings already add.', { port: f.port });
+    case 'halfset': return t('The firewall redirect of port 80 does not match squid.conf. Repair it in Settings.');
+    default: return t('squid.conf includes other files, which this page does not read; the verdicts may be incomplete.');
+  }
+}
 
+function attention(data, found) {
+  const list = found.map(f => ({ level: f.level, text: findingText(f) }));
+  if (!data.service.running) list.unshift({ level: 'bad', text: t('Squid is not running.') });
+  else if (data.effective && data.squid_conf && !data.effective.startsWith(data.squid_conf))
+    list.push({ level: 'warn', text: t('Squid is running an older squid.conf than the file on the router.') });
+  return healthBanner(list, t('Squid is running and the standard protections are in place.'));
+}
+
+// The networks that can really use the proxy: allowed by the rules and let in by the firewall.
+const allowedNetworks = (ctx, conf) => lanNetworks(ctx.data)
+  .filter(n => n.v4 && networkState(conf, [n.v4]).state !== 'off' && firewallVerdict(ctx.data, n.zone, n.v4, portOf(ctx)).target === 'ACCEPT')
+  .map(n => n.iface);
+
+function statusPanel(ctx, found) {
+  const { data } = ctx;
+  const parsed = parseConf(confOf(ctx));
+  const s = data.service;
+  const warn = new Set(found.filter(f => f.level === 'warn').map(f => (f.key.startsWith('missing-') ? 'rules' : f.key === 'ipv6' ? 'clients' : 'listener')));
   return h('div', { className: 'vstack gap-4' },
     datagrid([
-      ['Service', badge(data.service.running ? t('Running') : t('Stopped'), data.service.running ? 'success' : 'danger')],
       ['Version', data.version ? mono(data.version) : muted('–')],
-      ['Process ID', data.service.pid ? mono(String(data.service.pid)) : muted('–')],
-      ['Memory (RSS)', fmtRss(data.service.rss_kb)],
-      ['Access log', data.parsed?.access_log ? mono(data.parsed.access_log) : muted('–')],
-      ['Cache log', data.parsed?.cache_log ? mono(data.parsed.cache_log) : muted('–')],
+      ['Process ID', s.pid ? mono(String(s.pid)) : muted('–')],
+      ['Running for', s.uptime != null ? fmtDur(s.uptime) : muted('–')],
+      ['Memory (RSS)', fmtRss(s.rss_kb)],
+      ['Listening on', data.listening?.length ? mono(data.listening.join(', ')) : muted('–')],
+      ['Access log', parsed.accessLog ? mono(parsed.accessLog) : muted('–')],
+      ['Cache log', parsed.cacheLog ? mono(parsed.cacheLog) : muted('–')],
     ]),
-    h('div', { className: 'vstack gap-2 pt-3 border-top' },
-      h('div', { className: 'subheader mb-0' }, t('Active proxy clients')),
-      clients.length
-        ? h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter mb-0' },
-          h('thead', {}, h('tr', {}, h('th', {}, t('Client IP')), h('th', { className: 'text-end' }, t('Established connections')))),
-          h('tbody', {}, clients.map(c => h('tr', {}, h('td', {}, copyValue(c.ip)), h('td', { className: 'text-end num' }, String(c.connections)))))))
-        : h('div', { className: 'text-secondary small' }, t('No active TCP connections to port {port}.', { port: data.config?.http_port ?? '3128' }))),
-    h('div', { className: 'vstack gap-2 pt-3 border-top' },
-      h('div', { className: 'subheader mb-0' }, t('HTTP access rules (in evaluation order)')),
-      rules.length
-        ? h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter mb-0' },
-          h('thead', {}, h('tr', {}, h('th', {}, '#'), h('th', {}, t('Action')), h('th', {}, t('Rule')))),
-          h('tbody', {}, rules.map((r, i) => h('tr', {},
-            h('td', { className: 'text-secondary small' }, String(i + 1)),
-            h('td', {}, badge(r.action.toUpperCase(), r.action === 'allow' ? 'success' : 'danger')),
-            h('td', { className: 'font-monospace small' }, r.rule))))))
-        : h('div', { className: 'text-secondary small' }, t('No http_access rules parsed from squid.conf.'))),
-    acls.length ? h('div', { className: 'vstack gap-2 pt-3 border-top' },
-      h('div', { className: 'subheader mb-0' }, t('Defined ACLs')),
-      h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter mb-0' },
-        h('thead', {}, h('tr', {}, h('th', {}, t('Name')), h('th', {}, t('Type')), h('th', {}, t('Value')))),
-        h('tbody', {}, acls.map(a => h('tr', {},
-          h('td', {}, mono(a.name)),
-          h('td', {}, badge(a.type, 'info')),
-          h('td', { className: 'font-monospace small text-break' }, a.value))))))) : null);
+    h('div', { className: 'table-responsive pt-3 border-top' }, proxyDiagram({
+      data, parsed, port: portOf(ctx), transparent: transparentPort(confOf(ctx)), warn, jump: id => ctx.layout.jump(id),
+    })));
 }
 
-// The form of /etc/config/squid.
-function uciPanel(ctx) {
-  const dv = ctx.draft;
-  if (!dv?.section) return h('div', { className: 'text-secondary' }, t('No /etc/config/squid section found.'));
-  const dis = !ctx.canEdit;
-  const txt = (k, placeholder = '', extra = {}) => {
-    const el = h('input', {
-      className: 'form-control form-control-sm font-monospace', value: dv[k] ?? '', disabled: dis, placeholder, spellcheck: false, ...extra,
-      oninput: e => { dv[k] = e.target.value; ctx.touched(); },
-    });
-    ctx.inputs[k] = el;
-    return el;
-  };
-  return h('div', { className: 'vstack gap-3 squid-form' },
-    ...editor.notes(ctx.data),
-    h('div', { className: 'row g-3' },
-      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('HTTP port')), txt('http_port', '3128', { type: 'number', min: 1, max: 65535 })),
-      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('HTTP port options')), txt('http_port_options', t('intercept (optional)'))),
-      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('Visible hostname')), txt('visible_hostname', 'OpenWrt')),
-      h('div', { className: 'col-md-6' }, h('label', { className: 'form-label' }, t('Config file')), txt('config_file', '/etc/squid/squid.conf')),
-      h('div', { className: 'col-md-6' }, h('label', { className: 'form-label' }, t('Coredump directory')), txt('coredump_dir', '/tmp/squid')),
-      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('MIME table')), txt('mime_table', '/etc/squid/mime.conf')),
-      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('SSL DB path')), txt('ssldb', '/tmp/squid/ssldb')),
-      h('div', { className: 'col-md-4' }, h('label', { className: 'form-label' }, t('SSL DB options')), txt('ssldb_options', '-M 4MB'))));
+function clientsPanel(ctx) {
+  const rows = clientRows(ctx.data);
+  if (!rows.length) return h('div', { className: 'text-secondary' }, t('No client has used the proxy yet.'));
+  const num = v => h('td', { className: 'text-end num' }, String(v));
+  return h('div', { className: 'vstack gap-2' },
+    table([[t('Device')], [t('Client IP')], [t('Open connections'), 'text-end'], [t('Requests'), 'text-end'], [t('Denied'), 'text-end'], [t('From cache'), 'text-end']],
+      rows.map(c => h('tr', {}, h('td', {}, c.name || muted('–')), h('td', {}, copyValue(c.ip)), num(c.connections), num(c.requests), num(c.denied), num(c.hits)))),
+    h('div', { className: 'form-hint' }, t('Requests are counted since Squid started.')));
 }
 
-// The squid.conf text editor.
-function confPanel(ctx) {
-  const canSave = can('flab.squid', 'config_save') && ctx.canEdit;
-  const ta = h('textarea', {
-    className: 'form-control font-monospace small',
-    rows: 18,
-    value: ctx.draft?.squid_conf ?? ctx.data.squid_conf ?? '',
-    disabled: !canSave,
-    spellcheck: false,
-    oninput: e => { if (ctx.draft) { ctx.draft.squid_conf = e.target.value; ctx.touched(); } },
-  });
-  ctx.inputs.squid_conf = ta;
-  return h('div', { className: 'vstack gap-3 squid-form' },
-    ...editor.notes(ctx.data),
-    h('div', { className: 'text-secondary' }, t('Edits are queued in the pending-changes bell. When saved, {path} is syntax-checked with squid -k parse before replacing the file and reloading Squid.', { path: ctx.data.conf_path || '/etc/squid/squid.conf' })),
-    ta);
+// Restart, after a confirmation: the one change that does not go through the pending-changes bell.
+function confirmRestart(reload) {
+  const dialog = openDialog({ title: t('Restart Squid'), body: h('p', { className: 'mb-0' }, t('Open connections through the proxy are cut and the request counts start again.')), footer: [] });
+  const cancel = button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
+  const run = button('Restart', 'arrow-clockwise', async () => {
+    dialog.setBody(h('div', {}, spinner(t('Restarting Squid…'))));
+    dialog.setFooter(cancel);
+    let reply;
+    try { reply = await ubus('flab.squid', 'restart'); } catch (e) { reply = { ok: false, error: e.message }; }
+    if (reply.ok) dialog.close();
+    else dialog.setBody(h('div', { className: 'text-danger' }, reply.error));
+    reload();
+  }, 'btn-primary');
+  dialog.setFooter([cancel, run]);
 }
 
 export default {
@@ -129,43 +144,62 @@ export default {
   load: async () => editor.withStaged(await ubus('flab.squid', 'status')),
 
   controls({ reload }) {
-    return { nodes: [pauseControl(live), editor.attach(reload)] };
+    const restart = can('flab.squid', 'restart')
+      ? h('button', { type: 'button', className: 'btn btn-outline-secondary cmd-left ms-2', onclick: () => confirmRestart(reload) }, icon('arrow-clockwise', 16), ' ', t('Restart'))
+      : null;
+    return { nodes: [restart, pauseControl(live), editor.attach(reload)].filter(Boolean) };
   },
 
   view(data, rerender) {
     if (!data.installed) return [emptyState(t('Squid is not installed on this router.'))];
     const canEdit = editor.begin(data, rerender);
-    const rules = data.parsed?.http_access ?? [];
-    const acls = data.parsed?.acls ?? [];
+    const ctx = { data, get draft() { return editor.state.draft; }, canEdit, inputs: {}, sync: () => {}, touched: () => {}, rerender, layout: null };
 
+    const conf = confOf(ctx);
+    const parsed = parseConf(conf);
+    const found = findings(data, conf, portOf(ctx));
+    const saved = parseConf(data.squid_conf);
+    const transparent = transparentPort(data.squid_conf);
+    const requests = (data.stats ?? []).reduce((n, c) => n + c.requests, 0);
+    const denied = (data.stats ?? []).reduce((n, c) => n + c.denied, 0);
+    const allowed = allowedNetworks(ctx, data.squid_conf);
+    // With nothing refusing unlisted addresses, the list of networks would understate who can use it.
+    const open = protections(data.squid_conf).some(p => p.key === 'others' && p.ok === false);
+    const sites = blockedSites(data.squid_conf).length;
     const cards = statCards(
       statCard('Squid proxy', data.service.running ? t('Running') : t('Stopped'),
         data.version ? `v${data.version} · ${fmtRss(data.service.rss_kb)}` : fmtRss(data.service.rss_kb),
         { iconName: 'globe2', tone: data.service.running ? 'success' : 'danger', valueClass: data.service.running ? 'text-success' : 'text-danger' }),
-      statCard('HTTP port', data.config?.http_port || '3128', data.config?.visible_hostname || 'OpenWrt', { iconName: 'broadcast', tone: 'info' }),
-      statCard('Active connections', String(data.active?.total ?? 0),
-        tn('{n} client', '{n} clients', (data.active?.clients ?? []).length),
-        { iconName: 'people', tone: (data.active?.total ?? 0) > 0 ? 'success' : 'secondary' }),
-      statCard('Access policy', tn('{n} rule', '{n} rules', rules.length),
-        tn('{n} ACL defined', '{n} ACLs defined', acls.length),
-        { iconName: 'shield-check' }));
+      statCard('Clients reach it', transparent ? t('Transparently') : t('Set up by hand'), `${proxyHost(data, saved)}:${data.config?.http_port || 3128}`, { iconName: 'broadcast', tone: 'info' }),
+      statCard('Who may use it', open ? t('anyone') : allowed.length ? allowed.join(', ') : t('nobody'), tn('{n} blocked site', '{n} blocked sites', sites),
+        { iconName: 'shield-check', tone: open || !allowed.length ? 'danger' : 'success' }),
+      statCard('Requests', data.stats ? String(requests) : '–', t('{n} denied', { n: denied }), { iconName: 'people' }));
 
     const items = [
-      { id: 'overview', title: 'Overview & rules', iconName: 'shield-check', blurb: tn('{n} rule', '{n} rules', rules.length) },
-      { id: 'uci', title: 'UCI settings', iconName: 'gear', blurb: '/etc/config/squid' },
-      { id: 'conf', title: 'squid.conf', iconName: 'journal-text', blurb: data.conf_path || '/etc/squid/squid.conf' },
+      { id: 'status', group: 'Overview', title: 'Status', iconName: 'diagram-3', blurb: data.service.running ? t('Running') : t('Stopped') },
+      { id: 'access', group: 'Policy', title: 'Access', iconName: 'shield-check', blurb: t('Who may use it and what is blocked') },
+      { id: 'clients', group: 'Activity', title: 'Clients', iconName: 'people', blurb: tn('{n} client', '{n} clients', clientRows(data).length) },
+      { id: 'settings', group: 'Configuration', title: 'Settings', iconName: 'gear', blurb: t('Port, transparent mode, log, memory') },
+      { id: 'advanced', group: 'Configuration', title: 'Advanced', iconName: 'journal-text', blurb: 'squid.conf' },
     ];
     const layout = createSections({ prefix: 'squid', label: 'Squid sections', items, current: live.section, onPick: id => { live.section = id; } });
-    const ctx = { data, get draft() { return editor.state.draft; }, canEdit, inputs: {}, sync: () => {}, touched: () => {}, rerender, layout };
+    ctx.layout = layout;
     ctx.touched = editor.touched(ctx);
     ctx.sync = () => { editor.markErrors(ctx.inputs, canEdit); layout.markErrors(); };
 
-    layout.panel('overview', cardHead({ iconName: 'globe2', title: 'Squid proxy overview', subtitle: t('Live process, active clients and parsed access rules') }), overviewPanel(data));
-    layout.panel('uci', cardHead({ iconName: 'gear', title: 'Squid UCI settings', subtitle: mono('/etc/config/squid'), end: rollbackBadge(30) }), uciPanel(ctx));
-    layout.panel('conf', cardHead({ iconName: 'journal-text', title: 'squid.conf', subtitle: mono(data.conf_path || '/etc/squid/squid.conf') }), confPanel(ctx));
+    const notes = () => editor.notes(data);
+    const head = (iconName, title, subtitle, end = null) => cardHead({ iconName, title, subtitle, end });
+    layout.panel('status', head('diagram-3', 'Status', t('The service and how a request passes through it'),
+      badge(data.service.running ? t('Running') : t('Stopped'), data.service.running ? 'success' : 'danger')), statusPanel(ctx, found));
+    layout.panel('access', head('shield-check', 'Access', t('Who may use the proxy and what it refuses')), h('div', { className: 'vstack gap-3' }, ...notes(), accessPanel(ctx)));
+    layout.panel('clients', head('people', 'Clients', t('Devices that have used the proxy')), clientsPanel(ctx));
+    layout.panel('settings', head('gear', 'Settings', t('Saved together with the other changes'), rollbackBadge(30)),
+      h('div', { className: 'vstack gap-3' }, ...notes(), settingsPanel(ctx, { halfSet: found.some(f => f.key === 'halfset') })));
+    layout.panel('advanced', head('journal-text', 'Advanced', mono(data.conf_path || '/etc/squid/squid.conf'), rollbackBadge(30)),
+      h('div', { className: 'vstack gap-3' }, ...notes(), advancedPanel(ctx)));
 
     ctx.sync();
     shown = ctx;
-    return [cards, h('div', {}, layout.build())];
+    return [cards, attention(data, found), h('div', {}, layout.build())];
   },
 };

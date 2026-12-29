@@ -49,7 +49,7 @@ $libs = Join-Path $root 'rpcd\lib\flab'
 $work = Join-Path ([IO.Path]::GetTempPath()) 'flab-bgp-test'
 $remote = '/tmp/flab-bgp-test'
 # Scenario directories built by mkfx.mjs (base = unchanged capture); each is also the name of its output JSON.
-$scenarios = 'base', 'down', 'dual', 'announce', 'tools', 'badcheck'
+$scenarios = 'base', 'down', 'dual', 'announce', 'tools', 'badcheck', 'save'
 # Method calls made against the tools and badcheck scenarios (config file, check, actions); each is also the name of its output JSON.
 $calls = 'config', 'check_ok', 'check_bad', 'act_restart', 'act_refresh', 'act_fail', 'act_badname', 'act_notbgp', 'act_unknown', 'act_badaction'
 
@@ -123,6 +123,20 @@ call tools act_badname action 'azure_xfrm0; reboot' restart
 call tools act_notbgp action kernel1 disable
 call tools act_unknown action nosuch restart
 call tools act_badaction action azure_xfrm0 reboot
+# edit <output name> <method> [args file]: one editing call on the copy in save/; the file is kept after each.
+edit() {
+  FLAB_BGP_FIXTURES=$remote/save FLAB_BGP_METHOD=`$2 FLAB_BGP_ARGS="`${3:+$remote/save/`$3.args}" ucode -L "$remote/*.uc" h.uc > out-`$1.json 2> err-`$1.txt || { echo "`$1 failed:"; cat err-`$1.txt; exit 1; }
+  if [ -s err-`$1.txt ]; then echo "`$1 wrote to stderr:"; cat err-`$1.txt; exit 1; fi
+  cp save/bird_conf.txt out-`$1_file.json
+}
+edit stale config_save stale
+edit moved draft_check moved
+edit save config_save save
+cp save/checked.conf out-checked.json
+edit pending config_save again
+edit confirm config_confirm
+edit again config_save again
+edit rollback config_rollback
 "@
     Copy-FromRouter -Router $Router -RemoteDir $remote -Pattern 'out-*.json' -Destination (Join-Path $work 'out')
     Get-ChildItem (Join-Path $work 'out') -Filter 'out-*.json' | Rename-Item -NewName { $_.Name -replace '^out-', '' }

@@ -82,6 +82,11 @@ into the pending changes in the bell; Cancel or Escape throws it away.
 The rest of the `defaults` section, in three groups: protection (drop invalid, SYN flood, reject answers), flow offloading and advanced kernel
 switches. A router without a `defaults` section gets one on the first change.
 
+## Custom nftables files
+The *Advanced* section (`firewall/custom.js`) shows the `*.nft` files of `/etc/nftables.d`, which firewall4 includes in its
+table, in the shared read-only viewer ([Files as text](../frontend.md#files-as-text)). **Check** runs `fw4 check`, which has
+nft check the whole ruleset without loading it, and marks the lines of errors.
+
 ## Validation and saving
 Validation follows firewall4's parsers (ports, addresses, MACs, limits, times, marks, ICMP types, protocols). Errors block Save; warnings do not. A
 problem already in the file, in a section the form has not touched, is only a warning, so unrelated edits can still be saved.
@@ -97,6 +102,6 @@ not poll over unsaved edits, an open side panel or a focused control of the defa
 A login that may not write gets every control disabled; one that may not read the config gets the read-only page. Not offered: renaming a zone,
 editing `nat`, `ipset`, `include` and `helper` sections, and options without a control, which stay untouched in the file.
 
-**ACL** (`rpcd/acl.d/flab-firewall.json`): `flab.firewall` `status`, `uci` `get` and `changes` (read) and `set`, `add`, `delete`, `order`, `revert`,
+**ACL** (`rpcd/acl.d/flab-firewall.json`): `flab.firewall` `status`, `custom`, `custom_check`, `uci` `get` and `changes` (read) and `set`, `add`, `delete`, `order`, `revert`,
 `apply`, `confirm`, `rollback` (write), on the `firewall` config only. The plugin's list of networks carries names, protocol and the router's own
 addresses, never a key.

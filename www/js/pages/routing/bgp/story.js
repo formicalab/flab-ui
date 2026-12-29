@@ -45,7 +45,7 @@ function filterStage(data, state, rerender, direction, value, sub) {
   return stage({
     iconName: 'shield-check', color: 'azure', title: direction === 'in' ? t('Import filter') : t('Export filter'), value, sub,
     extra: h('div', { className: 'small font-monospace text-break' }, names.length ? wrappable(names.join(', ')) : t('none')),
-    onclick: block ? () => showFilterSource(state, rerender, named[0], block) : null, hint: t('Show the filter in the configuration'),
+    onclick: block ? () => showFilterSource(state, rerender, named[0]) : null, hint: t('Show the filter in the configuration'),
   });
 }
 

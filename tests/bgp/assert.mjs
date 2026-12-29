@@ -86,9 +86,22 @@ const cfg = load('config');
 check(cfg.available === true && cfg.path === '/etc/bird.conf' && cfg.truncated === false && cfg.size > 0 && typeof cfg.mtime === 'number', 'the file is read with its size and modification time', JSON.stringify({ ...cfg, text: undefined }));
 check(cfg.redacted === 5, 'five secrets were found: two passwords, two secrets (text and hex) and one in a comment', String(cfg.redacted));
 check(!/hunter2|abcDEF123|1a2b3c4d|in a comment|second/.test(cfg.text), 'no secret reaches the reply', cfg.text);
-check((cfg.text.match(/<redacted>/g) ?? []).length === 5 && /password "<redacted>";/.test(cfg.text), 'each secret is replaced by "<redacted>"', cfg.text);
-check(/authentication md5;/.test(cfg.text) && /keys \{ key \{ id 1; secret "<redacted>"; algorithm hmac sha256; \}; key \{ id 2; secret "<redacted>"; \}; \};/.test(cfg.text) && /neighbor 1\.1\.1\.1 as 2;/.test(cfg.text), 'everything else is untouched', cfg.text);
+check((cfg.text.match(/<redacted:[1-5]>/g) ?? []).length === 5 && /password "<redacted:1>";/.test(cfg.text), 'each secret is replaced by its numbered placeholder', cfg.text);
+check(/authentication md5;/.test(cfg.text) && /keys \{ key \{ id 1; secret "<redacted:2>"; algorithm hmac sha256; \}; key \{ id 2; secret "<redacted:3>"; \}; \};/.test(cfg.text) && /neighbor 1\.1\.1\.1 as 2;/.test(cfg.text), 'everything else is untouched', cfg.text);
 check(load('base').findings.length > 0 && !('config' in load('base')), 'status does not carry the file (it is a separate call)');
+
+console.log('== editing the file ==');
+const raw = n => fs.readFileSync(path.join(dir, `${n}.json`), 'utf8');
+const saved = raw('expected_saved');
+const original = raw('stale_file');
+check(load('stale').ok === false && /changed on the router/.test(load('stale').error), 'a save made from an older text is refused', JSON.stringify(load('stale')));
+check(load('moved').ok === false && /placeholder/.test(load('moved').output), 'a placeholder anywhere but after password or secret is refused', JSON.stringify(load('moved')));
+check(load('save').ok === true && load('save').seconds === 90 && raw('save_file') === saved, 'a save writes the file with the secrets put back', raw('save_file'));
+check(raw('checked') === saved, 'and BIRD checks that very text first', raw('checked'));
+check(load('pending').ok === false && /waiting to be confirmed/.test(load('pending').error), 'no second change while one waits to be confirmed', JSON.stringify(load('pending')));
+check(load('confirm').ok === true, 'the change is confirmed', JSON.stringify(load('confirm')));
+check(load('again').ok === true && load('rollback').ok === true && raw('again_file') !== saved && raw('rollback_file') === saved, 'a rollback restores the file saved before', raw('rollback_file'));
+check(original !== saved, 'the refused saves left the file alone');
 
 console.log('== configuration check ==');
 const ok = load('check_ok'), bad = load('check_bad');

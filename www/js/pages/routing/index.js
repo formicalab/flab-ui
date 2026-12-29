@@ -19,6 +19,7 @@ import { createSections } from '../../core/sections.js';
 import { pushEntry } from '../../core/backnav.js';
 import { searchControl, selectControl, pauseControl, toggleControl, tabsControl } from '../../core/controls.js';
 import { loadBgp, peerOptions, bgpView } from './bgp/tab.js';
+import { birdEditor } from './bgp/editor.js';
 import { lookupCard } from './lookup.js';
 import { mapCard } from './map.js';
 import { rulesView } from './rules.js';
@@ -37,9 +38,8 @@ const state = {
   // Learned routes by prefix or every path, the prefixes opened, the sessions switched off in the what-if, and whether
   // the protocols' explanation is open.
   routeView: 'prefix', openPrefixes: new Set(), down: new Set(), protoHelp: false,
-  // BGP configuration card: scroll position of the file box, the block to jump to and the one highlighted, hidden
-  // comments, the last check.
-  cfgScroll: 0, cfgJump: null, cfgBlock: null, cfgCheck: null, cfgHide: false,
+  // BGP configuration card: the line (or 'block') to scroll the file to, and the block highlighted.
+  cfgJump: null, cfgBlock: null,
   // BIRD protocols card: which protocols have their own routes shown or hidden (protocol name -> open); absent = the default.
   protoOpen: new Map(),
   // The groups of BGP sessions that the protocols diagram shows one by one (a set of group keys); absent = one lane for the group.
@@ -243,7 +243,9 @@ export default {
   interval: 10000,
   // Polling stops while the lookup form is being typed in, because the redraw would take the focus away, and while the
   // Static-route editor holds unsaved edits, a focused control or a save in progress.
-  isPaused: () => state.paused || Boolean(document.activeElement?.matches?.('.rt-lookup input, .rt-lookup select')) || (state.tab === 'routes' && (staticDrawerOpen() || staticEditor.paused('.rt-static'))),
+  isPaused: () => state.paused || Boolean(document.activeElement?.matches?.('.rt-lookup input, .rt-lookup select'))
+    || (state.tab === 'routes' && (staticDrawerOpen() || staticEditor.paused('.rt-static')))
+    || (state.tab === 'bgp' && birdEditor.paused('.bgp-config')),
 
   load,
 
@@ -284,10 +286,11 @@ export default {
     show();
     // The tabs offered: BGP only on a router with BIRD.
     const tabOptions = () => [['routes', t('Routes')], ...(hasBird ? [['bgp', 'BGP']] : [])];
-    // The review banner for static-route edits.
+    // The review banner for static-route edits, and the one for the BIRD configuration.
     const banner = staticEditor.attach(reload);
+    const birdBanner = birdEditor.attach(reload);
     return {
-      nodes: [tabs.node, rsearch, family.node, table.node, bsearch, peer.node, best, pauseControl(state), banner],
+      nodes: [tabs.node, rsearch, family.node, table.node, bsearch, peer.node, best, pauseControl(state), banner, birdBanner],
       update(data) {
         tabs.setOptions(tabOptions());
         if (data.tab === 'routes') {
@@ -295,6 +298,8 @@ export default {
         } else if (data.tab === 'bgp') {
           peer.setOptions(peerOptions(data.bgp));
         }
+        // A draft of bird.conf stays in the bell while the other tab is on show.
+        if (birdEditor.state.draft) birdEditor.renderBar(true);
         show();
       },
     };

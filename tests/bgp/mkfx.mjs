@@ -175,4 +175,28 @@ scenario('badcheck', d => {
   d['configure_check.txt'] = `${ready}Reading configuration from /etc/bird.conf\n/etc/bird.conf:12:5 syntax error, unexpected '}'\n`;
 });
 
+// --- editing: a copy of the file that config_save writes, with the arguments of each call
+scenario('save', d => {
+  d['bird_conf.txt'] = CONF;
+  d['configure_check.txt'] = `${ready}Reading configuration from /etc/bird.conf\nConfiguration OK\n`;
+  d['configure_timeout_90.txt'] = `${ready}Reconfigured\n`;
+  d['configure_confirm.txt'] = `${ready}Reconfiguration confirmed\n`;
+  d['configure.txt'] = `${ready}Reconfigured\n`;
+});
+// What `config` returns for a text: every secret replaced by its number.
+let secrets = 0;
+const redacted = text => {
+  secrets = 0;
+  return text.replace(/(^|[^A-Za-z0-9_])(password|secret)([ \t]+)("(?:[^"\\\n]|\\.)*"|0x[0-9A-Fa-f]+|(?:[0-9A-Fa-f]{2}:)+[0-9A-Fa-f]{2})/g,
+    (all, before, keyword, space) => `${before}${keyword}${space}"<redacted:${++secrets}>"`);
+};
+const edit = text => text.replace('router id 192.168.1.1;', 'router id 192.168.1.1;\n# saved from the page');
+const base = redacted(CONF);
+const args = (name, value) => fs.writeFileSync(path.join(root, 'save', `${name}.args`), JSON.stringify(value));
+args('stale', { content: base, base: `${base}# someone else\n` });
+args('moved', { content: base.replace('authentication md5;', 'authentication md5; description "<redacted:1>";'), base });
+args('save', { content: edit(base), base });
+args('again', { content: `${redacted(edit(CONF))}# second\n`, base: redacted(edit(CONF)) });
+fs.writeFileSync(path.join(root, 'out', 'expected_saved.json'), edit(CONF));
+
 console.log('scenarios:', fs.readdirSync(root).filter(n => n !== 'fx-real').join(', '));

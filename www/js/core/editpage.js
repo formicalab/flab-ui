@@ -14,6 +14,8 @@
 //   verify      (base, draft, after) => void    throws when the data read back does not hold what was saved
 //   saveExtra   optional async (base, draft) => string|void    saves what uci does not hold (a text file), after the uci change was confirmed;
 //               a returned string is shown as a warning instead of the success message
+//   extraFirst  optional (base, draft) => boolean    true runs saveExtra before the uci change (which depends on what it writes);
+//               a warning it returns then stops the save
 //   afterSave   optional (base, draft) => boolean    true when the page took over the refresh (otherwise it reloads)
 //   timeoutS    optional seconds of the rollback countdown for this page's changes (default: core/uci.js APPLY_TIMEOUT_S)
 //   settleMs    optional milliseconds to wait after the apply before verifying (default: core/uci.js SETTLE_MS)
@@ -113,13 +115,19 @@ export function createEditor(spec) {
         const ops = model.plan(base, draft);
         state.message = { kind: 'info', text: t('Applying the change…') };
         redraw();
+        const extraFirst = Boolean(spec.saveExtra && spec.extraFirst?.(base, draft));
+        let warning = null;
+        if (extraFirst) {
+          warning = await spec.saveExtra(base, draft);
+          if (warning) throw new Error(warning);
+        }
         if (ops.length) {
           await applyChange(uci, configs,
             ed => stageOps(ed, ops),
             async () => spec.verify(base, draft, spec.readAfter ? await spec.readAfter() : spec.readBack(await uci.get(configs[0]))),
             { timeoutS: typeof spec.timeoutS === 'function' ? spec.timeoutS() : spec.timeoutS, settleMs: spec.settleMs });
         }
-        const warning = spec.saveExtra ? await spec.saveExtra(base, draft) : null;
+        if (!extraFirst && spec.saveExtra) warning = await spec.saveExtra(base, draft);
         state.message = warning
           ? { kind: 'warn', text: warning }
           : { kind: 'ok', text: t('Saved: the router applied the change and it was confirmed.') };

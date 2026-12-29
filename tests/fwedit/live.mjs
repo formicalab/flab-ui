@@ -315,7 +315,7 @@ if (!dev) {
   check(await page.locator('button:has-text("Add zone")').isEnabled() && await page.locator('button:has-text("Add rule")').isEnabled() && await page.locator('button:has-text("Add port forward")').isEnabled(), 'the editing controls are there');
   check(await clean() && await saveBtn().isDisabled(), 'nothing is pending');
   check(await page.locator('.fwm-click[role=button]').count() >= 2, 'cells between two zones are switches');
-  check(await page.locator('.fw-panel[id^="fw-panel-"]').count() === 5 && (await page.locator('.fw-panel:not([hidden])').evaluateAll(n => n.map(x => x.id))).join() === 'fw-panel-zones', 'the sections are listed at the left and only the first is on show');
+  check(await page.locator('.fw-panel[id^="fw-panel-"]').count() === 6 && (await page.locator('.fw-panel:not([hidden])').evaluateAll(n => n.map(x => x.id))).join() === 'fw-panel-zones', 'the sections are listed at the left and only the first is on show');
   check((await page.locator('.fw-defaults .subheader').allInnerTexts()).length === 4 && await page.locator('main details, main .accordion').count() === 0, 'the global settings are a panel of four groups, with no fold anywhere');
   await shot('real');
   // The side panel is opened and cancelled against the real router: nothing is sent.

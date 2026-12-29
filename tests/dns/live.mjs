@@ -151,6 +151,15 @@ function answer(body) {
   }
   if (obj === 'flab.dns') {
     mock.dnsMethods.add(method);
+    if (method === 'files') return ok(clone(mock.files ?? {}));
+    // The checks and the save of the user's files never reach the router: a text with "bogus" is refused, and a saved file
+    // never starts.
+    if (method === 'draft_check') {
+      const bad = args.files[0].content.includes('bogus');
+      return ok({ ok: !bad, output: bad ? `/etc/unbound/${args.files[0].name}:2: error: unknown keyword 'bogus'\n` : '', unused: [] });
+    }
+    if (method === 'file_save') { mock.saved = args.files; return ok({ ok: true }); }
+    if (method === 'save_status') return ok({ state: 'restored' });
     mock.dnsCalls++;
     const r = clone(mock.reply);
     // The status reads the configuration fresh, so it shows the edits that were applied; a resolver that "stopped" while an
@@ -513,9 +522,36 @@ check(await page.locator('.dns-tab').count() === 0 && /Listening on/.test(await 
 await show(ub);
 //#endregion
 
+//#region The user's own files
+console.log('\n== your own files ==');
+mock.files = { files: [{ name: 'unbound_srv.conf', path: '/etc/unbound/unbound_srv.conf', exists: true, text: 'private-domain: lan\n', truncated: false, pending: true }] };
+await show(ub);
+const file = page.locator('.dns-file');
+const area = page.getByRole('textbox', { name: '/etc/unbound/unbound_srv.conf' });
+const bellLink = page.locator('a[aria-label^="Show pending changes"]');
+check(await area.inputValue() === 'private-domain: lan\n' && /changed since Unbound started/.test(await text(file)), 'the file is in the editor, marked when Unbound reads an older copy');
+await area.fill('private-domain: lan\nbogus: yes\n');
+await page.realWait(2500);
+check(/unknown keyword 'bogus'/.test(await text(file.locator('[role=status]'))) && await file.locator('.fl-code-view .fl-code-line.error').count() === 1 && /with errors/.test(await bellLink.getAttribute('aria-label')), 'an edited text is checked by the router; an error marks its line and shows in the bell');
+await area.fill('private-domain: lan\nprivate-domain: casa\n');
+await page.realWait(2500);
+check(/The check passes/.test(await text(file.locator('[role=status]'))), 'a good text passes');
+// Unbound does not start with it: the router restores the previous file.
+await bellLink.click();
+await page.getByRole('button', { name: 'Save and apply' }).click();
+await page.locator('.set-outcome', { hasText: 'previous ones are back' }).waitFor({ timeout: 30000 });
+check(same(mock.saved, [{ name: 'unbound_srv.conf', content: 'private-domain: lan\nprivate-domain: casa\n', base: 'private-domain: lan\n' }]), 'the save sends the text and what it was made from, and a restart that fails is reported', j(mock.saved));
+await bellLink.click();
+await page.getByRole('button', { name: 'Discard edits' }).click();
+await page.waitForTimeout(600);
+check(await area.inputValue() === 'private-domain: lan\n', 'Discard edits restores the file');
+mock.files = null;
+await show(ub);
+//#endregion
+
 check(mock.writes.length === 0, 'the page wrote to no other config than the one it edits (and the mock never reached the router)', mock.writes.join());
 check(uciMock.log.every(c => c.args.config === undefined || ['unbound', 'dhcp'].includes(c.args.config)), 'every uci call named the unbound or the dhcp config', [...new Set(uciMock.log.map(c => c.args.config))].join());
-check([...mock.dnsMethods].join() === 'status' && mock.unknownFlab.length === 0, 'the only flab.dns call is status, and no other flab object is called', `${[...mock.dnsMethods]} ${mock.unknownFlab}`);
+check([...mock.dnsMethods].sort().join() === 'draft_check,file_save,files,save_status,status' && mock.unknownFlab.length === 0, 'the only flab.dns calls are the status and those of the Files section, and no other flab object is called', `${[...mock.dnsMethods]} ${mock.unknownFlab}`);
 check(errors.length === 0, 'no console or page errors', errors.slice(0, 3).join(' | '));
 await browser.close();
 console.log(failed ? `\n${failed} check(s) FAILED` : '\nAll checks passed');

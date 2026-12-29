@@ -32,11 +32,17 @@ check(all === literal.length && !/\brun\(`/.test(code), 'every run() call takes 
 check(same([...new Set(literal)].sort(), ['command -v dnsmasq 2>/dev/null', 'command -v unbound 2>/dev/null', 'dnsmasq --version 2>/dev/null', 'ls /tmp/hosts 2>/dev/null', 'netstat -lntup 2>/dev/null', 'pidof dnsmasq 2>/dev/null',
   'pidof unbound 2>/dev/null', 'unbound -V 2>/dev/null', 'unbound-control list_forwards 2>/dev/null', 'unbound-control list_local_data 2>/dev/null', 'unbound-control stats_noreset 2>/dev/null', 'unbound-control status 2>/dev/null'].sort()),
   'the plugin runs exactly twelve fixed commands, all of them reads', j(literal));
-check(!/popen|system\(|exec|writefile|unlink|mkdir|rename/.test(code), 'nothing else starts a program or writes a file');
-check(!/request\.args|\.args\b/.test(code), 'status never looks at the request: it takes no arguments');
-check(/call: function\(request\) \{\s*return status\(\);/.test(code) && (code.match(/call:/g) ?? []).length === 1 && !/args:/.test(code), 'one method, status, declared without arguments');
+const commands = [...code.matchAll(/\bcommand_result\(\s*([^\n]{0,60})/g)].map(m => m[1]);
+check(!/popen|system\(/.test(code) && commands.length === 3 && ['`unbound-checkconf ${dir}/main.conf 2>&1`', '`(restart() { /etc/init.d/unbound restart', "join('; ', restore)"].every(c => commands.some(x => x.startsWith(c))),
+  'the other programs are unbound-checkconf on the copy, the restart of Unbound and the restore of its files', j(commands));
+const written = [...code.matchAll(/\b(?:writefile|mkdir|unlink|rmdir)\(([^,)]*)/g)].map(m => m[1]);
+check(written.length > 0 && written.every(w => /^(`\$\{(dir|APPLY_DIR)\}\/[\w.${}]*`|dir|file|APPLY_DIR|tmp|s\.tmp)$/.test(w)) && /let dir = `\$\{CHECK_DIR\}-/.test(code) && /let tmp = `\$\{path\}\.flab\.tmp`;/.test(code),
+  'files are written only under /var/run and, for a save, beside the Unbound file', j(written));
+check(/index\(names, f\.name\) < 0\)\s*return/.test(code) && /for \(let name in file_names\(\)\)/.test(code), 'a save only touches the files of a fixed list');
+check(!/request\?\.args(?!\?\.files)/.test(code), 'the only argument read from a request is the list of files');
+check((code.match(/args: \{ files: \[\] \}/g) ?? []).length === 2 && (code.match(/args:/g) ?? []).length === 2 && (code.match(/write: true/g) ?? []).length === 2, 'only draft_check and file_save take arguments, and both are writes');
 const acl = JSON.parse(fs.readFileSync(path.join(here, '../../rpcd/acl.d/flab-dns.json'), 'utf8'));
-check(same(Object.keys(acl), ['flab']) && same(acl.flab.read, { ubus: { 'flab.dns': ['status'], uci: ['get', 'changes'] }, uci: ['unbound', 'dhcp'] }) && same(acl.flab.write, { ubus: { uci: ['set', 'add', 'delete', 'revert', 'apply', 'confirm', 'rollback'] }, uci: ['unbound', 'dhcp'] }), 'the ACL grants flab.dns: [status] and the staged uci edits of the unbound and dhcp configs, and nothing else: no file, no exec, no other config', j(acl));
+check(same(Object.keys(acl), ['flab']) && same(acl.flab.read, { ubus: { 'flab.dns': ['status', 'files', 'files_check', 'save_status'], uci: ['get', 'changes'] }, uci: ['unbound', 'dhcp'] }) && same(acl.flab.write, { ubus: { 'flab.dns': ['draft_check', 'file_save'], uci: ['set', 'add', 'delete', 'revert', 'apply', 'confirm', 'rollback'] }, uci: ['unbound', 'dhcp'] }), 'the ACL grants flab.dns: reading, the check of drafts and the save of the Unbound files, and the staged uci edits of the unbound and dhcp configs, and nothing else', j(acl));
 //#endregion
 
 //#region Every scenario

@@ -9,7 +9,7 @@
 // editing machinery the System settings and DHCP pages use (core/editpage.js, core/uci.js): stage, apply with the rollback
 // countdown, read the status back to prove the change was kept and the resolver still runs, confirm. What a change is, whether
 // it is valid and which UCI operations write it are in edit.js and zones.js.
-import { ubus } from '../../core/ubus.js';
+import { ubus, can, optional } from '../../core/ubus.js';
 import { h, sleep } from '../../core/dom.js';
 import { createEditor } from '../../core/editpage.js';
 import { createSections } from '../../core/sections.js';
@@ -18,6 +18,7 @@ import { engineName, findings, subject, summary } from './model.js';
 import { changesOf, checkApplied, draftFrom, engineRunning, isDirty, plan, problems, zonesReady } from './edit.js';
 import { zonesBody } from './zonescard.js';
 import { activityBody, configPanels, listeningCard } from './cards.js';
+import { fileChanges, fileProblems, filesBody, filesDraft, filesEditable, saveFiles } from './files.js';
 import { t } from '../../core/i18n.js';
 
 // The view state that must survive the redraw on every poll: the zones' filter text, the section on show, which zones show all their domains, and the open side panel (`drawer`) and the zone it edits, if any.
@@ -48,8 +49,19 @@ async function readAfter() {
 const editor = createEditor({
   config: () => editing,
   readAfter,
-  model: { draftFrom, changesOf, isDirty, problems, plan },
+  // The uci options and zones (edit.js) and the user's Unbound files (files.js) share one draft and one review.
+  model: {
+    draftFrom: data => ({ ...draftFrom(data), files: filesDraft(data) }),
+    changesOf: (data, draft) => [...changesOf(data, draft), ...fileChanges(data, draft)],
+    isDirty: (data, draft) => isDirty(data, draft) || fileChanges(data, draft).length > 0,
+    problems: (data, draft) => {
+      const options = problems(data, draft), files = fileProblems(data, draft);
+      return { errors: [...options.errors, ...files.errors], warnings: [...options.warnings, ...files.warnings] };
+    },
+    plan,
+  },
   verify: (base, draft, after) => checkApplied(base, after, draft),
+  saveExtra: saveFiles,
   // The Show button of an error or a change in the review: puts the section that holds the control on show (an error of a zone is in Zones).
   jump: key => {
     const el = [shown?.inputs[key]].flat()[0];
@@ -69,6 +81,7 @@ export default {
   async load() {
     const data = await ubus('flab.dns', 'status');
     editing = data.config_section?.config ?? null;
+    if (data.configured === 'unbound' && can('flab.dns', 'files')) data.files = (await optional(ubus('flab.dns', 'files')))?.files;
     return editor.withStaged(data);
   },
 
@@ -102,11 +115,20 @@ export default {
       ...areas.map(a => ({ id: a.id, title: a.title, iconName: a.iconName, blurb: a.blurb, group: 'Settings' })),
       { id: 'zones', title: 'Zones', iconName: 'list-ul', blurb: zones.sub, group: 'Forwarding' },
       { id: 'activity', title: 'Activity', iconName: 'activity', blurb: activity.sub, group: 'Statistics' },
+      ...(data.files ? [{ id: 'files', title: 'Files', iconName: 'journal-text', blurb: 'Your own Unbound files', group: 'Advanced' }] : []),
     ];
     const layout = createSections({ prefix: 'dns', label: 'DNS resolver sections', items, current: state.section, onPick: id => { state.section = id; } });
     for (const a of areas) layout.panel(a.id, cardHead({ iconName: a.iconName, title: a.title, subtitle: a.subtitle, end: [rollbackBadge(30), a.end] }), a.body);
     layout.panel('zones', cardHead({ iconName: 'list-ul', title: 'Zones', subtitle: zones.sub, end: rollbackBadge(30) }), zones.body);
     layout.panel('activity', cardHead({ iconName: 'activity', title: 'Activity', subtitle: activity.sub }), activity.body);
+    if (data.files) {
+      const filesEdit = filesEditable() ? {
+        draft: editor.state.draft.files ?? {},
+        saved: Object.fromEntries((editor.state.base.files ?? []).map(f => [f.name, f.text])),
+        busy: editor.state.busy, inputs: ctx.inputs, touched: edit.touched, checked: () => ctx.sync(),
+      } : null;
+      layout.panel('files', cardHead({ iconName: 'journal-text', title: 'Files', subtitle: 'Your own Unbound files' }), filesBody(data.files, filesEdit));
+    }
     ctx.sync = () => { editor.markErrors(ctx.inputs, canEdit); layout.markErrors(); };
     shown = { layout, inputs: ctx.inputs };
     const nodes = [...top, h('div', { className: 'dns-areas' }, layout.build())];

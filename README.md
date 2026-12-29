@@ -18,7 +18,7 @@ they are, but they are untested.
 | Devices and Interfaces | The network as a board, from cable to interface, with bridges; edit it. Also the bridge/switch VLAN tables (editable) and the connected devices with a per-client view. |
 | DHCP | odhcpd and dnsmasq leases joined to static leases, prefixes, network boot and pools; edit them. |
 | DNS | Resolver status, options and zones; ddns-scripts services, status and logs. |
-| Routing | Kernel routes, rules and next-hop lookup; static routes (editable); BGP when BIRD is installed (configuration read only; peer actions). |
+| Routing | Kernel routes, rules and next-hop lookup; static routes (editable); BGP when BIRD is installed (configuration editable; peer actions). |
 | Traffic | Bandwidth, connections, MediaTek PPE/WED hardware offload and nlbwmon usage and settings. |
 | Firewall | Zones, rules and port forwards with live nftables counters, a path inspector and packet simulator; edit them. |
 | VPN: IPsec | Whether the tunnels work and where they lead (map, what-if, follow a packet), security grades and how to raise them; rekey/initiate/terminate; configuration editor. |
@@ -26,7 +26,7 @@ they are, but they are untested.
 | Asterisk | PBX status, registrations, endpoints, calls, dialplan browser, number tester and configuration (secrets hidden); read only apart from reloads and an in-memory PJSIP logger. |
 | UPS | Network UPS Tools (NUT) power and battery telemetry, with Overview battery alerts. |
 | Cloudflare Tunnel | `cloudflared` status, edge connections, connectivity precheck, sanitized logs and write-only configuration. |
-| Squid proxy | Status, clients, access rules, UCI settings and a `squid.conf` editor validated with `squid -k parse`. |
+| Squid proxy | Who may use it, blocked sites and protections as plain controls, a “would this be allowed?” check, clients by name, transparent mode, and a `squid.conf` editor validated with `squid -k parse`. |
 | System settings | General, time and NTP, logging, kernel, ACME certificates, web server, SSH access and root password, scheduled tasks, backup, restore and reboot. |
 | Services | List, start, stop, restart, enable and disable services. |
 | Metrics | Historical `collectd` RRD charts from 1 hour to 30 days. |

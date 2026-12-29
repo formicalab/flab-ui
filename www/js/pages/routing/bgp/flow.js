@@ -178,7 +178,7 @@ export function flowView(data, state, rerender) {
       s('title', {}, block ? `${e.tag.title} ${t('Click to see the filter in the configuration.')}` : e.tag.title),
       s('rect', { x: e.tag.x - e.tag.w / 2, y: e.tag.y - 8, width: e.tag.w, height: 16, rx: 5, style: `fill: ${look.fill}; stroke: transparent` }),
       s('text', { x: e.tag.x, y: e.tag.y + 3.5, 'font-size': 10.5, 'font-weight': 600, 'text-anchor': 'middle' }, e.tag.text));
-    return block ? pressable(g, () => showFilterSource(state, rerender, e.tag.filter, block), t('{filter}: show the filter in the configuration', { filter: e.tag.text })) : g;
+    return block ? pressable(g, () => showFilterSource(state, rerender, e.tag.filter), t('{filter}: show the filter in the configuration', { filter: e.tag.text })) : g;
   });
 
   const svg = s('svg', {

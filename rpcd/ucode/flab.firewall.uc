@@ -24,7 +24,8 @@
 import { deferred } from 'flab.worker';
 
 import { connect } from 'ubus';
-import { command_result, ubus_call, uci_all, sysfs, num, as_list } from 'flab.util';
+import { command_result, ubus_call, uci_all, sysfs, num, as_list, whole } from 'flab.util';
+import { lsdir, readfile } from 'fs';
 
 // Adds the packet and byte counts of the nft counter `c` to the accumulator `acc` ({ packets, bytes }).
 const sum_counter = (acc, c) => {
@@ -318,10 +319,43 @@ function collect() {
 	};
 }
 
-// rpcd registration: ubus object flab.firewall with the single method `status` (no arguments).
+//#endregion
+
+//#region Custom nftables files
+
+// The files firewall4 includes into its table; at most MAX_CUSTOM of them, MAX_CUSTOM_BYTES of each.
+const CUSTOM_DIR = '/etc/nftables.d';
+const MAX_CUSTOM = 20;
+const MAX_CUSTOM_BYTES = 65536;
+
+// The `custom` method: { files: [{ name, path, text, truncated }] }, the *.nft files of /etc/nftables.d in fw4's order.
+function custom() {
+	let names = sort(filter(lsdir(CUSTOM_DIR) ?? [], n => whole(n, /[A-Za-z0-9._-]+\.nft/)));
+	return {
+		files: map(slice(names, 0, MAX_CUSTOM), function(name) {
+			let path = `${CUSTOM_DIR}/${name}`;
+			let text = readfile(path) ?? '';
+			return { name, path, text: substr(text, 0, MAX_CUSTOM_BYTES), truncated: length(text) > MAX_CUSTOM_BYTES };
+		}),
+	};
+}
+
+// The `custom_check` method: `fw4 check`, which renders the whole ruleset with these files and has nft check it without
+// loading it. Returns { ok, output }.
+function custom_check() {
+	let r = command_result('fw4 check 2>&1', { timeout: 20 });
+	return { ok: r.ok, output: r.output };
+}
+
+//#endregion
+
+// rpcd registration: ubus object flab.firewall. No method takes arguments.
 return deferred({
 	'flab.firewall': {
 		// Configuration joined with the loaded ruleset.
 		status: { call: collect },
+		// The custom nftables files and their check.
+		custom: { call: custom },
+		custom_check: { call: custom_check },
 	},
 });

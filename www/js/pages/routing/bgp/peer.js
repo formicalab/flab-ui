@@ -188,7 +188,7 @@ function channelBlock(ch, data, ctx) {
   const filter = (name, help) => {
     if (!name) return muted(t('none'));
     const source = findBlock(config, 'filter', name);
-    return source ? badgeButton(name, help, () => showFilterSource(ctx.state, ctx.rerender, name, source)) : badge(name, 'info', help);
+    return source ? badgeButton(name, help, () => showFilterSource(ctx.state, ctx.rerender, name)) : badge(name, 'info', help);
   };
   return block(t('Routing · {afi}', { afi: ch.afi }), h('div', { className: 'row g-4' },
     h('div', { className: 'col-12 col-xxl-5' }, facts([
@@ -214,14 +214,16 @@ export function peerCard(p, data, ctx) {
   const tone = up ? peerColor(data, p.name) : 'danger';
   const config = peerConfigSection(p, data, ctx.state, ctx.rerender);
   const actions = peerActions(p, ctx.state);
+  const head = cardHead({
+    iconName: 'arrow-left-right', tone,
+    title: h('span', { className: 'd-inline-flex align-items-center gap-2' }, stateDot(up), h('span', { className: 'name' }, peerTitle(p))),
+    subtitle: h('span', { className: 'font-monospace' }, p.neighbor ? `${p.name} · ${p.neighbor}` : p.name),
+    end: [badge(stateText(p.state), stateKind(p.state)), actions],
+  });
+  head.classList.add('flex-wrap', 'row-gap-2');
   return h('div', { className: `card bgp-card ${peerClass(data, p.name)} ${up ? 'is-up' : 'is-down'}` },
     h('div', { className: `card-status-top bg-${tone}` }),
-    cardHead({
-      iconName: 'arrow-left-right', tone,
-      title: h('span', { className: 'd-inline-flex align-items-center gap-2' }, stateDot(up), h('span', { className: 'name' }, peerTitle(p))),
-      subtitle: h('span', { className: 'font-monospace' }, p.neighbor ? `${p.name} · ${p.neighbor}` : p.name),
-      end: [badge(stateText(p.state), stateKind(p.state)), actions],
-    }),
+    head,
     h('div', { className: 'card-body vstack gap-4' },
       strip(p, data),
       pulse(p),

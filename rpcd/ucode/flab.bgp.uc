@@ -18,8 +18,8 @@
 'use strict';
 
 import { deferred } from 'flab.worker';
-import { readfile, stat } from 'fs';
-import { run, command_result, num, one_line, key_of } from 'flab.util';
+import { chmod, mkdir, readfile, rename, rmdir, stat, unlink, writefile } from 'fs';
+import { run, command_result, num, one_line, key_of, STALE_FILE } from 'flab.util';
 
 // Multipliers from the unit printed by `birdc show memory` to bytes (BIRD uses 1024-based units).
 const MEM_UNITS = { B: 1, kB: 1024, MB: 1048576, GB: 1073741824 };
@@ -32,8 +32,11 @@ const FIXTURES = getenv('FLAB_BGP_FIXTURES');
 
 // The configuration file of the bird3 package's init script, read by `config` and checked by `check`.
 const CONFIG_FILE = '/etc/bird.conf';
-// The most bytes of the configuration file that `config` returns.
+// The most bytes of the configuration file that `config` returns and `config_save` accepts.
 const MAX_CONFIG = 262144;
+// The copy of the file before a change waiting to be confirmed, and how long BIRD waits for the confirmation (seconds).
+const APPLY_DIR = '/var/run/flab-bird';
+const CONFIRM_SECONDS = 90;
 // What `action` may do to one BGP protocol, as the birdc command that is run (the protocol name follows). `reload bgp in` asks the
 // peer to send its routes again (route refresh), `reload bgp out` announces ours again; neither touches the session itself.
 const ACTIONS = {
@@ -651,19 +654,50 @@ function collect() {
 
 //#region configuration, check and actions
 
-// `text` with the secrets of BIRD's BGP authentication hidden: the string or byte string that follows `password` or `secret`
-// becomes "<redacted>". Returns { text, count }. This is deliberately wider than needed (a quoted word after "password" in a
-// comment is hidden too): a secret must never reach the browser, and a pattern that errs the other way is a leak.
+// The secrets of BIRD's BGP authentication: the string or byte string that follows `password` or `secret`. Deliberately wider
+// than needed (a quoted word after "password" in a comment matches too): a secret must never reach the browser, and a
+// pattern that errs the other way is a leak.
+const SECRET = /(^|[^A-Za-z0-9_])(password|secret)([ \t]+)("([^"\\\n]|\\.)*"|0x[0-9A-Fa-f]+|([0-9A-Fa-f][0-9A-Fa-f]:)+[0-9A-Fa-f][0-9A-Fa-f])/g;
+
+// `text` with every secret replaced by a numbered placeholder, "<redacted:1>", "<redacted:2>"..., which unredact() turns
+// back. Returns { text, values }, values[0] being secret 1.
 function redact(text) {
-	let pattern = /(^|[^A-Za-z0-9_])(password|secret)[ \t]+("([^"\\\n]|\\.)*"|0x[0-9A-Fa-f]+|([0-9A-Fa-f][0-9A-Fa-f]:)+[0-9A-Fa-f][0-9A-Fa-f])/g;
-	let count = length(match(text, pattern) ?? []);
-	return { text: count ? replace(text, pattern, '$1$2 "<redacted>"') : text, count };
+	let values = [];
+	let hidden = replace(text, SECRET, function(all, before, keyword, space, value) {
+		push(values, value);
+		return `${before}${keyword}${space}"<redacted:${length(values)}>"`;
+	});
+	return { text: hidden, values };
 }
+
+// Puts the secrets back where an edited `text` holds placeholders, which are only allowed after `password` or `secret`, so
+// that a secret cannot be moved where BIRD would show it. Returns { text } or { error }.
+function unredact(text, values) {
+	let unknown = null;
+	let restored = replace(text, SECRET, function(all, before, keyword, space, value) {
+		let m = match(value, /^"<redacted:([0-9]+)>"$/);
+		if (!m)
+			return all;
+		let secret = values[+m[1] - 1];
+		if (secret == null) {
+			unknown = value;
+			return all;
+		}
+		return `${before}${keyword}${space}${secret}`;
+	});
+	if (unknown || match(restored, /<redacted(:[0-9]+)?>/))
+		return { error: 'A "<redacted:N>" placeholder stands for a hidden secret: keep it right after password or secret, or type the new secret instead.' };
+	return { text: restored };
+}
+
+// The configuration file and the directory of a change waiting to be confirmed; in the test seam both are in the fixtures.
+const config_file = () => FIXTURES ? `${FIXTURES}/bird_conf.txt` : CONFIG_FILE;
+const apply_dir = () => FIXTURES ? `${FIXTURES}/apply` : APPLY_DIR;
 
 // The reply of `config`: the configuration file of BIRD, secrets redacted, with its size and modification time (epoch seconds), so
 // the page can tell whether BIRD has read it since it was last changed. { available: false } when the file does not exist.
 function config() {
-	let file = FIXTURES ? `${FIXTURES}/bird_conf.txt` : CONFIG_FILE;
+	let file = config_file();
 	let st = stat(file);
 	if (!st)
 		return { path: CONFIG_FILE, available: false };
@@ -672,7 +706,7 @@ function config() {
 	if (truncated)
 		text = substr(text, 0, MAX_CONFIG);
 	let hidden = redact(text);
-	return { path: CONFIG_FILE, available: true, size: st.size, mtime: st.mtime, truncated, redacted: hidden.count, text: hidden.text };
+	return { path: CONFIG_FILE, available: true, size: st.size, mtime: st.mtime, truncated, redacted: length(hidden.values), text: hidden.text };
 }
 
 // The output of a birdc command without the "BIRD x.y.z ready." greeting, and whether birdc succeeded. In the test seam the saved
@@ -691,6 +725,151 @@ function birdc_result(cmd) {
 function check() {
 	let r = birdc_result('configure check');
 	return { ok: r.ok && match(r.output, /Configuration OK/) != null, output: r.output };
+}
+
+// `configure check` on `text` (secrets restored) in a private directory; relative includes are read from /etc as for the
+// real file. Returns { ok, output } with the temporary path replaced by the real one.
+function check_text(text) {
+	if (FIXTURES) {
+		writefile(`${FIXTURES}/checked.conf`, text);
+		let r = birdc_result('configure check');
+		return { ok: r.ok && match(r.output, /Configuration OK/) != null, output: r.output };
+	}
+	let t = clock(true);
+	let dir = `/var/run/flab-bird-check-${t[0]}-${t[1]}`;
+	let file = `${dir}/bird.conf`;
+	if (!mkdir(dir, 0700) || !writefile(file, replace(text, /(^|\n)([ \t]*include[ \t]+")([^\/"][^"\n]*")/g, '$1$2/etc/$3')))
+		return { ok: false, output: 'Could not write temporary validation file.' };
+	chmod(file, 0600);
+	let r = birdc_result(`configure check '"${file}"'`);
+	unlink(file);
+	rmdir(dir);
+	return { ok: r.ok && match(r.output, /Configuration OK/) != null, output: replace(r.output, file, CONFIG_FILE) };
+}
+
+// An edited text as a file: LF line endings and a final newline.
+function normalized(content) {
+	let text = replace(content, /\r\n?/g, '\n');
+	return text != '' && substr(text, -1) != '\n' ? text + '\n' : text;
+}
+
+// Why the edited text of a request cannot be used, or { text (secrets restored), current (the file now) }.
+function edited(request) {
+	let content = request?.args?.content;
+	if (type(content) != 'string' || length(content) > MAX_CONFIG)
+		return { error: 'The configuration is missing or larger than 256 KiB.' };
+	let current = readfile(config_file(), MAX_CONFIG + 1) ?? '';
+	if (length(current) > MAX_CONFIG)
+		return { error: 'The configuration file is larger than 256 KiB; edit it on the router.' };
+	let r = unredact(normalized(content), redact(current).values);
+	return r.error ? r : { text: r.text, current };
+}
+
+// The reply of `draft_check`: what BIRD says about { content }, without saving it. { ok, output }.
+function draft_check(request) {
+	let e = edited(request);
+	return e.error ? { ok: false, output: e.error } : check_text(e.text);
+}
+
+// Replaces the configuration file, keeping its permissions.
+function write_config(text) {
+	let file = config_file(), tmp = `${file}.flab.tmp`;
+	let mode = stat(file)?.mode;
+	if (writefile(tmp, text) == null)
+		return false;
+	chmod(tmp, mode != null ? mode & 0777 : 0600);
+	if (!rename(tmp, file)) {
+		unlink(tmp);
+		return false;
+	}
+	return true;
+}
+
+// Drops the copy kept for a change that is settled (it holds the secrets).
+function settle() {
+	unlink(`${apply_dir()}/token`);
+	unlink(`${apply_dir()}/previous`);
+}
+
+// Restores the configuration saved before the change and has BIRD read it. Returns whether the file is back.
+function put_back() {
+	let previous = readfile(`${apply_dir()}/previous`);
+	if (previous == null || !write_config(previous))
+		return false;
+	settle();
+	birdc_result('configure');
+	return true;
+}
+
+// A detached job that puts the previous file back when the change of `token` was not confirmed in time; BIRD itself
+// returns to the previous running configuration when its `configure timeout` runs out. `cat`, not `cp`, so that the file
+// keeps its permissions.
+function watchdog(token) {
+	if (FIXTURES)
+		return;
+	command_result(`(sleep ${CONFIRM_SECONDS + 3}; [ "$(cat ${APPLY_DIR}/token 2>/dev/null)" = '${token}' ] || exit 0; ` +
+		`cat ${APPLY_DIR}/previous >${CONFIG_FILE} && rm -f ${APPLY_DIR}/token ${APPLY_DIR}/previous && birdc configure) </dev/null >/dev/null 2>&1 &`);
+}
+
+// Whether a change is still waiting to be confirmed (the watchdog ends it after CONFIRM_SECONDS).
+function pending() {
+	let st = stat(`${apply_dir()}/token`);
+	return st != null && time() - st.mtime < CONFIRM_SECONDS + 10;
+}
+
+// The reply of `config_save`: checks { content } (made from { base }, the text `config` returned), writes it and applies it
+// with BIRD's timeout, so it is undone unless `config_confirm` follows. { ok, seconds } or { ok: false, error }.
+function config_save(request) {
+	if (pending())
+		return { ok: false, error: 'A change of the BIRD configuration is still waiting to be confirmed.' };
+	let e = edited(request);
+	if (e.error)
+		return { ok: false, error: e.error };
+	let base = request?.args?.base;
+	if (type(base) != 'string' || normalized(base) != normalized(redact(e.current).text))
+		return { ok: false, error: STALE_FILE };
+	let checked = check_text(e.text);
+	if (!checked.ok)
+		return { ok: false, error: checked.output || 'BIRD rejects this configuration.' };
+
+	let dir = apply_dir();
+	mkdir(dir, 0700);
+	let t = clock(true);
+	let token = `${t[0]}-${t[1]}`;
+	if (writefile(`${dir}/previous`, e.current) == null || !chmod(`${dir}/previous`, 0600) || writefile(`${dir}/token`, token) == null)
+		return { ok: false, error: 'Could not keep a copy of the current configuration.' };
+	if (!write_config(e.text)) {
+		unlink(`${dir}/token`);
+		return { ok: false, error: 'Could not replace the configuration file.' };
+	}
+	let r = birdc_result(`configure timeout ${CONFIRM_SECONDS}`);
+	if (!r.ok) {
+		put_back();
+		return { ok: false, error: r.output || 'BIRD did not take the configuration.' };
+	}
+	watchdog(token);
+	return { ok: true, seconds: CONFIRM_SECONDS };
+}
+
+// The reply of `config_confirm`: keeps the change of the last `config_save`.
+function config_confirm() {
+	let gone = { ok: false, error: 'The router already put the previous configuration back.' };
+	if (!pending())
+		return gone;
+	let r = birdc_result('configure confirm');
+	if (!r.ok || match(r.output, /Nothing to do/)) {
+		put_back();
+		return gone;
+	}
+	settle();
+	return { ok: true };
+}
+
+// The reply of `config_rollback`: undoes the change of the last `config_save`.
+function config_rollback() {
+	if (!stat(`${apply_dir()}/token`))
+		return { ok: true };
+	return put_back() ? { ok: true } : { ok: false, error: 'Could not restore the previous configuration file.' };
 }
 
 // A failed reply of `action`.
@@ -725,7 +904,8 @@ function action(request) {
 //#endregion
 
 // rpcd registration: ubus object flab.bgp. `status` and `config` take no arguments; `check` runs a syntax check of the configuration
-// file; `action` (the only method that changes anything) takes { name, action }.
+// file and `draft_check` of an edited text; `config_save`, `config_confirm` and `config_rollback` change the file; `action`
+// takes { name, action }.
 return deferred({
 	'flab.bgp': {
 		// Daemon, peers, paths, local routes, protocols, memory and findings.
@@ -734,6 +914,12 @@ return deferred({
 		config: { call: config },
 		// `birdc configure check`.
 		check: { call: check },
+		// The same on an edited text. A write: an `include` in it could show file contents in BIRD's errors.
+		draft_check: { args: { content: '' }, write: true, alone: true, call: draft_check },
+		// Writes and applies the file; undone unless confirmed.
+		config_save: { args: { content: '', base: '' }, write: true, call: config_save },
+		config_confirm: { write: true, call: config_confirm },
+		config_rollback: { write: true, call: config_rollback },
 		// One ACTIONS command on one BGP protocol.
 		action: { args: { name: '', action: '' }, write: true, call: action },
 	},

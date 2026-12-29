@@ -86,15 +86,18 @@ const editor = createEditor({
     if (plan(base, draft).length) checkApplied(base, after, draft);
     extraCheckApplied(base, after, draft);
   },
-  // crontab and rc.local are files, not UCI: they are saved after the change above was confirmed.
+  // crontab and rc.local are files, not UCI: they are saved after the change above was confirmed. The router refuses a file
+  // that changed since it was read.
   saveExtra: async (base, draft) => {
     if (!base?.tasks || !draft?.tasks) return;
     if (normLf(base.tasks.crontab) !== normLf(draft.tasks.crontab)) {
-      const r = await ubus('flab.system', 'cron_save', { content: draft.tasks.crontab });
+      const r = await ubus('flab.system', 'cron_save', { content: draft.tasks.crontab, base: base.tasks.crontab });
       if (!r?.ok) throw new Error(replyText(r, t('Could not save crontab.')));
+      // Saved: a retry after a later failure starts from this text.
+      base.tasks.crontab = draft.tasks.crontab;
     }
     if (normLf(base.tasks.rc_local) !== normLf(draft.tasks.rc_local)) {
-      const r = await ubus('flab.system', 'startup_save', { content: draft.tasks.rc_local });
+      const r = await ubus('flab.system', 'startup_save', { content: draft.tasks.rc_local, base: base.tasks.rc_local });
       if (!r?.ok) throw new Error(replyText(r, t('Could not save /etc/rc.local.')));
     }
   },

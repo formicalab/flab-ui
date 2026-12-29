@@ -7,10 +7,10 @@ import {
   plan as uhttpdPlan,
   problems as uhttpdProblems,
 } from './uhttpd-model.js';
-import { cronLineError, parseCrontab } from './cron-model.js';
 import { trimmed as str } from '../../core/fields.js';
 import { sectionOps } from '../../core/ops.js';
 import { t } from '../../core/i18n.js';
+import { checkProblems, fileChange } from '../../core/filedraft.js';
 
 // A multi-line text with LF line endings, the form crontab and rc.local are compared and saved in.
 export const normLf = v => String(v ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
@@ -141,15 +141,10 @@ export function extraChangesOf(base, draft) {
       out.push({ ...c, key: `uhttpd.${c.key}`, label: t('Web server · {label}', { label: c.label }) });
   }
   if (base?.tasks && draft?.tasks) {
-    const baseCron = normLf(base.tasks.crontab);
-    const curCron = normLf(draft.tasks.crontab);
-    if (baseCron !== curCron) {
-      const fromJobs = parseCrontab(baseCron).filter(e => e.kind === 'job').length;
-      const toJobs = parseCrontab(curCron).filter(e => e.kind === 'job').length;
-      out.push({ key: 'tasks.crontab', label: t('Scheduled tasks (cron): /etc/crontabs/root'), from: t('{n} job(s)', { n: fromJobs }), to: t('{n} job(s) (edited)', { n: toJobs }) });
-    }
-    if (normLf(base.tasks.rc_local) !== normLf(draft.tasks.rc_local))
-      out.push({ key: 'tasks.rc_local', label: t('Local startup: /etc/rc.local'), from: t('current'), to: t('edited') });
+    const crontab = fileChange('tasks.crontab', t('Scheduled tasks (cron): /etc/crontabs/root'), base.tasks.crontab, draft.tasks.crontab);
+    if (crontab) out.push(crontab);
+    const startup = fileChange('tasks.rc_local', t('Local startup: /etc/rc.local'), base.tasks.rc_local, draft.tasks.rc_local);
+    if (startup) out.push(startup);
   }
   return out;
 }
@@ -183,19 +178,9 @@ export function extraProblems(base, draft) {
     warnings.push(...found.warnings);
   }
   if (base?.tasks && draft?.tasks) {
-    const curCron = normLf(draft.tasks.crontab);
-    if (normLf(base.tasks.crontab) !== curCron) {
-      const lines = curCron.split('\n');
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (!line || line.startsWith('#')) continue;
-        const err = cronLineError(line);
-        if (err) {
-          errors.push({ key: 'tasks.crontab', text: t('Crontab line {n}: {error}', { n: i + 1, error: err }) });
-          break;
-        }
-      }
-    }
+    // Only what the editors' idle checks found: a line being typed is not an error yet. The router checks again on save.
+    errors.push(...checkProblems('crontab', 'tasks.crontab', '/etc/crontabs/root', base.tasks.crontab, draft.tasks.crontab));
+    errors.push(...checkProblems('rc-local', 'tasks.rc_local', '/etc/rc.local', base.tasks.rc_local, draft.tasks.rc_local));
     const curRc = normLf(draft.tasks.rc_local);
     if (normLf(base.tasks.rc_local) !== curRc && !/(^|\n)\s*exit\s+0\s*(\n|$)/.test(curRc))
       warnings.push(t('/etc/rc.local usually ends with "exit 0".'));
