@@ -29,6 +29,9 @@ export function openTool(tool, host = '', options = {}) {
   location.hash = '#toolbox';
 }
 
+// A deep link from another page (pages/index.js openTool).
+export const receive = ({ tool, host, options }) => openTool(tool, host, options);
+
 // Page object registered in pages/index.js (contract documented there).
 export default {
   // The tools the router has hardly ever change; the page only needs to read them again now and then.

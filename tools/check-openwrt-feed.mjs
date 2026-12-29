@@ -4,15 +4,17 @@
 // and openwrt/actions-shared-workflows' check_formalities.sh + test_entrypoint.sh contracts.
 //
 // Usage:
-//   node tools/check-openwrt-feed.mjs --packages <packages-repo> [--source <flab-ui-repo>] [--subset] [--stage] [--version <x.y.z>] [--hash <sha256>] [--commits <base..head>] [--strict-test-sync] [--prepare-formalities <tmp-repo>]
+//   node tools/check-openwrt-feed.mjs (--packages <packages-repo> | --preview) [--source <flab-ui-repo>] [--subset] [--stage] [--version <x.y.z>] [--hash <sha256>] [--commits <base..head>] [--strict-test-sync] [--prepare-formalities <tmp-repo>]
 //   node tools/check-openwrt-feed.mjs --extract-notes <notes-file> --version <x.y.z>
 //   node tools/check-openwrt-feed.mjs --source <flab-ui-repo> --write-artifact-checksums <out-file>
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { renderMakefile } from './feed-makefile.mjs';
 
 const MAX_SUBJECT_SOFT = 60;
 const MAX_SUBJECT_HARD = 80;
@@ -190,7 +192,10 @@ export function checkFeed({ packageDir, sourceRoot = null, strictTestSync = fals
     const codeLines = testSh.split('\n').filter(l => !l.trim().startsWith('#'));
     if (codeLines.some(l => /\bgrep\b[^|;\n]*(?:\s-[A-Za-z]*q|--quiet\b)/.test(l)))
       errors.push('test.sh: do not use grep -q / --quiet (llm-review-rules.md requires visible match output in CI logs)');
+    // One branch may test every module package (`flab-ui-mod-*)`) or catalog (`flab-ui-i18n-*)`).
+    const globs = ['flab-ui-mod-', 'flab-ui-i18n-'].filter(prefix => new RegExp(`(^|\\n|\\|)\\s*${prefix}\\*\\s*\\)`).test(testSh));
     for (const pkg of expectedPackages) {
+      if (globs.some(prefix => pkg.startsWith(prefix))) continue;
       const escaped = pkg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       if (!new RegExp(`(^|\\n|\\|)\\s*${escaped}\\s*\\)`).test(testSh))
         errors.push(`test.sh: missing case branch for package '${pkg}'`);
@@ -516,26 +521,16 @@ export function extractReleaseNotes(notesPath, version) {
   return body;
 }
 
-// Stages `admin/flab-ui` (`Makefile` variables, LF `files/usr/share/rpcd/acl.d/flab-*.json`, and `0755` `test.sh`) from `sourceRoot`.
+// Stages `admin/flab-ui` (the generated Makefile, LF `files/usr/share/rpcd/acl.d/flab-*.json`, and `0755` `test.sh`) from
+// `sourceRoot`. Without `version` or `hash`, the ones of the Makefile already there are kept.
 export function stageFeed({ packageDir, sourceRoot, version = null, hash = null }) {
   if (!sourceRoot) throw new Error('--stage requires --source <flab-ui-repo>');
   const makefilePath = path.join(packageDir, 'Makefile');
-  let text = fs.readFileSync(makefilePath, 'utf8').replace(/\r\n/g, '\n');
-  const updates = {
-    ...(version ? { PKG_VERSION: version } : {}),
-    PKG_RELEASE: '1',
-    PKG_SOURCE: '$(PKG_NAME)-$(PKG_VERSION).tar.xz',
-    PKG_SOURCE_URL: 'https://github.com/formicalab/flab-ui/releases/download/v$(PKG_VERSION)',
-    ...(hash ? { PKG_HASH: hash } : {}),
-    PKG_LICENSE_FILES: 'LICENSE www/LICENSE',
-  };
-  for (const [name, value] of Object.entries(updates)) {
-    const matches = [...text.matchAll(new RegExp(`^${name}:=.*$`, 'gm'))];
-    if (matches.length !== 1)
-      throw new Error(`${name} must be set exactly once in ${makefilePath}`);
-    text = text.replace(new RegExp(`^${name}:=.*$`, 'm'), `${name}:=${value}`);
-  }
-  fs.writeFileSync(makefilePath, text, 'utf8');
+  const old = fs.existsSync(makefilePath) ? fs.readFileSync(makefilePath, 'utf8').replace(/\r\n/g, '\n') : '';
+  const kept = { version: version ?? makeVar(old, 'PKG_VERSION'), hash: hash ?? makeVar(old, 'PKG_HASH') };
+  if (!kept.version || !kept.hash) throw new Error(`--stage needs --version and --hash, or a ${makefilePath} that has them`);
+  fs.mkdirSync(packageDir, { recursive: true });
+  fs.writeFileSync(makefilePath, renderMakefile({ sourceRoot, ...kept }), 'utf8');
 
   const dstAclDir = path.join(packageDir, 'files', 'usr', 'share', 'rpcd', 'acl.d');
   fs.mkdirSync(dstAclDir, { recursive: true });
@@ -642,25 +637,29 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const commitRange = take('--commits');
   const hash = take('--hash');
   const formalityDir = take('--prepare-formalities');
-  const doStage = args.includes('--stage');
+  // --preview: would the package generated from the source pass? Stages into a temporary folder, with stand-in version and hash.
+  const preview = args.includes('--preview');
+  const doStage = preview || args.includes('--stage');
   const strictTestSync = args.includes('--strict-test-sync');
   const allowSubset = args.includes('--subset');
 
-  const packageDir = pkgDirArg ? path.resolve(pkgDirArg)
+  const packageDir = preview ? fs.mkdtempSync(path.join(os.tmpdir(), 'flab-feed-preview-'))
+    : pkgDirArg ? path.resolve(pkgDirArg)
     : packagesRepo ? path.resolve(packagesRepo, 'admin', 'flab-ui')
     : null;
   if (!packageDir) {
-    console.error('Usage: node tools/check-openwrt-feed.mjs --packages <packages-repo> [--source <flab-ui-repo>] [--subset] [--stage] [--version <x.y.z>] [--hash <sha256>] [--commits <base..head>] [--strict-test-sync] [--prepare-formalities <tmp-repo>]');
+    console.error('Usage: node tools/check-openwrt-feed.mjs (--packages <packages-repo> | --preview) [--source <flab-ui-repo>] [--subset] [--stage] [--version <x.y.z>] [--hash <sha256>] [--commits <base..head>] [--strict-test-sync] [--prepare-formalities <tmp-repo>]');
     process.exit(2);
   }
 
   const resolvedSource = sourceArg ? path.resolve(sourceArg) : null;
   if (doStage)
-    stageFeed({ packageDir, sourceRoot: resolvedSource, version, hash });
+    stageFeed({ packageDir, sourceRoot: resolvedSource, version: version ?? (preview ? '0.0.0' : null), hash: hash ?? (preview ? 'a'.repeat(64) : null) });
   if (checksumsOut && resolvedSource)
     fs.writeFileSync(path.resolve(checksumsOut), buildArtifactChecksums(resolvedSource), 'utf8');
 
   const feed = checkFeed({ packageDir, sourceRoot: resolvedSource, strictTestSync: strictTestSync || doStage, allowSubset });
+  if (preview) fs.rmSync(packageDir, { recursive: true, force: true });
   const commits = commitRange && packagesRepo
     ? checkCommitObjects(readGitCommits(path.resolve(packagesRepo), commitRange), { requireSignoff: !args.includes('--unsigned') })
     : { errors: [], warnings: [] };

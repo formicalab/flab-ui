@@ -1,7 +1,7 @@
 // Squid HTTP proxy page (route #squid, optional module flab-ui-mod-squid). Summary cards and what needs attention, then the
 // sections: Status (service and a diagram), Access (who may use it, what is blocked, a tester), Clients, Settings and
 // Advanced (squid.conf). UCI changes are rollback protected; squid.conf is syntax checked before it replaces the file.
-import { h } from '../../core/dom.js';
+import { h, sleep } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { t, tn } from '../../core/i18n.js';
 import { can, ubus } from '../../core/ubus.js';
@@ -56,7 +56,7 @@ const editor = createEditor({
     if (!wanted) return null;
     for (let i = 0; i < 20; i++) {
       if ((await ubus('flab.squid', 'status')).listening?.includes(wanted)) return null;
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      await sleep(1000);
     }
     if (!port) return t('squid.conf was saved, but Squid is not listening on port {port}. Check the system log.', { port: wanted });
     // A redirect that may already point at the previous port: put the previous file back, so web traffic keeps working.

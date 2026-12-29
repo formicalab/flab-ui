@@ -8,7 +8,7 @@ import { t, tn } from '../../core/i18n.js';
 import { icon } from '../../core/icons.js';
 import { AuthError, can, ubus } from '../../core/ubus.js';
 import { alert, badge, button, dismissAlert, mono, muted, replyText, spinner } from '../../core/ui.js';
-import { openDialog } from '../../core/modal.js';
+import { confirmDialog } from '../../core/action.js';
 import { openDrawer } from '../../core/drawer.js';
 import { profileState } from './extras-model.js';
 import { appLocale } from '../../core/format.js';
@@ -70,20 +70,16 @@ async function runAcmeCmd(method, label, rerender, reload) {
 }
 
 // Confirms before starting a renewal.
-function confirmRenew(rerender, reload) {
-  const cancel = button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
-  const go = button('Renew now', 'arrow-clockwise', () => {
-    dialog.close();
-    runAcmeCmd('renew', t('ACME renewal'), rerender, reload);
-  }, 'btn-primary');
-  const dialog = openDialog({
+async function confirmRenew(rerender, reload) {
+  const go = await confirmDialog({
     title: t('Renew ACME certificates?'),
     body: h('div', {},
       h('p', {}, t('Runs /etc/init.d/acme renew in the background to check and renew any certificates due for renewal.')),
       h('p', { className: 'text-secondary small mb-0' }, t('Progress and detailed results are written to the system log.'))),
-    footer: [cancel, go],
-    staticBackdrop: true,
+    confirm: 'Renew now',
+    icon: 'arrow-clockwise',
   });
+  if (go) runAcmeCmd('renew', t('ACME renewal'), rerender, reload);
 }
 
 // The side editor of a certificate profile (`existing` null adds one); accepting puts it into the page's draft.

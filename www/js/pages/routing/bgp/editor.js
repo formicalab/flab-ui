@@ -4,8 +4,7 @@
 import { AuthError, can, ubus } from '../../../core/ubus.js';
 import { h, sleep } from '../../../core/dom.js';
 import { createEditor } from '../../../core/editpage.js';
-import { openDialog } from '../../../core/modal.js';
-import { button } from '../../../core/ui.js';
+import { confirmDialog } from '../../../core/action.js';
 import { checkProblems, fileChange } from '../../../core/filedraft.js';
 import { isUp } from './util.js';
 import { t } from '../../../core/i18n.js';
@@ -58,19 +57,13 @@ async function waitForSessions(before) {
 }
 
 // Asks whether to keep a configuration after which some sessions did not come back. Closing it means no.
-const askKeep = down => new Promise(resolve => {
-  let keep = false;
-  const dialog = openDialog({
-    title: 'Some sessions are not back',
-    staticBackdrop: true,
-    body: h('p', { className: 'mb-0' }, t('{names} did not come back. Keep the new configuration if that is expected. Without an answer the router puts the previous one back by itself.', { names: down.join(', ') })),
-    footer: [],
-    onClose: () => resolve(keep),
-  });
-  dialog.setFooter([
-    button('Put the previous one back', 'arrow-counterclockwise', () => dialog.close()),
-    button('Keep the new one', 'check2', () => { keep = true; dialog.close(); }, 'btn-primary'),
-  ]);
+const askKeep = down => confirmDialog({
+  title: 'Some sessions are not back',
+  body: h('p', { className: 'mb-0' }, t('{names} did not come back. Keep the new configuration if that is expected. Without an answer the router puts the previous one back by itself.', { names: down.join(', ') })),
+  cancel: 'Put the previous one back',
+  cancelIcon: 'arrow-counterclockwise',
+  confirm: 'Keep the new one',
+  icon: 'check2',
 });
 
 async function save(base, draft) {

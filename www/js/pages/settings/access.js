@@ -7,6 +7,7 @@ import { t, tn } from '../../core/i18n.js';
 import { AuthError, can, ubus } from '../../core/ubus.js';
 import { alert, badge, button, dismissAlert, linkButton, mono, muted, replyText } from '../../core/ui.js';
 import { openDialog } from '../../core/modal.js';
+import { confirmDialog } from '../../core/action.js';
 
 // One OpenSSH public key line: a supported type, the base64 key and an optional comment.
 const KEY_RE = /^(ssh-ed25519|sk-ssh-ed25519@openssh\.com|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa|ssh-mldsa44-ed25519)\s+[A-Za-z0-9+/=]{32,2048}(\s+\S.*)?$/;
@@ -118,22 +119,19 @@ function openAddKeyDialog(existing, rerender, reload) {
 }
 
 // Confirms removing a key, warning when that leaves no way to sign in by SSH.
-function confirmRemoveKey(keys, idx, passwordAuthOn, rerender, reload) {
+async function confirmRemoveKey(keys, idx, passwordAuthOn, rerender, reload) {
   const target = keys[idx];
   const lastKeyLockout = keys.length === 1 && !passwordAuthOn;
-  const cancel = button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
-  const del = button('Remove key', 'trash', () => {
-    dialog.close();
-    saveKeys(keys.filter((_, i) => i !== idx).map(k => k.raw), rerender, reload);
-  }, 'btn-danger');
-  const dialog = openDialog({
+  const go = await confirmDialog({
     title: t('Remove SSH key?'),
     body: h('div', { className: 'vstack gap-2' },
       h('p', { className: 'mb-0' }, t('Remove {type} ({comment}) from /etc/dropbear/authorized_keys?', { type: target.type, comment: target.comment || t('no comment') })),
       lastKeyLockout ? alert('danger', 'shield-exclamation', t('Lockout risk'), t('Password authentication is disabled and this is the last authorized SSH key. Removing it will lock you out of SSH.')) : null),
-    footer: [cancel, del],
-    staticBackdrop: true,
+    confirm: 'Remove key',
+    icon: 'trash',
+    danger: true,
   });
+  if (go) saveKeys(keys.filter((_, i) => i !== idx).map(k => k.raw), rerender, reload);
 }
 
 // The Dropbear controls, queued in the page's draft; warns before password sign-in is off without any key.

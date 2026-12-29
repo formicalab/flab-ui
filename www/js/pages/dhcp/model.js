@@ -19,7 +19,7 @@
 //     hosts: [{ key, section | null, removed, values: { name, ip, mac, duid, hostid, leasetime } }],
 //     boot6: [{ key, section | null, removed, values: { url, arch } }], next, nextBoot }
 //   A new static lease or boot entry has section null. mac and duid are edited as one text separated by spaces.
-import { MAC, asList, differs, errorsOf, flag, hasBlankRows, normalize, sectionsOf, show, uciBool, valueOf } from '../../core/fields.js';
+import { MAC, asList, differs, errorsOf, flag, hasBlankRows, normalize, sectionsOf, show, uciBool, valueOf, valuesOf } from '../../core/fields.js';
 import { parseAddress } from '../../core/ip.js';
 import { BOOT6_FIELDS, CONFIG, DAEMON_FIELDS, GLOBAL_CONFIG, GLOBAL_FIELDS, GLOBAL_SECTION, HOST_FIELDS, POOL_FIELDS } from './schema.js';
 import { t, tn } from '../../core/i18n.js';
@@ -197,8 +197,6 @@ export function readDhcp(cfg, v4, v6, ra, dump, svc, dns = {}, network = null) {
 //#region The draft
 
 // The form values of a list of fields from the raw options of a section.
-const valuesOf = (fields, raw) => Object.fromEntries(fields.map(f => [f.key, valueOf(f, raw[f.key])]));
-
 // A static lease's options as the table edits them: strings, with the lists joined by spaces.
 const hostValues = raw => ({
   name: String(raw.name ?? ''), ip: String(raw.ip ?? ''), mac: asList(raw.mac).join(' '), duid: asList(raw.duid).join(' '),

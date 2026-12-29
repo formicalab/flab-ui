@@ -1,1 +1,10 @@
-{"entries":[{"id":"asterisk","label":"Asterisk","icon":"telephone","order":95,"module":"./asterisk/index.js"}]}
+{
+  "entries": [
+    { "id": "asterisk", "label": "Asterisk", "icon": "telephone", "group": "Apps", "order": 10, "module": "./asterisk/index.js" }
+  ],
+  "package": {
+    "title": "Asterisk module",
+    "description": "Read-only view of the Asterisk PBX: daemon status, PJSIP registrations and endpoints, the dialplan and the configuration files. Needs asterisk with PJSIP installed to show anything.",
+    "plugins": ["asterisk"]
+  }
+}

@@ -3,11 +3,11 @@
 // side panel (a click on the row or its cogwheel), has a remove (or Undo) button, a button adds a zone, and a row shows when it was changed and not saved yet.
 // Tabler's card table, badges and button list.
 import { h } from '../../core/dom.js';
-import { badge, button, cardHead, muted, rollbackBadge } from '../../core/ui.js';
+import { badge, button, cardHead, iconButton, muted, rollbackBadge, settingsButton } from '../../core/ui.js';
 import { fmtBytes, fmtNum } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
 import { packetsPerSec, fmtPps } from './util.js';
-import { addButton, clickableRow, iconButton, pendingBadge, rowClass, settingsButton, VERDICT_BADGE } from './parts.js';
+import { addButton, clickableRow, pendingBadge, rowClass, VERDICT_BADGE } from './parts.js';
 
 // A zone's policy as a badge: explicit zone policies match the matrix colors (ACCEPT green, REJECT red, DROP dark);
 // when unset at zone level, shows "Default (VERDICT)" so it is clear global defaults govern it.
@@ -47,7 +47,7 @@ function blockedLine(z, dir) {
 function actionsCell(z, ctx) {
   const buttons = z.removed
     ? [button('Undo', 'arrow-counterclockwise', () => ctx.restore('zones', z.id), 'btn-outline-secondary', { title: t('Keep this zone (undo the removal)') })]
-    : [settingsButton(t('Settings of zone {zone}', { zone: z.name }), () => ctx.edit('zones', z.id), !ctx.canEdit), iconButton('x-lg', t('Remove zone {zone}', { zone: z.name }), () => ctx.remove('zones', z.id), !ctx.canEdit, 'btn-ghost-danger')];
+    : [settingsButton(t('Settings of zone {zone}', { zone: z.name }), () => ctx.edit('zones', z.id), { disabled: !ctx.canEdit }), iconButton('x-lg', t('Remove zone {zone}', { zone: z.name }), () => ctx.remove('zones', z.id), { disabled: !ctx.canEdit, variant: 'btn-ghost-danger' })];
   return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, buttons));
 }
 

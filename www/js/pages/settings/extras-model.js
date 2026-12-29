@@ -7,14 +7,12 @@ import {
   plan as uhttpdPlan,
   problems as uhttpdProblems,
 } from './uhttpd-model.js';
-import { trimmed as str } from '../../core/fields.js';
+import { listEq, trimmed as str } from '../../core/fields.js';
 import { sectionOps } from '../../core/ops.js';
 import { t } from '../../core/i18n.js';
-import { checkProblems, fileChange } from '../../core/filedraft.js';
+import { checkProblems, fileChange, normLf } from '../../core/filedraft.js';
 
 // A multi-line text with LF line endings, the form crontab and rc.local are compared and saved in.
-export const normLf = v => String(v ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-const listEq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 const PROFILE_STR_OPTS = ['key_type', 'validation_method', 'dns', 'days', 'calias', 'dalias', 'dns_wait', 'acme_server', 'listen_port'];
 

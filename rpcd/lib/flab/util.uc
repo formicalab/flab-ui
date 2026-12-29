@@ -328,6 +328,23 @@ export function as_list(v) {
 	return v == null ? [] : (type(v) == 'array' ? v : split(trim(v), /[[:space:]]+/));
 };
 
+// The options of a UCI section split into { values, secrets }: `values` holds the options that are not secret (not the
+// bookkeeping keys that start with a dot), `secrets` maps each secret option that has a value to true. `config` is the
+// secret_option() rule set of the config the section belongs to.
+export function section_options(sec, config) {
+	let values = {}, secrets = {};
+	for (let k, v in sec ?? {}) {
+		if (substr(k, 0, 1) == '.')
+			continue;
+		if (secret_option(k, config)) {
+			if (type(v) == 'array' ? length(v) > 0 : (v != null && v != ''))
+				secrets[k] = true;
+		} else
+			values[k] = v;
+	}
+	return { values, secrets };
+};
+
 // Channel, frequency, width, center frequency and TX power of a wireless interface, from `iw dev <if> info`.
 // Only the keys iw reports are set. The interface name must already have passed safe_ifname().
 export function iw_channel_info(ifname) {

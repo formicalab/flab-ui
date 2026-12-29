@@ -12,6 +12,7 @@
 //   { values: { <option>: string | boolean | string[] } }   an empty string or list means "not set".
 import { asList, differs, errorsOf, flag, hasBlankRows, normalize, sectionsOf, show, valueOf } from '../../core/fields.js';
 import { fmtBytes } from '../../core/format.js';
+import { sleep as pause } from '../../core/dom.js';
 import { getLocale, t, tn } from '../../core/i18n.js';
 import { FIELDS } from './settings-schema.js';
 
@@ -317,7 +318,7 @@ export function configDiffs(values, command) {
 // Waits until nlbwmon runs with the settings in `values` (the saved options) and keeps running: two reads of procd's service
 // list `gapMs` apart must show the same process with the right command line. `readService` returns the reply of
 // `service list nlbwmon`. Throws an Error that says what is wrong when that does not happen within `tries` reads.
-export async function confirmDaemon(readService, values, { tries = 8, gapMs = 1500, sleep = ms => new Promise(r => setTimeout(r, ms)) } = {}) {
+export async function confirmDaemon(readService, values, { tries = 8, gapMs = 1500, sleep = pause } = {}) {
   let last = null;
   let seen = null;
   for (let i = 0; i < tries; i++) {

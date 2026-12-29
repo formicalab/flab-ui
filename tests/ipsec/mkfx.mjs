@@ -67,10 +67,11 @@ const rekeyed = line => line.replace(/(\S+)-(\d+) \{name=(\S+) uniqueid=\d+([^}]
   return `${block} ${copy}`;
 });
 
-// A second IKE SA for the same connection (unique = no / road-warrior style), a bit younger than the first.
+// A second IKE SA for the same connection (unique = no / road-warrior style), a bit younger than the first: half its age,
+// which the live SA it is copied from decides.
 const secondIkeSa = line => line
   .replace(/uniqueid=\d+/, 'uniqueid=900').replace(/initiator-spi=\w+/, 'initiator-spi=dddddddddddddddd')
-  .replace(/responder-spi=\w+/, 'responder-spi=eeeeeeeeeeeeeeee').replace(/established=\d+/, 'established=100')
+  .replace(/responder-spi=\w+/, 'responder-spi=eeeeeeeeeeeeeeee').replace(/established=(\d+)/, (_, age) => `established=${Math.floor(age / 2)}`)
   .replace(/(\S+)-\d+ \{name=(\S+) uniqueid=\d+/, '$1-901 {name=$2 uniqueid=901')
   .replace(/spi-in=\w+/, 'spi-in=cccc3333').replace(/spi-out=\w+/, 'spi-out=dddd4444');
 

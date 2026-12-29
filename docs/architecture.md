@@ -61,19 +61,23 @@ flab-ui/
   README.md, LICENSE
   docs/                      This documentation (start at docs/README.md); one file per page under docs/pages/
   tools/                     gen-icons.mjs + icons.json (icon sprite), gen-zones.py (time zones), package.ps1 (sync, deploy, release; see Package),
-                             package-test.sh (OpenWrt package test.sh), check-openwrt-feed.mjs, artifact-manifest.json (source-to-install contract)
+                             package-test.sh (OpenWrt package test.sh), feed-makefile.mjs (generates the OpenWrt Makefile from the manifests),
+                             check-openwrt-feed.mjs (stages and checks the feed package), artifact-manifest.json (source-to-install contract)
   .github/workflows/         ci.yml (fast checks on push and pull request), release.yml (hosted APK build and publish)
   tests/                     One folder per suite, run-pure.mjs, run-all.ps1 and shared helpers (see Testing)
   www/                       Static site, installed to /www/flab
     index.html               Shell page: vendor CSS and JavaScript, css/app.css and js/main.js
     i18n/it-IT.json          Optional Italian language pack (`flab-ui-i18n-it`), discovered at run time
-    modules/*.json           One manifest per feature package: the pages it registers
+    modules/*.json           One manifest per feature package: the pages it registers and what its package installs
     vendor/                  Tabler 1.8.6, Tabler Icons 3.62.0 sprite and qrcode.js (qrcode-generator 2.0.4)
     css/app.css              The one stylesheet: the few rules Tabler has no class for
     js/
       main.js                Entry point: start() and watchSession()
       core/                  Modules shared by all pages
-        app.js               Shell: top bar, menu, page header, hash routing, refresh loop
+        app.js               Shell: hash routing and the session around the pages
+        frame.js             The frame around every page: top row, menu, page header (with bell.js and refreshbar.js)
+        pagerunner.js        Runs a page: controls, load, redraw in place, polling
+        sessionnotice.js, shortcuts.js   The session warning; keyboard shortcuts
         ubus.js              ubus JSON-RPC transport, session, AuthError, AccessError, optional(), can()
         uci.js               The only wrapper for rpcd's `uci` object (staging, order(), apply with rollback, applyChange())
         netconfig.js         The network config without its secrets, from `flab.network config`, shaped like a `uci get`
@@ -82,7 +86,8 @@ flab-ui/
         ops.js               stageOps(): a change plan (set / add / delete / order) as staged uci calls
         sections.js          createSections(): Tabler's settings layout
         ui.js, controls.js   Cards, stat cards, tables, badges, buttons; command-bar controls
-        drawer.js, modal.js, backnav.js, focus.js, clientdrawer.js   Side panel, dialog, Back-button history, focus restore, Client 360°
+        drawer.js, modal.js, action.js, backnav.js, focus.js, clientdrawer.js   Side panel, dialog, actions, Back-button history, focus restore, Client 360°
+        codeeditor.js, lex.js  The text editor of configuration files and the tokenizer of its highlighters
         dom.js               h() and svgEl() builders, byId(), sleep(), onEnter(), onActivate(), disposeWidgets()
         format.js, ip.js, rates.js, prefs.js, i18n.js, theme.js, icons.js, login.js, freshness.js, download.js, clipboard.js, qr.js
         stations.js          Wi-Fi traffic from the stations' byte counters (WED)

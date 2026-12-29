@@ -16,161 +16,9 @@ import {
 } from '../../tools/check-openwrt-feed.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const canonicalTestSh = fs.readFileSync(path.join(root, 'tools', 'package-test.sh'), 'utf8');
 
-function buildValidPackage(dir) {
-  const aclDir = path.join(dir, 'files', 'usr', 'share', 'rpcd', 'acl.d');
-  fs.mkdirSync(aclDir, { recursive: true });
-  for (const f of fs.readdirSync(path.join(root, 'rpcd', 'acl.d')).filter(n => n.endsWith('.json'))) {
-    const content = fs.readFileSync(path.join(root, 'rpcd', 'acl.d', f), 'utf8').replace(/\r\n/g, '\n');
-    fs.writeFileSync(path.join(aclDir, f), content);
-  }
-  fs.writeFileSync(path.join(dir, 'test.sh'), canonicalTestSh.replace(/\r\n/g, '\n'));
-
-  const modules = fs.readdirSync(path.join(root, 'www', 'modules')).filter(f => f.endsWith('.json')).map(f => f.slice(0, -5)).sort();
-  const extraDeps = {
-    dhcp: ' +flab-ui-mod-network +rpcd-mod-file',
-    routing: ' +flab-ui-mod-network',
-    traffic: ' +flab-ui-mod-network',
-    wireless: ' +flab-ui-mod-network',
-  };
-  const modDefs = modules.map(m => [
-    `define Package/flab-ui-mod-${m}`,
-    '  $(Package/flab-ui/Default)',
-    `  TITLE:=Flab UI ${m} module`,
-    `  DEPENDS:=+flab-ui-base${extraDeps[m] ?? ''}`,
-    'endef',
-  ].join('\n')).join('\n\n');
-
-  const postHooks = ['flab-ui-base', ...modules.map(m => `flab-ui-mod-${m}`)].flatMap(p => [
-    `Package/${p}/postinst = $(Package/flab-ui/restart)`,
-    `Package/${p}/postrm = $(Package/flab-ui/restart)`,
-  ]).join('\n');
-
-  const modInstalls = [
-    ['network', 'network interfaces connected', 'network', 'network vlan'],
-    ['wireless', 'radios wifi', 'radio wifi mesh', 'radio wifi mesh'],
-    ['firewall', 'firewall', 'firewall', 'firewall'],
-    ['vpn', 'ipsec wireguard', 'ipsec wireguard', 'ipsec wireguard'],
-    ['dns', 'dns ddns', 'dns ddns', 'dns ddns'],
-    ['routing', 'routing', 'routing bgp', 'routing bgp'],
-    ['traffic', 'traffic', 'traffic', 'traffic'],
-    ['toolbox', 'toolbox', 'diag', 'diag'],
-    ['services', 'services', 'services', 'services'],
-    ['logs', 'logs', 'logs', 'logs'],
-    ['asterisk', 'asterisk', 'asterisk', 'asterisk'],
-    ['ups', 'ups', 'ups', 'ups'],
-    ['cloudflared', 'cloudflared', 'cloudflared', 'cloudflared'],
-    ['squid', 'squid', 'squid', 'squid'],
-    ['metrics', 'metrics', 'metrics', 'metrics'],
-  ].map(([m, pages, plugins, acls]) => [
-    `define Package/flab-ui-mod-${m}/install`,
-    `\t$(call Install/FlabFrontend,$(1),${pages},${m})`,
-    `\t$(call Install/FlabBackend,$(1),${plugins},${acls})`,
-    'endef',
-  ].join('\n')).join('\n\n');
-
-  const makefile = [
-    '#',
-    '# Copyright (C) 2026 Marcello Formica',
-    '#',
-    'include $(TOPDIR)/rules.mk',
-    '',
-    'PKG_NAME:=flab-ui',
-    'PKG_VERSION:=0.2.4',
-    'PKG_RELEASE:=1',
-    'PKG_SOURCE:=$(PKG_NAME)-$(PKG_VERSION).tar.xz',
-    'PKG_SOURCE_URL:=https://github.com/formicalab/flab-ui/releases/download/v$(PKG_VERSION)',
-    `PKG_HASH:=${'a'.repeat(64)}`,
-    'PKG_MAINTAINER:=Marcello Formica <formicalab@live.it>',
-    'PKG_LICENSE:=MIT',
-    'PKG_LICENSE_FILES:=LICENSE www/LICENSE',
-    '',
-    'include $(INCLUDE_DIR)/package.mk',
-    '',
-    'define Package/flab-ui/Default',
-    '  SECTION:=admin',
-    '  CATEGORY:=Administration',
-    '  PKGARCH:=all',
-    'endef',
-    '',
-    'define Package/flab-ui-base',
-    '  $(Package/flab-ui/Default)',
-    '  TITLE:=Base shell',
-    '  DEPENDS:=+rpcd +rpcd-mod-ucode +ucode +ucode-mod-fs +ucode-mod-log +ucode-mod-ubus +ucode-mod-uci +ucode-mod-uloop +uhttpd +uhttpd-mod-ubus',
-    'endef',
-    '',
-    modDefs,
-    '',
-    'define Package/flab-ui',
-    '  $(Package/flab-ui/Default)',
-    '  TITLE:=Metapackage',
-    `  DEPENDS:=+flab-ui-base ${modules.map(m => `+flab-ui-mod-${m}`).join(' ')}`,
-    'endef',
-    '',
-    'define Package/flab-ui/restart',
-    '#!/bin/sh',
-    '[ -n "$${IPKG_INSTROOT}" ] || [ ! -S /var/run/ubus/ubus.sock ] || /etc/init.d/rpcd restart',
-    'exit 0',
-    'endef',
-    '',
-    postHooks,
-    '',
-    'define Build/Compile',
-    'endef',
-    '',
-    'define Package/flab-ui-base/install',
-    '\t$(CP) $(PKG_BUILD_DIR)/www/js/pages/overview/. $(1)/www/flab/js/pages/overview/',
-    '\t$(CP) $(PKG_BUILD_DIR)/www/js/pages/settings/. $(1)/www/flab/js/pages/settings/',
-    '\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/www/css/app.css $(1)/www/flab/css/',
-    '\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/rpcd/ucode/flab.system.uc $(PKG_BUILD_DIR)/rpcd/ucode/flab.sensors.uc $(PKG_BUILD_DIR)/rpcd/ucode/flab.backup.uc $(PKG_BUILD_DIR)/rpcd/ucode/flab.certs.uc $(1)/usr/share/rpcd/ucode/',
-    '\t$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/flab-base.json ./files/usr/share/rpcd/acl.d/flab-system.json ./files/usr/share/rpcd/acl.d/flab-sensors.json ./files/usr/share/rpcd/acl.d/flab-settings.json ./files/usr/share/rpcd/acl.d/flab-acme.json ./files/usr/share/rpcd/acl.d/flab-backup.json ./files/usr/share/rpcd/acl.d/flab-certs.json $(1)/usr/share/rpcd/acl.d/',
-    'endef',
-    '',
-    'define Install/FlabFrontend',
-    '\t$(CP) $(foreach d,$(2),$(PKG_BUILD_DIR)/www/js/pages/$(d)) $(1)/www/flab/js/pages/',
-    '\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/www/modules/$(3).json $(1)/www/flab/modules/',
-    'endef',
-    '',
-    'define Install/FlabBackend',
-    '\t$(INSTALL_DATA) $(foreach p,$(2),$(PKG_BUILD_DIR)/rpcd/ucode/flab.$(p).uc) $(1)/usr/share/rpcd/ucode/',
-    '\t$(INSTALL_DATA) $(foreach a,$(3),./files/usr/share/rpcd/acl.d/flab-$(a).json) $(1)/usr/share/rpcd/acl.d/',
-    'endef',
-    '',
-    'define Package/flab-ui-mod-dhcp/install',
-    '\t$(call Install/FlabFrontend,$(1),dhcp,dhcp)',
-    '\t$(INSTALL_DATA) ./files/usr/share/rpcd/acl.d/flab-dhcp.json $(1)/usr/share/rpcd/acl.d/',
-    'endef',
-    '',
-    modInstalls,
-    '',
-    'define Package/flab-ui-i18n-it',
-    '  $(Package/flab-ui/Default)',
-    '  TITLE:=Flab UI Italian (it-IT) translation',
-    '  DEPENDS:=+flab-ui-base',
-    'endef',
-    '',
-    'define Package/flab-ui-i18n-it/description',
-    '  Italian (it-IT) language pack for flab-ui.',
-    'endef',
-    '',
-    'define Package/flab-ui-i18n-it/install',
-    '\t$(INSTALL_DIR) $(1)/www/flab/i18n',
-    '\t$(INSTALL_DATA) $(PKG_BUILD_DIR)/www/i18n/it-IT.json $(1)/www/flab/i18n/',
-    'endef',
-    '',
-    'define Package/flab-ui/install',
-    '\t$(INSTALL_DIR) $(1)/usr/share/flab-ui',
-    'endef',
-    '',
-    '$(eval $(call BuildPackage,flab-ui-base))',
-    ...modules.map(m => `$(eval $(call BuildPackage,flab-ui-mod-${m}))`),
-    '$(eval $(call BuildPackage,flab-ui-i18n-it))',
-    '$(eval $(call BuildPackage,flab-ui))',
-    '',
-  ].join('\n');
-  fs.writeFileSync(path.join(dir, 'Makefile'), makefile);
-}
+// The package as a release stages it: the Makefile generated from the module manifests, the ACL files and test.sh.
+const buildValidPackage = dir => stageFeed({ packageDir: dir, sourceRoot: root, version: '0.2.4', hash: 'a'.repeat(64) });
 
 test('a compliant OpenWrt package directory passes with zero errors or warnings', () => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'flab-feed-test-'));
@@ -197,7 +45,7 @@ test('OpenWrt Makefile and test.sh stoppers are caught (CRLF, PKG_NAME reuse, in
     fs.writeFileSync(path.join(work, 'Makefile'), mk.replace(/\n/g, '\r\n'));
 
     let sh = fs.readFileSync(path.join(work, 'test.sh'), 'utf8');
-    sh = sh.replace("grep 'flab.util 7'", "grep -q 'flab.util 7'").replace(/\*\)\n[\s\S]*?;;\n/, '');
+    sh = sh.replace("grep 'flab.util 7'", "grep -q 'flab.util 7'").replace(/\n\*\)\n[\s\S]*?;;\n/, '\n');
     fs.writeFileSync(path.join(work, 'test.sh'), sh);
 
     const { errors } = checkFeed({ packageDir: work, sourceRoot: root });

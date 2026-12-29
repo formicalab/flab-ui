@@ -13,7 +13,7 @@ import { createTracker, latest } from '../../core/rates.js';
 import { fmtBytes, fmtLine, fmtSpan } from '../../core/format.js';
 import { adminLinks, adminSentence, peerList, removeInterface, removePeer, restoreInterface, restorePeer, shortKey } from './model.js';
 import { confirmDanger } from './edit.js';
-import { openTool, toolboxAvailable } from '../index.js';
+import { installed, openTool } from '../index.js';
 
 // Module-level so the rate history survives the redraw on every poll; a peer series is keyed by the
 // interface and the peer's public key.
@@ -106,7 +106,7 @@ function ifaceHead(ctx, item) {
   if (!i) return cardHead({ iconName: 'key', tone: 'info', title: name, subtitle: 'Not saved yet', end: [item.editable ? rollbackBadge(30) : null, badge('new', 'info', 'Not saved yet'), settings, remove] });
   const state = !i.enabled ? ['disabled', ''] : i.up ? ['up', 'success'] : ['down', 'danger'];
   const tone = !i.enabled ? 'secondary' : i.up ? 'success' : 'danger';
-  const checkTunnel = i.up && toolboxAvailable() && i.peers.some(p => p.allowed_ips.some(a => /\/0$/.test(a)))
+  const checkTunnel = i.up && installed('toolbox') && i.peers.some(p => p.allowed_ips.some(a => /\/0$/.test(a)))
     ? button('Check tunnel', 'check-circle', () => openTool('check', '', { source: i.name }), 'btn-outline-secondary', { title: t('Run a connectivity check through {name} in the Toolbox', { name: i.name }) })
     : null;
   return cardHead({
@@ -174,7 +174,7 @@ function endpointHost(ep) {
 // The cell with the buttons of a peer row: Ping (when the peer has an endpoint and the Toolbox is installed), the cogwheel (opens the side panel of the peer's
 // options), remove (asks first when this is probably the administrator's own tunnel) and undo.
 function peerActions(ctx, item, pe, p) {
-  const epHost = !pe.removed && toolboxAvailable() ? endpointHost(p.endpoint) : null;
+  const epHost = !pe.removed && installed('toolbox') ? endpointHost(p.endpoint) : null;
   const pingLabel = epHost ? t('Ping endpoint {host}', { host: epHost }) : '';
   const ping = epHost ? button('', 'activity', () => openTool('ping', epHost), 'btn-icon btn-ghost-secondary', { title: t('Ping endpoint {host} in the Toolbox', { host: epHost }), ariaLabel: pingLabel }) : null;
   if (!pe.editable) return h('td', { className: 'text-end' }, ping ? h('div', { className: 'btn-list flex-nowrap justify-content-end' }, ping) : null);

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.35 - 2026-12-29
+
+### One Home Network Section, and a Leaner Codebase
+
+- **Overview:** the home network map is now the first section, *Home network*, with the Internet and IPv6 delegation details under it. The map is smaller and also shows the uplink (name, protocol, uptime) and the delegated IPv6 prefix.
+- **Fixes:** typing `@` or `$` in the firewall's custom nftables files no longer freezes the page.
+- **Under the hood:**
+  - Each module's manifest now sets its place in the menu and describes its package; the OpenWrt `Makefile` is generated from the manifests.
+  - Duplicate code is merged (dialogs, row buttons, highlighters, helpers), and the shell is split into smaller modules.
+  - The test runner runs four suites at a time (a full run takes about 8 minutes) and shows progress.
+
 ## 0.2.34 - 2026-12-29
 
 ### A Home Network Map, Safer Saves, and the Same Behaviour on Every Page

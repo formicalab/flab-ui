@@ -8,7 +8,7 @@ import { t } from '../../core/i18n.js';
 import { GLOBAL_FIELDS, SERVICE_FIELDS } from './schema.js';
 import { ago, currentIp, effective, isNoteworthy, parseLog, removeService, restoreService, spanWords, timing, verdictOf } from './model.js';
 import { controlFor } from './fields.js';
-import { openTool, toolboxAvailable } from '../index.js';
+import { installed, openTool } from '../index.js';
 import { appLocale } from '../../core/format.js';
 
 //#region State that survives a redraw
@@ -137,7 +137,7 @@ function statusBlock(ctx, svc) {
       act('Check now', 'arrow-clockwise', 'check', 'Restart the updater: it reads the address and updates the provider if it differs from the registered one.'),
       act('Force update', 'upload', 'force', 'Restart the updater and send the address to the provider even if it has not changed.'),
       toggleLog,
-      toolboxAvailable() && (svc.values?.lookup_host || svc.values?.domain) ? button('Lookup', 'globe2', () => {
+      installed('toolbox') && (svc.values?.lookup_host || svc.values?.domain) ? button('Lookup', 'globe2', () => {
         const host = svc.values.lookup_host || svc.values.domain;
         openTool('dns', host, { type: svc.values.use_ipv6 === '1' ? 'AAAA' : 'A', servers: ['router', '1.1.1.1'] });
       }, 'btn-outline-secondary', { title: 'Compare the router\'s DNS answer for this hostname against 1.1.1.1 in the Toolbox' }) : null,

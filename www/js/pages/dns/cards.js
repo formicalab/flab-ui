@@ -6,7 +6,7 @@ import { fieldRow } from '../../core/forms.js';
 import { t, tn } from '../../core/i18n.js';
 import { activity, configAreas, engineName, fmtPct, listenerChips, subject } from './model.js';
 import { isEditable } from './edit.js';
-import { openTool, toolboxAvailable } from '../index.js';
+import { installed, openTool } from '../index.js';
 
 //#region Configuration
 
@@ -22,7 +22,7 @@ function listeningPart(data, chips) {
         h('span', { className: 'text-secondary small fw-bold text-uppercase' }, c.protos.join('/')),
         c.wildcard ? badge('all addresses', 'info') : null,
         both ? badge(engineName(c.engine), '') : null))),
-      toolboxAvailable() ? h('div', {}, button('Test in Toolbox', 'globe2', () => openTool('dns', '', { autorun: false }), 'btn-outline-secondary', { title: 'Test DNS lookups, server comparisons or root traces in the Toolbox' })) : null)
+      installed('toolbox') ? h('div', {}, button('Test in Toolbox', 'globe2', () => openTool('dns', '', { autorun: false }), 'btn-outline-secondary', { title: 'Test DNS lookups, server comparisons or root traces in the Toolbox' })) : null)
     : h('div', { className: 'text-secondary' }, data.engine ? t('The resolver is running, but no listening socket was found for it.') : t('No resolver is listening: nothing answers DNS queries on this router.'));
 }
 

@@ -81,7 +81,7 @@ async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], m
       calls.push(`import:${id}`);
       if (imports[id]) await imports[id].promise;
       return synthetic({
-        openTool: (tool, host) => calls.push(`tool:${tool}:${host}`),
+        receive: ({ tool, host }) => calls.push(`tool:${tool}:${host}`),
         openTab: tab => calls.push(`tab:${tab}`),
         default: {
         id, label: id, interval: id === 'interfaces' ? () => 2000 : 1000, isPaused: () => paused.on,
@@ -96,7 +96,7 @@ async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], m
   await registry.evaluate();
   assert.equal(calls.length, 0, 'loading navigation metadata must not import pages');
   const deps = {
-    './dom.js': await synthetic({ h: element, byId: () => app, disposeWidgets: () => {} }),
+    './dom.js': await synthetic({ h: element, byId: () => app, disposeWidgets: () => {}, withAttrs: (node, attrs) => { for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value); return node; } }),
     './icons.js': await synthetic({ icon: () => null }),
     './ubus.js': await synthetic({
       hasSession: () => signedIn, can: () => true, sessionUser: () => 'root', AuthError,
@@ -135,8 +135,15 @@ async function shell({ signedIn = true, imports = {}, loads = {}, boards = [], m
     }),
     '../pages/index.js': registry,
   };
+  // The shell's other modules are the real ones; the stand-ins above are what they talk to.
+  const loaded = new Map();
+  const link = async specifier => {
+    if (deps[specifier]) return deps[specifier];
+    if (!loaded.has(specifier)) loaded.set(specifier, source(`core/${specifier.slice(2)}`).then(code => new vm.SourceTextModule(code, { context })));
+    return loaded.get(specifier);
+  };
   const module = new vm.SourceTextModule(await source('core/app.js'), { context });
-  await module.link(specifier => deps[specifier]);
+  await module.link(link);
   await module.evaluate();
   module.namespace.start();
   await tick();
@@ -155,8 +162,12 @@ test('login imports no page modules; successful sign-in resolves only the select
   await s.signIn();
   assert.deepEqual(s.calls, ['import:overview', 'load:overview']);
   const links = pageLinks(s.app);
-  assert.equal(links.map(n => n.href).join(','), '#overview,#network,#radios,#interfaces,#dhcp,#dns,#routing,#traffic,#firewall,#ipsec,#wireguard,#asterisk,#ups,#cloudflared,#squid,#settings,#services,#metrics,#toolbox,#logs');
-  assert.deepEqual(links.slice(8, 11).map(n => n.children.at(-1)), ['Firewall', 'VPN: IPsec', 'VPN: WireGuard']);
+  const hrefs = links.map(n => n.href);
+  const listed = allModules.flatMap(m => m.entries).filter(e => e.nav !== 'hidden').map(e => `#${e.id}`);
+  assert.deepEqual([...hrefs].sort(), ['#overview', '#settings', ...listed].sort(), 'every visible page has one link');
+  assert.deepEqual(hrefs.slice(0, 2), ['#overview', '#network']);
+  const firewall = hrefs.indexOf('#firewall');
+  assert.deepEqual(links.slice(firewall, firewall + 3).map(n => n.children.at(-1)), ['Firewall', 'VPN: IPsec', 'VPN: WireGuard']);
   assert.equal(links.at(-1).children.at(-1), 'Logs');
   assert.equal(links[0].ariaCurrent, 'page');
   await s.navigate('#radios');

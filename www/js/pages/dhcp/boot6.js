@@ -2,8 +2,8 @@
 // boot file (IPv6 PXE) the address of one, by the client's architecture code. A row is edited in the side panel (drawers.js); editing happens in the draft
 // (see model.js) and nothing is written until the review in the bell is saved. Tabler's card table.
 import { h } from '../../core/dom.js';
-import { badge, button, cardHead, mono, muted, rollbackBadge } from '../../core/ui.js';
-import { rowAction, rowClass, settingsButton } from './rows.js';
+import { badge, button, cardHead, mono, muted, rollbackBadge, settingsButton } from '../../core/ui.js';
+import { rowAction, rowClass } from './rows.js';
 import { t, tn } from '../../core/i18n.js';
 
 // What the boot entries are for, said above the table and in the side panel of an entry.
@@ -24,7 +24,7 @@ function bootRow(ctx, row) {
     h('td', {}, archWords(row.values.arch)),
     h('td', {}, state),
     h('td', { className: 'text-end' }, h('span', { className: 'btn-list flex-nowrap justify-content-end' },
-      row.removed ? null : settingsButton(() => ctx.openBoot(row.key), t('Boot entry settings'), { disabled: !ctx.canEdit }),
+      row.removed ? null : settingsButton(t('Boot entry settings'), () => ctx.openBoot(row.key), { disabled: !ctx.canEdit }),
       rowAction(ctx, row, ctx.draft.boot6, t('Remove this entry')))));
 }
 

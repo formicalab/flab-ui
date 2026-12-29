@@ -1,1 +1,12 @@
-{"entries":[{"id":"dns","label":"DNS","icon":"address-book","order":80,"module":"./dns/index.js","tab":"resolver"},{"id":"ddns","label":"Dynamic DNS","title":"DNS","icon":"world-upload","nav":"hidden","navId":"dns","order":81,"module":"./dns/index.js","tab":"dynamic"}]}
+{
+  "entries": [
+    { "id": "dns", "label": "DNS", "icon": "address-book", "group": "Network", "order": 50, "module": "./dns/index.js", "tab": "resolver" },
+    { "id": "ddns", "label": "Dynamic DNS", "title": "DNS", "icon": "world-upload", "nav": "hidden", "navId": "dns", "group": "Network", "order": 51, "module": "./dns/index.js", "tab": "dynamic" }
+  ],
+  "package": {
+    "title": "DNS module",
+    "description": "DNS resolver, zones and Dynamic DNS status and configuration.",
+    "plugins": ["dns", "ddns"],
+    "dirs": ["ddns"]
+  }
+}

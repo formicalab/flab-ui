@@ -3,10 +3,9 @@
 import { t, tn } from '../../core/i18n.js';
 import { svgEl } from '../../core/dom.js';
 import { packets } from '../../core/packets.js';
+import { truncate as trunc } from '../../core/format.js';
 import { formatAddress, parseAddress, parseCidr } from '../../core/ip.js';
 import { evaluate, firewallVerdict, makeRequest, PROBE_HOST, sampleAddress, transparentPort } from './rules.js';
-
-const trunc = (s, n) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : (s ?? ''));
 
 // The rows of "who can reach it": one per subnet of a zone that lets the port in, one per zone otherwise.
 function reachRows(data, parsed, port) {

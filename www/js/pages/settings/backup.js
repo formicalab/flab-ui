@@ -3,6 +3,7 @@ import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { saveFile } from '../../core/download.js';
 import { openDialog } from '../../core/modal.js';
+import { confirmDialog } from '../../core/action.js';
 import { can, ubus } from '../../core/ubus.js';
 import { alert, button, cardHead, dismissAlert, muted, replyText, spinner } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
@@ -174,14 +175,12 @@ function awaitRestart(title, text) {
 }
 
 // Asks before restoring the checked upload, naming the sensitive files it replaces, then restores and reboots.
-function confirmRestore(rerender) {
+async function confirmRestore(rerender) {
   const upload = state.upload;
   if (!upload) return;
-  let answered = false;
-  const dlg = openDialog({
+  const go = await confirmDialog({
     title: t('Restore configuration backup?'),
     subtitle: upload.name,
-    staticBackdrop: true,
     body: [
       h('p', {}, t('This replaces the router configuration with the selected OpenWrt backup and then reboots the router.')),
       upload.sensitive.length ? [
@@ -191,28 +190,24 @@ function confirmRestore(rerender) {
       ] : null,
       h('p', {}, t('Keep a working backup and another way to reach the router. A full configuration restore has no automatic rollback if networking or credentials become unusable.')),
     ],
-    footer: [
-      button('Cancel', 'x-lg', () => dlg.close()),
-      button('Restore and reboot', 'arrow-counterclockwise', async () => {
-        if (answered) return;
-        answered = true;
-        state.busy = t('Restoring configuration…');
-        dlg.close();
-        rerender();
-        try {
-          const reply = await ubus('flab.backup', 'restore', { id: upload.id });
-          if (!reply?.ok) throw new Error(replyText(reply, t('The restore was not scheduled.')));
-          state.upload = null;
-          state.busy = '';
-          rerender();
-          awaitRestart(t('Restoring and rebooting…'), t('Configuration restore accepted. The router restores the backup and reboots. If the backup changes the router\'s address, open the new one.'));
-        } catch (err) {
-          state.busy = '';
-          setMessage(rerender, 'error', err.message);
-        }
-      }, 'btn-danger'),
-    ],
+    confirm: 'Restore and reboot',
+    icon: 'arrow-counterclockwise',
+    danger: true,
   });
+  if (!go) return;
+  state.busy = t('Restoring configuration…');
+  rerender();
+  try {
+    const reply = await ubus('flab.backup', 'restore', { id: upload.id });
+    if (!reply?.ok) throw new Error(replyText(reply, t('The restore was not scheduled.')));
+    state.upload = null;
+    state.busy = '';
+    rerender();
+    awaitRestart(t('Restoring and rebooting…'), t('Configuration restore accepted. The router restores the backup and reboots. If the backup changes the router\'s address, open the new one.'));
+  } catch (err) {
+    state.busy = '';
+    setMessage(rerender, 'error', err.message);
+  }
 }
 
 // The archive that was checked: its name and size, the system files it replaces (when any), and the files it holds (a scrolling list, not folded away), for the user to read before restoring.
@@ -261,28 +256,26 @@ export function backupPanel(rerender) {
     ] : null);
   const canReboot = can('flab.system', 'reboot');
   // Asks first, then reboots and waits for the router.
-  const confirmReboot = () => {
-    const cancel = button('Cancel', 'x-lg', () => dlg.close(), 'btn-outline-secondary');
-    const go = button('Reboot now', 'power', async () => {
-      dlg.close();
-      state.busy = t('Requesting router reboot…');
-      rerender();
-      try {
-        const r = await ubus('flab.system', 'reboot', {});
-        if (!r?.ok) throw new Error(replyText(r, t('Could not request reboot.')));
-        state.busy = '';
-        awaitRestart(t('Rebooting router…'), t('The router is restarting.'));
-      } catch (err) {
-        state.busy = '';
-        setMessage(rerender, 'error', err.message);
-      }
-    }, 'btn-danger');
-    const dlg = openDialog({
+  const confirmReboot = async () => {
+    const go = await confirmDialog({
       title: t('Reboot router?'),
       body: h('p', { className: 'mb-0' }, t('Reboots the router immediately. Active network, Wi-Fi, VPN and phone connections will drop for about 30–60 seconds; this page will reconnect automatically once the router is back.')),
-      footer: [cancel, go],
-      staticBackdrop: true,
+      confirm: 'Reboot now',
+      icon: 'power',
+      danger: true,
     });
+    if (!go) return;
+    state.busy = t('Requesting router reboot…');
+    rerender();
+    try {
+      const r = await ubus('flab.system', 'reboot', {});
+      if (!r?.ok) throw new Error(replyText(r, t('Could not request reboot.')));
+      state.busy = '';
+      awaitRestart(t('Rebooting router…'), t('The router is restarting.'));
+    } catch (err) {
+      state.busy = '';
+      setMessage(rerender, 'error', err.message);
+    }
   };
 
   return h('div', { className: 'vstack gap-3' },

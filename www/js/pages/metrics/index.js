@@ -20,8 +20,8 @@ const GROUP_ORDER = ['System', 'Network', 'Power', 'Other'];
 
 const state = { paused: false, range: '6h', host: null, plugin: null, reload: () => {} };
 
-// Deep link from another page (pages/index.js openMetric): shows that section.
-export function openMetric(pluginId) {
+// A deep link from another page (such as UPS): shows that section.
+export function receive(pluginId) {
   if (pluginId) state.plugin = pluginId;
 }
 

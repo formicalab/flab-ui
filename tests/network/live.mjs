@@ -140,11 +140,16 @@ check(await before('.fl-summary', '.ov-tab') && await page.locator('.ov-hero, .c
 check(/Connected/.test(await statCard('Internet').textContent()) && /Via /.test(await statText('Internet')), 'the Internet card says Connected and which interface carries it', await statText('Internet'));
 check(/\d+\.\d\d · \d+\.\d\d · \d+\.\d\d/.test(await statText('Load average')) && /\d+% used/.test(await statText('Memory')) && /[\d.]+ (GiB|MiB) of/i.test(await statText('Free storage')) && /\d+\.\d °C/.test(await statText('Temperature')) && /\d+h \d+m/.test(await statText('Uptime')), 'the cards hold the live figures', (await page.locator('.tile').allInnerTexts()).join(' | '));
 check(/Load \d+\.\d\d · \d+\.\d\d · \d+\.\d\d/.test(await page.locator('header.navbar').innerText()), 'the header shows the load averages like uptime', await page.locator('header.navbar').innerText());
-check((await page.locator('.ov-tab').evaluateAll(els => els.map(e => e.id))).join() === 'ov-tab-network,ov-tab-performance,ov-tab-temperatures,ov-tab-storage', 'the parts of the router are Tabler\'s settings layout: Internet, CPU and memory, temperatures, storage');
-check(/Kernel/i.test(await text('.ov-system')) && await before('.ov-system', '.fl-netmap') && await shown('network') && !(await shown('performance')), 'the router itself is above the home network map, and the Internet part is on show', await text('.ov-system'));
-await page.click('#ov-tab-performance');
+check((await page.locator('.ov-tab').evaluateAll(els => els.map(e => e.id))).join() === 'ov-tab-network,ov-tab-performance,ov-tab-temperatures,ov-tab-storage', 'the parts of the router are Tabler\'s settings layout: home network, CPU and memory, temperatures, storage');
+check(/Kernel/i.test(await text('.ov-system')) && await before('.ov-system', '.fl-netmap') && await shown('network') && !(await shown('performance')) && await page.locator('#ov-panel-network .fl-netmap').count() === 1 && await before('.fl-netmap', '.ov-internet'), 'the router itself is above the parts, and the first one, on show, holds the map with the Internet details under it', await text('.ov-system'));
+const detailsTop = () => page.locator('.ov-internet').evaluate(el => el.getBoundingClientRect().top);
+const topBefore = await detailsTop();
 await page.locator('.fl-netmap [role="link"]:has-text("Internet")').click();
-check(await shown('network') && !(await shown('performance')), 'the Internet box of the map opens the Internet part');
+await page.realWait(1500);
+check(await detailsTop() < topBefore - 100, 'the Internet box of the map scrolls down to the Internet details', `${topBefore} -> ${await detailsTop()}`);
+await page.click('#ov-tab-performance');
+await statCard('Internet').click();
+check(await shown('network') && !(await shown('performance')), 'the Internet stat card opens the home network part');
 await page.click('#ov-tab-performance');
 check(await shown('performance') && !(await shown('network')) && /Per core/i.test(await text('#ov-panel-performance')) && /Buffers/.test(await text('#ov-panel-performance')) && /\d+% busy/.test(await text('#ov-panel-performance')), 'picking CPU and memory shows both cards, the CPU one with the busy share', await text('#ov-panel-performance'));
 await refresh();
@@ -192,8 +197,10 @@ check(await page.locator('#ov-panel-temperatures .sparkline').count() >= 1 && /t
       check(!/received|IPv6 delegation|provider/i.test(body), 'a repeater behind the main router claims no provider, no received address and no delegation', body.replace(/\s+/g, ' '));
     if (name.startsWith('IPv6 without')) {
       const box = await page.locator('.fl-netmap [role="link"]:has-text("Internet")').textContent();
-      check(/203\.0\.113\.8.*2a01:100::1/.test(box), 'the Internet box of the map shows the IPv4 address and the IPv6 address below it', box);
+      check(/203\.0\.113\.8.*2a01:100::1.*wan · pppoe · up 2h 5m/.test(box), 'the Internet box of the map shows both addresses and the uplink', box);
     }
+    if (name.startsWith('a prefix delegated to a LAN'))
+      check(/2a01:200::\/56/.test(await page.locator('.fl-netmap').textContent()), 'the router box of the map shows the delegated prefix');
     if (name.startsWith('no Internet'))
       check(/danger|bg-danger-lt/.test(await statCard('Internet').locator('.avatar').getAttribute('class')), 'an Internet card without a connection is red');
   }

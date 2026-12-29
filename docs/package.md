@@ -31,7 +31,9 @@ language pack and a full-install metapackage:
 
 Feature modules install a JSON manifest in `/www/flab/modules`. `flab.system modules` reads them, and the shell
 registers only installed pages. Removing a feature package therefore removes its navigation entry and rpcd backend.
-`flab-ui-base` remains required by every module.
+`flab-ui-base` remains required by every module. Each manifest's `package` section (title, description, rpcd plugins, extra ACL
+files, page folders and dependencies) is what the module's package is generated from (`tools/feed-makefile.mjs`), so a new module
+needs no change to the feed by hand.
 
 | Source | Installed to |
 |---|---|
@@ -58,7 +60,8 @@ It does not configure uhttpd's document root, HTTPS listener, certificate, redir
 
 The package definition (`Makefile` and the package smoke test) is `admin/flab-ui` in the
 [openwrt/packages](https://github.com/openwrt/packages) feed. It is not merged there yet; until it is, it is on the
-branch [`flab-ui`](https://github.com/formicalab/packages/tree/flab-ui) of a fork:
+branch [`flab-ui`](https://github.com/formicalab/packages/tree/flab-ui) of a fork. Both are generated from this repository
+(`node tools/check-openwrt-feed.mjs --stage`, which the release runs): do not edit them there.
 
 ```sh
 git clone --depth 1 -b flab-ui https://github.com/formicalab/packages.git
@@ -122,9 +125,9 @@ pwsh -File tools/package.ps1 -Action Release -Version <version> -Amend -NotesFil
   `rpcd/`.
 - **Keeping the release in step.** The Makefile (`PKG_VERSION`, `PKG_RELEASE:=1`, `PKG_HASH`), the tag `v<version>`, the
   changelog section and the GitHub release's apk name one version; only `Release` writes them, together. `Check`
-  reports each of them and the apk installed on the router, and fails on a mismatch. It also fails when the feed's
-  ACL files differ from the tag's `rpcd/acl.d`, or when the feed Makefile does not install a plugin, ACL file, page
-  folder, stylesheet or module manifest of the tag, or names one it does not have. It also says how many commits
+  reports each of them and the apk installed on the router, and fails on a mismatch. It also checks the feed package
+  against the tag's source (`tools/check-openwrt-feed.mjs`): every plugin, ACL file, page folder, stylesheet and module
+  manifest installed, the same ACL files and `test.sh`. It also says how many commits
   the source is past the tag: those are not in the published apk.
 - **Router.** `-Router` defaults to the `FLAB_ROUTER` environment variable, else `root@192.168.1.1`. The router must run
   an apk-based OpenWrt.
@@ -147,9 +150,8 @@ pwsh -File tools/package.ps1 -Action Cut -Message "<commit message>" [-Version <
 ```
 
 Write the `## <version>` section of `CHANGELOG.md` first (it is the release notes). `Cut` takes the patch after the
-latest tag (or `-Version`) and commits pending changes with `-Message`. Before anything is pushed or tagged, it checks
-that the feed `Makefile` (edited by hand) installs every rpcd plugin, ACL file, page folder, stylesheet and module
-manifest of the tree and defines every module package. It then pushes `main`, runs the hosted release with `-Amend`,
+latest tag (or `-Version`) and commits pending changes with `-Message`. Before anything is pushed or tagged, it generates
+the feed package from the tree and checks it, so that a plugin, page or ACL file no manifest names stops the release. It then pushes `main`, runs the hosted release with `-Amend`,
 fast-forwards the local `packages` checkout to the rewritten feed branch and runs `Check`. `-Install` also installs the
 published apks on the router and compares every installed file with the tag; `-DryRun` builds on GitHub without
 publishing. The apks are never built locally.
@@ -167,7 +169,8 @@ orphan tag or partial feed update:
 
 1. Runs `node tests/run-pure.mjs` and `shellcheck` on the packaging shell scripts.
 2. Creates a deterministic slim `flab-ui-<version>.tar.xz` (`LICENSE`, `www/` and `rpcd/` only — `.xz` is OpenWrt's top
-   archive preference in `CONTRIBUTING.md`), computes `PKG_HASH`, stages `Makefile`, `tools/package-test.sh` (`0755`) and
+   archive preference in `CONTRIBUTING.md`), computes `PKG_HASH`, generates the `Makefile` from the module manifests, stages
+   `tools/package-test.sh` (`0755`) and
    `rpcd/acl.d/flab-*.json`, and validates everything with `tools/check-openwrt-feed.mjs`.
 3. Restores (or downloads) the pinned OpenWrt 25.12.6 SDK and verifies `SDK_SHA256` with `sha256sum --check`.
 4. Compiles the full APK set (`flab-ui`, `flab-ui-base`, one `flab-ui-mod-*` per `www/modules/*.json` manifest and one

@@ -1,1 +1,10 @@
-{"entries":[{"id":"firewall","label":"Firewall","icon":"brick-wall","order":30,"module":"./firewall/index.js"}]}
+{
+  "entries": [
+    { "id": "firewall", "label": "Firewall", "icon": "brick-wall", "group": "Security", "order": 10, "module": "./firewall/index.js" }
+  ],
+  "package": {
+    "title": "firewall module",
+    "description": "Firewall zones, policies, rules, port forwards and live nftables counters.",
+    "plugins": ["firewall"]
+  }
+}

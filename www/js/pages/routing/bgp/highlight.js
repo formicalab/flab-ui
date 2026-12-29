@@ -1,6 +1,7 @@
 // Syntax highlighting of a BIRD configuration file: splits it into lines of tokens with a kind (for the color). It never
 // changes the text: the tokens of a line, joined, are the line. It knows BIRD's lexical grammar, not the whole language:
 // an unknown word is plain. Pure functions.
+import { lex } from '../../../core/lex.js';
 
 // Words that are part of BIRD's configuration and filter language.
 const KEYWORDS = new Set(`accept action address aggregate all allow and as authentication ao autogenerate bfd bgp bgp_community bgp_ext_community
@@ -26,27 +27,13 @@ const LEXEMES = [
   ['space', /[ \t\r]+/y],
   ['newline', /\n/y],
   ['operator', /!~|!=|<=|>=|&&|\|\||->|\.\.|[~=<>!+\-*/]/y],
-  ['punct', /[^]/y],
 ];
 
-// Splits `text` into [{ kind, text }] tokens, blanks and newlines included, so that joined they give the text back. The first LEXEMES pattern that
-// matches at a position wins, so their order matters.
-function lex(text) {
-  const out = [];
-  for (let i = 0; i < text.length;) {
-    for (const [kind, re] of LEXEMES) {
-      re.lastIndex = i;
-      const m = re.exec(text);
-      if (m && m[0]) { out.push({ kind, text: m[0] }); i += m[0].length; break; }
-    }
-  }
-  return out;
-}
-
 // { lines: [[{ text, kind }]], defines: Map name -> line number }. Kinds: comment, string, address, number, keyword,
-// name (a block being defined), constant (a use of a name the file defines), operator, or '' for plain text.
+// name (a block being defined), constant (a use of a name the file defines), operator, or '' for plain text. Punctuation
+// is plain.
 export function highlight(text) {
-  const tokens = lex(text);
+  const tokens = lex(text, LEXEMES);
   const code = tokens.filter(x => x.kind !== 'space' && x.kind !== 'newline' && x.kind !== 'comment');
   const defines = new Set(), filters = new Set(), templates = new Set(), functions = new Set();
   // First pass: the names the file defines at the top level, so a later (or earlier) use can be colored as one.
@@ -84,7 +71,7 @@ export function highlight(text) {
   let previous = null;
   for (const x of tokens) {
     if (x.kind === 'newline') { lines.push([]); continue; }
-    let kind = x.kind === 'space' || x.kind === 'punct' ? '' : x.kind;
+    let kind = x.kind === 'space' ? '' : x.kind;
     if (marked.has(x)) kind = marked.get(x);
     else if (x.kind === 'word') kind = defines.has(x.text) || functions.has(x.text) ? 'constant' : KEYWORDS.has(x.text) ? 'keyword' : '';
     if (previous === 'define' && x.kind === 'word') definedAt.set(x.text, lines.length);

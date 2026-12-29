@@ -13,13 +13,16 @@ const resolved = await Promise.all(manifests);
 globalThis.location = { hash: '#overview' };
 const { basePages, buildMenu, installedPages } = await import(pathToFileURL(path.join(root, 'www', 'js', 'pages', 'index.js')));
 
-test('installed feature manifests create one ordered, unique registry', () => {
+test('installed feature manifests create one unique registry, ordered by group and by each page\'s order', () => {
   const pages = installedPages(resolved);
   assert.equal(pages[0].id, 'overview');
-  assert.equal(pages.at(-1).id, 'settings');
   assert.equal(new Set(pages.map(p => p.id)).size, pages.length);
-  assert.deepEqual(pages.slice(1, -1).map(p => p.id),
-    ['network', 'radios', 'firewall', 'ipsec', 'wireguard', 'interfaces', 'dhcp', 'dns', 'ddns', 'routing', 'asterisk', 'ups', 'cloudflared', 'squid', 'traffic', 'metrics', 'services', 'toolbox', 'logs']);
+  assert.equal(pages.length, resolved.flatMap(m => m.entries).length + basePages.length, 'no manifest entry is rejected');
+  const menu = buildMenu(pages);
+  assert.deepEqual(menu.map(g => g.name), ['Overview', 'Network', 'Security', 'Apps', 'System'], 'every module page names a group of the menu');
+  const places = pages.slice(1).map(p => `${p.group}/${p.order}`);
+  assert.equal(new Set(places).size, places.length, 'no two pages of a group share an order');
+  for (const group of menu.slice(1)) assert.deepEqual(group.items.map(p => p.order), group.items.map(p => p.order).sort((a, b) => a - b), group.name);
 });
 
 test('a manifest group the menu table does not know still appears, before More', () => {

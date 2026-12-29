@@ -1,7 +1,7 @@
 // Pure DOM-free model for the Web server (uhttpd) section of System settings: reading /etc/config/uhttpd, building
 // the editable draft, computing human-readable changes for the review bell, validating (including self-lockout guards),
 // building UCI ops, and verifying read-back after apply.
-import { trimmed } from '../../core/fields.js';
+import { listEq, trimmed } from '../../core/fields.js';
 import { sectionOps } from '../../core/ops.js';
 import { t } from '../../core/i18n.js';
 
@@ -12,8 +12,6 @@ const asList = v => (Array.isArray(v) ? v.map(String) : v != null && v !== '' ? 
 // The list typed in a textarea: one item per line, spaces or commas also separate.
 const parseLines = v => String(v ?? '').split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
 const boolOf = v => v === '1' || v === true;
-const listEq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
-
 const INSTANCE_FIELDS = [
   { key: 'listen_http', label: 'HTTP listeners', type: 'list' },
   { key: 'listen_https', label: 'HTTPS listeners', type: 'list' },

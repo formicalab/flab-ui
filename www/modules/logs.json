@@ -1,1 +1,10 @@
-{"entries":[{"id":"logs","label":"Logs","icon":"journal-text","order":130,"module":"./logs/index.js"}]}
+{
+  "entries": [
+    { "id": "logs", "label": "Logs", "icon": "journal-text", "group": "System", "order": 50, "module": "./logs/index.js" }
+  ],
+  "package": {
+    "title": "logs module",
+    "description": "System and kernel logs with filtering and secret redaction.",
+    "plugins": ["logs"]
+  }
+}

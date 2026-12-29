@@ -1,1 +1,11 @@
-{"entries":[{"id":"traffic","label":"Traffic","icon":"arrows-transfer-up-down","order":100,"module":"./traffic/index.js"}]}
+{
+  "entries": [
+    { "id": "traffic", "label": "Traffic", "icon": "arrows-transfer-up-down", "group": "Network", "order": 70, "module": "./traffic/index.js" }
+  ],
+  "package": {
+    "title": "traffic module",
+    "description": "Live traffic, connection tracking and nlbwmon accounting views.",
+    "plugins": ["traffic"],
+    "depends": ["flab-ui-mod-network"]
+  }
+}

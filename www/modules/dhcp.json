@@ -1,1 +1,11 @@
-{"entries":[{"id":"dhcp","label":"DHCP","icon":"hdd-network","order":70,"module":"./dhcp/index.js"}]}
+{
+  "entries": [
+    { "id": "dhcp", "label": "DHCP", "icon": "hdd-network", "group": "Network", "order": 40, "module": "./dhcp/index.js" }
+  ],
+  "package": {
+    "title": "DHCP module",
+    "description": "DHCP, reservations, pools, router advertisements and network boot settings.",
+    "acl": ["dhcp"],
+    "depends": ["flab-ui-mod-network", "rpcd-mod-file"]
+  }
+}

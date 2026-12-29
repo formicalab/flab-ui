@@ -1,5 +1,6 @@
 // Pure DOM-free model for editing /etc/config/ipsec (OpenWrt strongswan-swanctl UCI schema):
 // globals, crypto_proposal, child, connection, local/remote auth, and write-only secret (PSK) sections.
+import { listEq } from '../../core/fields.js';
 import { t } from '../../core/i18n.js';
 
 export const CONFIG = 'ipsec';
@@ -8,9 +9,6 @@ export const CONFIG = 'ipsec';
 const str = v => (v == null ? '' : String(v).trim());
 // A UCI list (or a space/comma separated string) as an array of non-empty strings.
 export const list = v => (Array.isArray(v) ? v.map(str).filter(Boolean) : str(v) ? str(v).split(/[\s,]+/).filter(Boolean) : []);
-// Whether two lists hold the same items in the same order.
-const listEq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
-
 // The kinds of section the editor handles: the UCI type, the label used in messages and the options it edits.
 const SCHEMAS = {
   proposals: {

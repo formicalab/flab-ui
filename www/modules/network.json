@@ -1,1 +1,13 @@
-{"entries":[{"id":"network","label":"Ethernet ports","icon":"ethernet","order":10,"module":"./network/index.js"},{"id":"interfaces","label":"Devices and Interfaces","icon":"diagram-3","order":60,"module":"./interfaces/index.js"}]}
+{
+  "entries": [
+    { "id": "network", "label": "Ethernet ports", "icon": "ethernet", "group": "Network", "order": 10, "module": "./network/index.js" },
+    { "id": "interfaces", "label": "Devices and Interfaces", "icon": "diagram-3", "group": "Network", "order": 30, "module": "./interfaces/index.js" }
+  ],
+  "package": {
+    "title": "network module",
+    "description": "Ethernet ports, VLANs, Devices and Interfaces and connected clients for flab-ui.",
+    "plugins": ["network"],
+    "acl": ["vlan"],
+    "dirs": ["connected"]
+  }
+}

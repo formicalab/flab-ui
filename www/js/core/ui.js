@@ -164,6 +164,16 @@ export const button = (label, iconName, onclick, cls = 'btn-outline-secondary', 
   }, iconName ? icon(iconName) : null, tr(label) || null);
 };
 
+// An icon-only button for one row action (Tabler's `btn-icon`), named by its tooltip and accessible label. `props` sets
+// other element properties (a `title` there replaces the tooltip, not the label).
+export const iconButton = (iconName, label, onclick, { variant = 'btn-ghost-secondary', ...props } = {}) => {
+  const name = tr(label);
+  return h('button', { type: 'button', title: name, ariaLabel: name, ...props, className: `btn btn-icon btn-sm ${variant}`, onclick }, icon(iconName, 20));
+};
+
+// The gear button that opens a row's settings.
+export const settingsButton = (label, onclick, props = {}) => iconButton('gear', label, onclick, props);
+
 // The small x that closes a dialog or drawer or dismisses an alert. `label` names it for screen readers and as its tooltip; `props`
 // sets other properties.
 export const closeButton = (onclick, label = 'Close', props = {}) => {

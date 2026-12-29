@@ -1,9 +1,9 @@
 // The home network map of the Overview: the Internet, the router and what hangs off it (Ethernet, Wi-Fi, VPNs), with the
 // live rate on every link. Dots move on a link while it carries traffic, the thicker the line the more; a box opens its page,
-// the Internet box the Internet part below. Narrow screens get the same map stacked top to bottom.
+// the Internet box the Internet details below. Narrow screens get the same map stacked top to bottom.
 import { svgEl } from '../../core/dom.js';
 import { packets } from '../../core/packets.js';
-import { fmtLine } from '../../core/format.js';
+import { fmtDur, fmtLine, truncate } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
 
 // Below this many bytes per second a direction is taken as idle (housekeeping chatter).
@@ -50,8 +50,8 @@ const rateText = (x, y, rate) => (rate
   ? [text(x, y - 3, `↓ ${fmtLine(rate.down)}`, { size: 10.5, weight: 600 }), text(x, y + 11, `↑ ${fmtLine(rate.up)}`, { size: 10.5, fill: muted })]
   : []);
 
-// `view`: { nodes, rates (mapRates), internet: { online, ipv4, ipv6 }, router: { name, model }, health: 'success' | 'warning' | 'danger',
-// openInternet() }.
+// `view`: { nodes, rates (mapRates), internet: { online, ipv4, ipv6, uplink: { name, proto, uptime } | null },
+// router: { name, model, prefix: the delegated IPv6 prefix | null }, health: 'success' | 'warning' | 'danger', openInternet() }.
 export function networkMap({ nodes, rates, internet, router, health, openInternet }, narrow) {
   const right = [
     nodes.ethernet && { key: 'ethernet', tone: 'primary', title: t('Ethernet'), sub: t('{n} of {total} ports linked', { n: nodes.ethernet.linked, total: nodes.ethernet.total }), page: 'network' },
@@ -59,36 +59,44 @@ export function networkMap({ nodes, rates, internet, router, health, openInterne
     ...nodes.vpns.map(v => ({ key: v.key, tone: 'purple', title: v.label, sub: t('{n} of {total} tunnels up', { n: v.online, total: v.total }), page: v.key === 'xfrm' ? 'ipsec' : 'wireguard' })),
   ].filter(Boolean);
 
-  const W = narrow ? 360 : 860;
-  // Boxes on the right are taller: they also show the rate of their link. The Internet box is wider, to hold an IPv6 address.
-  const BW = narrow ? 180 : 190, BH = 52, RH = 66, GAP = 14;
   const isOnline = internet.online;
   const addresses = [internet.ipv4, internet.ipv6].filter(Boolean);
-  const inetLines = !isOnline ? [t('Offline')] : addresses.length ? addresses : [t('Online')];
-  const IW = narrow ? 260 : 240, IH = inetLines.length > 1 ? RH : BH;
+  const { uplink } = internet;
+  const inetLines = !isOnline ? [t('Offline')] : [
+    ...(addresses.length ? addresses : [t('Online')]),
+    uplink && [uplink.name, uplink.proto, uplink.uptime != null ? t('up {dur}', { dur: fmtDur(uplink.uptime) }) : null].filter(Boolean).join(' · '),
+  ].filter(Boolean);
+  const routerLines = [router.model, router.prefix && truncate(router.prefix, 32)].filter(Boolean);
+  // A box fits its title and its lines, 17 units each.
+  const heightOf = (lines, min) => Math.max(min, (lines.length + 1) * 17 + 12);
+
+  const W = narrow ? 360 : 800;
+  // Boxes on the right also show the rate of their link. The Internet box is the widest, to hold an IPv6 address.
+  const BW = 180, RH = 60, GAP = 8;
+  const IW = narrow ? 260 : 230, IH = heightOf(inetLines, 46), rtH = heightOf(routerLines, 46);
   const rows = Math.max(right.length, 1);
-  const H = narrow ? IH + 70 + BH + 24 + rows * (RH + GAP) : Math.max(rows * (RH + GAP), 130) + 8;
+  const H = narrow ? IH + 56 + rtH + 20 + rows * (RH + GAP) : Math.max(rows * (RH + GAP), IH, rtH) + 8;
   const svg = svgEl('svg', {
     viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': t('Home network map'), class: 'fl-netmap',
-    style: `width: 100%; max-width: ${narrow ? 26 : 60}rem; height: auto; display: block; margin: 0 auto`,
+    style: `width: 100%; max-width: ${narrow ? 22 : 50}rem; height: auto; display: block; margin: 0 auto`,
   });
   const inet = narrow ? { x: (W - IW) / 2, y: 4, w: IW, h: IH } : { x: 4, y: (H - IH) / 2, w: IW, h: IH };
-  const rt = narrow ? { x: (W - BW) / 2, y: inet.y + IH + 70, w: BW, h: BH } : { x: (W - BW) / 2, y: (H - BH) / 2, w: BW, h: BH };
+  const rt = narrow ? { x: (W - BW) / 2, y: inet.y + IH + 56, w: BW, h: rtH } : { x: (W - BW) / 2, y: (H - rtH) / 2, w: BW, h: rtH };
 
   // Internet to router: download flows from the Internet.
   const wan = narrow
     ? [`M${W / 2} ${inet.y + IH} L${W / 2} ${rt.y}`, `M${W / 2} ${rt.y} L${W / 2} ${inet.y + IH}`]
     : [`M${inet.x + IW} ${H / 2} L${rt.x} ${H / 2}`, `M${rt.x} ${H / 2} L${inet.x + IW} ${H / 2}`];
   svg.append(link(...wan, rates.internet, 'success'));
-  svg.append(...rateText(narrow ? W / 2 + 62 : (inet.x + IW + rt.x) / 2, narrow ? inet.y + IH + 35 : H / 2 - 24, rates.internet));
+  svg.append(...rateText(narrow ? W / 2 + 62 : (inet.x + IW + rt.x) / 2, narrow ? inet.y + IH + 28 : H / 2 - 24, rates.internet));
 
   right.forEach((n, i) => {
     let box, path, back;
     if (narrow) {
-      box = { x: W - BW - 4, y: rt.y + BH + 24 + i * (RH + GAP), w: BW, h: RH };
-      const x = 30 + i * 14, y = box.y + RH / 2;
-      path = `M${rt.x} ${rt.y + BH / 2} C${x} ${rt.y + BH / 2}, ${x} ${y}, ${box.x} ${y}`;
-      back = `M${box.x} ${y} C${x} ${y}, ${x} ${rt.y + BH / 2}, ${rt.x} ${rt.y + BH / 2}`;
+      box = { x: W - BW - 4, y: rt.y + rtH + 20 + i * (RH + GAP), w: BW, h: RH };
+      const x = 30 + i * 14, y = box.y + RH / 2, y0 = rt.y + rtH / 2;
+      path = `M${rt.x} ${y0} C${x} ${y0}, ${x} ${y}, ${box.x} ${y}`;
+      back = `M${box.x} ${y} C${x} ${y}, ${x} ${y0}, ${rt.x} ${y0}`;
     } else {
       box = { x: W - BW - 4, y: (H - right.length * (RH + GAP) + GAP) / 2 + i * (RH + GAP), w: BW, h: RH };
       const x0 = rt.x + BW, y0 = H / 2, x1 = box.x, y1 = box.y + RH / 2, mx = (x0 + x1) / 2;
@@ -100,6 +108,6 @@ export function networkMap({ nodes, rates, internet, router, health, openInterne
 
   svg.append(
     node(inet, isOnline ? 'success' : 'danger', t('Internet'), inetLines, openInternet),
-    node(rt, health, router.name, [router.model], null));
+    node(rt, health, router.name, routerLines, null));
   return svg;
 }

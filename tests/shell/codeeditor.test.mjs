@@ -36,6 +36,8 @@ test('the Unbound and nftables highlighters keep the text and name the parts', (
   assert.equal(n.map(l => l.map(x => x.text).join('')).join('\n'), nft);
   assert.deepEqual([kind(n, 1, 'chain'), kind(n, 2, '@lan'), kind(n, 2, '22'), kind(n, 2, 'accept'), kind(n, 2, '# ssh'), kind(n, 3, 'drop')],
     ['keyword', 'variable', 'number', 'allow', 'comment', 'deny']);
+  // A lone '@' or '$', as while typing one, is plain text (it used to stall the highlighter).
+  assert.equal(highlightNft('ip saddr @\n$')[0].map(x => x.text).join(''), 'ip saddr @');
 });
 
 test('unbound-checkconf output: line errors of this file, others named, unused file warned', () => {

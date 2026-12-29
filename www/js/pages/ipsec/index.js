@@ -21,15 +21,15 @@ import { compareCard } from './compare.js';
 import { securityCards } from './security.js';
 import { ipsecConfigBusy, ipsecConfigPanel, ipsecEditor } from './editor.js';
 import { carried, sites } from './reach.js';
-import { routingAvailable } from '../index.js';
+import { installed } from '../index.js';
 
 // View state that must survive the redraw on every poll: the overview's filter (text and state), the section on show,
 // the paused flag, the tunnels switched off in the what-if, the open folds and the followed address (`input` is the form's
 // text, `query` the address last asked about).
 const state = { q: '', filter: 'all', section: 'overview', paused: false, reload: null, failed: new Set(), open: new Set(), input: '', query: null, inputError: null };
 
-// Deep-link target called by pages/index.js when navigating directly to one connection from another page (such as BGP).
-export function openConnection(key) {
+// A deep link from another page (such as BGP): shows one connection.
+export function receive(key) {
   if (!key) return;
   state.section = key.startsWith('conn-') ? key : connId({ key: String(key) });
 }
@@ -101,7 +101,7 @@ export default {
   // Fetches the status (plus optional BGP peers, routes, the followed address and the non-secret UCI config) and feeds
   // the counters to the rate tracker.
   load: async () => {
-    const routing = routingAvailable();
+    const routing = installed('routing');
     const [data, bgp, uciConfig, routes, followed] = await Promise.all([
       ubus('flab.ipsec', 'status'),
       routing ? optional(ubus('flab.bgp', 'status')) : null,

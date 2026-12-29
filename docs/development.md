@@ -29,12 +29,13 @@ Example: an `ntp` page.
    ```
    Build the page from Tabler's classes and utilities; the few rules Tabler has no class for are in `www/css/app.css`, the app's only stylesheet. The full page contract (`controls`, `isPaused`,
    `onRefresh`, the registry fields) is in the header of `www/js/pages/index.js`.
-3. **Register.** A base page gets an entry in `basePages` in `www/js/pages/index.js` (`id`, `label`, `icon` and a `resolve`
-   function that dynamically imports `./<folder>/index.js`); a feature page gets an entry in a `www/modules/<feature>.json` manifest
-   instead (`id`, `label`, `icon`, `order`, `module: "./ntp/index.js"`; the module path must be `./<folder>/index.js`, or the entry is ignored).
-   A new feature page also needs a place in the menu table `menuGroups` of `pages/index.js` (it lands under "More" otherwise) and, for the
-   package, a module in the feed Makefile that installs its manifest (`tools/package.ps1 -Action Cut` checks that the feed installs every
-   file of the tree). Do not statically import page implementations into the registry; the order is the navigation order.
+3. **Register.** A base page gets an entry in `basePages` in `www/js/pages/index.js` (`id`, `label`, `icon`, `group`, `order` and a
+   `resolve` function that dynamically imports `./<folder>/index.js`); a feature page gets a `www/modules/<feature>.json` manifest
+   instead, with its `entries` (`id`, `label`, `icon`, `group`, `order`, `module: "./ntp/index.js"`; the module path must be
+   `./<folder>/index.js`, or the entry is ignored) and its `package` (title, description, rpcd plugins; see the header of
+   `tools/feed-makefile.mjs`). That is all: the menu is ordered by group (Network, Security, Apps, System) and each page's `order`, and
+   the feed package of the module is generated from the manifest (`tools/package.ps1 -Action Cut` checks first that it installs every
+   file of the tree). Do not statically import page implementations into the registry.
 4. **Icons.** If you need a new icon, add one line to `tools/icons.json` (the name the page uses, and the Tabler Icons outline icon behind it,
    see tabler.io/icons) and run `node tools/gen-icons.mjs <unpacked @tabler/icons package>` to regenerate `www/vendor/tabler-icons.svg`.
 5. **Tests.** Give the page its own `tests/<page>/` folder with a `run.ps1` like the existing ones (for example `tests/ipsec/` or

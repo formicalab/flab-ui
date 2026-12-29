@@ -5,11 +5,11 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { searchControl } from '../../core/controls.js';
-import { badge, button, cardHead, muted, rollbackBadge } from '../../core/ui.js';
+import { badge, button, cardHead, iconButton, muted, rollbackBadge, settingsButton } from '../../core/ui.js';
 import { fmtBytes, fmtNum } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
 import { describeMatch, packetsPerSec, fmtPps, ruleKey } from './util.js';
-import { addButton, clickableRow, enableSwitch, iconButton, pendingBadge, rowClass, settingsButton, VERDICT_BADGE } from './parts.js';
+import { addButton, clickableRow, enableSwitch, pendingBadge, rowClass, VERDICT_BADGE } from './parts.js';
 
 // Rule target as a colored uppercase badge (fw4 verdicts are never translated).
 const actionBadge = target => badge(String(target).toUpperCase(), VERDICT_BADGE[target] ?? 'info');
@@ -59,10 +59,10 @@ function actionsCell(kind, r, rows, ctx) {
   const name = r.name ?? r.key;
   return h('td', { className: 'text-end' }, h('div', { className: 'btn-list flex-nowrap justify-content-end align-items-center' },
     enableSwitch(r.enabled, r.enabled ? t('Enabled: click to disable') : t('Disabled: click to enable'), on => ctx.setEnabled(kind, r.id, on), !ctx.canEdit),
-    iconButton('arrow-up', t('Move up (evaluated earlier)'), () => ctx.move(kind, r.id, -1), at <= 0 || !ctx.canEdit),
-    iconButton('arrow-down', t('Move down (evaluated later)'), () => ctx.move(kind, r.id, 1), at < 0 || at >= alive.length - 1 || !ctx.canEdit),
-    settingsButton(kind === 'rules' ? t('Settings of rule {name}', { name }) : t('Settings of port forward {name}', { name }), () => ctx.edit(kind, r.id), !ctx.canEdit),
-    iconButton('x-lg', kind === 'rules' ? t('Remove rule {name}', { name }) : t('Remove port forward {name}', { name }), () => ctx.remove(kind, r.id), !ctx.canEdit, 'btn-ghost-danger')));
+    iconButton('arrow-up', t('Move up (evaluated earlier)'), () => ctx.move(kind, r.id, -1), { disabled: at <= 0 || !ctx.canEdit }),
+    iconButton('arrow-down', t('Move down (evaluated later)'), () => ctx.move(kind, r.id, 1), { disabled: at < 0 || at >= alive.length - 1 || !ctx.canEdit }),
+    settingsButton(kind === 'rules' ? t('Settings of rule {name}', { name }) : t('Settings of port forward {name}', { name }), () => ctx.edit(kind, r.id), { disabled: !ctx.canEdit }),
+    iconButton('x-lg', kind === 'rules' ? t('Remove rule {name}', { name }) : t('Remove port forward {name}', { name }), () => ctx.remove(kind, r.id), { disabled: !ctx.canEdit, variant: 'btn-ghost-danger' })));
 }
 
 // The row's `<tr>`: dimmed when disabled, struck through when it is to be removed, marked while its side panel is open; with editing on it opens that

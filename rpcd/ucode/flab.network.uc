@@ -23,8 +23,7 @@ import { deferred } from 'flab.worker';
 
 import { connect } from 'ubus';
 import { readfile } from 'fs';
-import { fixture, record_file, run, command_result, ubus_call, uci_all, sysfs, sysfs_raw, safe_ifname, one_line, num, as_list, normalize_mac, dhcpv6_by_mac, odhcpd_leases, cache_read, cache_write } from 'flab.util';
-import { secret_option } from 'flab.redact';
+import { fixture, record_file, run, command_result, ubus_call, uci_all, sysfs, sysfs_raw, safe_ifname, one_line, num, as_list, section_options, normalize_mac, dhcpv6_by_mac, odhcpd_leases, cache_read, cache_write } from 'flab.util';
 
 // Names of the kernel's bridge port STP states, indexed by the number in brport/state.
 const STP_STATES = [ 'disabled', 'listening', 'learning', 'forwarding', 'blocking' ];
@@ -1085,30 +1084,13 @@ function collect() {
 	return { generated: time(), model: board.model, ports, bridges, vlans, switches, tunlinks: tunlinks(net_conf), zones: firewall_zones(), dhcp: dhcp_services() };
 }
 
-// The options of one UCI section that may be shown, and which secrets are set: { values, secrets: { option: true } }.
-// Secrets (PPPoE and modem passwords, SIM PINs, WireGuard and pre-shared keys, 802.1x and WPA keys) are never returned
-// by `config`, only whether they are set. Bookkeeping keys (.type, .name, ...) are left out.
-function section_options(sec) {
-	let values = {}, secrets = {};
-	for (let k, v in sec) {
-		if (substr(k, 0, 1) == '.')
-			continue;
-		if (secret_option(k, 'network')) {
-			if (type(v) == 'array' ? length(v) > 0 : (v != null && v != ''))
-				secrets[k] = true;
-			continue;
-		}
-		values[k] = v;
-	}
-	return { values, secrets };
-}
-
-// The sections of one type in file order, as [{ section, anonymous, values, secrets }].
+// The sections of one type in file order, as [{ section, anonymous, values, secrets }]. Secrets (PPPoE and modem passwords,
+// SIM PINs, WireGuard and pre-shared keys, 802.1x and WPA keys) are never returned by `config`, only whether they are set.
 function sections_of(all, kind) {
 	let list = [];
 	for (let name, s in all)
 		if (s['.type'] == kind)
-			push(list, { index: s['.index'] ?? 0, section: name, anonymous: s['.anonymous'] == true, ...section_options(s) });
+			push(list, { index: s['.index'] ?? 0, section: name, anonymous: s['.anonymous'] == true, ...section_options(s, 'network') });
 	return map(sort(list, (a, b) => a.index - b.index), (x) => ({ section: x.section, anonymous: x.anonymous, values: x.values, secrets: x.secrets }));
 }
 

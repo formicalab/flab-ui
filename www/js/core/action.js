@@ -1,6 +1,7 @@
 // How an action that changes what the router is doing (restart a service, cut a tunnel, disconnect a client) asks and reports,
-// the same way on every page: a question, the progress and the outcome in one dialog (actionDialog), or, for an action that
-// needs no question, the outcome in a corner of the window (toast). Editing the configuration is core/editpage.js.
+// the same way on every page: a question, the progress and the outcome in one dialog (actionDialog), a question alone
+// (confirmDialog), or, for an action that needs no question, the outcome in a corner of the window (toast). Editing the
+// configuration is core/editpage.js.
 //
 // A result is { kind: 'ok' | 'bad' | 'info', text, output? (what the router's command printed) }.
 import { h } from './dom.js';
@@ -30,6 +31,22 @@ export function toast(result, id) {
   const node = outcome(result, id, closeButton(remove, 'Dismiss', { id: id ? `${id}-dismiss` : '' }), 'alert-dismissible shadow bg-surface');
   window.addEventListener('hashchange', remove);
   host.append(node);
+}
+
+// Asks before something happens: resolves to whether the user chose `confirm`. Every other way out (Cancel, Escape, the ×, a
+// click outside unless `staticBackdrop`) is a no. `id` names the buttons (`<id>-go`, `<id>-cancel`).
+export function confirmDialog({ title, subtitle, body, confirm, icon, cancel = 'Cancel', cancelIcon = 'x-lg', danger = false, staticBackdrop = true, id = 'ask' }) {
+  return new Promise(resolve => {
+    let answer = false;
+    const dialog = openDialog({
+      title, subtitle, body, staticBackdrop,
+      footer: [
+        button(cancel, cancelIcon, () => dialog.close(), 'btn-outline-secondary', { id: `${id}-cancel` }),
+        button(confirm, icon, () => { answer = true; dialog.close(); }, danger ? 'btn-danger' : 'btn-primary', { id: `${id}-go` }),
+      ],
+      onClose: () => resolve(answer),
+    });
+  });
 }
 
 // Asks (`body`, with a `confirm` button), runs `run` (which resolves to a result) and shows the result, all in one dialog. A

@@ -8,13 +8,15 @@ whenever a browser test talks to the real router.
 ```powershell
 node tests/run-pure.mjs                                    # pure tests and syntax checks, no router
 pwsh -File tests/<suite>/run.ps1 [-Browser]                # one suite
-pwsh -File tests/run-all.ps1 [-Suites dhcp,routing] [-Browser] [-ThrottleLimit 6] [-SkipPure]
+pwsh -File tests/run-all.ps1 [-Suites dhcp,routing] [-Browser] [-ThrottleLimit 4] [-SkipPure]
 ```
 
 Suites take `-Router` and `-Url` (except `netpanels`, which needs no router). Some keep their work folder with `-KeepWork` (`bgp`, `routing`,
 `toolbox`, `traffic`; `-Keep` for `asterisk`), and `dhcp -Browser -MockOnly` serves `www/` locally (`tests/local-server.mjs`) and needs no router.
-`run-all.ps1` runs the pure tests once, warms the Playwright cache, creates one shared rpcd session for `-Browser`, runs the suites in parallel
-(longest first, from the times of the last run) and prints a timing summary. The `-Url` must be the name in the router's certificate, not its address.
+`run-all.ps1` runs the pure tests once, warms the Playwright cache, creates one shared rpcd session for `-Browser`, runs the suites four at a
+time (longest first, from the times of the last browser run), prints each result as it comes with the time left, runs a suite that failed again
+on its own, and prints a timing summary. A full browser run takes about 8 minutes (about 23 one at a time). The `-Url` must be the name in the
+router's certificate, not its address.
 
 `-Browser` drives Edge through `playwright-core` (cached once in `%LOCALAPPDATA%\flab-ui-playwright`) against the installed UI
 (`tools/package.ps1 -Action Deploy` or `-Action Sync -Backend`; `netpanels` and `dhcp -MockOnly` need none). `tests/TestSession.ps1` creates a

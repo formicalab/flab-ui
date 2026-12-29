@@ -2,7 +2,7 @@
 // procd reports (`service list`), each with Start, Stop, Restart and Enable or Disable (at boot) buttons
 // (flab.services control). Stopping, restarting or disabling a service that can cut this page or the router's
 // management access asks for confirmation first, and says in plain words what will happen (core/action.js).
-import { h } from '../../core/dom.js';
+import { h, sleep } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { AuthError, can, optional, ubus } from '../../core/ubus.js';
 import { alert, badge, button, cardHead, mono, muted, sortHead, spinner, statCard, statCards } from '../../core/ui.js';
@@ -53,7 +53,7 @@ async function perform(name, action) {
     reply = await ubus('flab.services', 'control', { name, action });
     // A script that takes long goes on as a job on the router: ask until it ends (the router stops it after a few minutes).
     while (reply?.pending) {
-      await new Promise(done => setTimeout(done, RESULT_POLL_MS));
+      await sleep(RESULT_POLL_MS);
       reply = await ubus('flab.services', 'result', { name });
     }
   } catch (e) {

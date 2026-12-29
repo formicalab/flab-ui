@@ -30,8 +30,7 @@
 import { deferred } from 'flab.worker';
 
 import { readfile } from 'fs';
-import { run, uci_all, sysfs, sysfs_raw, safe_ifname, num, as_list, fixture, fixture_time } from 'flab.util';
-import { secret_option } from 'flab.redact';
+import { run, uci_all, sysfs, sysfs_raw, safe_ifname, num, as_list, section_options, fixture, fixture_time } from 'flab.util';
 
 // A WireGuard session is rekeyed every 120 s while traffic flows and is rejected after 180 s without a
 // handshake, so a peer whose last handshake is older than this is not currently connected.
@@ -39,22 +38,6 @@ const SESSION_S = 180;
 
 // True for a WireGuard key in its base64 text form (32 bytes -> 43 characters plus one "=").
 const is_key = (k) => match(k ?? '', /^[A-Za-z0-9+\/]{43}=$/) != null;
-
-// The options of a UCI section split into { values, secrets }: `values` holds every option that is not secret (not
-// the bookkeeping keys that start with a dot), `secrets` maps the name of each secret option that has a value to true.
-function section_options(s) {
-	let values = {}, secrets = {};
-	for (let k, v in s ?? {}) {
-		if (index(k, '.') == 0)
-			continue;
-		if (secret_option(k, 'wireguard')) {
-			if (v != null && v != '')
-				secrets[k] = true;
-		} else
-			values[k] = v;
-	}
-	return { values, secrets };
-}
 
 // `wg show <if> <field>` lines as { public key: [ remaining tab-separated columns ] }.
 function table(ifname, field) {
@@ -101,7 +84,7 @@ function peer_view(key, conf, live, now) {
 	// The kernel says "off" when no keepalive is set; the configuration only counts for peers it has not loaded.
 	let ka = live.keepalive[key]?.[0];
 	let keepalive = live.known[key] ? (ka == null || ka == 'off' ? null : num(ka)) : num(conf?.persistent_keepalive);
-	let opts = section_options(conf);
+	let opts = section_options(conf, 'wireguard');
 	// A public key option that is not a key may be a pasted secret, so it is never passed on.
 	if (conf && !is_key(key))
 		opts.values.public_key = '';
@@ -129,7 +112,7 @@ function peer_view(key, conf, live, now) {
 // interface section's options as in peer_view().
 function interface_view(all, fw, ifname, running, now) {
 	let conf = all[ifname];
-	let opts = section_options(conf);
+	let opts = section_options(conf, 'wireguard');
 	let view = {
 		name: ifname,
 		configured: conf != null,

@@ -62,8 +62,8 @@ let hasBird = false;
 // The sections and data of the Routes view drawn last, which the links between sections act on.
 const current = { sections: null, routes: [], tables: new Set() };
 
-// Deep-link target called by pages/index.js when navigating directly to a BGP peer from another page (such as IPsec).
-export function openBgpPeer(name) {
+// A deep link from another page (such as IPsec): shows one BGP peer.
+export function receive(name) {
   if (!name) return;
   hasBird = true;
   state.tab = 'bgp';

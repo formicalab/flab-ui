@@ -3,7 +3,7 @@
 // focuses its flows (Input into Router, Output out of Router, Intra-zone self-loop, and Inter-zone links to other
 // zones); dragging any box lets the user adjust positions manually; clicking any arrow or intra-zone pill opens
 // the Path Inspector drawer for that exact src -> dest path.
-import { h, onActivate } from '../../core/dom.js';
+import { h, onActivate, svgEl } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { saveFile } from '../../core/download.js';
 import { fmtNum } from '../../core/format.js';
@@ -14,13 +14,6 @@ import { endLabel } from './parts.js';
 import { testPacket } from './probe.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-// An SVG element with attributes (null ones are left out) and children (strings become text nodes).
-const svgEl = (tag, attrs = {}, ...kids) => {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, String(v));
-  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(typeof k === 'string' ? document.createTextNode(k) : k);
-  return el;
-};
 
 // The 1x1 canvas context toSvgColor() reads colours back from, created on first use.
 let colorProbeCtx = null;

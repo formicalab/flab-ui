@@ -4,7 +4,7 @@
 // core/forms.js, so they look and behave like the other editing pages.
 import { h } from '../../core/dom.js';
 import { copyButton } from '../../core/clipboard.js';
-import { openDialog } from '../../core/modal.js';
+import { confirmDialog } from '../../core/action.js';
 import { button, extraOptions } from '../../core/ui.js';
 import { fieldRow } from '../../core/forms.js';
 import { t } from '../../core/i18n.js';
@@ -121,19 +121,13 @@ export function peerControls(ctx, pe, values, id) {
 // Asks before a change that is likely to cut the administrator's own connection. `paragraphs` are the texts, `confirmLabel` the
 // button that goes ahead; resolves to whether the user went ahead. Nothing is saved either way: this only decides whether the edit
 // enters the form.
-export function confirmDanger({ title, paragraphs, confirmLabel }) {
-  return new Promise(resolve => {
-    let answer = false;
-    const dialog = openDialog({
-      title,
-      body: h('div', {}, paragraphs.map(p => h('p', {}, p))),
-      footer: [
-        button('Cancel', 'x-lg', () => dialog.close()),
-        button(confirmLabel, 'trash', () => { answer = true; dialog.close(); }, 'btn-danger'),
-      ],
-      onClose: () => resolve(answer),
-    });
-  });
-}
+export const confirmDanger = ({ title, paragraphs, confirmLabel }) => confirmDialog({
+  title,
+  body: h('div', {}, paragraphs.map(p => h('p', {}, p))),
+  confirm: confirmLabel,
+  icon: 'trash',
+  danger: true,
+  staticBackdrop: false,
+});
 
 //#endregion

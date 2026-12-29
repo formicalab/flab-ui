@@ -11,7 +11,7 @@ import { actionDialog } from './action.js';
 import { copyValue } from './clipboard.js';
 import { fmtBytes, fmtDur, fmtLinkSpeed, fmtNum, fmtRate, fmtSpan } from './format.js';
 import { badge, button, datagrid, datagridItem, GRADE_KIND, muted, replyText, SECURITY_KIND, SIGNAL_KIND } from './ui.js';
-import { dhcpAvailable, openTool, toolboxAvailable } from '../pages/index.js';
+import { installed, openTool } from '../pages/index.js';
 
 // A MAC address in the form used to compare them (lower case), or null.
 const normMac = m => (m ? String(m).trim().toLowerCase() : null);
@@ -290,7 +290,7 @@ export function openClientDrawer({ mac = null, ip = null, ips = [], name = null,
     }
 
     const footer = [];
-    if (toolboxAvailable()) {
+    if (installed('toolbox')) {
       // Opens a Toolbox tool for this host; on the Toolbox page itself the drawer must close first.
       const goTool = (tool, target, opts) => {
         if (location.hash === '#toolbox') handle.close();
@@ -309,7 +309,7 @@ export function openClientDrawer({ mac = null, ip = null, ips = [], name = null,
         footer.push(button('Wake on LAN', 'power', () => goTool('wol', nMac), 'btn-outline-secondary'));
       }
     }
-    if (dhcpAvailable() && dhcpCfg && can('uci', 'set') && !hasStatic && (leases.res4.length || (nMac && primaryIp))) {
+    if (installed('dhcp') && dhcpCfg && can('uci', 'set') && !hasStatic && (leases.res4.length || (nMac && primaryIp))) {
       footer.push(button('Make static', 'pin-angle-fill', () => {
         try { sessionStorage.setItem('flab-dhcp-new-static', JSON.stringify({ mac: nMac, ip: primaryIp, name: resolvedName === primaryIp || resolvedName === nMac ? '' : resolvedName })); } catch {}
         if (location.hash === '#dhcp') {

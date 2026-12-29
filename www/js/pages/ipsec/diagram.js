@@ -2,7 +2,7 @@
 // SA / Tunnel) between This router and Remote gateway, with moving packet dots on installed tunnels. The map of all of
 // them is map.js.
 
-import { h } from '../../core/dom.js';
+import { h, svgEl } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
 import { icon } from '../../core/icons.js';
 import { packets } from '../../core/packets.js';
@@ -11,16 +11,7 @@ import { fmtBps, fmtBytes, fmtNum, fmtSpan } from '../../core/format.js';
 import { encName, hashName, kexName, authName } from './names.js';
 import { series, latest } from './rates.js';
 import { alg as chip } from './parts.js';
-import { openBgpPeer } from '../index.js';
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-// An SVG element with attributes (null ones skipped) and children; strings become text nodes.
-const svgEl = (tag, attrs = {}, ...kids) => {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, String(v));
-  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(typeof k === 'string' ? document.createTextNode(k) : k);
-  return el;
-};
+import { openPage } from '../index.js';
 
 // One endpoint card of the connection diagram: icon, title, "host:port", IKE identity, optional NAT flag, optional details, and optional bottom-aligned footer.
 function endpointNode(iconName, title, addr, id, { behindNat = false, extra = null, footer = null } = {}) {
@@ -131,7 +122,7 @@ function remoteSelectorsSummary(children, bgpPeers = [], networks = []) {
           type: 'button',
           className: `badge bg-${up ? 'success' : 'danger'}-lt text-${up ? 'success' : 'danger'} border-0 cursor-pointer`,
           title: t('Open BGP peer {name}', { name: p.name }),
-          onclick: () => openBgpPeer(p.name),
+          onclick: () => openPage('routing', p.name),
         }, label);
       }))) : null);
 }

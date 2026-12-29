@@ -1,1 +1,10 @@
-{"entries":[{"id":"toolbox","label":"Toolbox","icon":"tools","order":120,"module":"./toolbox/index.js","activation":"toolbox"}]}
+{
+  "entries": [
+    { "id": "toolbox", "label": "Toolbox", "icon": "tools", "group": "System", "order": 40, "module": "./toolbox/index.js" }
+  ],
+  "package": {
+    "title": "toolbox module",
+    "description": "Ping, traceroute, mtr, DNS and TLS diagnostics, packet capture, iperf3 and Wake-on-LAN.",
+    "plugins": ["diag"]
+  }
+}

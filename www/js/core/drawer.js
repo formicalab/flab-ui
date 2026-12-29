@@ -17,8 +17,8 @@
 //   guard            true for a form kept in the panel until its button: × and Escape then ask before discarding what was typed
 import { h, disposeWidgets } from './dom.js';
 import { dropEntry, pushEntry, retargetEntry } from './backnav.js';
-import { button, closeButton, tr } from './ui.js';
-import { openDialog } from './modal.js';
+import { closeButton, tr } from './ui.js';
+import { confirmDialog } from './action.js';
 import { t } from './i18n.js';
 
 // How many drawers were opened, to give each title a unique id for aria-labelledby.
@@ -71,13 +71,19 @@ export function openDrawer({ title, subtitle, icon, body, footer, onClose, guard
   // it away; the footer's buttons are explicit choices.
   let touched = false;
   if (guard) for (const type of ['input', 'change']) bodyBox.addEventListener(type, () => { touched = true; });
-  const dismiss = () => {
+  const dismiss = async () => {
     if (!touched) return handle.close();
-    const dialog = openDialog({
+    const discard = await confirmDialog({
       title: t('Discard what you typed?'),
       body: h('p', { className: 'mb-0' }, t('What was typed or made in this panel is lost when it closes.')),
-      footer: [button(t('Keep editing'), null, () => dialog.close()), button(t('Discard'), 'x-lg', () => { dialog.close(); handle.close(); }, 'btn-danger')],
+      cancel: 'Keep editing',
+      cancelIcon: null,
+      confirm: 'Discard',
+      icon: 'x-lg',
+      danger: true,
+      staticBackdrop: false,
     });
+    if (discard) handle.close();
   };
   const closeBtn = closeButton(dismiss, 'Close', { title: t('Close (Esc)') });
   icon?.classList.add('flex-shrink-0', 'mt-1', 'text-primary');

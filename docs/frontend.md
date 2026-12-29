@@ -27,6 +27,8 @@ other content type to block cross-origin simple-POST requests.
 
 ## Boot and routing (`js/core/app.js`)
 
+`app.js` routes and keeps the session; `frame.js` draws the frame around every page, and `pagerunner.js` runs the page on show.
+
 - `vendor/tabler-theme.min.js` sets the color mode before the first paint; `main.js` then calls `start()` and `watchSession()`.
 - Routing is hash based (`#overview`, `#radios`, ...). The first entry in `pages/index.js` is the default. DNS uses `#dns` for the
   resolver and `#ddns` for Dynamic DNS, so refresh and browser navigation preserve the view.
@@ -67,8 +69,9 @@ without this check cannot run it: after upgrading from one, reload once with Ctr
 ## Page contract
 
 Every page is a plain object, default-exported from its module (full text in `js/pages/index.js`). Its navigation
-metadata (`id`, `label`, optional `title`, `icon`, `nav`) lives in the registry entry in `pages/index.js` (Overview and System
-settings) or in the feature package's manifest under `www/modules/`.
+metadata (`id`, `label`, optional `title`, `icon`, `group`, `order`, `nav`) lives in the registry entry in `pages/index.js` (Overview
+and System settings) or in the feature package's manifest under `www/modules/`. The menu is ordered by group (Network, Security, Apps,
+System) and then by `order`; that is the only place the order is written.
 
 | Member | Required | Meaning |
 |---|---|---|
@@ -81,8 +84,11 @@ settings) or in the feature package's manifest under `www/modules/`.
 | `teardown()` | no | Called when the user leaves the route or signs out |
 
 `aliases` maps old route names to the page that serves them (`bridges` → `interfaces`, `wifi` and `mesh` → `radios`, `uhttpd` →
-`settings`), so bookmarks keep working. A manifest entry may carry `tab` (opens that tab of its module) or `activation: 'toolbox'`
-(hands over a pending `openTool` request). A manifest's `module` must be `./<folder>/index.js` with a lower-case folder name.
+`settings`), so bookmarks keep working. A manifest entry may carry `tab` (opens that tab of its module). A manifest's `module` must
+be `./<folder>/index.js` with a lower-case folder name.
+
+**Links between pages** go through `pages/index.js`, without importing the other page: `installed(id)` says whether to offer the link,
+`openPage(id, request)` opens it and hands `request` to the page module's `receive()`, and `openTool()` is the same for the Toolbox.
 
 **State that must survive refreshes** (filter text, sort order, selected item, paused flag, scroll position) lives in a
 module-level `state` object in the page, never in the DOM. The controls are created once per route; only `<main>` is redrawn, so
@@ -97,7 +103,7 @@ typing in a filter box is never interrupted.
   one at the right, every panel kept in the page so that its controls can be checked, and a red dot on a section with an error.
 - **`ui.js`**: `card`, `cardHead` (header with avatar, title, subtitle and actions), `statCard`/`statCards`, `table`, `sortHead`,
   `datagrid`, `extraOptions` (read-only list of options without a control), `badge`, `rollbackBadge`, `alert`, `accordion`,
-  `trend`, `ring`, `spinner`, `emptyState`, `button`, `closeButton`, `linkButton`, `healthBanner`, `muted`, `mono`.
+  `trend`, `ring`, `spinner`, `emptyState`, `button`, `iconButton`, `settingsButton`, `closeButton`, `linkButton`, `healthBanner`, `muted`, `mono`.
 - **`controls.js`**: `searchControl`, `selectControl`, `tabsControl`, `pauseControl` and `toggleControl` bind to a page's `state`.
   `tabsControl` shows 2–4 plain views as a segmented control on wide screens and a drop-down on narrow ones or for more or grouped
   views; the shell puts it beside the title, while filters and selectors go at the right.
@@ -106,7 +112,7 @@ typing in a filter box is never interrupted.
 - **`forms.js`, `fields.js`, `ops.js`, `editpage.js`**: what the editing pages share; see
   [Configuration changes](architecture.md#configuration-changes).
 - **`modal.js`, `drawer.js`, `action.js`**: `openDialog()` (native `<dialog>` in Bootstrap's modal markup), `openDrawer()` (a side panel that
-  leaves the page usable, closed by Escape or a route change), and `actionDialog()` / `toast()` (see UI conventions). `clipboard.js` copies values, `download.js` saves files, `qr.js`
+  leaves the page usable, closed by Escape or a route change), and `actionDialog()` / `confirmDialog()` / `toast()` (see UI conventions). `clipboard.js` copies values, `download.js` saves files, `qr.js`
   draws QR codes.
 - **`backnav.js`**: history entries for views that do not change the route, so Back closes a drawer or returns from an in-page jump
   (`pushEntry(restore)`). Use it for every in-page move the user expects Back to undo.
@@ -151,7 +157,7 @@ This is the one place that says how shared UI looks and behaves.
   `role="progressbar"` and ARIA values for measurable bars, `spinner()` for loading.
 - **Actions on the running router** (restart or stop a service or radio, cut a tunnel, disconnect a client) use `core/action.js`:
   `actionDialog()` asks, shows progress and then the outcome in one dialog; an action that needs no question reports with `toast()`
-  in a corner. Saving the configuration is `core/editpage.js`: its rollback countdown and outcome also show in the bell, on any page.
+  in a corner. A yes/no question alone is `confirmDialog()`. Saving the configuration is `core/editpage.js`: its rollback countdown and outcome also show in the bell, on any page.
 - **Risky saves** are confirmed with one dialog: an editor returns the reasons from `risks(base, draft)`.
 - **Side panels** that keep what is typed until their button is pressed pass `guard: true`, so × and Escape ask before discarding it.
 - **Icon vocabulary.** A concept uses the same icon on every page (names are the keys of `tools/icons.json`):

@@ -1,8 +1,7 @@
-// Small pieces the Firewall page shares: the verdict colors and the ACCEPT / REJECT / DROP selector, the name of a matrix end, the icon buttons of a
-// table row, the clickable row, the badge that says an item has unsaved changes, the enable switch and the heading of a group of fields. Tabler's
+// Small pieces the Firewall page shares: the verdict colors and the ACCEPT / REJECT / DROP selector, the name of a matrix end, the
+// clickable row, the badge that says an item has unsaved changes, the enable switch and the heading of a group of fields. Tabler's
 // components only: buttons, badges, the form switch and the subheader.
 import { h, onActivate } from '../../core/dom.js';
-import { icon } from '../../core/icons.js';
 import { badge, button } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
 import { ROUTER } from './model.js';
@@ -32,15 +31,6 @@ export function verdictPicker({ label, value, defaultTitle = null, titles = {}, 
     defaultTitle != null ? choice('', t('Default'), 'btn-secondary', defaultTitle) : null,
     VERDICTS.map(v => choice(v, v, VERDICT_BTN[v], titles[v] ?? '')));
 }
-
-// A small icon-only button (Tabler's `btn-icon`) with its name as the tooltip and accessible label.
-export const iconButton = (name, label, onclick, disabled = false, variant = 'btn-ghost-secondary') => {
-  const lbl = t(label);
-  return h('button', { type: 'button', className: `btn btn-icon btn-sm ${variant}`, title: lbl, ariaLabel: lbl, disabled, onclick }, icon(name, 20));
-};
-
-// The cogwheel of a row: it opens the side panel with every option of the item.
-export const settingsButton = (label, onclick, disabled = false) => iconButton('gear', label, onclick, disabled);
 
 // A group of fields (a part of the global settings, a part of a side panel) under its own heading: a subheader, the legend, then the fields. With
 // `columns` the fields are laid out in a row of columns (the wide settings panel); otherwise one under the other (the narrow side panel).

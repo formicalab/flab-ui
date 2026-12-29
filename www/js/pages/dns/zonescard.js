@@ -8,7 +8,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { searchControl } from '../../core/controls.js';
-import { badge, button, muted } from '../../core/ui.js';
+import { badge, button, iconButton, muted } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
 import { fmtNum } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
@@ -83,10 +83,6 @@ function editBar(data, engine, edit) {
   return h('div', { className: 'text-secondary dns-fwd-bar' }, h('p', { className: 'mb-0' }, text), labelsLegend(engine));
 }
 
-// A small icon-only button for one row action (Tabler's `btn-icon`), named by its tooltip and accessible label.
-const iconButton = (name, label, onclick, disabled, variant = 'btn-ghost-secondary') =>
-  h('button', { type: 'button', className: `btn btn-icon btn-sm ${variant}`, title: label, ariaLabel: label, disabled, onclick }, icon(name, 20));
-
 // The buttons and badges of the "Defined in" cell of one row.
 function sourceNodes(item, engine, edit, act) {
   if (item.kind === 'file') {
@@ -94,9 +90,9 @@ function sourceNodes(item, engine, edit, act) {
   }
   const where = engine === 'dnsmasq' ? t('A server entry of the dnsmasq section in /etc/config/dhcp.') : t('The zone section {name} of /etc/config/unbound.', { name: item.name });
   const can = edit.canEdit && canEditForwarders(edit.getBase());
-  if (item.pending === 'removed') return [badge('UCI', 'info', where), iconButton('arrow-counterclockwise', t('Keep this zone (undo the removal)'), () => act.restore(item.key), !can)];
+  if (item.pending === 'removed') return [badge('UCI', 'info', where), iconButton('arrow-counterclockwise', t('Keep this zone (undo the removal)'), () => act.restore(item.key), { disabled: !can })];
   const why = item.locked ? ` ${t('This zone cannot be changed here: its lists are too long to read completely, or its type is unknown.')}` : '';
-  return [badge('UCI', 'info', where + why), iconButton('gear', t('Zone settings'), () => act.edit(item.key), !can || item.locked), iconButton('x-lg', t('Remove'), () => act.remove(item.key), !can || item.locked, 'btn-ghost-danger')];
+  return [badge('UCI', 'info', where + why), iconButton('gear', t('Zone settings'), () => act.edit(item.key), { disabled: !can || item.locked }), iconButton('x-lg', t('Remove'), () => act.remove(item.key), { disabled: !can || item.locked, variant: 'btn-ghost-danger' })];
 }
 
 // The first column: the name of the block (Unbound) or the text of the entry (dnsmasq), what kind of zone it is, and its state.

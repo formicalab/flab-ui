@@ -5,7 +5,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { AuthError, can, ubus } from '../../core/ubus.js';
-import { openDialog } from '../../core/modal.js';
+import { confirmDialog } from '../../core/action.js';
 import { badge, button, spinner } from '../../core/ui.js';
 import { fmtSpeed } from './util.js';
 import { IN_VIEW } from './parts.js';
@@ -50,8 +50,8 @@ async function run(p) {
 }
 
 // The confirmation before a test: what it does to the link, then the choices.
-function confirm(p) {
-  const dialog = openDialog({
+async function confirm(p) {
+  const go = await confirmDialog({
     title: t('Cable test of {port}', { port: p.name }),
     body: h('div', {},
       h('p', {}, t('The test sends pulses down each pair of the cable and reads the reflections: it finds a cut or a short and roughly how far away it is.')),
@@ -59,11 +59,11 @@ function confirm(p) {
         ? t('The PHY drops the link on {port} for several seconds while it runs, so everything that uses this port is interrupted. If your connection to the router comes through {port}, this page stops answering until the link is back.', { port: p.name })
         : t('{port} has no link, so nothing is interrupted. Without a cable (or without a device at the far end) every pair reads open.', { port: p.name })),
       h('p', { className: 'text-secondary small' }, t('Not every PHY driver supports the test; if this one does not, you are told and the button goes away.'))),
-    footer: [
-      button(t('Cancel'), 'x-lg', () => dialog.close()),
-      button(t('Run the test'), 'tools', () => { dialog.close(); run(p); }, 'btn-primary'),
-    ],
+    confirm: 'Run the test',
+    icon: 'tools',
+    staticBackdrop: false,
   });
+  if (go) run(p);
 }
 
 // The button in the row of port `p`, or null when the port cannot be tested.

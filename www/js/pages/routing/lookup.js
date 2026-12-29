@@ -9,7 +9,7 @@
 import { h, onEnter } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { button, cardHead, datagrid, mono, muted } from '../../core/ui.js';
-import { openTool, toolboxAvailable } from '../index.js';
+import { installed, openTool } from '../index.js';
 import { DROPS, exampleQuery, interpret, isAddress, routeKey, routeText, rulesFor, tableLabel, trace } from './model.js';
 import { linkTo } from './parts.js';
 import { deviceLink } from './routelist.js';
@@ -113,7 +113,7 @@ function answer(data, state, ctx) {
     rows.push([t('Equal-cost paths'), h('span', {}, t('{n} next hops share the load: {list}. The kernel picks one per flow; this answer is the one it chose for this packet.', { n: v.paths, list: route.nexthops.map(n => n.via ?? n.dev).join(', ') })), true]);
   }
   // A packet that is forwarded can be tried for real: the Toolbox (an optional package) opens with the destination filled in.
-  if (v.verdict === 'forward' && toolboxAvailable()) {
+  if (v.verdict === 'forward' && installed('toolbox')) {
     rows.push([t('Try it'), h('span', { className: 'rt-try btn-list' },
       button('Ping', 'activity', () => openTool('ping', res.dst)), button('Traceroute', 'diagram-3', () => openTool('traceroute', res.dst)))]);
   }

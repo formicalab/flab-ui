@@ -1,1 +1,10 @@
-{"entries":[{"id":"metrics","label":"Metrics","icon":"chart-line","order":105,"module":"./metrics/index.js"}]}
+{
+  "entries": [
+    { "id": "metrics", "label": "Metrics", "icon": "chart-line", "group": "System", "order": 30, "module": "./metrics/index.js" }
+  ],
+  "package": {
+    "title": "metrics module",
+    "description": "Historical collectd RRD telemetry charts for flab-ui.",
+    "plugins": ["metrics"]
+  }
+}

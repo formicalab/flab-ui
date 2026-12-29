@@ -23,6 +23,12 @@ export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Looks an element up by id (the #app mount point).
 export const byId = id => document.getElementById(id);
 
+// Sets attributes on a node and returns it: h() sets properties, which most data-* and aria-* attributes do not have.
+export const withAttrs = (node, attrs) => {
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  return node;
+};
+
 // A keydown listener that runs `fn` on Enter, for an input or a control that has focus itself. Pass it to onkeydown or addEventListener.
 // A key pressed on something inside the element is left alone.
 export const onEnter = fn => e => {

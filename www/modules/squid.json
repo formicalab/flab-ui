@@ -4,9 +4,14 @@
       "id": "squid",
       "label": "Squid proxy",
       "icon": "world-share",
-      "order": 98,
-      "module": "./squid/index.js",
-      "group": "Apps"
+      "group": "Apps",
+      "order": 40,
+      "module": "./squid/index.js"
     }
-  ]
+  ],
+  "package": {
+    "title": "Squid proxy module",
+    "description": "Squid HTTP proxy status, active clients, UCI settings and syntax-validated squid.conf editor for flab-ui.",
+    "plugins": ["squid"]
+  }
 }

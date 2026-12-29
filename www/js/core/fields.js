@@ -46,6 +46,9 @@ export function valueOf(field, raw) {
   return raw == null ? '' : String(raw);
 }
 
+// The form values of `fields` from a section's raw options.
+export const valuesOf = (fields, raw) => Object.fromEntries(fields.map(f => [f.key, valueOf(f, raw[f.key])]));
+
 //#endregion
 
 //#region Comparing and describing values
@@ -63,6 +66,9 @@ export function show(field, v) {
   if (field.type === 'list') return v.length ? v.join(', ') : t('none');
   return v === '' ? t('default') : v.length > 60 ? `${v.slice(0, 57)}…` : v;
 }
+
+// Whether two lists hold the same values in the same order.
+export const listEq = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 // Whether two normalized values differ.
 export const differs = (field, a, b) => (field.type === 'list' ? a.join('\n') !== b.join('\n') : a !== b);

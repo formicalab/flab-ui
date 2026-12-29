@@ -1,18 +1,9 @@
 // Neighbor Wi-Fi spectrum card for a radio: on-demand `flab.radio scan`, an interactive SVG channel/frequency
 // spectrum plotting neighbor APs against this radio's live channel, a cleanest-channel hint, and a neighbor table.
-import { h } from '../../core/dom.js';
+import { h, svgEl } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
 import { ubus } from '../../core/ubus.js';
 import { alert, badge, button, closeButton, mono, muted } from '../../core/ui.js';
-
-const SVG_NS = 'http://www.w3.org/2000/svg';
-// An SVG element with attributes (null ones skipped) and children; strings become text nodes.
-const svgEl = (tag, attrs = {}, ...kids) => {
-  const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) if (v != null) el.setAttribute(k, String(v));
-  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(typeof k === 'string' ? document.createTextNode(k) : k);
-  return el;
-};
 
 // Palette for neighbor AP lobes (Tabler-aligned hues).
 const PALETTE = ['#f59f00', '#ae3ec9', '#d6336c', '#2fb344', '#f76707', '#4263eb', '#12b886', '#e03131'];

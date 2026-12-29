@@ -1,6 +1,6 @@
-// Overview page (default): the figures worth a glance as Tabler's stat cards (the uptime, the Internet, the CPU, memory, the hottest sensor and free storage, in the order of the sections below), and under
-// them Tabler's settings layout with the parts of the router: the system, the Internet connection, the CPU and memory, the temperatures and the storage. A stat card
-// jumps to the part that explains it (and Back returns to the part that was open); nothing is shown twice.
+// Overview page (default): the figures worth a glance as Tabler's stat cards (the uptime, the Internet, the CPU, memory, the hottest sensor and free storage, in the order of the sections below), the
+// health verdict and the router itself, and under them Tabler's settings layout with the parts: the home network (its map and the Internet connection), the CPU and memory,
+// the temperatures and the storage. A stat card jumps to the part that explains it (and Back returns to the part that was open).
 // System data comes from the standard system board/info calls. CPU counters come from the flab.system plugin and temperatures from flab.sensors;
 // both are optional here so that a missing plugin or ACL only hides its own section.
 import { h, onActivate, sleep } from '../../core/dom.js';
@@ -139,22 +139,22 @@ export default {
     const { board, info, sensors, cpu, network, storage } = data;
     const mem = info.memory;
     const items = [
-      { id: 'network', title: t('Internet'), iconName: 'globe2', blurb: t('Addresses, DNS and delegation'), group: t('Router') },
+      { id: 'network', title: t('Home network'), iconName: 'diagram-3', blurb: t('Map, Internet and delegation'), group: t('Router') },
       { id: 'performance', title: t('CPU and memory'), iconName: 'cpu', blurb: t('CPU usage, cores and memory'), group: t('Resources') },
       sensors ? { id: 'temperatures', title: t('Temperatures'), iconName: 'thermometer-half', blurb: t('Sensors and throttling'), group: t('Resources') } : null,
       { id: 'storage', title: t('Storage'), iconName: 'hdd-stack', blurb: t('Disks and mount points'), group: t('Resources') },
     ].filter(Boolean);
     let syncActive = () => {};
     const layout = createSections({ prefix: 'ov', label: 'Overview sections', items, current: state.section, onPick: id => { state.section = id; syncActive(id); } });
-    // A stat card, or the map's Internet box, opens the part that explains it (layout.jump(), so that Back returns to the part
-    // that was open) and brings it into sight below the system card and the map.
+    // Brings `el` into sight under the pinned block.
+    const scrollTo = el => requestAnimationFrame(() => window.scrollTo({ top: window.scrollY + el.getBoundingClientRect().top - stickyBottom() - 16, behavior: 'smooth' }));
+    // A stat card opens the part that explains it (layout.jump(), so that Back returns to the part that was open).
     const go = id => {
       layout.jump(id);
-      requestAnimationFrame(() => window.scrollTo({ top: window.scrollY + layout.panels[id].getBoundingClientRect().top - stickyBottom() - 16, behavior: 'smooth' }));
+      scrollTo(layout.panels[id]);
     };
     const statRow = stats(data, go);
     syncActive = statRow.syncActive;
-    layout.panelOf('network', internetCards(network));
     layout.panelOf('performance', cpu ? cpuCard(cpu) : null, memoryCard(mem, usedMemory(mem), info.swap));
     if (sensors) layout.panelOf('temperatures', temperatureCard(sensors));
     layout.panelOf('storage', storageCards(storage));
@@ -175,15 +175,18 @@ export default {
       else if (st.includes('OVER') || st.includes('RB') || st.includes('ALARM')) alerts.push({ level: 'bad', text: t('UPS {name} reports a hardware alert ({status}).', { name: u.name, status: u.status }) });
     }
     const health = alerts.some(a => a.level === 'bad') ? 'danger' : alerts.length ? 'warning' : 'success';
+    // The home network: the map, then the Internet connection in detail, which the map's Internet box scrolls to.
+    const details = h('div', { className: 'ov-internet vstack gap-3' }, internetCards(network));
     const map = data.map && h('div', { className: 'card' },
       cardHead({ iconName: 'diagram-3', title: t('Home network'), subtitle: t('Live traffic; a box opens its page') }),
       h('div', { className: 'card-body' }, networkMap({
         ...data.map,
-        internet: { online: network.online, ipv4: network.ipv4?.address, ipv6: network.ipv6?.address },
-        router: { name: board.hostname, model: board.model },
+        internet: { online: network.online, ipv4: network.ipv4?.address, ipv6: network.ipv6?.address, uplink: network.ipv4 ?? network.ipv6 },
+        router: { name: board.hostname, model: board.model, prefix: network.prefix && `${network.prefix.address}/${network.prefix.mask}` },
         health,
-        openInternet: () => go('network'),
+        openInternet: () => scrollTo(details),
       }, globalThis.matchMedia?.('(max-width: 575.98px)').matches)));
-    return [statRow.row, healthBanner(alerts, t('Everything looks fine.')), systemCard(board, info), map, layout.build()].filter(Boolean);
+    layout.panelOf('network', map, details);
+    return [statRow.row, healthBanner(alerts, t('Everything looks fine.')), systemCard(board, info), layout.build()];
   },
 };

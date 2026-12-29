@@ -24,7 +24,7 @@
 import { AuthError, can } from './ubus.js';
 import { button } from './ui.js';
 import { h } from './dom.js';
-import { openDialog } from './modal.js';
+import { confirmDialog } from './action.js';
 import { note, reviewBanner } from './forms.js';
 import { stageOps } from './ops.js';
 import { APPLY_TIMEOUT_S, applyChange, uci } from './uci.js';
@@ -35,19 +35,14 @@ import { t, tn } from './i18n.js';
 let editorBusy = false;
 
 // The one question before a save that could cut the connection: resolves to whether to go on.
-const confirmRisks = (risks, seconds) => new Promise(resolve => {
-  let go = false;
-  const apply = button(t('Apply the change'), 'check2', () => { go = true; dialog.close(); }, 'btn-primary');
-  const dialog = openDialog({
-    title: t('This change can cut your connection'),
-    subtitle: tn('{n} risk', '{n} risks', risks.length),
-    staticBackdrop: true,
-    body: h('div', { className: 'vstack gap-3' },
-      h('ul', { className: 'mb-0 ps-3' }, risks.map(r => h('li', { className: 'mb-2' }, r))),
-      h('p', { className: 'text-secondary small mb-0' }, t('The router applies the change and this page checks that it can still reach it. If it cannot, or if you close the page, the router puts the previous configuration back by itself after {seconds} seconds. Keep a second way to reach the router while you do this.', { seconds }))),
-    footer: [button(t('Cancel'), 'x-lg', () => dialog.close()), apply],
-    onClose: () => resolve(go),
-  });
+const confirmRisks = (risks, seconds) => confirmDialog({
+  title: t('This change can cut your connection'),
+  subtitle: tn('{n} risk', '{n} risks', risks.length),
+  body: h('div', { className: 'vstack gap-3' },
+    h('ul', { className: 'mb-0 ps-3' }, risks.map(r => h('li', { className: 'mb-2' }, r))),
+    h('p', { className: 'text-secondary small mb-0' }, t('The router applies the change and this page checks that it can still reach it. If it cannot, or if you close the page, the router puts the previous configuration back by itself after {seconds} seconds. Keep a second way to reach the router while you do this.', { seconds }))),
+  confirm: t('Apply the change'),
+  icon: 'check2',
 });
 
 // Creates the editor for one page; see the description of `spec` above.

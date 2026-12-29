@@ -1,1 +1,12 @@
-{"entries":[{"id":"radios","label":"Wi-Fi radios","icon":"wifi","order":20,"module":"./radios/index.js"}]}
+{
+  "entries": [
+    { "id": "radios", "label": "Wi-Fi radios", "icon": "wifi", "group": "Network", "order": 20, "module": "./radios/index.js" }
+  ],
+  "package": {
+    "title": "wireless module",
+    "description": "Wi-Fi radio, access point, client network and mesh views and configuration.",
+    "plugins": ["radio", "wifi", "mesh"],
+    "dirs": ["wifi"],
+    "depends": ["flab-ui-mod-network"]
+  }
+}

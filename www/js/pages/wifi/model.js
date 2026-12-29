@@ -5,7 +5,7 @@
 // The config is edited through rpcd's `uci` object, but it is read through the flab.radio plugin's `config` method, which leaves
 // out every secret (Wi-Fi keys, RADIUS secrets, EAP passwords, key-holder lists): the browser never receives one, only whether
 // it is set (`secrets`). A secret field of the draft is therefore empty until the user types a value; empty keeps what is stored.
-import { asList, differs, errorsOf, flag, normalize, show, valueOf } from '../../core/fields.js';
+import { asList, differs, errorsOf, flag, normalize, show, valuesOf } from '../../core/fields.js';
 import { t, tn } from '../../core/i18n.js';
 import { channelCheck, channelOf, widthOf } from './channels.js';
 import { CONFIG, ENCRYPTIONS, IFACE_FIELDS, RADIO_FIELDS, encryptionInfo, encryptionLabel } from './schema.js';
@@ -58,8 +58,6 @@ export function readWifi(hw, cfg, mesh = null) {
 //#region The form
 
 // The form values of a list of fields from a section's raw options: a boolean, a list or a string ('' = not set).
-const valuesOf = (fields, raw) => Object.fromEntries(fields.map(f => [f.key, valueOf(f, raw[f.key])]));
-
 // The form values of a radio: its channel (chosen with the picker) and its fields.
 const radioValues = r => ({ channel: channelOf(r), ...valuesOf(RADIO_FIELDS, r.values) });
 

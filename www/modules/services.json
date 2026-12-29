@@ -1,1 +1,10 @@
-{"entries":[{"id":"services","label":"Services","icon":"settings-automation","order":110,"module":"./services/index.js"}]}
+{
+  "entries": [
+    { "id": "services", "label": "Services", "icon": "settings-automation", "group": "System", "order": 20, "module": "./services/index.js" }
+  ],
+  "package": {
+    "title": "services module",
+    "description": "View and control OpenWrt init services.",
+    "plugins": ["services"]
+  }
+}

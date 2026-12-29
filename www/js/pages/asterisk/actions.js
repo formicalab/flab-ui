@@ -3,8 +3,8 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { can, ubus } from '../../core/ubus.js';
-import { button, mono, muted, spinner } from '../../core/ui.js';
-import { openDialog } from '../../core/modal.js';
+import { mono } from '../../core/ui.js';
+import { actionDialog } from '../../core/action.js';
 import { t } from '../../core/i18n.js';
 
 // what -> the button, the command, and what the user is told before confirming.
@@ -17,27 +17,19 @@ const RELOADS = {
 // Asks, runs the reload, shows what Asterisk answered and then reads the page again.
 function confirmReload(what, reload) {
   const r = RELOADS[what];
-  const dialog = openDialog({
+  actionDialog({
     title: what === 'core' ? t('Reload the whole configuration') : t('Reload {what}', { what: t(r.label) }),
     body: h('div', {}, h('p', {}, t(r.text)), h('p', { className: 'mb-0 small text-secondary' }, t('It runs'), ' ', mono(`asterisk -rx "${r.command}"`), '.')),
-    footer: [],
+    confirm: 'Reload',
+    icon: 'arrow-clockwise',
+    run: async () => {
+      const reply = await ubus('flab.asterisk', 'reload', { what });
+      return reply.ok
+        ? { kind: 'ok', text: t('Done: Asterisk reloaded.'), output: reply.output }
+        : { kind: 'bad', text: reply.error ? t(reply.error) : t('The reload failed.') };
+    },
+    onDone: () => reload(),
   });
-  const close = button('Close', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
-  const run = button('Reload', 'arrow-clockwise', async () => {
-    dialog.setBody(h('div', {}, spinner(t('Running {cmd}…', { cmd: r.command }))));
-    dialog.setFooter(close);
-    let reply;
-    try {
-      reply = await ubus('flab.asterisk', 'reload', { what });
-    } catch (e) {
-      reply = { ok: false, error: e.message };
-    }
-    dialog.setBody(reply.ok
-      ? h('div', {}, h('p', { className: 'text-success mb-1' }, t('Done: Asterisk reloaded.')), reply.output ? h('pre', { className: 'small mb-0' }, reply.output) : muted('Asterisk returned no output.'))
-      : h('div', { className: 'text-danger' }, reply.error ? t(reply.error) : t('The reload failed.')));
-    reload();
-  }, 'btn-primary');
-  dialog.setFooter([button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary'), run]);
 }
 
 // The control for the command bar, or null when the login may not call `reload`. update(data) greys the buttons when Asterisk is not running.

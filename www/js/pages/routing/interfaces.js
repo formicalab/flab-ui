@@ -3,7 +3,7 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, cardHead, datagrid, mono, muted } from '../../core/ui.js';
-import { interfacesAvailable } from '../index.js';
+import { installed } from '../index.js';
 import { linkTo, originBadge } from './parts.js';
 import { originMix } from './model.js';
 import { t, tn } from '../../core/i18n.js';
@@ -86,7 +86,7 @@ function daemonsCard(data, nav) {
 export function interfacesView(rows, data, statics, nav) {
   return [
     rows.length ? h('div', { className: 'row row-cards' }, rows.map(r => interfaceCard(r, statics, nav))) : h('div', { className: 'card card-body text-secondary' }, t('The router did not report its interfaces.')),
-    interfacesAvailable() ? h('div', {}, linkTo(t('Change these settings on the Interfaces page'), 'Open Devices and Interfaces', () => { location.hash = '#interfaces'; })) : null,
+    installed('interfaces') ? h('div', {}, linkTo(t('Change these settings on the Interfaces page'), 'Open Devices and Interfaces', () => { location.hash = '#interfaces'; })) : null,
     daemonsCard(data, nav),
   ];
 }

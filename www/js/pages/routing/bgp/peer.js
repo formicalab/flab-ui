@@ -14,7 +14,7 @@ import { peerClass, peerColor, peerTitle, isUp, stateDot, stateKind, stateText, 
 import { peerActions } from './actions.js';
 import { peerConfigSection, showFilterSource } from './config.js';
 import { configOf, findBlock } from './configmodel.js';
-import { openIpsec } from '../../index.js';
+import { openPage } from '../../index.js';
 
 // Tooltip text for each capability name BIRD reports, with the defining RFC.
 const CAP_HELP = {
@@ -69,7 +69,7 @@ export function ipsecLink(p, ipsec) {
   const tone = tunnel.state === 'ESTABLISHED' ? 'success' : 'danger';
   return h('button', {
     type: 'button', className: `badge bg-${tone}-lt text-${tone} border-0 cursor-pointer`,
-    title: t('Open IPsec tunnel {name}', { name: tunnel.name }), onclick: () => openIpsec(tunnel.key),
+    title: t('Open IPsec tunnel {name}', { name: tunnel.name }), onclick: () => openPage('ipsec', tunnel.key),
   }, `IPsec · ${tunnel.name}`);
 }
 

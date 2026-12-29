@@ -1,1 +1,11 @@
-{"entries":[{"id":"ipsec","label":"VPN: IPsec","icon":"shield-lock","order":40,"module":"./ipsec/index.js"},{"id":"wireguard","label":"VPN: WireGuard","icon":"building-tunnel","order":50,"module":"./wireguard/index.js"}]}
+{
+  "entries": [
+    { "id": "ipsec", "label": "VPN: IPsec", "icon": "shield-lock", "group": "Security", "order": 20, "module": "./ipsec/index.js" },
+    { "id": "wireguard", "label": "VPN: WireGuard", "icon": "building-tunnel", "group": "Security", "order": 30, "module": "./wireguard/index.js" }
+  ],
+  "package": {
+    "title": "VPN module",
+    "description": "IPsec and WireGuard status and configuration for flab-ui.",
+    "plugins": ["ipsec", "wireguard"]
+  }
+}

@@ -5,7 +5,7 @@
 // The config is edited through rpcd's `uci` object, but it is read through the flab.ddns plugin, which leaves out the
 // secrets: the password or token is never in the data, only whether it is set (`secrets`). A secret field of the draft is
 // therefore empty until the user types a value; empty means "keep what is stored".
-import { differs, errorsOf, flag, normalize, show, uciBool, valueOf } from '../../core/fields.js';
+import { differs, errorsOf, flag, normalize, show, uciBool, valueOf, valuesOf } from '../../core/fields.js';
 import { parseAddress } from '../../core/ip.js';
 import { fmtSpan } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
@@ -43,9 +43,6 @@ export const providerLabel = p => (p.available ? p.name : t('{name} (its script 
 //#endregion
 
 //#region The form
-
-// The form values of a list of fields from a section's raw options: a boolean, or a string ('' = not set).
-const valuesOf = (fields, raw) => Object.fromEntries(fields.map(f => [f.key, valueOf(f, raw[f.key])]));
 
 // The form's starting values: the router's current values. A new service gets an id of its own (`new1`, ...) because its name
 // is typed into the form and may change until it is saved.

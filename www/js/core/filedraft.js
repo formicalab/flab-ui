@@ -2,7 +2,7 @@
 // the pending-changes bell, and the results of the router's syntax checks, which also block a save. No DOM.
 import { t } from './i18n.js';
 
-export const normLf = s => (s == null ? '' : String(s).replace(/\r\n/g, '\n'));
+export const normLf = s => (s == null ? '' : String(s).replace(/\r\n?/g, '\n'));
 
 const linesOf = s => {
   const lines = normLf(s).split('\n');

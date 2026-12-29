@@ -4,9 +4,14 @@
       "id": "cloudflared",
       "label": "Cloudflare Tunnel",
       "icon": "brand-cloudflare",
-      "order": 97,
-      "module": "./cloudflared/index.js",
-      "group": "Apps"
+      "group": "Apps",
+      "order": 30,
+      "module": "./cloudflared/index.js"
     }
-  ]
+  ],
+  "package": {
+    "title": "Cloudflare Tunnel module",
+    "description": "Cloudflare Tunnel (cloudflared) status, topology diagram, logs and write-only UCI configuration for flab-ui.",
+    "plugins": ["cloudflared"]
+  }
 }

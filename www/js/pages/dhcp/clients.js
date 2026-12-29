@@ -6,13 +6,13 @@
 import { h, onActivate } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { fmtSpan, ipNum } from '../../core/format.js';
-import { badge, button, cardHead, mono, muted, rollbackBadge, sortHead } from '../../core/ui.js';
+import { badge, button, cardHead, iconButton, mono, muted, rollbackBadge, settingsButton, sortHead } from '../../core/ui.js';
 import { copyValue } from '../../core/clipboard.js';
 import { t, tn } from '../../core/i18n.js';
-import { openTool, toolboxAvailable } from '../index.js';
+import { installed, openTool } from '../index.js';
 import { openClientDrawer } from '../../core/clientdrawer.js';
 import { clientList, hostNorm, staticFrom } from './model.js';
-import { rowClass, iconButton, rowAction, settingsButton } from './rows.js';
+import { rowClass, rowAction } from './rows.js';
 
 // What the type filter offers, as [value, label] pairs.
 export const CLIENT_TYPES = [['all', 'All clients'], ['static', 'Static leases'], ['dynamic', 'Dynamic leases'], ['idle', 'Static, no lease now']];
@@ -99,12 +99,12 @@ function states(c) {
 // The Toolbox buttons of a client (the Toolbox is an optional package): Ping when it holds an IPv4 address, and Wake for a saved
 // static lease with a MAC address that holds no lease now.
 function toolButtons(c) {
-  if (!toolboxAvailable()) return [];
+  if (!installed('toolbox')) return [];
   const address = c.v4[0]?.address;
   const mac = c.row && c.row.section != null && !c.row.removed && !c.v4.length && !c.v6.length ? c.macs[0] : null;
   return [
-    address ? iconButton('activity', () => openTool('ping', address), `Ping ${address}`, { title: t('Ping {address} in the Toolbox', { address }) }) : null,
-    mac ? iconButton('lightning-charge-fill', () => openTool('wol', mac), t('Wake this client'), { title: t('Send a Wake-on-LAN packet to this client in the Toolbox') }) : null,
+    address ? iconButton('activity', `Ping ${address}`, () => openTool('ping', address), { title: t('Ping {address} in the Toolbox', { address }) }) : null,
+    mac ? iconButton('lightning-charge-fill', t('Wake this client'), () => openTool('wol', mac), { title: t('Send a Wake-on-LAN packet to this client in the Toolbox') }) : null,
   ];
 }
 
@@ -115,7 +115,7 @@ function actions(ctx, c) {
   const list = (...nodes) => h('span', { className: 'btn-list flex-nowrap justify-content-end' }, ...nodes);
   if (!row) return list(...tools, ctx.canEdit ? button(t('Make static'), 'pin-angle-fill', () => ctx.openHost(null, staticFrom({ hosts: [], next: 0 }, c).values), 'btn-outline-secondary', { title: t('Keep this client\'s address and name with a static lease') }) : null);
   if (row.removed) return rowAction(ctx, row, ctx.draft.hosts, t('Remove this static lease'));
-  const settings = settingsButton(() => ctx.openHost(row.key), t('Static lease settings'), { disabled: !ctx.canEdit });
+  const settings = settingsButton(t('Static lease settings'), () => ctx.openHost(row.key), { disabled: !ctx.canEdit });
   return list(...tools, settings, rowAction(ctx, row, ctx.draft.hosts, t('Remove this static lease')));
 }
 

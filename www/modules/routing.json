@@ -1,1 +1,11 @@
-{"entries":[{"id":"routing","label":"Routing","icon":"signpost-split","order":90,"module":"./routing/index.js"}]}
+{
+  "entries": [
+    { "id": "routing", "label": "Routing", "icon": "signpost-split", "group": "Network", "order": 60, "module": "./routing/index.js" }
+  ],
+  "package": {
+    "title": "routing module",
+    "description": "Kernel routing, policy rules, static routes, lookups and optional BGP.",
+    "plugins": ["routing", "bgp"],
+    "depends": ["flab-ui-mod-network"]
+  }
+}

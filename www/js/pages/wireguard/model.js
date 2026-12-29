@@ -6,7 +6,7 @@
 // The config is edited through rpcd's `uci` object, but it is read through the flab.wireguard plugin, which leaves out the keys:
 // the private and pre-shared keys are never in the data, only whether they are set (`secrets`). A key field of the draft is
 // therefore empty until the user types or generates a value; empty means "keep what is stored".
-import { differs, errorsOf, flag, normalize, show, uciBool, valueOf } from '../../core/fields.js';
+import { differs, errorsOf, flag, normalize, show, uciBool, valueOf, valuesOf } from '../../core/fields.js';
 import { t, tn } from '../../core/i18n.js';
 import { parseAddress } from '../../core/ip.js';
 import { addressText, endpointProblems, holds, isHostname, networkText, nextFreeHost, overlaps, parseCidr } from './addr.js';
@@ -42,8 +42,6 @@ export const shortKey = k => (k ? `${k.slice(0, 8)}…${k.slice(-5)}` : '');
 //#region The form
 
 // The form values of a list of fields from a section's raw options: a boolean, a list, or a string ('' = not set).
-const valuesOf = (fields, raw) => Object.fromEntries(fields.map(f => [f.key, valueOf(f, raw[f.key])]));
-
 // The form's starting values: the router's current values for every interface of the configuration and its configured peers. A
 // new interface or peer gets an id of its own (`new1`, `p1`, ...) because its name or key is typed into the form.
 export const draftFrom = data => ({

@@ -38,7 +38,7 @@ import { announcedCard } from './announced.js';
 import { healthCard, healthFindings, protocolsCard, daemonCard, memoryCard } from './system.js';
 import { configCard } from './config.js';
 import { birdEditable, birdEditor, hooks as birdHooks } from './editor.js';
-import { ipsecAvailable } from '../../index.js';
+import { installed } from '../../index.js';
 import { t, tn } from '../../../core/i18n.js';
 
 // Reads the BIRD state (flab.bgp status), configuration file, and optional IPsec status (for tunnel cross-links).
@@ -46,7 +46,7 @@ export async function loadBgp() {
   const [status, config, ipsec] = await Promise.all([
     ubus('flab.bgp', 'status'),
     optional(ubus('flab.bgp', 'config')),
-    ipsecAvailable() ? optional(ubus('flab.ipsec', 'status')) : null,
+    installed('ipsec') ? optional(ubus('flab.ipsec', 'status')) : null,
   ]);
   return { ...status, config, ipsec };
 }

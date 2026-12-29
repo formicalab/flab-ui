@@ -16,6 +16,7 @@
 // method below. Pages do not call the steps one by one: applyChange() at the bottom runs stage, apply, verify
 // and confirm with rollback protection and explicit recovery errors.
 import { AuthError, REQUEST_TIMEOUT_MS, ubus } from './ubus.js';
+import { sleep as pause } from './dom.js';
 import { t } from './i18n.js';
 
 // Seconds the router waits for `confirm` after an apply before it rolls the change back.
@@ -109,7 +110,7 @@ let applying = false;
 // `configs` scopes cleanup only: unrelated configurations must never be discarded by this page.
 // `ed` is the uci API (the `uci` above); `sleep` and `now` are injectable so that the unit tests need no real waiting.
 export async function applyChange(ed, configs, stage, verify, {
-  timeoutS = APPLY_TIMEOUT_S, settleMs = SETTLE_MS, sleep = ms => new Promise(r => setTimeout(r, ms)), now = () => performance.now(),
+  timeoutS = APPLY_TIMEOUT_S, settleMs = SETTLE_MS, sleep = pause, now = () => performance.now(),
 } = {}) {
   if (applying) throw new Error(t('Another configuration change is already in progress; wait for it to finish.'));
   applying = true;

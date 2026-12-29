@@ -22,7 +22,8 @@ import { uhttpdPanel } from './uhttpd.js';
 import { accessPanel, accessBusy } from './access.js';
 import { tasksPanel, tasksBusy } from './tasks.js';
 import { readUhttpd } from './uhttpd-model.js';
-import { extraChangesOf, extraCheckApplied, extraDraftFrom, extraPlan, extraProblems, normLf } from './extras-model.js';
+import { extraChangesOf, extraCheckApplied, extraDraftFrom, extraPlan, extraProblems } from './extras-model.js';
+import { normLf } from '../../core/filedraft.js';
 import { CONFIG, changesOf, checkApplied, currentValue, draftFrom, fmtDate, fmtOffset, fmtTime, isDirty, plan, problems, readSettings, ruleOf, zoneGroups } from './model.js';
 
 // The page's form covers both models: the system settings of model.js and the other sections of extras-model.js.

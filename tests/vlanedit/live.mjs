@@ -252,9 +252,10 @@ const bar = () => ({ isHidden: async () => await pendingBox().isHidden() && awai
 const saveBtn = () => {
   const button = pendingBox().locator('button:has-text("Save and apply")');
   const click = button.click.bind(button);
-  // A risky change (every VLAN warning) asks first.
+  // A risky change (every VLAN warning) asks first. An outcome already shown is marked, so that outcome() waits for this save's.
   button.click = async options => {
     await openBell();
+    await page.evaluate(() => { for (const n of document.querySelectorAll('.set-bar .set-outcome')) n.dataset.old = '1'; });
     await click(options);
     const apply = page.locator('dialog.fl-dialog[open] button:has-text("Apply the change")');
     if (await apply.count()) await apply.click();
@@ -277,7 +278,7 @@ const stateOf = async (vid, port) => (await selectOf(vid, port)).inputValue();
 // Saves a full-page screenshot named after `label`, when a screenshot folder is set.
 const shot = async label => { if (shots) await page.screenshot({ path: path.join(shots, `vlanedit-${label.replace(/\W+/g, '-')}.png`), fullPage: true }); };
 // Waits for the review banner to report the result of a save and returns its text.
-const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, .set-bar .set-outcome.bad').first(); await n.waitFor({ timeout: 20000 }); return (await n.innerText()).trim(); };
+const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok:not([data-old]), .set-bar .set-outcome.bad:not([data-old])').first(); await n.waitFor({ timeout: 20000 }); return (await n.innerText()).trim(); };
 // Clicks Refresh and gives the page a moment to redraw.
 const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(800); };
 // Opens the editor (the button of the card whose header says `name`) and waits for the matrix.

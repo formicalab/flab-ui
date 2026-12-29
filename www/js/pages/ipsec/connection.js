@@ -12,7 +12,7 @@ import { connTitle, encName, encDetail, hashName, hashDetail, kexName, kexDetail
 import { alg as chip, fold, levelBar, lifetime } from './parts.js';
 import { connectionDiagram } from './diagram.js';
 import { ikeActions, childAction } from './actions.js';
-import { openTool, toolboxAvailable } from '../index.js';
+import { installed, openTool } from '../index.js';
 import { isAnyTs } from './reach.js';
 
 // Helpers over the backend's security rating: the scored part with a given key (ike_enc, esp_pfs, ...),
@@ -103,7 +103,7 @@ function headCard(conn, onReload, bgp, data) {
   const r = conn.rating;
   const cfg = conn.config;
   const where = conn.ike ? `${conn.ike.local_host} ⇄ ${conn.ike.remote_host}` : `${cfg.local_addrs[0] ?? '%any'} ⇄ ${cfg.remote_addrs[0] ?? '%any'}`;
-  const peer = toolboxAvailable() ? remotePeerHost(conn) : null;
+  const peer = installed('toolbox') ? remotePeerHost(conn) : null;
   const bgpPeers = matchingBgpPeers(conn, bgp);
   const warnings = r.warnings.filter(w => !/Authenticated with a pre-shared key/i.test(w.text));
   const networks = data.prefixes.filter(p => p.carriers.includes(conn.key)).map(p => p.prefix);

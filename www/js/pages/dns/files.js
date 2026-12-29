@@ -4,6 +4,7 @@ import { AuthError, can, ubus } from '../../core/ubus.js';
 import { h, sleep } from '../../core/dom.js';
 import { badge, mono, muted } from '../../core/ui.js';
 import { codeEditor } from '../../core/codeeditor.js';
+import { lex } from '../../core/lex.js';
 import { checkProblems, fileChange, normLf } from '../../core/filedraft.js';
 import { t } from '../../core/i18n.js';
 
@@ -22,21 +23,8 @@ const LEXEMES = [
 
 // [[{ text, kind }]] per line; the tokens of a line, joined, are the line.
 export function highlightUnbound(text) {
-  return text.split('\n').map(line => {
-    const tokens = [];
-    for (let i = 0; i < line.length;) {
-      for (const [kind, re] of LEXEMES) {
-        re.lastIndex = i;
-        const m = re.exec(line);
-        if (!m?.[0]) continue;
-        const word = m[0];
-        tokens.push({ text: word, kind: kind === 'key' ? (SECTIONS.has(word.slice(0, -1)) ? 'type' : 'keyword') : kind });
-        i += word.length;
-        break;
-      }
-    }
-    return tokens;
-  });
+  return text.split('\n').map(line => lex(line, LEXEMES).map(({ kind, text: word }) =>
+    ({ text: word, kind: kind === 'key' ? (SECTIONS.has(word.slice(0, -1)) ? 'type' : 'keyword') : kind })));
 }
 
 // What a check result says about one file: [{ line, level, message }], errors of other files with their name.

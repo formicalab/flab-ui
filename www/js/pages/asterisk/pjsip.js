@@ -9,7 +9,7 @@ import { t, tn } from '../../core/i18n.js';
 import { CONTACT_TEXT, ENDPOINT_GROUPS, ROLE_TEXT, allContacts, contactKind, countdown, endpointKind, endpointNotes, fmtRtt, matchesEndpoint, registrationKind } from './pjsipmodel.js';
 import { acard, block, chip, chips, dataTable, dot, facts, wire } from './parts.js';
 import { go, rtt, state, visit } from './state.js';
-import { openTool, toolboxAvailable } from '../index.js';
+import { installed, openTool } from '../index.js';
 
 // One card per outbound registration.
 export function registrationCards(p) {
@@ -157,7 +157,7 @@ export function openEndpointDrawer(e) {
     e.contacts.length ? block('Contacts', facts(e.contacts.map(c => [c.status === 'Avail' ? 'Reachable' : (CONTACT_TEXT[c.status] ?? c.status), h('span', {}, mono(c.uri), ' ', muted(fmtRtt(c.rtt)))]), '16rem')) : null,
     e.identifies.length ? block('Identified by address', facts(e.identifies.map(i => [i.name, mono(i.matches.join(', '))]), '16rem')) : null,
     params);
-  const peerHost = toolboxAvailable() ? endpointTarget(e) : null;
+  const peerHost = installed('toolbox') ? endpointTarget(e) : null;
   const drawer = openDrawer({
     title: e.name, subtitle: `${t(ROLE_TEXT[e.role] ?? 'Endpoint')}${e.context ? ` · ${t('context {ctx}', { ctx: e.context })}` : ''}`, icon: icon('telephone'), body,
     footer: [

@@ -67,6 +67,9 @@ export const fmtLinkSpeed = mbit => (mbit >= 1000 ? `${+(mbit / 1000).toFixed(1)
 // Rate value with one decimal, or none for whole numbers ("12", "12.5").
 export const fmtRate = v => v == null ? '–' : Number.isInteger(v) ? String(v) : v.toFixed(1);
 
+// `s` cut to `n` characters, the last one an ellipsis; '' for a missing value.
+export const truncate = (s, n) => (s && s.length > n ? `${s.slice(0, n - 1)}…` : (s ?? ''));
+
 // Integer with locale thousands separators.
 export const fmtNum = n => n == null ? '–' : n.toLocaleString(appLocale());
 // Dotted IPv4 string to a number for sorting; -1 (sorts first) when the address is missing or not IPv4.

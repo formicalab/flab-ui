@@ -4,13 +4,13 @@
 // confirmed safe-only `upscmd` controls (beeper and battery self-test), and searchable raw NUT variables.
 import { h } from '../../core/dom.js';
 import { t, tn } from '../../core/i18n.js';
-import { AuthError, can, ubus } from '../../core/ubus.js';
-import { alert, badge, button, cardHead, datagrid, emptyState, healthBanner, mono, muted, spinner, statCard, statCards } from '../../core/ui.js';
+import { can, ubus } from '../../core/ubus.js';
+import { badge, button, cardHead, datagrid, emptyState, healthBanner, mono, muted, statCard, statCards } from '../../core/ui.js';
 import { pauseControl, searchControl } from '../../core/controls.js';
 import { createSections } from '../../core/sections.js';
-import { openDialog } from '../../core/modal.js';
+import { actionDialog } from '../../core/action.js';
 import { fmtDur } from '../../core/format.js';
-import { metricsAvailable, openMetric } from '../index.js';
+import { installed, openPage } from '../index.js';
 
 const state = { paused: false, section: null, q: '', reload: () => {} };
 
@@ -116,35 +116,21 @@ function summary(data) {
 // Confirms one safe instant command, runs it and shows upscmd's answer in the same dialog.
 function openCmdDialog(u, cmd) {
   const meta = SAFE_CMD_META[cmd];
-  const cancel = button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
-  const go = button(t(meta.label), meta.icon, async () => {
-    go.disabled = true;
-    cancel.disabled = true;
-    dialog.setBody(h('p', { className: 'mb-0' }, spinner(t('Working')), ` ${t(meta.label)}…`));
-    let reply = null, err = null;
-    try {
-      reply = await ubus('flab.ups', 'command', { target: u.target, cmd });
-    } catch (e) {
-      if (e instanceof AuthError) { dialog.close(); state.reload(); return; }
-      err = e.message;
-    }
-    const ok = reply?.ok === true;
-    dialog.setBody(alert(ok ? 'success' : 'danger', ok ? 'check-circle' : 'x-circle',
-      ok ? t('{action}: done.', { action: t(meta.label) }) : t('{action} failed.', { action: t(meta.label) }),
-      h('div', {},
-        reply?.output ? h('pre', { className: 'font-monospace small text-body bg-body-secondary rounded p-2 mt-2 mb-0 overflow-auto' }, reply.output) : null,
-        !ok ? h('div', { className: 'mt-2' }, err ?? (reply?.error ? t(reply.error) : t('No answer from the router.'))) : null),
-      null, { className: 'mb-0', role: 'status' }));
-    dialog.setFooter(button('Close', 'x-lg', () => dialog.close(), 'btn-outline-secondary'));
-    state.reload();
-  }, 'btn-primary');
-  const dialog = openDialog({
-    title: `${t(meta.label)} (${u.name})?`,
+  const action = t(meta.label);
+  actionDialog({
+    title: `${action} (${u.name})?`,
     body: h('div', {},
       h('p', {}, t(meta.desc)),
       h('p', { className: 'text-secondary small mb-0' }, t('Command:'), ' ', mono(`upscmd ${u.target} ${cmd}`))),
-    footer: [cancel, go],
-    staticBackdrop: true,
+    confirm: action,
+    icon: meta.icon,
+    run: async () => {
+      const reply = await ubus('flab.ups', 'command', { target: u.target, cmd });
+      if (reply?.ok === true) return { kind: 'ok', text: t('{action}: done.', { action }), output: reply.output };
+      return { kind: 'bad', text: `${t('{action} failed.', { action })} ${reply?.error ? t(reply.error) : t('No answer from the router.')}`, output: reply?.output };
+    },
+    onDone: () => state.reload(),
+    onExpired: () => state.reload(),
   });
 }
 
@@ -185,8 +171,8 @@ function unitCards(u, daemon) {
     const [label, kind] = CODE_DESC[code] ?? [code, ''];
     return badge(`${code} · ${t(label)}`, kind);
   });
-  const historyBtn = metricsAvailable()
-    ? button(t('History'), 'activity', () => openMetric(`nut-${u.name}`), 'btn-outline-secondary', { title: t('Open historical telemetry for this UPS') })
+  const historyBtn = installed('metrics')
+    ? button(t('History'), 'activity', () => openPage('metrics', `nut-${u.name}`), 'btn-outline-secondary', { title: t('Open historical telemetry for this UPS') })
     : null;
   const powerDetail = [
     u.load != null ? `${u.load}%` : null,
