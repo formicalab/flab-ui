@@ -178,8 +178,10 @@ check(err.diagnostics.log.length === 2 && /Link is Down/.test(err.diagnostics.lo
 check(port(net('n-errors'), use.cleanPort).diagnostics === undefined, 'other ports unaffected');
 
 console.log('== network: EEE, optical modules, cable test state (captured router) ==');
-check(base.ports.every(p => p.eee === null || (typeof p.eee.enabled === 'boolean' && typeof p.eee.active === 'boolean')), 'the EEE state is a pair of booleans, or absent when the PHY has none', JSON.stringify(base.ports.map(p => [p.name, p.eee])));
-check(base.ports.filter(p => !p.carrier).every(p => p.eee === null), 'a port without link is not asked for its EEE state');
+check(base.ports.every(p => p.eee === null || p.eee === false || (typeof p.eee.enabled === 'boolean' && typeof p.eee.active === 'boolean')), 'the EEE state is a pair of booleans, false when the driver has none or unknown', JSON.stringify(base.ports.map(p => [p.name, p.eee])));
+check(base.ports.filter(p => !p.carrier).every(p => !p.eee?.active), 'a port without link never has EEE active');
+const forced = port(net('n-forced'), use.B);
+check(forced.eee === false && JSON.stringify(forced.flow) === '["rx","tx"]', 'a driver without EEE is reported as such, and forced pause frames are listed', JSON.stringify([forced.eee, forced.flow]));
 check(base.ports.every(p => p.cable_test === null) && base.ports.every(p => p.sfp === null || typeof p.sfp.present === 'boolean'), 'nothing is known about cable tests until one has been tried, and a module is only reported for optical cages');
 check(base.ports.every(p => p.type !== 'swconfig') && base.switches.every(s => s.kind !== 'swconfig'), 'a DSA router has no swconfig switch (the swconfig command found nothing)');
 
@@ -232,6 +234,7 @@ check(!c4.ok && c4.supported === false && /does not support cable testing/.test(
 check(!c5.ok && c5.supported === null && /did not complete: something odd happened/.test(c5.error), 'output that is not a result is an error that quotes it');
 const refused = [['conduit', /internal link/, board.conduits[0]], ['bridge', /not a physical/, expect.bridge], ['unknown', /not a physical/, 'nosuch'], ['injection', /not valid/, null], ['newline', /not valid/, null], ['number', /not valid/, null], ['none', /not valid/, null]];
 check(refused.every(([id, re, name]) => cab[id].ok === false && re.test(cab[id].error) && cab[id].port === name && !cab[id].pairs), 'the SoC link, a bridge, an unknown name, a name with shell characters or a line break and missing or wrongly typed arguments are refused before any command (each has a fixture that would read intact), and an invalid name is not echoed', JSON.stringify(refused.map(([id]) => cab[id])));
+check(cab.restart.ok && cab.restart.port === use.cable[0] && !cab['restart-conduit'].ok && /internal link/.test(cab['restart-conduit'].error), 'a port is restarted and the SoC link is not', JSON.stringify([cab.restart, cab['restart-conduit']]));
 
 console.log('== radio: base (real captured state) ==');
 const rb = rad('base');
@@ -313,7 +316,8 @@ check(/WPA3/.test(mn.security) && mn.encryption === 'sae', 'security label from 
 check(mn.live?.channel > 0 && mn.live.freq > 0 && mn.live.width > 0, 'channel and width of the mesh interface', JSON.stringify(mn.live));
 check(mn.peers.length >= 1 && mn.peers.every(p => /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(p.mac) && typeof p.plink === 'string'), 'peers parsed with MAC and link state', JSON.stringify(mn.peers.map(p => [p.mac, p.plink])));
 const p0 = mn.peers[0];
-check(p0.plink === 'ESTAB' && typeof p0.signal === 'number' && p0.tx_rate?.mbit > 0 && p0.rx_rate?.mbit > 0 && typeof p0.airtime_metric === 'number' && typeof p0.connected_s === 'number', 'peer link quality: signal, bit rates, airtime metric, connected time', JSON.stringify(p0));
+// The kernel reports no receive rate for a peer that has sent no data, such as an idle or weak mesh link.
+check(p0.plink === 'ESTAB' && typeof p0.signal === 'number' && p0.tx_rate?.mbit > 0 && (p0.rx_rate == null || p0.rx_rate.mbit > 0) && typeof p0.airtime_metric === 'number' && typeof p0.connected_s === 'number', 'peer link quality: signal, bit rates, airtime metric, connected time', JSON.stringify(p0));
 check(typeof p0.rx_bytes === 'number' && typeof p0.tx_retries === 'number' && typeof p0.tx_failed === 'number', 'peer counters');
 check(Array.isArray(mn.paths) && mn.paths.every(p => /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(p.dest) && Array.isArray(p.flags)), 'mesh paths parsed');
 check(mn.params.mesh_fwding === '1' && mn.params.mesh_ttl && mn.params.mesh_hwmp_rootmode != null, 'mesh parameters read', JSON.stringify(mn.params));

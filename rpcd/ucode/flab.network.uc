@@ -4,6 +4,7 @@
 //   ubus call flab.network status
 //   ubus call flab.network config   (the editable part of /etc/config/network, recognized secret options omitted)
 //   ubus call flab.network cable_test '{"port":"lan1"}'   (on request: it can drop the link for a few seconds)
+//   ubus call flab.network port_restart '{"port":"lan1"}'   (on request: the link drops and is negotiated anew)
 //
 // Everything is discovered at run time (nothing is hard-coded to this router's port names), so a changed
 // board layout, a new bridge or a new VLAN device shows up on the next poll.
@@ -138,7 +139,8 @@ function device_view(name, d) {
 		partner_max,
 		// Linked below what both ends can do: bad cable, a failing pair or a forced setting.
 		downshifted: carrier && speed != null && max_speed != null && partner_max != null && speed < (partner_max < max_speed ? partner_max : max_speed),
-		flow: d['flow-control']?.negotiated ?? [],
+		// Pause frames in use: what was negotiated, or what was forced (netifd reports `selected` when pause negotiation is off).
+		flow: d['flow-control']?.negotiated ?? d['flow-control']?.selected ?? [],
 		carrier_changes: num(sys(name, 'carrier_changes')),
 		// Every counter netifd reports: the page picks what it needs, and the error breakdown shows the non-zero ones.
 		stats: d.statistics ?? {},
@@ -602,10 +604,13 @@ function diagnostics(name, stats, lines) {
 
 //#region EEE, optical modules, cable test
 
-// Energy-Efficient Ethernet state of port `name` from `ethtool --show-eee`: { enabled, active }, or null when the PHY or
-// driver has no EEE.
+// Energy-Efficient Ethernet state of port `name` from `ethtool --show-eee`: { enabled, active }; false when the driver or PHY says it has none, null when unknown (no
+// ethtool). Without "2>/dev/null": the refusal is on stderr.
 function eee_view(name) {
-	let m = match(run(`ethtool --show-eee ${name} 2>/dev/null`) ?? '', /EEE status: ([a-z]+)( - ([a-z]+))?/);
+	let out = run(`ethtool --show-eee ${name}`) ?? '';
+	if (match(out, /Not supported/))
+		return false;
+	let m = match(out, /EEE status: ([a-z]+)( - ([a-z]+))?/);
 	return m ? { enabled: m[1] == 'enabled', active: m[3] == 'active' } : null;
 }
 
@@ -680,25 +685,33 @@ function sfp_candidate(hw) {
 // memory of a `supported: false` reply (www/js/pages/network/cable.js).
 let cable_unsupported = {};
 
+// { device } with the netifd status of `port` when it is a physical Ethernet port the router can act on, else { error }: a bridge, a VLAN device, the SoC MAC that
+// feeds a switch or a name that does not exist is refused before a command is built.
+function physical_port(port) {
+	if (type(port) != 'string' || !safe_ifname(port))
+		return { error: 'The port name is not valid.' };
+	let devices = ubus_call(connect(), 'network.device', 'status', {}) ?? {};
+	let d = devices[port];
+	if (!d || !d.present || (d.devtype != 'dsa' && d.devtype != 'ethernet'))
+		return { error: 'That is not a physical Ethernet port.' };
+	for (let n, other in devices)
+		if (other.conduit == port)
+			return { error: 'That is the internal link to the switch, not a cable.' };
+	return { device: d };
+}
+
 // The reply of `cable_test`: runs `ethtool --cable-test` on one physical port and returns the result of each of the four
-// pairs. A PHY that supports it drops the link for a few seconds, so this is only called on request. Anything that is not a
-// physical Ethernet port (a bridge, a VLAN device, the SoC MAC that feeds a switch) is refused before a command is built. The
-// exec helper stops the command after its own 20-second limit, whatever the `timeout` in the command line says.
+// pairs. A PHY that supports it drops the link for a few seconds, so this is only called on request. Only a port that
+// physical_port() accepts is tested. The exec helper stops the command after its own 20-second limit, whatever the `timeout`
+// in the command line says.
 //   { ok, port, pairs: [{ pair, code, length_m }] } or { ok: false, port, supported, error, key?, vars? }
 function cable_test(request) {
 	let port = request?.args?.port;
 	// `key` and `vars` let the page translate a message that embeds a value.
 	let fail = (error, supported, key, vars) => ({ ok: false, port: type(port) == 'string' && safe_ifname(port) ? port : null, supported, error, ...(key ? { key, vars } : {}) });
-	if (type(port) != 'string' || !safe_ifname(port))
-		return fail('The port name is not valid.', null);
-	let conn = connect();
-	let devices = ubus_call(conn, 'network.device', 'status', {}) ?? {};
-	let d = devices[port];
-	if (!d || !d.present || (d.devtype != 'dsa' && d.devtype != 'ethernet'))
-		return fail('That is not a physical Ethernet port.', null);
-	for (let n, other in devices)
-		if (other.conduit == port)
-			return fail('That is the internal link to the switch, not a cable.', null);
+	let found = physical_port(port);
+	if (found.error)
+		return fail(found.error, null);
 	if (cable_unsupported[port])
 		return fail('The PHY driver of this port does not support cable testing.', false);
 
@@ -734,6 +747,25 @@ function cable_test(request) {
 		return fail(`The test did not complete: ${detail}`, null, 'The test did not complete: {detail}', { detail });
 	}
 	return { ok: true, port, supported: true, pairs: map(sort(keys(pairs)), (k) => pairs[k]) };
+}
+//#endregion
+
+//#region Restarting a port
+
+// The reply of `port_restart`: takes one physical port down and, three seconds later, up again, which restarts its PHY and negotiates the link anew. Everything on the port
+// is cut off meanwhile, so it only runs on request. Both commands are one shell line, so the port comes back even when the caller's own connection went through it.
+//   { ok, port } or { ok: false, port, error }
+function port_restart(request) {
+	let port = request?.args?.port;
+	let found = physical_port(port);
+	let fail = error => ({ ok: false, port: type(port) == 'string' && safe_ifname(port) ? port : null, error });
+	if (found.error)
+		return fail(found.error);
+	if (!found.device.up)
+		return fail('The port is disabled.');
+	if (!command_result(`ip link set dev ${port} down && { sleep 3; ip link set dev ${port} up; }`).ok)
+		return fail('The port could not be restarted.');
+	return { ok: true, port };
 }
 //#endregion
 
@@ -945,11 +977,11 @@ function dhcp_services() {
 
 // { key, hardware, eee } of port `name`, from `cache` while its link has not changed since they were read (the kernel counts
 // every carrier change, and a new netdev gets a new index): driver, PHY, wiring and EEE, which ethtool and sysfs take
-// hundreds of milliseconds to tell. Sets cache.changed when it had to read them.
+// hundreds of milliseconds to tell. A port that is down is not asked for EEE: its PHY is not attached. Sets cache.changed when it had to read them.
 function port_facts(name, d, carrier, cache) {
-	let key = `${sys(name, 'ifindex')}:${sys(name, 'carrier_changes')}:${carrier}`;
+	let key = `${sys(name, 'ifindex')}:${sys(name, 'carrier_changes')}:${carrier}:${d.up}`;
 	if (cache.ports[name]?.key != key) {
-		cache.ports[name] = { key, hardware: hardware(name, d), eee: carrier ? eee_view(name) : null };
+		cache.ports[name] = { key, hardware: hardware(name, d), eee: d.up ? eee_view(name) : null };
 		cache.changed = true;
 	}
 	return cache.ports[name];
@@ -1197,7 +1229,7 @@ function rdns_lookup(request) {
 
 // rpcd registration: ubus object flab.network. `status` takes no arguments; `clients` reports learned Ethernet devices;
 // `config` returns the editable part of the network config without secrets; `oui` resolves one MAC vendor on demand;
-// `rdns` resolves up to 10 peer IP hostnames on demand; `cable_test` runs one cable test on request.
+// `rdns` resolves up to 10 peer IP hostnames on demand; `cable_test` runs one cable test and `port_restart` restarts one port, both on request.
 return deferred({
 	'flab.network': {
 		// Ports, bridges, VLANs and switch wiring.
@@ -1212,5 +1244,7 @@ return deferred({
 		rdns: { args: { ips: [] }, call: rdns_lookup },
 		// Cable test of one physical port.
 		cable_test: { args: { port: '' }, write: true, call: cable_test },
+		// Down and up again of one physical port.
+		port_restart: { args: { port: '' }, write: true, call: port_restart },
 	},
 });

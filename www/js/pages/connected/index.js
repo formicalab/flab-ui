@@ -4,7 +4,8 @@
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { ubus, optional } from '../../core/ubus.js';
-import { alert, badge, button, cardHead, emptyState, muted, sortHead, statCard, statCards, SECURITY_KIND, SIGNAL_KIND } from '../../core/ui.js';
+import { alert, badge, button, cardHead, emptyState, muted, sortHead, statCard, statCards, BAND_COLOR, BAND_LABEL, ratingBadge, SECURITY_KIND, SIGNAL_KIND, wifiGeneration, wifiRates, wifiSecurityDetails, wifiStandardName } from '../../core/ui.js';
+import { openWifiGuide } from '../../core/wifiguide.js';
 import { copyValue } from '../../core/clipboard.js';
 import { searchControl, selectControl } from '../../core/controls.js';
 import { fmtBytes, fmtDur, fmtLinkSpeed, ipNum } from '../../core/format.js';
@@ -79,14 +80,12 @@ function shown(d) {
   if (state.radio === 'wifi' && d.kind !== 'wifi') return false;
   if (!['all', 'wired', 'wifi'].includes(state.radio) && d.radio?.name !== state.radio) return false;
   if (!state.q) return true;
-  const hay = [d.name, d.mac, d.ipv4, ...d.ipv6, ...d.ipv6_prefixes, d.port, d.bridge, d.iface?.ssid, d.radio?.name, d.radio?.band, d.security, d.akm, d.cipher, d.standard].filter(Boolean).join(' ').toLowerCase();
+  const hay = [d.name, d.mac, d.ipv4, ...d.ipv6, ...d.ipv6_prefixes, d.port, d.bridge, d.iface?.ssid, d.radio?.name, BAND_LABEL[d.radio?.band], d.radio?.band, d.security, d.akm, d.cipher, d.standard, wifiGeneration(d.standard, d.radio?.band)].filter(Boolean).join(' ').toLowerCase();
   return state.q.toLowerCase().split(/\s+/).every(t => hay.includes(t));
 }
 
-// The color of a band's badge, by its label.
-const BAND_COLOR = { '2.4 GHz': 'orange', '5 GHz': 'azure', '6 GHz': 'purple' };
 // `r` is the device's radio ({ name, band }); an unknown band is gray.
-const bandBadge = r => h('span', { className: `badge bg-${BAND_COLOR[r.band] ?? 'secondary'}-lt text-nowrap` }, `${r.name} · ${r.band ?? '?'}`);
+const bandBadge = r => h('span', { className: `badge bg-${BAND_COLOR[r.band] ?? 'secondary'}-lt text-nowrap` }, `${r.name} · ${BAND_LABEL[r.band] ?? r.band ?? '?'}`);
 
 // The cell of a device, as in Tabler's users table: an avatar (azure for Wi-Fi) and the name over its MAC address.
 const deviceCell = d => h('div', { className: 'd-flex py-1 align-items-center' },
@@ -102,14 +101,18 @@ const COLS = [
     d.ipv6.length || d.ipv6_prefixes.length ? h('div', { className: 'text-secondary small', title: [...d.ipv6, ...d.ipv6_prefixes].join('\n') },
       [d.ipv6.length ? `${d.ipv6.length} IPv6` : null, d.ipv6_prefixes.length ? tn('{n} prefix', '{n} prefixes', d.ipv6_prefixes.length) : null].filter(Boolean).join(' · ')) : null) },
   { key: 'via', label: 'Connected through', sort: d => (d.kind === 'wifi' ? `1 ${d.radio.name}` : `0 ${d.port}`), cell: d => (d.kind === 'wifi'
-    ? h('div', {}, bandBadge(d.radio), h('div', { className: 'text-secondary small text-truncate', style: 'max-width: 14rem' }, d.iface.ssid || t('hidden network')))
+    ? h('div', {}, bandBadge(d.radio), h('div', { className: 'text-secondary small text-truncate', style: 'max-width: 14rem' }, `${d.iface.ssid || t('hidden network')} · ch ${d.radio.channel ?? '?'}`))
     : h('div', {}, h('span', { className: 'badge bg-secondary-lt text-uppercase' }, d.port), h('div', { className: 'text-secondary small' }, d.bridge ?? ''))) },
   { key: 'link', label: 'Link', sort: d => (d.kind === 'wifi' ? d.signal ?? -999 : -1000), cell: d => (d.kind === 'wifi'
-    ? h('div', { className: 'num' }, signalMeter(d.signal), h('div', { className: 'text-secondary small' }, [d.standard, d.width ? `${d.width} MHz` : null].filter(Boolean).join(' · ') || t('unknown')))
+    ? h('div', { className: 'num' }, signalMeter(d.signal), h('div', { className: 'text-secondary small text-nowrap' }, [wifiStandardName(d.standard, d.radio.band), d.width ? `${d.width} MHz` : null].filter(Boolean).join(' · ') || t('unknown')),
+      wifiRates(d) ? h('div', { className: 'text-secondary small text-nowrap', title: t('Link rate to the device (↓) and from it (↑)') }, wifiRates(d)) : null)
     : h('div', { className: 'num' }, d.speed == null ? muted('link unavailable') : fmtLinkSpeed(d.speed), d.duplex ? h('div', { className: 'text-secondary small' }, t('{duplex} duplex', { duplex: d.duplex })) : null)) },
-  { key: 'security', label: 'Security', sort: d => d.security ?? '', cell: d => (d.kind === 'wifi' && d.security ? badge(d.security, SECURITY_KIND(d.security)) : muted('–')) },
+  { key: 'security', label: 'Security', sort: d => d.security ?? '', cell: d => (d.kind === 'wifi' && d.security
+    ? h('div', {}, badge(d.security, SECURITY_KIND(d.security)), h('div', { className: 'text-secondary small', title: t('Authentication (AKM), cipher, SAE group and protected management frames (PMF)') }, wifiSecurityDetails(d)))
+    : muted('–')) },
+  { key: 'score', label: 'Score', sort: d => d.rating?.score ?? -1, cell: d => (d.rating ? ratingBadge(d.rating) : muted('–')) },
   { key: 'session', label: 'Connected', sort: d => d.connected ?? -1, cell: d => (d.kind === 'wifi' && d.connected != null
-    ? h('div', { className: 'num' }, fmtDur(d.connected), h('div', { className: 'text-secondary small text-nowrap' }, `↓ ${fmtBytes(d.rx_bytes)} ↑ ${fmtBytes(d.tx_bytes)}`)) : muted('–')) },
+    ? h('div', { className: 'num' }, fmtDur(d.connected), h('div', { className: 'text-secondary small text-nowrap', title: t('Traffic to the device (↓) and from it (↑)') }, `↓ ${fmtBytes(d.tx_bytes)} ↑ ${fmtBytes(d.rx_bytes)}`)) : muted('–')) },
 ];
 
 // Copy of `list` ordered by the active column of `state.sort` (dir 1 ascending, -1 descending).
@@ -181,7 +184,7 @@ export const connected = {
 
   // The selector follows radios that appear or disappear.
   update(data) {
-    radioSelect?.setOptions([['all', 'All devices'], ['wired', 'Ethernet'], ['wifi', 'All Wi-Fi'], ...(data.clients?.radios ?? []).map(r => [r.name, `${r.name} (${r.band ?? '?'})`])]);
+    radioSelect?.setOptions([['all', 'All devices'], ['wired', 'Ethernet'], ['wifi', 'All Wi-Fi'], ...(data.clients?.radios ?? []).map(r => [r.name, `${r.name} (${BAND_LABEL[r.band] ?? r.band ?? '?'})`])]);
     if (radioSelect) radioSelect.node.value = state.radio;
     const box = filters?.querySelector('input');
     if (box) box.value = state.q;
@@ -198,7 +201,7 @@ export const connected = {
     const signals = wifi.map(d => d.signal).filter(s => s != null);
     const avg = signals.length ? Math.round(signals.reduce((a, b) => a + b, 0) / signals.length) : null;
     const wpa3 = wifi.filter(d => /WPA3|OWE/.test(d.security)).length;
-    const perBand = (all ?? []).map(r => t('{n} on {band}', { n: wifi.filter(d => d.radio.name === r.name).length, band: r.band ?? r.name })).join(' · ');
+    const perBand = (all ?? []).map(r => t('{n} on {band}', { n: wifi.filter(d => d.radio.name === r.name).length, band: BAND_LABEL[r.band] ?? r.band ?? r.name })).join(' · ');
     const summary = statCards(
       statCard('Connected devices', devices.length, t('{wifi} wireless · {wired} Ethernet', { wifi: wifi.length, wired: wired.length }), { iconName: 'laptop', tone: 'primary' }),
       statCard('Wi-Fi', wifi.length, perBand || 'no radio', { iconName: 'wifi', tone: 'azure' }),
@@ -213,8 +216,10 @@ export const connected = {
     const only = state.iface ? alert('info', 'info-circle', null, t('Showing only the devices of {iface}.', { iface: state.iface }),
       button('Show all', 'x-lg', () => { state.iface = null; rerender(); })) : null;
     const count = badge(list.length === devices.length ? String(devices.length) : t('{shown} of {total}', { shown: list.length, total: devices.length }), 'info');
+    const guide = wifi.length ? button('Wi-Fi guide', 'info-circle', () => openWifiGuide(data.clients.scoring), 'btn-outline-secondary', { title: 'What the Wi-Fi names mean and how the security score is computed' }) : null;
     const tools = h('div', { className: 'cc-toolbar d-flex flex-wrap align-items-center justify-content-between gap-2' },
-      h('div', { className: 'text-secondary' }, t('Click a device to see its addresses, link and security. A device on a port can be behind a switch attached to it.')), filters);
+      h('div', { className: 'text-secondary' }, t('Click a device to see its addresses, link and security. A device on a port can be behind a switch attached to it.')),
+      h('div', { className: 'd-flex flex-wrap align-items-center gap-2' }, guide, filters));
     const body = list.length
       ? h('div', { className: 'card cc-card' }, cardHead({ iconName: 'laptop', title: 'Devices', end: count }), deviceTable(list))
       : emptyState(devices.length ? 'No matching devices' : 'No device is connected', devices.length ? button('Clear filters', 'x-lg', () => {

@@ -91,6 +91,7 @@ flab-ui/
         dom.js               h() and svgEl() builders, byId(), sleep(), onEnter(), onActivate(), disposeWidgets()
         format.js, ip.js, rates.js, prefs.js, i18n.js, theme.js, icons.js, login.js, freshness.js, download.js, clipboard.js, qr.js
         stations.js          Wi-Fi traffic from the stations' byte counters (WED)
+        wifiguide.js         The Wi-Fi guide dialog: generations, security terms and how the client score is computed
         packets.js, path.js  Moving packet dots; a packet's path drawn as stops and lines
       pages/
         index.js             Page registry and page contract (read this first)

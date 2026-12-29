@@ -3,19 +3,12 @@
 // the header of the radio's card carries the summary line (hardwareSummary). The data is the flab.radio status: `hardware` (iwinfo and sysfs), `standards`, `antennas`, `channels` and `caps` (iw phy info; a router
 // with an older plugin has no `caps`, and the facts that come from it are left out).
 import { h } from '../../core/dom.js';
-import { badge, datagrid, datagridItem, muted } from '../../core/ui.js';
+import { badge, datagrid, datagridItem, muted, wifiGeneration } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
 import { chipName } from './parts.js';
 
-// The marketing name of each standard the phy advertises.
-const GENERATION = { '802.11n': 'Wi-Fi 4', '802.11ac': 'Wi-Fi 5', '802.11ax': 'Wi-Fi 6', '802.11be': 'Wi-Fi 7' };
-
-// The newest generation of a radio, in words: "Wi-Fi 6" (Wi-Fi 6E in the 6 GHz band), or '' when the phy lists none.
-function generation(r) {
-  const top = [...(r.standards ?? [])].reverse().find(s => GENERATION[s]);
-  if (!top) return '';
-  return top === '802.11ax' && r.band === '6g' ? 'Wi-Fi 6E' : GENERATION[top];
-}
+// The newest generation of a radio, in words, or '' when the phy lists none.
+const generation = r => [...(r.standards ?? [])].reverse().map(s => wifiGeneration(s, r.band)).find(Boolean) ?? '';
 
 // The roles an iw interface mode stands for; the modes that are not a role of this page (VLAN and P2P modes) are left out.
 const ROLES = { AP: 'access point', managed: 'client', 'mesh point': 'mesh', monitor: 'monitor', IBSS: 'ad hoc' };

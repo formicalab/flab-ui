@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.36 - 2026-12-29
+
+### Wi-Fi Details at a Glance, and Port Actions in One Place
+
+- **Connected devices:** each Wi-Fi client shows its Wi-Fi generation and standard (such as *Wi-Fi 7 (802.11be)*), channel, link rates, authentication, cipher, SAE group and protected management frames, and a sortable security score.
+- **Wi-Fi guide:** a new dialog explains the Wi-Fi generations, the security terms and how the score is computed. The device drawer shows each score as the sum of its parts.
+- **Ethernet ports:**
+  - A port's side panel holds its actions: **Acknowledge** clears its warnings, **Cable test** (now in the panel) and the new **Restart port**.
+  - The link column shows tags for pause frames and EEE when they are on, including forced pause frames.
+  - The EEE checkbox is disabled on ports whose driver does not support it.
+- **Fixes:**
+  - Wi-Fi 7 clients were shown as Wi-Fi 6 with the wrong security score.
+  - Wi-Fi traffic arrows were swapped: ↓ now means towards the device.
+  - The band badges of the connected devices have their colors.
+  - A bad frame counted as two errors.
+  - Unticked checkboxes no longer look disabled.
+
+After upgrading, sign out and in again to see **Restart port**.
+
 ## 0.2.35 - 2026-12-29
 
 ### One Home Network Section, and a Leaner Codebase

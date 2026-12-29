@@ -29,6 +29,9 @@ export function interfaceField(ctx, s, f) {
 
 // The device field `f` for a device entry, with the choices of a base device.
 export function deviceField(ctx, d, f) {
+  // A port whose driver has no EEE: the setting is shown but cannot be changed.
+  if (f.key === 'eee' && ctx.live.net?.ports?.find(p => p.name === d.name.trim())?.eee === false)
+    return { ...f, unsupported: true, hint: 'The driver of this port cannot change Energy-Efficient Ethernet.' };
   if (f.dynamic !== 'parents') return f;
   const choices = deviceChoices(ctx.base, ctx.draft).filter(c => c.name !== d.name.trim());
   return { ...f, options: choices.map(c => c.name), labels: Object.fromEntries(choices.map(c => [c.name, `${c.name} · ${c.label}`])) };
@@ -41,7 +44,8 @@ export function controlFor(ctx, f, name, values, disabled, onSet) {
     id: name,
     get: () => values[idOf(f)],
     set: v => { onSet ? onSet(v) : (values[idOf(f)] = v); if (REDRAWS.has(idOf(f))) queueMicrotask(() => ctx.redraw()); },
-    disabled: !ctx.canEdit || disabled,
+    // A setting the driver does not support cannot be changed.
+    disabled: !ctx.canEdit || disabled || Boolean(f.unsupported),
     touched: ctx.touched,
     redraw: ctx.redraw,
     register: (el, index) => { if (index == null) ctx.inputs[name] = el; else (ctx.inputs[name] ??= [])[index] = el; },

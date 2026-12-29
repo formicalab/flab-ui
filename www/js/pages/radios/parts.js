@@ -4,7 +4,7 @@
 // counters (airtime, bytes) are turned into rates here, so what is shown follows channel changes, DFS events and interfaces coming and going. Tabler components
 // only: card header, datagrid, badges, progress bars and the sparkline.
 import { h } from '../../core/dom.js';
-import { badge, datagrid, datagridItem, trend, muted } from '../../core/ui.js';
+import { BAND_COLOR, BAND_LABEL, badge, datagrid, datagridItem, trend, muted } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
 import { createTracker, latest } from '../../core/rates.js';
 import { stationTotals } from '../../core/stations.js';
@@ -15,10 +15,8 @@ export const tracker = createTracker();
 // Running totals of the stations' counters, for the interfaces whose own counters miss offloaded traffic (WED).
 const stationSums = new Map();
 
-// Band code from the radio plugin -> label.
-const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
 // Band label of a radio, derived from the live frequency (MHz) when the band code is unknown.
-export const bandOf = r => BAND[r.band] ?? (r.live?.freq ? `${(r.live.freq / 1000).toFixed(1)} GHz` : '–');
+export const bandOf = r => BAND_LABEL[r.band] ?? (r.live?.freq ? `${(r.live.freq / 1000).toFixed(1)} GHz` : '–');
 
 // The frequency is part of the key: airtime counters restart when the radio changes channel.
 const airKey = r => `air:${r.name}:${r.survey?.freq}`;
@@ -99,7 +97,6 @@ export function hardwareText(r) {
 }
 
 // Tabler's gradient color of a radio's card, one per band (a disabled radio has none): the band is what tells the radios apart at a glance.
-const BAND_COLOR = { '2g': 'orange', '5g': 'azure', '6g': 'purple', '60g': 'indigo' };
 // null for a disabled radio; an unknown band is azure.
 export const bandColor = r => (r.enabled ? BAND_COLOR[r.band] ?? 'azure' : null);
 

@@ -143,11 +143,15 @@ const scenarios = {
   }),
   daemondown: f => ({ ...f, 'swanctl_stats_raw.txt': '' }),
   unconfigured: f => ({ ...f, 'swanctl_stats_raw.txt': '', 'uci_ipsec.json': JSON.stringify({ values: {} }) }),
-  // names[0]: a hybrid exchange, the classical group plus post-quantum ML-KEM, on the IKE SA and its child SA.
+  // names[0]: a hybrid exchange, the classical group plus post-quantum ML-KEM, on the IKE SA and its child SA. The child SA is written as a rekeyed one: the captured
+  // one may still be the initial IKE_AUTH child, which has no group of its own.
   hybrid: f => ({
     ...f,
-    'swanctl_list_sas_raw.txt': replaceEvent(f['swanctl_list_sas_raw.txt'], names[0], 'list-sa',
-      l => l.replace(/dh-group=(\w+)/g, 'dh-group=$1 ake1=ML_KEM_768')),
+    'swanctl_list_sas_raw.txt': replaceEvent(f['swanctl_list_sas_raw.txt'], names[0], 'list-sa', l => {
+      const idx = l.indexOf('child-sas {');
+      return l.slice(0, idx).replace(/dh-group=(\w+)/g, 'dh-group=$1 ake1=ML_KEM_768')
+        + l.slice(idx).replace(/\s+dh-group=\S+/g, '').replace(/(spi-out=[0-9a-f]+)/i, '$1 dh-group=ECP_384 ake1=ML_KEM_768');
+    }),
   }),
 };
 

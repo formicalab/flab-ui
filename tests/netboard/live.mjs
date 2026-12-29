@@ -176,6 +176,24 @@ check((await page.locator('select.cmd-view').evaluate(s => s.selectedOptions[0]?
 check(await page.locator('.fl-summary .tile').count() === 5 && /Ethernet/.test(await page.locator('.fl-summary').innerText()) && await page.locator('.cc-table tbody tr').count() >= 1, 'it has its stat cards (devices, Wi-Fi, Ethernet, signal, WPA3) over the table of Wi-Fi and Ethernet devices');
 check(await page.locator('.cc-toolbar .search').isVisible() && await page.locator('.cc-toolbar select[title="Show"]').isVisible() && await page.locator('.cc-toolbar select[title="Show"] option').count() >= 2 && await page.locator('.cmdbar .search').count() === 0, 'the filter and the selector are in the content, over the table');
 check(await page.locator('.nb-settings').isHidden() && await page.locator('select.nb-density').isHidden(), 'the board\'s command bar controls go away with the view');
+const wifiRow = page.locator('.cc-table tbody tr', { hasText: '802.11' }).first();
+if (await wifiRow.count()) {
+  check(/Wi-Fi (4|5|6E?|7) \(802\.11\w+\)/.test(await wifiRow.innerText()), 'a Wi-Fi client says its generation and its standard', await wifiRow.innerText());
+  await page.getByRole('button', { name: 'Wi-Fi guide' }).click();
+  check(await page.locator('dialog.fl-dialog table').count() === 5 && /FT-SAE-EXT[\s\S]*GCMP-256/.test(await page.locator('dialog.fl-dialog').innerText()), 'the Wi-Fi guide explains the generations, the four parts of the score and their points');
+  await page.keyboard.press('Escape');
+  await wifiRow.locator('.cc-details-btn').click();
+  const item = page.locator('.fl-drawer.show .datagrid-item', { hasText: 'Security score' });
+  await item.waitFor({ timeout: 10000 });
+  const text = await item.innerText();
+  const total = Number(/· (\d+)/.exec(text)?.[1]);
+  const parts = /: (\d+)\*? \+ (\d+)\*? \+ (\d+)\*? \+ (\d+)\*?/.exec(text);
+  check(parts !== null && parts.slice(1).reduce((n, p) => n + Number(p), 0) === total, 'the drawer breaks the score into parts that add up to it', text);
+  await item.getByRole('button', { name: 'Wi-Fi guide' }).click();
+  await page.keyboard.press('Escape');
+  check(await page.locator('dialog.fl-dialog').count() === 0 && await page.locator('.fl-drawer.show').count() === 1, 'the guide opens over the drawer, and Escape closes only the guide');
+  await page.keyboard.press('Escape');
+}
 await page.locator('.cc-table tbody tr').first().click();
 await page.waitForSelector('.fl-drawer.show .fl-drawer-body .subheader', { timeout: 10000 });
 check(await page.locator('.fl-drawer .fl-drawer-body .subheader').count() >= 2 && await page.locator('.fl-drawer details, .fl-drawer .accordion').count() === 0, 'a device opens in the shared drawer with its parts under headings and no fold');

@@ -13,9 +13,9 @@ const baseline = new Map();
 // Cumulative byte counters of a device, the input of the rate tracker.
 const COUNTERS = d => ({ rx: d.stats?.rx_bytes, tx: d.stats?.tx_bytes });
 
-// Cumulative error and drop totals from the kernel counters (receive + transmit; CRC errors are added to
-// the errors total).
-export const errorsOf = d => (d.stats?.rx_errors ?? 0) + (d.stats?.tx_errors ?? 0) + (d.stats?.rx_crc_errors ?? 0);
+// Cumulative error and drop totals from the kernel counters (receive + transmit). rx_errors includes the CRC errors, so
+// they are not added again; a driver that counts them only as CRC errors is still covered.
+export const errorsOf = d => Math.max(d.stats?.rx_errors ?? 0, d.stats?.rx_crc_errors ?? 0) + (d.stats?.tx_errors ?? 0);
 // Cumulative dropped packets (receive + transmit) of a device.
 export const dropsOf = d => (d.stats?.rx_dropped ?? 0) + (d.stats?.tx_dropped ?? 0);
 
@@ -45,6 +45,8 @@ export function traffic(name) {
 export const newFlaps = d => Math.max(0, (d.carrier_changes ?? 0) - (baseline.get(d.name)?.flaps ?? d.carrier_changes ?? 0));
 // Errors accumulated since the baseline was taken.
 export const newErrors = d => Math.max(0, errorsOf(d) - (baseline.get(d.name)?.errors ?? errorsOf(d)));
+// Acknowledges a device's warnings: link changes and errors count again from now.
+export const acknowledge = d => { baseline.set(d.name, { flaps: d.carrier_changes ?? 0, errors: errorsOf(d) }); };
 
 // A link speed in Mbit/s as "100 Mbit/s" or "2.5 Gbit/s"; "–" when the link has none.
 export const fmtSpeed = mbit => (mbit == null ? '–' : fmtLinkSpeed(mbit));
@@ -177,6 +179,14 @@ function sfpLines(sfp) {
   return [[t('Module'), what || t('inserted')], optics ? [t('Optics'), optics] : null];
 }
 
+// What changed on port `p` since the baseline (the browser page load or the last Acknowledge), as findings.
+export function changeFindings(p) {
+  const out = [];
+  if (newFlaps(p)) out.push({ level: 'warn', text: tn('{port} changed link state {n} time since this page was opened.', '{port} changed link state {n} times since this page was opened.', newFlaps(p), { port: p.name }) });
+  if (newErrors(p)) out.push({ level: 'bad', text: tn('{port} logged {n} new error since this page was opened.', '{port} logged {n} new errors since this page was opened.', newErrors(p), { port: p.name }) });
+  return out;
+}
+
 // Problems worth surfacing immediately, computed from the current poll plus what changed since opening: a downshifted link,
 // link flaps and new errors, optical module alarms, and a busy link between a switch and the SoC.
 export function portFindings(net) {
@@ -186,10 +196,9 @@ export function portFindings(net) {
       const vars = { port: p.name, speed: fmtSpeed(p.speed), both: fmtSpeed(Math.min(p.max_speed, p.partner_max)) };
       out.push({ level: 'warn', text: p.cable_test === false
         ? t('{port} runs at {speed} although both ends support {both}: check the cable.', vars)
-        : t('{port} runs at {speed} although both ends support {both}: check the cable. A cable test on its row shows which pair is at fault.', vars) });
+        : t('{port} runs at {speed} although both ends support {both}: check the cable. A cable test in the port\'s panel shows which pair is at fault.', vars) });
     }
-    if (newFlaps(p)) out.push({ level: 'warn', text: tn('{port} changed link state {n} time since this page was opened.', '{port} changed link state {n} times since this page was opened.', newFlaps(p), { port: p.name }) });
-    if (newErrors(p)) out.push({ level: 'bad', text: tn('{port} logged {n} new error since this page was opened.', '{port} logged {n} new errors since this page was opened.', newErrors(p), { port: p.name }) });
+    out.push(...changeFindings(p));
     if (p.sfp?.alarms?.length) out.push({ level: 'bad', text: t('The optical module in {port} reports: {list}.', { port: p.name, list: p.sfp.alarms.join(', ') }) });
     else if (p.sfp?.warnings?.length) out.push({ level: 'warn', text: t('The optical module in {port} warns about: {list}.', { port: p.name, list: p.sfp.warnings.join(', ') }) });
   }

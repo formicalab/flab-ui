@@ -58,6 +58,11 @@ const handleUbus = async route => {
     const result = cableMock?.[port] ?? { ok: false, port, supported: null, error: 'no such test in the mock' };
     return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: body.id, result: [0, result] }) });
   }
+  // A port restart never reaches the router from this test either.
+  if (body?.params?.[1] === 'flab.network' && body.params[2] === 'port_restart') {
+    unsafeCable.push(`restart ${body.params[3]?.port}`);
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ jsonrpc: '2.0', id: body.id, result: [6] }) });
+  }
   // The network and wireless configuration (the forms of the port and radio settings) is read from the real router; only the status calls are staged.
   if ((body?.params?.[1] === 'flab.network' || body?.params?.[1] === 'flab.radio') && body.params[2] === 'config') return route.continue();
   const plugin = PLUGINS[body?.params?.[1]] ?? null;
@@ -108,6 +113,25 @@ const stage = async (label, plugin, name) => {
 // CSS classes of a port tile on the Ethernet page.
 // CSS classes of a port's jack icon on the Ethernet page ('port-ic up', 'port-ic warn' or 'port-ic down').
 const portClass = async name => (await page.locator(`.port-table tr:has(strong:text-is("${name}")) .port-ic`).first().getAttribute('class')) ?? '';
+// The side panel of a port: opened from the button of its row, and closed again.
+const panelOf = page.locator('.fl-drawer.show');
+const openPort = async n => {
+  if (await panelOf.locator(`[data-port="${n}"]`).count()) return;
+  await page.locator(`.port-table tr:has(strong:text-is("${n}")) .port-set-btn`).click();
+  await panelOf.locator(`[data-port="${n}"]`).waitFor();
+};
+const closePanel = async () => {
+  if (!await panelOf.count()) return;
+  await panelOf.locator('.fl-drawer-head .btn-close').click();
+  await panelOf.waitFor({ state: 'detached' });
+};
+// Whether the panel of port `n` offers the action button `selector`.
+const panelHas = async (n, selector) => {
+  await openPort(n);
+  const found = await panelOf.locator(selector).count() > 0;
+  await closePanel();
+  return found;
+};
 // The ports that are jacks, in table order: the SoC MAC that only feeds a switch is listed last, as "CPU link", and is not a jack.
 const JACK_ROW = '.port-table tbody tr:not(.diag-row):not(:has(.port-role:text-is("CPU link")))';
 const jackNames = () => page.locator(`${JACK_ROW} .port-id strong`).allInnerTexts();
@@ -371,14 +395,33 @@ const moduleRow = portRow(use.sfpModule);
 check(/SFP/.test(await moduleRow.locator('.port-id').innerText()) && (await portClass(use.sfpModule)).includes('warn'), 'the port with a module is tagged SFP and its icon turns amber on an alarm', await portClass(use.sfpModule));
 check((await text('.net-health')).includes(`optical module in ${use.sfpModule} reports: Laser rx power low`), 'the health banner names the alarm', await text('.net-health'));
 check(/Module: FS SFP-GE-LX · Ethernet: 1000BASE-LX · LC · 1310 nm/.test(await hwTitle(use.sfpModule)) && /Optics: Tx -3\.0 dBm · Rx -30\.0 dBm · 41\.5 °C · 3\.30 V · 18\.5 mA/.test(await hwTitle(use.sfpModule)), 'the port table lists the module and its optics', await hwTitle(use.sfpModule));
-check(await moduleRow.locator('.badge.bg-danger-lt:text-is("optical alarm")').count() === 1 && await moduleRow.locator('.cable-btn').count() === 0, 'an alarm badge in the Link column, and no cable test for an optical port');
+check(await moduleRow.locator('.badge.bg-danger-lt:text-is("optical alarm")').count() === 1 && !await panelHas(use.sfpModule, '.cable-btn'), 'an alarm badge in the Link column, and no cable test for an optical port');
 check(/Module: none inserted/.test(await hwTitle(use.C)) && /DAC-Maker DAC-10G-1M/.test(await hwTitle(use.D)), 'an empty cage says so, a direct-attach cable shows its part', await hwTitle(use.D));
-check(await portRow(use.D).locator('.cable-btn').count() === 0 && await portRow(use.C).locator('.cable-btn').count() === 0, 'optical cages have no cable test, even when empty');
+check(!await panelHas(use.D, '.cable-btn') && !await panelHas(use.C, '.cable-btn'), 'optical cages have no cable test, even when empty');
 
-console.log('\n== energy-efficient Ethernet ==');
+console.log('\n== energy-efficient Ethernet and pause frames ==');
+const eeeScenario = scenario('base', 'network');
+const [eeeA, eeeB] = [use.A, use.B].map(n => Object.assign(eeeScenario.ports.find(p => p.name === n), { carrier: true, speed: 1000 }));
+Object.assign(eeeA, { eee: { enabled: true, active: true }, flow: [] });
+Object.assign(eeeB, { eee: { enabled: true, active: false }, flow: ['rx', 'tx'] });
 await stage('back to normal', 'network', 'base');
-const eeeBadges = await page.locator('.port-table .neg .badge').allInnerTexts();
-check(baseNet.ports.filter(p => p.eee).every(p => eeeBadges.some(t => /^EEE (active|idle|off)$/.test(t.trim()))) && (baseNet.ports.some(p => p.eee) ? eeeBadges.some(t => /^EEE/.test(t.trim())) : true), 'EEE shows as a badge next to the negotiation (active, idle or off) for ports that have it', eeeBadges.join(' | '));
+mock.network = eeeScenario;
+await refresh();
+const linkBadges = async n => (await page.locator(`.port-table tr:has(strong:text-is("${n}")) .neg .badge`).allInnerTexts()).map(t => t.trim()).filter(t => /^(EEE|pause)/.test(t)).join();
+check(await linkBadges(use.A) === 'EEE active' && await linkBadges(use.B) === 'pause rx/tx,EEE enabled', 'pause frames and EEE show as badges where they are switched on', `${await linkBadges(use.A)} | ${await linkBadges(use.B)}`);
+// The settings of a port whose driver has no EEE show the box disabled; elsewhere it can be ticked.
+eeeA.eee = false;
+await refresh();
+const eeeDisabled = async n => {
+  await openPort(n);
+  const box = panelOf.locator('.set-check', { hasText: 'Energy-Efficient Ethernet' }).locator('input');
+  await box.waitFor();
+  const disabled = await box.isDisabled();
+  await closePanel();
+  return disabled;
+};
+check(await eeeDisabled(use.A) && !await eeeDisabled(use.B), 'the EEE box is disabled for a driver without EEE and enabled otherwise');
+await stage('back to normal', 'network', 'base');
 
 console.log('\n== VLAN tables ==');
 await stage('the bridge VLAN table from the kernel', 'network', 'n-vlantable');
@@ -394,23 +437,25 @@ check(swcPorts.join() === '1,2,3,4,5' && /CPU port 0/.test(await text('.cpu-link
 check(/WAN/.test(await text('.port-table tr:has(strong:text-is("port1")) .port-role')) && (await portClass('port2')).includes('up') && (await portClass('port3')).includes('down'), 'roles from board.json, link state from the switch');
 const p2row = page.locator('.port-table tr:has(strong:text-is("port2"))');
 check(await p2row.locator('.sparkline').count() === 0 && /no counters/.test(await p2row.locator('.port-rate').first().innerText()), 'a port without counters says so instead of drawing an empty graph', await p2row.locator('.port-rate').first().innerText());
-check(await p2row.locator('.status-green').count() === 1 && /100 Mbit\/s half/.test(await p2row.innerText()) && !/total/.test(await p2row.innerText()) && await p2row.locator('.cable-btn').count() === 0 && (await p2row.innerText()).includes(expect.bridge) && (await p2row.innerText()).includes(`${cpuDev}.1`), 'the port table shows what swconfig reports, no counters, no cable test, and the bridge and VLAN device', await p2row.innerText());
+check(await p2row.locator('.status-green').count() === 1 && /100 Mbit\/s half/.test(await p2row.innerText()) && !/total/.test(await p2row.innerText()) && !await panelHas('port2', '.cable-btn, .restart-btn') && (await p2row.innerText()).includes(expect.bridge) && (await p2row.innerText()).includes(`${cpuDev}.1`), 'the port table shows what swconfig reports, no counters, no cable test or restart, and the bridge and VLAN device', await p2row.innerText());
 await stage('back to normal', 'network', 'base');
 check(await page.locator('.vlan-table').count() === 0 && await jackCount() === livePorts, 'and the DSA board is back');
 
 console.log('\n== cable test (answered by the fixtures: no cable is ever tested) ==');
 cableMock = JSON.parse(fs.readFileSync(path.join(out, 'cable.json'), 'utf8'));
-// The cable-test button in the row of port `n`, the confirmation dialog, and a helper that runs the test of a port.
-const cableBtn = n => page.locator(`.port-table tr:has(strong:text-is("${n}")) .cable-btn`);
+// The cable-test button in the side panel of port `n`, the confirmation dialog, and a helper that runs the test of a port.
+const cableBtn = n => page.locator(`.fl-drawer.show [data-port="${n}"] .cable-btn`);
 const dlg = page.locator('dialog.fl-dialog[open]');
 // Runs the cable test of port `n` through the confirmation and waits for its result panel.
 const runCable = async n => {
+  await openPort(n);
   await cableBtn(n).click();
   await dlg.locator('button:has-text("Run the test")').click();
   await page.locator(`.cable-panel:has-text("Cable test of ${n}")`).locator('table, .text-danger').first().waitFor();
 };
-const copperCount = baseNet.ports.filter(p => p.role !== 'conduit' && !p.sfp).length;
-check(await page.locator('.port-table .cable-btn').count() === copperCount && await cableBtn(cpuDev).count() === 0, 'a cable test button on every twisted-pair port, none on an internal link to a switch or an optical cage');
+check(await page.locator('.port-table .cable-btn').count() === 0, 'the rows have no action buttons of their own: a port\'s actions are in its panel');
+await openPort(c1);
+check(await cableBtn(c1).count() === 1 && await panelOf.locator('.restart-btn').count() === 1, 'the panel of a twisted-pair port has the cable test and the restart');
 await cableBtn(c1).click();
 await dlg.waitFor();
 if (shots) await page.screenshot({ path: path.join(shots, 'network-cable-test-dialog.png') });
@@ -418,6 +463,7 @@ check((await dlg.innerText()).includes(`drops the link on ${c1} for several seco
 await dlg.locator('button:has-text("Cancel")').click();
 check(await dlg.count() === 0 && cableCalls.length === 0, 'Cancel runs nothing');
 await stage('a link goes down', 'network', 'n-linkdown');
+await openPort(c1);
 await cableBtn(c1).click();
 await dlg.waitFor();
 check((await dlg.innerText()).includes(`${c1} has no link, so nothing is interrupted`), 'for a port without link the confirmation says nothing is interrupted', await dlg.innerText());
@@ -429,31 +475,53 @@ await refresh();
 check(await page.locator('.cable-panel').count() === 1, 'the result survives the next poll');
 await page.click('.cable-panel button:has-text("Close")');
 check(await page.locator('.cable-panel').count() === 0, 'Close hides it');
+await closePanel();
 await runCable(c2);
 check(await page.locator('.cable-panel .badge.bg-warning-lt:text-is("Open Circuit")').count() === 2 && /enough for 10 and 100 Mbit\/s/.test(await text('.cable-panel')), 'open pairs C and D on a gigabit link are a plain warning', await text('.cable-panel'));
 await page.click('.cable-panel button:has-text("Close")');
+await closePanel();
 await stage('downshifted link', 'network', 'n-downshift');
-check(/A cable test on its row shows which pair is at fault/.test(await text('.net-health')), 'a downshifted link points to the cable test');
+check(/A cable test in the port's panel shows which pair is at fault/.test(await text('.net-health')), 'a downshifted link points to the cable test');
 await runCable(c2);
 check(/cannot carry 1 Gbit\/s/.test(await text('.cable-panel')) && /Pairs A and B are intact and C and D are open/.test(await text('.cable-panel')), 'on a downshifted link open C and D are named as the reason', await text('.cable-panel'));
 await page.click('.cable-panel button:has-text("Close")');
+await closePanel();
 await runCable(c3);
 check(await page.locator('.cable-panel .badge.bg-danger-lt:text-is("Short within Pair")').count() === 1 && /fault at about 12\.5 m/.test(await text('.cable-panel')), 'a fault is shown with its distance', await text('.cable-panel'));
 await page.click('.cable-panel button:has-text("Close")');
+await closePanel();
 await runCable(c4);
 check(/does not support cable testing/.test(await text('.cable-panel')), 'a PHY that cannot test is told so', await text('.cable-panel'));
 await page.click('.cable-panel button:has-text("Close")');
+await closePanel();
 await runCable(c5);
 check(/did not complete: something odd happened/.test(await text('.cable-panel')), 'output that is not a result is an error');
 await page.click('.cable-panel button:has-text("Close")');
+await closePanel();
 check(cableCalls.join() === [c1, c2, c2, c3, c4, c5].join() && unsafeCable.length === 0, 'every test went to the mock, none to the router', cableCalls.join());
 // A port that the plugin has found cannot be tested loses its button.
 const noTest = scenario('base', 'network');
 noTest.ports.find(p => p.name === c4).cable_test = false;
 mock.network = noTest;
 await refresh();
-check(await cableBtn(c4).count() === 0 && await cableBtn(c5).count() === 1, 'a port known not to support the test has no button');
-// A login that may read but not run the test sees no buttons.
+await openPort(c4);
+check(await cableBtn(c4).count() === 0, 'a port known not to support the test has no button');
+await closePanel();
+await openPort(c5);
+check(await cableBtn(c5).count() === 1, 'and the others keep theirs');
+await closePanel();
+// A link change since the page was opened turns the port amber; Acknowledge in its panel clears it.
+const flapped = scenario('base', 'network');
+flapped.ports.find(p => p.name === c5).carrier_changes += 100;
+mock.network = flapped;
+await refresh();
+await openPort(c5);
+check((await portClass(c5)).includes('warn') && /changed link state/.test(await panelOf.innerText()), 'a port whose link changed is amber and its panel says so', await panelOf.innerText());
+await panelOf.locator('.ack-btn').click();
+await page.waitForTimeout(400);
+check(!(await portClass(c5)).includes('warn') && await panelOf.locator('.ack-btn').count() === 0, 'Acknowledge clears the warning', await portClass(c5));
+await closePanel();
+// A login that may read but not run the actions sees no buttons.
 const ro = await ctx.newPage();
 await ro.route('**/ubus', handleUbus);
 await ro.addInitScript(([id]) => {
@@ -462,7 +530,7 @@ await ro.addInitScript(([id]) => {
 }, [sid]);
 await ro.goto(`${baseUrl}#network`);
 await ro.waitForSelector('.port-ic');
-check(await ro.locator('.port-table .cable-btn').count() === 0, 'a login that may not run the test sees no cable-test buttons');
+check(await ro.locator('.port-table .port-set-btn').count() === 0, 'a login that may neither change the settings nor run the actions has no panel buttons');
 await ro.close();
 cableMock = null;
 await stage('back to normal', 'network', 'base');

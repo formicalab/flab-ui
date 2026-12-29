@@ -286,6 +286,7 @@ const CABLE_CASES = [
   ...cablePorts.map(p => ({ id: p, args: { port: p } })), { id: 'again', args: { port: cablePorts[3] } },
   { id: 'conduit', args: { port: conduits[0] } }, { id: 'bridge', args: { port: bridge } }, { id: 'unknown', args: { port: 'nosuch' } },
   { id: 'injection', args: { port: `${A}; reboot` } }, { id: 'newline', args: { port: `${A}\nid` } }, { id: 'number', args: { port: 5 } }, { id: 'none', args: {} },
+  { id: 'restart', method: 'port_restart', args: { port: cablePorts[0] } }, { id: 'restart-conduit', method: 'port_restart', args: { port: conduits[0] } },
 ];
 
 // The MDIO PHY the n-phyhandle scenario adds, on a bus with a colon in its name, at an address no board PHY has.
@@ -429,6 +430,14 @@ const scenarios = {
     return fx;
   },
 
+  // Port B has no EEE and pause frames forced on (no pause negotiation).
+  'n-forced': fx => {
+    fx.devices[B].up = true;
+    fx.devices[B]['flow-control'] = { autoneg: false, supported: ['pause'], selected: ['rx', 'tx'] };
+    fx.raw[`ethtool_show_eee_${stem(B)}.txt`] = 'netlink error: Not supported\n';
+    return fx;
+  },
+
   // The board's optical cage (else the WAN port, turned into one) holds a module that reports alarms, port C is an empty
   // cage and port D holds a direct-attach cable (no diagnostics).
   'n-sfp': fx => {
@@ -551,6 +560,9 @@ const scenarios = {
     fx.raw[file(p4)] = 'netlink error: PHY driver does not support cable testing\nnetlink error: Not supported\n';
     fx.raw[file(p5)] = 'something odd happened\n';
     for (const p of [conduits[0], bridge, 'nosuch']) fx.raw[file(p)] = intact(p);
+    // The restart of the first port; the CPU link has one too, so a refused restart that ran anyway would show up as ok.
+    fx.devices[p1].up = true;
+    for (const p of [p1, conduits[0]]) fx.raw[`ip_link_set_dev_${stem(p)}_down_sleep_3_ip_link_set_dev_${stem(p)}_up_.txt`] = '\n';
     fx.raw['cable-cases.json'] = JSON.stringify(CABLE_CASES);
     return fx;
   },

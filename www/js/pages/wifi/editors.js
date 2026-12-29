@@ -7,7 +7,7 @@
 //   canEdit    whether the controls may be used     inputs    receives each control under its error key (see problems())
 //   touched()  called after every edit              redraw()  redraws the page (after a change that adds or removes controls)
 import { h } from '../../core/dom.js';
-import { badge, button, muted } from '../../core/ui.js';
+import { badge, button, muted, wifiStandardName } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
 import { fieldRow } from '../../core/forms.js';
 import { ENCRYPTIONS, IFACE_FIELDS, IFACE_GROUPS, RADIO_FIELDS, RADIO_GROUPS } from './schema.js';
@@ -30,13 +30,13 @@ const columns = (controls, extra = null) => h('div', { className: 'row g-3' },
 
 //#region Fields
 
-// The generation each htmode prefix stands for, for the words of the drop-down.
-const GENERATION = { HT: '802.11n', VHT: '802.11ac', HE: '802.11ax', EHT: '802.11be' };
+// The 802.11 standard each htmode prefix stands for, for the words of the drop-down.
+const STANDARD = { HT: '802.11n', VHT: '802.11ac', HE: '802.11ax', EHT: '802.11be' };
 
-// An htmode in words: "HE80 · 802.11ax, 80 MHz".
-function htmodeWords(mode) {
+// An htmode in words: "HE80 · Wi-Fi 6 (802.11ax), 80 MHz".
+function htmodeWords(mode, band) {
   const m = /^(HT|VHT|HE|EHT)(\d+)([+-]?)$/.exec(mode);
-  if (m) return `${mode} · ${GENERATION[m[1]]}, ${m[2]} MHz${m[3] === '+' ? t(', second channel above') : m[3] === '-' ? t(', second channel below') : ''}`;
+  if (m) return `${mode} · ${wifiStandardName(STANDARD[m[1]], band)}, ${m[2]} MHz${m[3] === '+' ? t(', second channel above') : m[3] === '-' ? t(', second channel below') : ''}`;
   return mode === 'NOHT' ? t('NOHT · no 802.11n or later') : mode;
 }
 
@@ -48,7 +48,7 @@ function radioField(w, r, f) {
     const modes = r.htmodes.modes;
     if (!modes.length) return { ...f, type: 'string', placeholder: 'for example HE80' };
     const options = [...modes, ...(r.band === '2g' && modes.includes('HT40') ? ['HT40+', 'HT40-'] : []), 'NOHT'];
-    return { ...f, options, labels: Object.fromEntries(options.map(m => [m, htmodeWords(m)])) };
+    return { ...f, options, labels: Object.fromEntries(options.map(m => [m, htmodeWords(m, r.band)])) };
   }
   if (f.dynamic === 'countries') {
     if (!w.countries.length) return { ...f, type: 'string', placeholder: 'for example DE' };

@@ -4,12 +4,14 @@
 // only (card, table, avatar, badges, buttons, Tabler sparklines); the `port-*`, `neg` and `cpu-link` classes are hooks for the tests.
 import { h, svgEl } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { badge, button, cardHead, muted, trend } from '../../core/ui.js';
+import { alert, badge, button, cardHead, muted, trend } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
 import { fmtBytes, fmtLine, fmtNum } from '../../core/format.js';
-import { fmtSpeed, traffic, newFlaps, newErrors, errorsOf, dropsOf, hwLines, hwSummary, jackOrder, switchLine, STP_ROLE, stpKind } from './util.js';
+import { fmtSpeed, traffic, newFlaps, newErrors, acknowledge, changeFindings, errorsOf, dropsOf, hwLines, hwSummary, jackOrder, switchLine, STP_ROLE, stpKind } from './util.js';
 import { diagnosticsPanel } from './diagnostics.js';
-import { cableButton, cablePanel, hooks } from './cable.js';
+import { cableButton, cablePanel, canTest, hooks } from './cable.js';
+import { canRestart, restartButton } from './restart.js';
+import { section } from '../interfaces/panelparts.js';
 import { portSettings } from '../interfaces/panels.js';
 import { openDrawer } from '../../core/drawer.js';
 import { focusedInput, restoreFocus } from '../../core/focus.js';
@@ -28,20 +30,20 @@ let settingsHas = () => false;
 // Whether a settings form is open: the page then needs the editing context.
 export const settingsFormOpen = () => panel.name != null;
 
-// What the link negotiated, shown in the Link column under the speed: only what is not the normal case (a forced speed, a downshift), the EEE state and the
-// speed limits of both ends with the pause frames. Whether auto-negotiation is configured is the port's Settings; a port that negotiates normally says
-// nothing. Only meaningful while the link is up; a swconfig port reports neither autonegotiation nor the speeds of the ends, so only what it does report is shown.
+// What the link negotiated, shown in the Link column under the speed: badges for what is not the normal case (a forced speed, a downshift) and for what is switched on
+// (pause frames, EEE), then the speed limits of both ends. Whether auto-negotiation is configured is the port's Settings; a port that negotiates normally and uses
+// neither says nothing more. Only meaningful while the link is up; a swconfig port reports neither autonegotiation nor the speeds of the ends, so only what it does
+// report is shown.
 function negotiation(p) {
   if (!p.carrier) return null;
   const flow = p.flow ?? [];
-  const limits = p.max_speed != null || p.partner_max != null || flow.length
-    ? [p.max_speed != null ? t('max {speed} · partner {partner}', { speed: fmtSpeed(p.max_speed), partner: fmtSpeed(p.partner_max) }) : null, flow.length ? t('pause {flow}', { flow: flow.join('/') }) : null].filter(Boolean).join(' · ')
-    : null;
+  const limits = p.max_speed != null ? t('max {speed} · partner {partner}', { speed: fmtSpeed(p.max_speed), partner: fmtSpeed(p.partner_max) }) : null;
   const badges = [
     p.autoneg === false ? badge(t('forced'), 'warning', 'The speed and duplex are set, not negotiated') : null,
     p.downshifted ? badge(t('downshifted from {speed}', { speed: fmtSpeed(Math.min(p.max_speed, p.partner_max)) }), 'warning', 'Both ends can do better than the negotiated speed') : null,
-    p.eee ? badge(p.eee.enabled ? (p.eee.active ? t('EEE active') : t('EEE idle')) : t('EEE off'), p.eee.active ? 'info' : '',
-      'Energy-Efficient Ethernet lets the link sleep between frames. "Idle" means it is on but the link is not sleeping now; turn it off if it causes dropped frames or latency.') : null,
+    flow.length ? badge(t('pause {flow}', { flow: flow.join('/') }), 'info', 'Pause frames are in use on this link: with rx the port honors them, with tx it sends them.') : null,
+    p.eee?.enabled ? badge(p.eee.active ? t('EEE active') : t('EEE enabled'), p.eee.active ? 'info' : '',
+      'Energy-Efficient Ethernet: the link sleeps between frames. "Enabled" means it is on but not in use now. Turn it off if it causes dropped frames or latency.') : null,
   ].filter(Boolean);
   return badges.length || limits ? h('div', { className: 'neg text-wrap', style: 'min-width: 8rem; max-width: 12rem' }, badges.length ? h('div', { className: 'd-flex flex-wrap gap-1' }, badges) : null, limits ? h('div', { className: 'text-secondary small' }, limits) : null) : null;
 }
@@ -174,28 +176,48 @@ function toggleDetails(p) {
 // Whether a port has device settings to edit: the config can be edited and the port is not the internal link to a switch.
 const editable = p => settingsAvailable && p.role !== 'conduit';
 
-// The buttons of a port's row: the cable test and, for a port with settings to edit, the one that opens the side panel ("Settings", with a dot when the config holds a
-// device section for the port). Its icon says a panel opens at the side, and the open port's button is filled.
+// Whether a port has a side panel: settings, an action or a warning to acknowledge.
+const hasPanel = p => editable(p) || canTest(p) || canRestart(p) || changeFindings(p).length > 0;
+
+// The button of a port's row that opens the side panel: a cogwheel ("Settings", with a dot when the config holds a device section for the port) or, for a port without
+// settings, the tools of its actions. Its icon says a panel opens at the side, and the open port's button is filled.
 function actionsCell(p) {
-  if (!editable(p)) return h('td', { className: 'text-end position-sticky end-0 bg-surface' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, cableButton(p)));
+  const cell = content => h('td', { className: 'text-end position-sticky end-0 bg-surface' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, content));
+  if (!hasPanel(p)) return cell(null);
   const open = panel.name === p.name;
-  const set = settingsHas(p.name);
-  const title = set ? t('Settings of {name}: the config holds a device section for this port', { name: p.name }) : t('Settings of {name}: the defaults', { name: p.name });
-  const toggle = button('', 'gear', () => toggleDetails(p), `btn-icon port-set-btn ${open ? 'btn-primary' : set ? 'btn-ghost-primary' : 'btn-ghost-secondary'}`, { title, ariaLabel: title });
+  const set = editable(p) && settingsHas(p.name);
+  const title = !editable(p) ? t('Actions for {name}', { name: p.name })
+    : set ? t('Settings of {name}: the config holds a device section for this port', { name: p.name }) : t('Settings of {name}: the defaults', { name: p.name });
+  const toggle = button('', editable(p) ? 'gear' : 'tools', () => toggleDetails(p), `btn-icon port-set-btn ${open ? 'btn-primary' : set ? 'btn-ghost-primary' : 'btn-ghost-secondary'}`, { title, ariaLabel: title });
   toggle.setAttribute('aria-expanded', String(open));
-  return h('td', { className: 'text-end position-sticky end-0 bg-surface' }, h('div', { className: 'btn-list flex-nowrap justify-content-end' }, cableButton(p), toggle));
+  return cell(toggle);
 }
 
-// What the side panel shows for a port: its device settings form.
+// The actions of a port, in one place: what changed since the page was opened with the button that acknowledges it, the cable test with its result and the restart. Null
+// when there are none.
+function actionsSection(p) {
+  const warnings = changeFindings(p);
+  const actions = [cableButton(p), restartButton(p)].filter(Boolean);
+  const result = cablePanel(p);
+  if (!warnings.length && !actions.length && !result) return null;
+  return section(null, t('Actions'), null,
+    warnings.length ? alert('warning', 'exclamation-triangle', null, warnings.map(w => h('div', {}, w.text)),
+      button(t('Acknowledge'), 'check2', () => { acknowledge(p); rerender(); }, 'btn-outline-secondary ack-btn', { title: t('Clear the warning: link changes and errors count again from now') })) : null,
+    actions.length ? h('div', { className: 'btn-list' }, actions) : null,
+    result);
+}
+
+// What the side panel shows for a port: its actions, then its device settings form.
 function panelBody(p) {
-  const body = h('div', {}, settingsCtx ? portSettings(settingsCtx, p.name) : muted(t('Loading the settings…')));
+  const body = h('div', { className: 'vstack gap-4' }, actionsSection(p),
+    editable(p) ? (settingsCtx ? portSettings(settingsCtx, p.name) : muted(t('Loading the settings…'))) : null);
   body.setAttribute('data-port', p.name);
   return body;
 }
 
 // Shows the open port in the side panel: opens it, or rebuilds the content of the open one keeping the focus. A port that vanished closes it.
 function syncPanel(net) {
-  const p = panel.name ? net.ports.find(x => x.name === panel.name && editable(x)) : null;
+  const p = panel.name ? net.ports.find(x => x.name === panel.name && hasPanel(x)) : null;
   if (!p) {
     const handle = panel.handle;
     panel.handle = null;
@@ -219,11 +241,11 @@ function syncPanel(net) {
   if (before && settingsCtx) restoreFocus(before, settingsCtx.inputs);
 }
 
-// The table row(s) of one port: the port itself, plus the breakdown row while its Details are open and the cable-test result.
+// The table row(s) of one port: the port itself, plus the breakdown row while its Details are open.
 function row(p) {
   const main = h('tr', { id: `port-row-${p.name}`, className: panel.name === p.name ? 'table-active' : '',
-    // A click on the row opens the settings like the cogwheel does; the buttons and links inside it keep their own meaning.
-    ...(editable(p) ? { style: 'cursor: pointer', onclick: e => { if (!e.target.closest('button, a, input, select, textarea')) toggleDetails(p); } } : {}) },
+    // A click on the row opens the side panel like its button does; the buttons and links inside it keep their own meaning.
+    ...(hasPanel(p) ? { style: 'cursor: pointer', onclick: e => { if (!e.target.closest('button, a, input, select, textarea')) toggleDetails(p); } } : {}) },
     portCell(p),
     h('td', {}, linkCell(p)),
     throughputCell(p),
@@ -233,8 +255,6 @@ function row(p) {
     actionsCell(p));
   const rows = [main];
   if (p.diagnostics && expanded.has(p.name)) rows.push(h('tr', { className: 'diag-row' }, h('td', { colSpan: COLS, className: 'p-0 bg-surface-secondary' }, diagnosticsPanel(p))));
-  const cable = cablePanel(p);
-  if (cable) rows.push(h('tr', { className: 'diag-row' }, h('td', { colSpan: COLS, className: 'p-0 bg-surface-secondary' }, cable)));
   return rows;
 }
 
@@ -252,7 +272,7 @@ function jack(p, cage) {
     led, hole);
 }
 
-// The ports drawn in the order of the case; a jack opens the port's settings, or else shows its row.
+// The ports drawn in the order of the case; a jack opens the port's side panel, or else shows its row.
 function frontPanel(ports) {
   return h('div', { className: 'port-front d-flex flex-wrap justify-content-center gap-3 px-3 py-3 border-bottom bg-surface-secondary' }, ports.map(p => {
     const speed = p.carrier ? fmtSpeed(p.speed) : t('no link');
@@ -260,7 +280,7 @@ function frontPanel(ports) {
     return h('button', {
       type: 'button', className: `btn btn-ghost-secondary flex-column px-2 py-1 ${panel.name === p.name ? 'active' : ''}`,
       title: `${p.name}${role ? ` · ${role}` : ''} · ${speed}`, ariaLabel: `${p.name}: ${speed}`,
-      onclick: () => (editable(p) ? toggleDetails(p) : document.getElementById(`port-row-${p.name}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })),
+      onclick: () => (hasPanel(p) ? toggleDetails(p) : document.getElementById(`port-row-${p.name}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })),
     }, jack(p, Boolean(p.sfp)),
     h('span', { className: 'fw-semibold text-body small' }, p.name, role ? h('span', { className: 'text-secondary ms-1 fw-normal' }, role) : null),
     h('span', { className: `small ${p.carrier ? 'text-body' : 'text-secondary'}` }, speed));

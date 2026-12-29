@@ -11,7 +11,7 @@
 // and the menu of the Device header is a Tabler dropdown.
 import { h, onActivate, svgEl } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
-import { badge, button, trend } from '../../core/ui.js';
+import { BAND_LABEL, badge, button, trend } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
 import { fmtLine } from '../../core/format.js';
 import { fmtSpeed, newErrors, newFlaps, traffic } from '../network/util.js';
@@ -23,10 +23,8 @@ import { stateBadge as netifdBadge } from './controls.js';
 const LINE = 'nb-line d-flex flex-wrap align-items-center gap-1 column-gap-2';
 const SUB = 'text-secondary small text-break nb-sub';
 
-// A Wi-Fi band as the name people use for it.
-const BAND = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
 // An unknown band is shown as it comes, a missing one as ''.
-const bandText = band => BAND[band] ?? band ?? '';
+const bandText = band => BAND_LABEL[band] ?? band ?? '';
 
 // What a firewall policy means in words.
 const POLICY = { ACCEPT: 'accepted', REJECT: 'rejected', DROP: 'dropped' };

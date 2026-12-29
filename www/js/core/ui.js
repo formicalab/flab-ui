@@ -7,6 +7,7 @@ import { h } from './dom.js';
 import { icon } from './icons.js';
 import { t } from './i18n.js';
 import { can } from './ubus.js';
+import { fmtRate } from './format.js';
 
 // Translates a string; nodes and other values are returned unchanged.
 export const tr = v => (typeof v === 'string' ? t(v) : v);
@@ -59,6 +60,30 @@ export const SECURITY_KIND = s => /WPA3|OWE/.test(s) ? 'success' : /WPA2/.test(s
 
 // Badge color of a Wi-Fi client's signal in dBm: -50 and above strong, -70 and above usable, below that weak.
 export const SIGNAL_KIND = s => s == null ? '' : s >= -50 ? 'success' : s >= -70 ? 'warning' : 'danger';
+
+// The name and the badge color of a wireless band as netifd and the plugins give it ('2g', '5g', ...).
+export const BAND_LABEL = { '2g': '2.4 GHz', '5g': '5 GHz', '6g': '6 GHz', '60g': '60 GHz' };
+export const BAND_COLOR = { '2g': 'orange', '5g': 'azure', '6g': 'purple', '60g': 'indigo' };
+
+// The Wi-Fi Alliance name of an 802.11 standard: "Wi-Fi 6" (Wi-Fi 6E in the 6 GHz band), or null for the legacy ones.
+const GENERATION = { '802.11n': 'Wi-Fi 4', '802.11ac': 'Wi-Fi 5', '802.11ax': 'Wi-Fi 6', '802.11be': 'Wi-Fi 7' };
+export const wifiGeneration = (standard, band) => (standard === '802.11ax' && band === '6g' ? 'Wi-Fi 6E' : GENERATION[standard] ?? null);
+// Both names, "Wi-Fi 7 (802.11be)"; a legacy standard keeps its own name, null stays null.
+export const wifiStandardName = (standard, band) => (wifiGeneration(standard, band) ? `${wifiGeneration(standard, band)} (${standard})` : standard ?? null);
+
+// The link rates of a flab.wifi client, towards it (↓) and from it (↑), or null.
+export const wifiRates = c => (c.tx == null && c.rx == null ? null : `↓ ${fmtRate(c.tx)} ↑ ${fmtRate(c.rx)} Mbit/s`);
+
+// What a flab.wifi client negotiated, in one line: authentication (AKM), cipher, SAE group and protected management frames.
+export const wifiSecurityDetails = c => [c.akm, c.cipher, c.sae_group != null ? t('SAE group {n}', { n: c.sae_group }) : null,
+  c.pmf == null ? null : c.pmf ? 'PMF' : t('no PMF')].filter(Boolean).join(' · ');
+
+// The security score of a flab.wifi client (`rating`) as a badge: grade and points, with * when a value had to be assumed.
+export const ratingBadge = r => badge(`${r.grade} · ${r.score}${r.partial ? '*' : ''}`, GRADE_KIND[r.grade],
+  t('Security score: A+ from 95, A from 85, B from 70, C from 50, else D. A * means a value the access point did not report was taken as average.'));
+
+// The four parts of a client's score as a sum, "48 + 25 + 10* + 10"; * marks an assumed value. Null without them.
+export const ratingSum = r => (r.points ? ['akm', 'cipher', 'group', 'pmf'].map(k => `${r.points[k]}${r.assumed?.includes(k) ? '*' : ''}`).join(' + ') : null);
 
 // A card with an optional header row and a body (any node or list of nodes); `extra` adds CSS classes. Use cardHead() for the usual header.
 export const card = (header, body, extra = '') => h('div', { className: `card ${extra}` },

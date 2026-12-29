@@ -143,7 +143,7 @@ function answer(body) {
 
   if (!mock.on) {
     // Real router: reads only. A write would change something, so it is blocked and the test fails.
-    if ((obj === 'uci' && WRITES.includes(method)) || (obj === 'flab.network' && method === 'cable_test')) { mock.unsafe.push(`${obj}.${method}`); return ok([6]); }
+    if ((obj === 'uci' && WRITES.includes(method)) || (obj === 'flab.network' && ['cable_test', 'port_restart'].includes(method))) { mock.unsafe.push(`${obj}.${method}`); return ok([6]); }
     if (obj === 'uci' && method === 'get') mock.reads.push(`real:${args.config}`);
     return null;
   }

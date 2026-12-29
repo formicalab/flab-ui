@@ -10,6 +10,13 @@ dialog.fl-dialog::backdrop { background: rgba(0, 0, 0, .45); }
 /* Red outline on custom <div> pickers marked .is-invalid by core/editpage.js (Tabler only styles form-control/form-select). */
 div.is-invalid { outline: 1px solid var(--tblr-danger); }
 
+/* Tabler draws an unchecked box or radio with its faintest border, which reads as disabled: enabled ones get a firm border and disabled ones are filled and dimmed, with
+   their label. A switch keeps Tabler's look. */
+.form-check-input:not(:checked, :disabled, :indeterminate) { border-color: light-dark(var(--tblr-gray-400), var(--tblr-gray-500)); }
+.form-switch .form-check-input:not(:checked, :disabled) { border-color: transparent; }
+.form-check-input:disabled:not(:checked) { background-color: var(--tblr-bg-surface-secondary); }
+.form-check-input:disabled ~ span { opacity: .55; }
+
 /* Aligned proportional digits for ticking table counters (Tabler has no tabular-nums utility). */
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 

@@ -9,8 +9,9 @@ import { uci } from './uci.js';
 import { openDrawer } from './drawer.js';
 import { actionDialog } from './action.js';
 import { copyValue } from './clipboard.js';
-import { fmtBytes, fmtDur, fmtLinkSpeed, fmtNum, fmtRate, fmtSpan } from './format.js';
-import { badge, button, datagrid, datagridItem, GRADE_KIND, muted, replyText, SECURITY_KIND, SIGNAL_KIND } from './ui.js';
+import { fmtBytes, fmtDur, fmtLinkSpeed, fmtNum, fmtSpan } from './format.js';
+import { badge, button, datagrid, datagridItem, linkButton, muted, ratingBadge, ratingSum, replyText, SECURITY_KIND, SIGNAL_KIND, wifiRates, wifiSecurityDetails, wifiStandardName } from './ui.js';
+import { openWifiGuide } from './wifiguide.js';
 import { installed, openTool } from '../pages/index.js';
 
 // A MAC address in the form used to compare them (lower case), or null.
@@ -227,17 +228,21 @@ export function openClientDrawer({ mac = null, ip = null, ips = [], name = null,
     // 2b. Wi-Fi Link & Security (if associated)
     if (w) {
       const c = w.client;
-      const rating = c.rating ? badge(`${c.rating.grade} · ${c.rating.score}${c.rating.partial ? '*' : ''}`, GRADE_KIND[c.rating.grade]) : null;
+      const rating = c.rating ? ratingBadge(c.rating) : null;
+      // The parts of the score and the way to the explanation of every name and number.
+      const sum = c.rating && ratingSum(c.rating);
+      const guideLink = linkButton('Wi-Fi guide', () => openWifiGuide(wifi.scoring));
       sections.push(part('Wi-Fi link & security', grid([
         ['Network', w.iface.ssid || w.iface.ifname, `${w.radio.name} · ch ${w.radio.channel ?? '?'}${w.radio.htmode ? ` · ${w.radio.htmode}` : ''}`],
         ['Interface', h('span', { className: 'font-monospace' }, w.iface.ifname)],
         ['Signal', c.signal != null ? badge(`${c.signal} dBm`, SIGNAL_KIND(c.signal)) : '–'],
-        ['Standard & width', [c.standard, c.width ? `${c.width} MHz` : null].filter(Boolean).join(' · ') || null],
-        ['Bit rate', (c.tx != null || c.rx != null) ? `↑ ${fmtRate(c.tx)} / ↓ ${fmtRate(c.rx)} Mbit/s` : null],
-        ['Security', c.security ? badge(c.security, SECURITY_KIND(c.security)) : null, [c.akm, c.cipher].filter(Boolean).join(' · ') || null],
-        rating ? ['Security score', rating] : null,
+        ['Standard & width', [wifiStandardName(c.standard, w.radio.band), c.width ? `${c.width} MHz` : null].filter(Boolean).join(' · ') || null],
+        ['Bit rate', wifiRates(c)],
+        ['Security', c.security ? badge(c.security, SECURITY_KIND(c.security)) : null, wifiSecurityDetails(c) || null],
+        rating ? ['Security score', h('div', { className: 'd-flex flex-wrap align-items-center gap-2' }, rating, guideLink),
+          sum ? t('authentication + cipher + key exchange + PMF: {sum}', { sum }) : null] : null,
         ['Connected for', c.connected != null ? fmtDur(c.connected) : null],
-        c.rx_bytes != null ? ['Session traffic', `↓ ${fmtBytes(c.rx_bytes)} ↑ ${fmtBytes(c.tx_bytes)}`] : null,
+        c.rx_bytes != null ? ['Session traffic', `↓ ${fmtBytes(c.tx_bytes)} ↑ ${fmtBytes(c.rx_bytes)}`] : null,
       ])));
     }
 

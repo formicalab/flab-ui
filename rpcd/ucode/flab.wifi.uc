@@ -29,6 +29,7 @@ const AKM_NAMES = {
 	'00-0f-ac-4': 'FT-PSK', '00-0f-ac-5': 'WPA-SHA256', '00-0f-ac-6': 'PSK-SHA256',
 	'00-0f-ac-8': 'SAE', '00-0f-ac-9': 'FT-SAE', '00-0f-ac-11': 'Suite-B',
 	'00-0f-ac-12': 'Suite-B-192', '00-0f-ac-13': 'FT-802.1X-SHA384', '00-0f-ac-18': 'OWE',
+	'00-0f-ac-24': 'SAE-EXT', '00-0f-ac-25': 'FT-SAE-EXT',
 };
 // Pairwise cipher suite selectors -> short cipher names.
 const CIPHER_NAMES = {
@@ -39,16 +40,27 @@ const CIPHER_NAMES = {
 const AKM_SECURITY = {
 	'00-0f-ac-8': 'WPA3 (SAE)', '00-0f-ac-9': 'WPA3 (FT-SAE)', '00-0f-ac-2': 'WPA2 (PSK)',
 	'00-0f-ac-6': 'WPA2 (PSK-256)', '00-0f-ac-4': 'WPA2 (FT-PSK)', '00-0f-ac-18': 'OWE',
+	'00-0f-ac-24': 'WPA3 (SAE)', '00-0f-ac-25': 'WPA3 (FT-SAE)',
 };
-// Security score components (see security_score): points per AKM name, pairwise cipher and SAE group
-// (IANA group number as a string). Higher is stronger; the weights match the CLI utility.
-const AKM_SCORES = {
-	'FT-SAE': 48, 'SAE': 48, 'Suite-B-192': 45, 'FT-802.1X-SHA384': 42, 'Suite-B': 40,
-	'802.1X': 40, 'FT-802.1X': 38, 'OWE': 35, 'PSK-SHA256': 32, 'FT-PSK': 30,
-	'WPA-SHA256': 28, 'PSK': 25,
+// Security score (see security_score): points per AKM name, pairwise cipher and SAE group (IANA group number as a string), for protected management frames, and the
+// lowest score of each grade. The `*_unknown` values are the neutral points of a fact the access point did not report; `no_sae` is what the other AKMs get in place of
+// an SAE group. The weights match the CLI utility. The `clients` reply carries the table, so the UI explains the score with the numbers that compute it.
+const SCORING = {
+	akm: {
+		'FT-SAE': 48, 'SAE': 48, 'FT-SAE-EXT': 48, 'SAE-EXT': 48, 'Suite-B-192': 45, 'FT-802.1X-SHA384': 42, 'Suite-B': 40,
+		'802.1X': 40, 'FT-802.1X': 38, 'OWE': 35, 'PSK-SHA256': 32, 'FT-PSK': 30, 'WPA-SHA256': 28, 'PSK': 25,
+	},
+	akm_unknown: 20,
+	cipher: { 'GCMP-256': 25, 'GCMP': 23, 'CCMP-256': 20, 'CCMP': 18, 'TKIP': 5 },
+	cipher_unknown: 15,
+	group: { '21': 15, '20': 12, '19': 10 },
+	group_unknown: 10,
+	no_sae: 8,
+	pmf_on: 10,
+	pmf_off: 2,
+	pmf_unknown: 5,
+	grades: [['A+', 95], ['A', 85], ['B', 70], ['C', 50], ['D', 0]],
 };
-const CIPHER_SCORES = { 'GCMP-256': 25, 'GCMP': 23, 'CCMP-256': 20, 'CCMP': 18, 'TKIP': 5 };
-const SAE_GROUP_SCORES = { '21': 15, '20': 12, '19': 10 };
 
 // Parse `hostapd_cli all_sta` into { mac: { key: value } }; the AKM, cipher, SAE group and
 // PMF fields are not exposed by ubus get_clients.
@@ -99,7 +111,7 @@ function normalize_pmf(akm_code, raw, flags) {
 	if (raw != null)
 		return (+raw >= 1) ? 1 : 0;
 	// SAE and OWE mandate PMF, so infer it when hostapd does not report it.
-	if (akm_code && match(akm_code, /^00-0f-ac-(8|9|18)$/))
+	if (akm_code && match(akm_code, /^00-0f-ac-(8|9|18|24|25)$/))
 		return 1;
 	return null;
 }
@@ -119,46 +131,32 @@ function security_fields(hc, hs) {
 	};
 }
 
-// Same 0-100 scoring as the CLI utility; `partial` flags neutral defaults for missing fields.
-// The grade thresholds are A+ >= 95, A >= 85, B >= 70, C >= 50, else D. PMF counts 10 when on, 2 when off.
+// The 0-100 score of SCORING: its parts, the ones `assumed` because the access point did not report them (then `partial` is set) and the grade.
 function security_score(akm, cipher, sae_group, pmf) {
-	let partial = false;
-	let akm_score = AKM_SCORES[akm];
-	if (akm_score == null) {
-		akm_score = 20;
-		partial = true;
-	}
-	let cipher_score = CIPHER_SCORES[cipher];
-	if (cipher_score == null) {
-		cipher_score = 15;
-		partial = true;
-	}
-
-	let group_score = 8;
-	// Only SAE has a Diffie-Hellman group to rate; other AKMs get a flat 8.
-	if (match(akm, /SAE/)) {
-		group_score = SAE_GROUP_SCORES['' + sae_group];
-		if (group_score == null) {
-			group_score = SAE_GROUP_SCORES['19'];
-			partial = true;
-		}
-	}
-
-	let pmf_score = 5;
-	if (pmf != null)
-		pmf_score = (+pmf >= 1) ? 10 : 2;
-	else
-		partial = true;
-
-	let score = akm_score + cipher_score + group_score + pmf_score;
-	let grade = score >= 95 ? 'A+' : score >= 85 ? 'A' : score >= 70 ? 'B' : score >= 50 ? 'C' : 'D';
-	return { score, grade, partial };
+	let assumed = [];
+	let part = (name, value, fallback) => {
+		if (value != null)
+			return value;
+		push(assumed, name);
+		return fallback;
+	};
+	let points = {
+		akm: part('akm', SCORING.akm[akm], SCORING.akm_unknown),
+		cipher: part('cipher', SCORING.cipher[cipher], SCORING.cipher_unknown),
+		// Only SAE has a Diffie-Hellman group to rate.
+		group: match(akm, /SAE/) ? part('group', SCORING.group['' + sae_group], SCORING.group_unknown) : SCORING.no_sae,
+		pmf: part('pmf', pmf == null ? null : (+pmf >= 1) ? SCORING.pmf_on : SCORING.pmf_off, SCORING.pmf_unknown),
+	};
+	let score = points.akm + points.cipher + points.group + points.pmf;
+	let grade = filter(SCORING.grades, g => score >= g[1])[0][0];
+	return { score, grade, partial: length(assumed) > 0, points, assumed };
 }
 
 // Wi-Fi generation of a client: from hostapd's capability flags when present, else from the MCS wording
-// of the iw bitrate lines. A plain legacy rate is reported as 802.11a/g.
-function wifi_standard(hc, block) {
-	if (hc?.eht) return '802.11be';
+// of the iw bitrate lines. A plain legacy rate is reported as 802.11a/g. Only hostapd_cli (`hs`) flags
+// Wi-Fi 7: ubus get_clients (`hc`) has no EHT flag.
+function wifi_standard(hc, hs, block) {
+	if (hc?.eht || match(hs?.flags ?? '', /\[EHT\]/)) return '802.11be';
 	if (hc?.he) return '802.11ax';
 	if (hc?.vht) return '802.11ac';
 	if (hc?.ht) return '802.11n';
@@ -335,12 +333,13 @@ function build_client(mac, base_security, hc, hs, block, net) {
 		ipv6_prefixes: net.assigned[mac]?.prefixes ?? [],
 		hostname: net.names[mac] ?? (net.ipv4[mac] ? net.hosts[net.ipv4[mac]] : null),
 		signal: signal_dbm(hc, hs, block),
-		standard: wifi_standard(hc, block),
+		standard: wifi_standard(hc, hs, block),
 		width: channel_width(block),
 		tx: bitrate(hc, block, 'tx'),
 		rx: bitrate(hc, block, 'rx'),
 		security,
 		akm, cipher,
+		sae_group: sec.sae_group != null ? +sec.sae_group : null,
 		pmf: sec.pmf,
 		connected: hs?.connected_time != null ? +hs.connected_time : null,
 		rx_bytes: hc?.bytes?.rx,
@@ -455,7 +454,7 @@ function collect() {
 		push(radios, radio);
 	});
 
-	return { radios };
+	return { radios, scoring: SCORING };
 }
 
 //#region Disconnecting a client

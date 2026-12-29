@@ -1,6 +1,6 @@
 // The cable test of the Ethernet ports view. `ethtool --cable-test` (the flab.network `cable_test` method) sends pulses down the pairs
 // of a twisted-pair cable and reads the reflections; the PHY drops the link for a few seconds while it runs, so it is only
-// started from a button, after a confirmation that says so. The result stays under the port's row until it is closed.
+// started from a button, after a confirmation that says so. The result stays in the port's side panel until it is closed.
 // Which PHY drivers support it varies: the plugin remembers a port that does not, and the button disappears for it.
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
@@ -8,7 +8,6 @@ import { AuthError, can, ubus } from '../../core/ubus.js';
 import { confirmDialog } from '../../core/action.js';
 import { badge, button, spinner } from '../../core/ui.js';
 import { fmtSpeed } from './util.js';
-import { IN_VIEW } from './parts.js';
 import { t } from '../../core/i18n.js';
 
 // What the page hands over: its redraw and its reload (a call that finds the session ended reloads, which shows the sign-in screen).
@@ -30,7 +29,7 @@ const CODES = {
 
 // Whether port `p` can be tested: a physical twisted-pair port (not the internal link to a switch, a swconfig port or an optical
 // cage), not known to lack support, and a login that may run it.
-const canTest = p => can('flab.network', 'cable_test') && p.cable_test !== false && !unsupported.has(p.name) && p.role !== 'conduit' && p.type !== 'swconfig' && p.sfp == null && p.hardware != null;
+export const canTest = p => can('flab.network', 'cable_test') && p.cable_test !== false && !unsupported.has(p.name) && p.role !== 'conduit' && p.type !== 'swconfig' && p.sfp == null && p.hardware != null;
 
 // Starts the test of port `p` and keeps its result for the panel.
 async function run(p) {
@@ -93,7 +92,7 @@ function summary(p, pairs) {
 // Why a test gave no result: the reply's message, translated, or a generic one.
 const failureText = res => (res?.key ? t(res.key, res.vars) : res?.error ? t(res.error) : t('The test failed.'));
 
-// The result panel of port `p` (under its row), or null when it has not been tested or the result was closed.
+// The result panel of port `p` (in its side panel), or null when it has not been tested or the result was closed.
 export function cablePanel(p) {
   const test = tests.get(p.name);
   if (!test) return null;
@@ -110,5 +109,5 @@ export function cablePanel(p) {
       }))),
       h('div', { className: 'text-secondary small' }, summary(p, test.result.pairs)));
   }
-  return h('div', { className: 'diag cable-panel vstack gap-2 p-3 text-wrap', style: IN_VIEW }, h('div', { className: 'd-flex align-items-center gap-2' }, icon('tools'), h('span', {}, t('Cable test of {port}', { port: p.name })), close), body);
+  return h('div', { className: 'diag cable-panel vstack gap-2 p-3 border rounded' }, h('div', { className: 'd-flex align-items-center gap-2' }, icon('tools'), h('span', {}, t('Cable test of {port}', { port: p.name })), close), body);
 }
