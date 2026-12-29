@@ -1,20 +1,19 @@
 // Services page (route #services): the init scripts of /etc/init.d (flab.services list) merged with the daemons
 // procd reports (`service list`), each with Start, Stop, Restart and Enable or Disable (at boot) buttons
 // (flab.services control). Stopping, restarting or disabling a service that can cut this page or the router's
-// management access asks for confirmation first, and says in plain words what will happen. The outcome of the last
-// action is shown above the list.
+// management access asks for confirmation first, and says in plain words what will happen (core/action.js).
 import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { AuthError, can, optional, ubus } from '../../core/ubus.js';
-import { alert, badge, button, cardHead, closeButton, mono, muted, sortHead, spinner, statCard, statCards } from '../../core/ui.js';
+import { alert, badge, button, cardHead, mono, muted, sortHead, spinner, statCard, statCards } from '../../core/ui.js';
+import { actionDialog, toast } from '../../core/action.js';
 import { pauseControl, searchControl, tabsControl } from '../../core/controls.js';
 import { fmtNum } from '../../core/format.js';
 import { t } from '../../core/i18n.js';
 import { PROGRESS, actionName, actionsFor, buildRows, describeOutcome, filterRows, readProcd, riskOf, summarize } from './model.js';
 
-// What survives the redraw on every poll: the filter text, the call in progress ({ name, action }), the action
-// waiting for confirmation ({ name, action }), the outcome of the last call and whether Pause is on.
-const state = { q: '', view: 'all', busy: null, pending: null, outcome: null, paused: false };
+// What survives the redraw on every poll: the filter text, the call in progress ({ name, action }) and whether Pause is on.
+const state = { q: '', view: 'all', busy: null, paused: false };
 
 // The shell's redraw and refresh functions, handed over by controls().
 const shell = { rerender: () => {}, reload: () => {} };
@@ -27,7 +26,7 @@ const RESULT_POLL_MS = 2000;
 let detachedRefresh = null;
 
 // The icon of each action's button.
-const ACTION_ICONS = { start: 'play-fill', stop: 'x-lg', restart: 'arrow-clockwise' };
+const ACTION_ICONS = { start: 'play-fill', stop: 'stop-fill', restart: 'arrow-clockwise' };
 
 // The views of the table, in the order of its tabs: what each shows and the rows it keeps.
 const VIEWS = [
@@ -43,11 +42,9 @@ async function load() {
   return { procd: readProcd(svc), list };
 }
 
-// Runs one action on the router and shows the outcome. The buttons stay disabled meanwhile. A session that ends
-// meanwhile (rpcd restarted, or it expired) goes back to the sign-in screen through a refresh.
+// Runs one action on the router and resolves to what to show (null when the session ended). The buttons stay disabled
+// meanwhile. A session that ends meanwhile (rpcd restarted, or it expired) goes back to the sign-in screen through a refresh.
 async function perform(name, action) {
-  state.pending = null;
-  state.outcome = null;
   state.busy = { name, action };
   shell.rerender();
   let reply = null;
@@ -62,49 +59,34 @@ async function perform(name, action) {
   } catch (e) {
     if (e instanceof AuthError) {
       state.busy = null;
-      return shell.reload();
+      shell.reload();
+      return null;
     }
     error = e.message;
   }
-  state.outcome = describeOutcome(name, action, reply, error);
+  const outcome = describeOutcome(name, action, reply, error);
   state.busy = null;
   shell.rerender();
   if (reply?.detached) detachedRefresh = setTimeout(() => shell.reload(), DETACHED_REFRESH_MS);
-  else await shell.reload();
+  else shell.reload();
+  return outcome;
 }
 
-// A click on a button: asks first when the action is risky, otherwise runs it.
+// A click on a button: a risky action asks first and reports in the same dialog, the others report in a corner.
 function request(name, action) {
   if (state.busy) return;
-  if (riskOf(name, action)) {
-    state.pending = { name, action };
-    state.outcome = null;
-    shell.rerender();
-  } else {
-    perform(name, action);
+  const risk = riskOf(name, action);
+  if (!risk) {
+    perform(name, action).then(outcome => outcome && toast(outcome, 'svc-outcome'));
+    return;
   }
-}
-
-// The confirmation for the pending action: what will happen, then the two choices.
-function confirmNote() {
-  const p = state.pending;
-  if (!p) return null;
-  const risk = riskOf(p.name, p.action);
-  return alert(risk.level === 'danger' ? 'danger' : 'warning', risk.level === 'danger' ? 'shield-exclamation' : 'exclamation-triangle',
-    risk.title, risk.text,
-    [button(actionName(p.action, p.name), 'check2', () => perform(p.name, p.action), risk.level === 'danger' ? 'btn-danger' : 'btn-primary', { id: 'svc-confirm-yes', disabled: Boolean(state.busy) }),
-      button('Cancel', 'x-lg', () => { state.pending = null; shell.rerender(); }, 'btn-outline-secondary', { id: 'svc-confirm-no' })],
-    { id: 'svc-confirm', role: 'alertdialog' });
-}
-
-// The outcome of the last call: green when it worked, red with the script's own output when it failed.
-function outcomeNote() {
-  const o = state.outcome;
-  if (!o) return null;
-  return alert({ ok: 'success', bad: 'danger' }[o.kind] ?? 'info', o.kind === 'ok' ? 'check-circle' : o.kind === 'bad' ? 'x-circle' : 'info-circle',
-    null, [o.text, o.output ? h('pre', { className: 'mt-2 mb-0 small' }, o.output) : null,
-      closeButton(() => { state.outcome = null; shell.rerender(); }, 'Dismiss', { id: 'svc-outcome-dismiss' })],
-    null, { className: 'mb-0 alert-dismissible', id: 'svc-outcome', role: 'status' });
+  const danger = risk.level === 'danger';
+  actionDialog({
+    title: risk.title, body: alert(danger ? 'danger' : 'warning', danger ? 'shield-exclamation' : 'exclamation-triangle', null, risk.text, null, { id: 'svc-confirm' }),
+    confirm: actionName(action, name), icon: 'check2', danger, id: 'svc-act',
+    onExpired: () => shell.reload(),
+    run: async () => (await perform(name, action)) ?? { kind: 'info', text: t('This ends your session: sign in again when the page asks.') },
+  });
 }
 
 // A Tabler status: a colored dot (it pulses while the service runs) and a word.
@@ -250,7 +232,7 @@ export default {
     };
   },
 
-  // The stat cards, the confirmation and outcome notes, then the table. Without the plugin, or without permission to
+  // The stat cards, then the table. Without the plugin, or without permission to
   // call `control`, the table is read-only and a note says why.
   view(data, rerender) {
     shell.rerender = rerender;
@@ -260,8 +242,6 @@ export default {
     return [
       data.list == null ? alert('info', 'info-circle', null, t('The services plugin is not installed on the router, so services can only be listed.')) : null,
       data.list != null && !writable ? alert('info', 'info-circle', null, t('This login is not allowed to start or stop services, so the buttons are hidden.')) : null,
-      confirmNote(),
-      outcomeNote(),
       statCards(
         statCard(t('Running'), fmtNum(sum.running), t('procd services with every instance up'), { iconName: 'check-circle', tone: 'success' }),
         statCard(t('Not running'), fmtNum(sum.notRunning), t('idle, or no procd instance'), { iconName: 'hourglass-split', tone: 'secondary' }),

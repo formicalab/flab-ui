@@ -14,8 +14,6 @@ import { AuthError, optional, ubus } from '../../core/ubus.js';
 import { badge, button, cardHead, mono, rollbackBadge, statCard } from '../../core/ui.js';
 import { note } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
-import { openDialog } from '../../core/modal.js';
-import { APPLY_TIMEOUT_S } from '../../core/uci.js';
 import { readNetworkConfig, sectionsOfType } from '../../core/netconfig.js';
 import { openRouteDrawer } from './routedrawer.js';
 import { badgeButton, linkTo, rich, tag } from './parts.js';
@@ -29,28 +27,6 @@ export const hooks = { show: () => {}, openTable: null, openRule: null };
 let shown = null;
 // The Routing page pauses its polling while this is true.
 export const staticDrawerOpen = () => Boolean(panel.handle?.isOpen());
-
-// Asks before a change to a default route: lists what it does to the router's way out and resolves to whether the admin wants to go on.
-// A change that touches no default route is saved without a question.
-function confirmSave(base, draft) {
-  const risks = risksOf(base, draft);
-  if (!risks.length) return Promise.resolve(true);
-  return new Promise(resolve => {
-    let go = false;
-    const apply = button(t('Apply the change'), 'check2', () => { go = true; dialog.close(); }, 'btn-primary');
-    const cancel = button(t('Cancel'), 'x-lg', () => dialog.close());
-    const dialog = openDialog({
-      title: t('This change affects the default route'),
-      subtitle: tn('{n} change', '{n} changes', risks.length),
-      staticBackdrop: true,
-      body: h('div', {},
-        h('ul', {}, risks.map(r => h('li', {}, r))),
-        h('p', { className: 'text-secondary small' }, t('This page checks the saved configuration and installation of changed, enabled routes on running interfaces, not that the gateway or internet works. Unless the page confirms the apply, rpcd is set to restore the previous configuration after {seconds} seconds. A default-route change can also interrupt a routed management connection. Keep a second way to reach the router.', { seconds: APPLY_TIMEOUT_S }))),
-      footer: [cancel, apply],
-      onClose: () => resolve(go),
-    });
-  });
-}
 
 // Reads the route and route6 sections by type. Used for the check after a save, so a failed read is an error, not a missing config.
 async function readSections() {
@@ -76,7 +52,8 @@ export const staticEditor = createEditor({
   readAfter: readSections,
   model: { draftFrom, changesOf, isDirty, problems, plan },
   verify: (base, draft, after) => { checkApplied(after, draft); checkInstalled(base, draft, after); },
-  confirmSave,
+  // A change to a default route is confirmed first.
+  risks: risksOf,
   // The Show button of an error or a change in the review: puts the Static routes section on show and opens the route in the side panel.
   jump: key => {
     const m = /^route:([^:]+):/.exec(key);

@@ -27,7 +27,7 @@ Each plugin is `rpcd/ucode/flab.<name>.uc` and serves the object `flab.<name>`. 
 | `diag` | `status`, `start` (`tool`, `host`, options), `read`, `download`, `stop`, `wake` | `ping`, `traceroute`, `mtr`, `tcpdump`, `iperf3`, `kdig`/`dig`/`drill`/`nslookup`, `openssl`; jobs run detached under `/var/run/flab-diag/<id>/`; `etherwake` or `socat` for Wake-on-LAN. Every argument is validated (see [Toolbox](pages/toolbox.md)) |
 | `ipsec` | `status`; `config`; `action` (`action`, `target`, write) | `swanctl --raw` (via `flab.vici`), `ip -s xfrm state`, netifd, uci; `config` returns `/etc/config/ipsec` with secrets only as `secret_set`; `action` runs one fixed rekey, initiate or terminate command for a loaded connection |
 | `asterisk` | `status`; `pjsip`; `endpoint`; `dialplan`; `resolve`; `config`; `calls`; `active`; `pjsip_history`, `pjsip_history_entry`; `pjsip_history_control`, `reload` (write) | `asterisk -rx`, the CDR CSV file, `messages.log` tail and `/etc/asterisk/*.conf`. Secret-looking values are redacted; see [Asterisk](pages/asterisk.md) |
-| `bgp` | `status`; `config`; `check`; `draft_check` (`content`), `config_save` (`content`, `base`), `config_confirm`, `config_rollback`, `action` (write) | `birdc`, `ip route show proto bird`, `/etc/bird.conf` (`password` and `secret` values replaced by placeholders). `config_save` checks, writes and applies with `birdc configure timeout`; `action` runs one fixed `restart`, `enable`, `disable`, `reload bgp in` or `out` on a BGP protocol BIRD lists |
+| `bgp` | `status`; `config`; `check`; `draft_check` (`content`), `config_save` (`content`, `base`), `config_confirm`, `config_rollback`, `action` (write) | `birdc`, `ip route show proto bird`, `/etc/bird.conf` (`password` and `secret` values replaced by placeholders). `config_save` checks and applies a copy with `birdc configure timeout`, and `config_confirm` writes the file; `action` runs one fixed `restart`, `enable`, `disable`, `reload bgp in` or `out` on a BGP protocol BIRD lists |
 | `routing` | `status`, `lookup` (`dst`, `src`, `iif`) | `ip route` and `ip rule` (all tables), `rt_tables`, uci network `rule`/`rule6`; `lookup` runs `ip route get` on validated addresses |
 | `traffic` | `status`; `connections`; `offload`; `usage_periods`; `usage`; `nlbwmon_paths` | procfs conntrack, PPE/WED debugfs, uci firewall, ubus `network.wireless` and `hostapd.<if>` (station counters with WED), `nlbw`, lease, host and neighbor files; see [Traffic](pages/traffic.md#the-plugin) |
 | `dns` | `status`; `files`; `files_check` (`unbound-checkconf` on a copy in `/var/run`); `save_status`; `draft_check` and `file_save` (`files`, write) | procd, `unbound-control`, generated Unbound config, the user's files in `/etc/unbound`, `ubus dnsmasq metrics`, uci unbound and dhcp, `netstat`; `file_save` restarts Unbound and restores the files if it does not start; see [DNS](pages/dns.md#the-plugin) |
@@ -87,7 +87,7 @@ does) therefore has `uci get` from the fragments of `system`, `dhcp`, `unbound`,
 - **`util`**: `run(cmd)`, `command_result(cmd, options)`, `ubus_call()`, `uci_all(config)`, `sysfs()` / `sysfs_raw()`, `process_age(pid)`,
   `proc_rss_kb(pid)`, `procd_instance(conn, name)`, `installed_commands(names)`, `fixture()`, `fixture_time()`, `record_file()`, the validators
   `one_line()`, `whole()` and `safe_ifname()`, `normalize_mac()`, `odhcpd_leases()`, `dhcpv6_by_mac()`, `num()`, `key_of()`, `as_list()`,
-  `iw_channel_info()`, `station_bytes()` (per-client byte counters of a hostapd reply), `security_label()`, `invalid()` (a refused request with a translatable sentence) and `MONTHS`. They are also the test seam: with `FLAB_FIXTURES=<dir>` set (never inside rpcd) commands, ubus, UCI and
+  `iw_channel_info()`, `station_bytes()` (per-client byte counters of a hostapd reply), `security_label()`, `invalid()` (a refused request with a translatable sentence), `cache_read()` / `cache_write()` (root-only `/var/run/flab-cache`, off while testing) and `MONTHS`. They are also the test seam: with `FLAB_FIXTURES=<dir>` set (never inside rpcd) commands, ubus, UCI and
   sysfs reads come from files in that folder, and with `FLAB_RECORD=<dir>` the real reads are saved there, keys blanked.
 - **`exec`**: `command_result()` runs one command through `sh -c` under `timeout` (20 s at most, 256 KiB output, within the request budget started by
   `begin_budget()`) and returns `{ ok, code, output, truncated, timed_out }`; also `quote()` (one single-quoted shell word) and `stem()`.
@@ -112,7 +112,10 @@ does) therefore has `uci get` from the fragments of `system`, `dhcp`, `unbound`,
 - **Shell safety.** Validate everything interpolated into a command line, path or UCI name; never quote an unvalidated value into a shell string. A
   `^...$` pattern in ucode matches the first line of a multi-line string, so `1.1.1.1\nid` passes `/^[0-9.]+$/`: test `one_line()` first, or use
   `whole()`; `safe_ifname()` validates interface names.
-- **Speed.** Collect once per call and cache in local variables. Pages poll every 2 to 60 s; `flab.logs` returns at most 2000 lines per source (500 by
+- **Speed.** Collect once per call and cache in local variables. Answers that are slow to get and change rarely are kept between calls with
+  `cache_read()` / `cache_write()` of `flab.util`, keyed by what they depend on: port facts in `flab.network` (ifindex, carrier changes), `iw`,
+  `iwinfo` and `hostapd` capabilities in `flab.radio` (the wireless config, at most a minute), certificates and DNS API scripts in `flab.certs`
+  (file times). Pages poll every 2 to 60 s; `flab.logs` returns at most 2000 lines per source (500 by
   default).
 - **Blocking and errors.** Handlers run in deferred `uloop.task` workers, so rpcd stays free for requests and rollback timers. Workers have a 24 s
   deadline, a 1 MiB reply limit and a 1 MiB command-output budget per request. At most four run per plugin module and eight across all of them; a

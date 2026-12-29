@@ -22,8 +22,8 @@
 import { deferred } from 'flab.worker';
 
 import { connect } from 'ubus';
-import { mkdir, readfile, rename, unlink, writefile } from 'fs';
-import { fixture, record_file, run, command_result, ubus_call, uci_all, sysfs, sysfs_raw, safe_ifname, one_line, num, as_list, normalize_mac, dhcpv6_by_mac, odhcpd_leases } from 'flab.util';
+import { readfile } from 'fs';
+import { fixture, record_file, run, command_result, ubus_call, uci_all, sysfs, sysfs_raw, safe_ifname, one_line, num, as_list, normalize_mac, dhcpv6_by_mac, odhcpd_leases, cache_read, cache_write } from 'flab.util';
 import { secret_option } from 'flab.redact';
 
 // Names of the kernel's bridge port STP states, indexed by the number in brport/state.
@@ -580,8 +580,8 @@ function has_problems(stats) {
 }
 
 // What is behind a port's error and drop totals: the non-zero kernel counters, the driver's own error
-// counters (ethtool -S) and recent kernel log lines that mention the port.
-function diagnostics(name, stats) {
+// counters (ethtool -S) and the recent lines of the system log (`lines`) that mention the port.
+function diagnostics(name, stats, lines) {
 	let counters = {};
 	for (let k, v in stats)
 		if (v > 0 && !NOISE[k])
@@ -596,7 +596,7 @@ function diagnostics(name, stats) {
 	}
 
 	// Only the last 8 lines are kept.
-	let log = filter(split(run(`logread -e '${name}' 2>/dev/null`), '\n'), (l) => l != '');
+	let log = filter(lines, (l) => index(l, name) >= 0);
 	return { counters, driver, log: slice(log, -8) };
 }
 //#endregion
@@ -944,6 +944,18 @@ function dhcp_services() {
 	return out;
 }
 
+// { key, hardware, eee } of port `name`, from `cache` while its link has not changed since they were read (the kernel counts
+// every carrier change, and a new netdev gets a new index): driver, PHY, wiring and EEE, which ethtool and sysfs take
+// hundreds of milliseconds to tell. Sets cache.changed when it had to read them.
+function port_facts(name, d, carrier, cache) {
+	let key = `${sys(name, 'ifindex')}:${sys(name, 'carrier_changes')}:${carrier}`;
+	if (cache.ports[name]?.key != key) {
+		cache.ports[name] = { key, hardware: hardware(name, d), eee: carrier ? eee_view(name) : null };
+		cache.changed = true;
+	}
+	return cache.ports[name];
+}
+
 // Builds the flab.network status reply: Ethernet ports (switch ports, NICs and CPU conduits) with their
 // hardware, bridges with members and STP state, VLAN devices, DSA switch wiring and the per-interface
 // zone/DHCP/tunnel context.
@@ -961,6 +973,9 @@ function collect() {
 		if (safe_ifname(name) && d.present && d.conduit)
 			conduits[d.conduit] = true;
 
+	// The system log is read once, and only for a port with errors: each `logread` costs tens of milliseconds.
+	let log_lines = null;
+	let cache = { ports: cache_read('ports'), changed: false };
 	for (let name in sort(keys(devices), natural_less)) {
 		let d = devices[name];
 		if (!safe_ifname(name) || !d.present)
@@ -978,14 +993,18 @@ function collect() {
 			let p = device_view(name, d);
 			p.role = d.devtype == 'dsa' ? 'switch' : conduits[name] ? 'conduit' : 'nic';
 			p.conduit = d.conduit;
-			p.hardware = hardware(name, d);
+			let facts = port_facts(name, d, p.carrier, cache);
+			p.hardware = facts.hardware;
 			// Live state that the page shows next to the link: EEE, the optical module and whether a cable test is known to be
 			// impossible (null until it has been tried).
-			p.eee = p.carrier ? eee_view(name) : null;
+			p.eee = facts.eee;
 			p.sfp = sfp_candidate(p.hardware) ? sfp_view(name) : null;
 			p.cable_test = cable_unsupported[name] ? false : null;
-			if (has_problems(p.stats))
-				p.diagnostics = diagnostics(name, p.stats);
+			if (has_problems(p.stats)) {
+				// The newest 1000 lines: the whole buffer can exceed what run() accepts.
+				log_lines ??= split(run('logread -l 1000 2>/dev/null') ?? '', '\n');
+				p.diagnostics = diagnostics(name, p.stats, log_lines);
+			}
 			push(ports, p);
 		}
 	}
@@ -1060,6 +1079,9 @@ function collect() {
 	for (let sw in swc.switches)
 		push(switches, sw);
 
+	if (cache.changed)
+		cache_write('ports', cache.ports);
+
 	return { generated: time(), model: board.model, ports, bridges, vlans, switches, tunlinks: tunlinks(net_conf), zones: firewall_zones(), dhcp: dhcp_services() };
 }
 
@@ -1123,32 +1145,10 @@ function network_config() {
 
 //#region On-demand MAC vendor and reverse DNS lookups
 
-const CACHE_DIR = '/var/run/flab-cache';
-const OUI_CACHE = CACHE_DIR + '/oui.json';
-const RDNS_CACHE = CACHE_DIR + '/rdns.json';
 // Maximum wall-clock seconds spent resolving a reverse-DNS batch before returning partial results.
 const RDNS_BUDGET_S = 5;
 
-// The cached object in `path`; {} when it is missing or unreadable.
-function read_cache(path) {
-	let raw = readfile(path);
-	if (!raw)
-		return {};
-	try { return json(raw) ?? {}; } catch (e) { return {}; }
-}
-
-// Writes a cache file atomically inside a root-only (0700) directory so concurrent worker forks never tear reads.
-function write_cache(path, obj) {
-	mkdir(CACHE_DIR, 0700);
-	let pid = match(readfile('/proc/self/stat') ?? '', /^([0-9]+)/)?.[1] ?? `${time()}`;
-	let tmp = `${path}.${pid}.tmp`;
-	if (writefile(tmp, sprintf('%J', obj))) {
-		if (!rename(tmp, path))
-			unlink(tmp);
-	}
-}
-
-// The `oui` method: the hardware vendor of { mac }'s prefix from a public lookup service, cached in OUI_CACHE. Randomized
+// The `oui` method: the hardware vendor of { mac }'s prefix from a public lookup service, cached. Randomized
 // (locally administered) addresses are answered without a query.
 function oui_lookup(request) {
 	let mac = normalize_mac(request?.args?.mac ?? '');
@@ -1159,7 +1159,7 @@ function oui_lookup(request) {
 	if ((hex(substr(mac, 0, 2)) & 2) != 0)
 		return { ok: true, mac, oui: prefix, randomized: true, vendor: null };
 
-	let cache = read_cache(OUI_CACHE);
+	let cache = cache_read('oui');
 	if (exists(cache, prefix))
 		return { ok: true, mac, oui: prefix, randomized: false, vendor: cache[prefix] || null, cached: true };
 
@@ -1172,17 +1172,17 @@ function oui_lookup(request) {
 	if (length(keys(cache)) >= 500)
 		cache = {};
 	cache[prefix] = vendor;
-	write_cache(OUI_CACHE, cache);
+	cache_write('oui', cache);
 	return { ok: true, mac, oui: prefix, randomized: false, vendor: vendor || null, cached: false };
 }
 
-// The `rdns` method: host names of up to 10 addresses in { ips } through reverse DNS, within RDNS_BUDGET_S seconds, cached
-// in RDNS_CACHE. Returns { ok, names: { ip: name } }.
+// The `rdns` method: host names of up to 10 addresses in { ips } through reverse DNS, within RDNS_BUDGET_S seconds, cached.
+// Returns { ok, names: { ip: name } }.
 function rdns_lookup(request) {
 	let raw_ips = request?.args?.ips;
 	if (type(raw_ips) != 'array')
 		return { ok: false, error: 'ips must be an array.' };
-	let cache = read_cache(RDNS_CACHE);
+	let cache = cache_read('rdns');
 	let names = {}, dirty = false;
 	let limit = 0, started = time();
 	for (let ip in raw_ips) {
@@ -1208,7 +1208,7 @@ function rdns_lookup(request) {
 			names[ip] = host;
 	}
 	if (dirty)
-		write_cache(RDNS_CACHE, cache);
+		cache_write('rdns', cache);
 	return { ok: true, names };
 }
 //#endregion

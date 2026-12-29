@@ -298,8 +298,6 @@ export default {
         } else if (data.tab === 'bgp') {
           peer.setOptions(peerOptions(data.bgp));
         }
-        // A draft of bird.conf stays in the bell while the other tab is on show.
-        if (birdEditor.state.draft) birdEditor.renderBar(true);
         show();
       },
     };

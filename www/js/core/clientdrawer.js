@@ -4,13 +4,13 @@
 import { h } from './dom.js';
 import { t } from './i18n.js';
 import { icon } from './icons.js';
-import { AuthError, can, optional, ubus } from './ubus.js';
+import { can, optional, ubus } from './ubus.js';
 import { uci } from './uci.js';
 import { openDrawer } from './drawer.js';
-import { openDialog } from './modal.js';
+import { actionDialog } from './action.js';
 import { copyValue } from './clipboard.js';
 import { fmtBytes, fmtDur, fmtLinkSpeed, fmtNum, fmtRate, fmtSpan } from './format.js';
-import { badge, button, datagrid, datagridItem, GRADE_KIND, muted, SECURITY_KIND, SIGNAL_KIND } from './ui.js';
+import { badge, button, datagrid, datagridItem, GRADE_KIND, muted, replyText, SECURITY_KIND, SIGNAL_KIND } from './ui.js';
 import { dhcpAvailable, openTool, toolboxAvailable } from '../pages/index.js';
 
 // A MAC address in the form used to compare them (lower case), or null.
@@ -19,16 +19,11 @@ const normMac = m => (m ? String(m).trim().toLowerCase() : null);
 export const isRandomizedMac = m => Boolean(m && /^[0-9a-f]{2}:/.test(m) && (parseInt(m.slice(0, 2), 16) & 2) !== 0);
 // One titled block of the drawer.
 const part = (title, body) => h('div', {}, h('div', { className: 'subheader mb-2' }, t(title)), body);
-// Disconnects or moves a Wi-Fi client (`method` of flab.wifi), shows why the router refused, and then calls `onDone`.
-async function actOnClient(method, args, onDone) {
-  try {
-    const r = await ubus('flab.wifi', method, args);
-    if (r?.ok === false) throw new Error(r.key ? t(r.key, r.vars) : t(r.error));
-  } catch (e) {
-    if (e instanceof AuthError) { location.reload(); return; }
-    openDialog({ title: t('Failed'), body: h('p', { className: 'mb-0 text-break' }, e.message), footer: [] });
-  }
+// Disconnects or moves a Wi-Fi client (`method` of flab.wifi); resolves to the outcome to show, then calls `onDone`.
+async function actOnClient(method, args, done, onDone) {
+  const r = await ubus('flab.wifi', method, args);
   onDone?.();
+  return r?.ok === false ? { kind: 'bad', text: replyText(r, t('The router refused.')) } : { kind: 'ok', text: done };
 }
 // The facts of a block as a datagrid; items are [label, value, note] and null ones are skipped.
 const grid = items => datagrid(items.filter(Boolean).map(([k, v, n]) => datagridItem(t(k), v, { note: n })), { width: '11rem', padding: '0.85rem' });
@@ -113,18 +108,13 @@ function confirmWifiDisconnect(iface, client, mac, onDone) {
   const who = client.hostname || mac;
   const ban = h('select', { className: 'form-select' },
     [['', 'Let it reconnect at once'], ['60', 'Keep it off for 1 minute'], ['300', 'Keep it off for 5 minutes'], ['3600', 'Keep it off for 1 hour']].map(([v, label]) => h('option', { value: v }, t(label))));
-  const dialog = openDialog({
+  actionDialog({
     title: t('Disconnect {who}?', { who }),
     body: h('div', { className: 'vstack gap-3' },
       h('p', { className: 'mb-0' }, t('{who} ({mac}) will be disconnected from {net}.', { who, mac, net: iface.ssid || iface.ifname })),
       h('div', {}, h('label', { className: 'form-label' }, t('Reconnect')), ban)),
-    footer: [
-      button('Cancel', 'x-lg', () => dialog.close()),
-      button('Disconnect', 'user-x', () => {
-        dialog.close();
-        actOnClient('disconnect', { ifname: iface.ifname, mac, ...(ban.value ? { ban: +ban.value } : {}) }, onDone);
-      }, 'btn-danger'),
-    ],
+    confirm: 'Disconnect', icon: 'user-x', danger: true,
+    run: () => actOnClient('disconnect', { ifname: iface.ifname, mac, ...(ban.value ? { ban: +ban.value } : {}) }, t('{who} was disconnected.', { who }), onDone),
   });
 }
 
@@ -133,18 +123,13 @@ function confirmWifiMove(iface, client, mac, target, onDone) {
   const who = client.hostname || mac;
   const force = h('select', { className: 'form-select' },
     [['', 'Only ask: the device decides'], ['10', 'Ask, and send it away after 10 seconds if it has not moved'], ['30', 'Ask, and send it away after 30 seconds if it has not moved']].map(([v, label]) => h('option', { value: v }, t(label))));
-  const dialog = openDialog({
+  actionDialog({
     title: t('Move {who} to {band}?', { who, band: target.band }),
     body: h('div', { className: 'vstack gap-3' },
       h('p', { className: 'mb-0' }, t('{who} ({mac}) is asked to move from {from} to {to} ({radio}, {band}) using 802.11v BSS transition.', { who, mac, from: iface.ifname, to: target.ifname, radio: target.radio, band: target.band })),
       h('div', {}, h('label', { className: 'form-label' }, t('If it does not move')), force)),
-    footer: [
-      button('Cancel', 'x-lg', () => dialog.close()),
-      button('Ask to move', 'arrows-exchange', () => {
-        dialog.close();
-        actOnClient('steer', { ifname: iface.ifname, target: target.ifname, mac, ...(force.value ? { force: +force.value } : {}) }, onDone);
-      }, 'btn-primary'),
-    ],
+    confirm: 'Ask to move', icon: 'arrows-exchange',
+    run: () => actOnClient('steer', { ifname: iface.ifname, target: target.ifname, mac, ...(force.value ? { force: +force.value } : {}) }, t('{who} was asked to move to {band}.', { who, band: target.band }), onDone),
   });
 }
 

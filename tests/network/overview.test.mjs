@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { readOverviewNetwork } from '../../www/js/pages/overview/model.js';
+import { mapNodes, mapRates } from '../../www/js/pages/overview/netmap-model.js';
 
 const dump = {
   interface: [
@@ -81,8 +82,29 @@ for (const name of await readdir(overviewDir)) {
 const baseAcl = JSON.parse(await readFile(new URL('../../rpcd/acl.d/flab-base.json', import.meta.url), 'utf8'));
 assert.ok(baseAcl.flab.read.ubus['network.interface'].includes('dump'),
   'base ACL grants the WAN data used by Overview');
+assert.ok(baseAcl.flab.read.ubus['network.device'].includes('status'),
+  'base ACL grants the device counters of the home network map');
 assert.ok(baseAcl.flab.read.ubus.system.includes('board') && baseAcl.flab.read.ubus.system.includes('info'),
   'base ACL grants the system data used by Overview');
 assert.ok(baseAcl.flab.read.ubus['flab.system'].includes('storage'),
   'base ACL grants the storage data used by Overview');
+// The home network map: physical ports for the Internet and Ethernet, stations for Wi-Fi under WED, tunnels per kind.
+const stats = (rx, tx, more = {}) => ({ statistics: { rx_bytes: rx, tx_bytes: tx }, present: true, ...more });
+const devices = {
+  wan: stats(1000, 200, { devtype: 'ethernet', carrier: true }), 'wan.1036': stats(1, 1, { devtype: 'vlan', parent: 'wan' }),
+  eth1: stats(9e9, 9e9, { devtype: 'ethernet' }), lan2: stats(30, 400, { devtype: 'dsa', conduit: 'eth1', carrier: true }),
+  lan3: stats(0, 0, { devtype: 'dsa', conduit: 'eth1', carrier: false }), 'br-lan': stats(5, 5, { devtype: 'bridge' }),
+  'phy0.0-ap0': stats(7, 8), 'pppoe-wan': stats(2, 2), xfrm0: stats(50, 60), wg0: stats(1, 2),
+};
+const ifaces = [{ interface: 'wan', up: true, proto: 'pppoe', device: 'wan.1036', l3_device: 'pppoe-wan' },
+  { interface: 'xfrm0', up: true, proto: 'xfrm', l3_device: 'xfrm0' }, { interface: 'wg0', up: false, proto: 'wireguard', l3_device: 'wg0' }];
+const map = mapNodes(devices, ifaces, ['wan'], { stations: { 'phy0.0-ap0': { rx: 3, tx: 70 } }, clients: 2 });
+assert.deepEqual(map.internet, { ports: ['wan'], down: 1000, up: 200 });
+assert.deepEqual(map.ethernet, { linked: 1, total: 2, down: 400, up: 30 });
+assert.deepEqual(map.wifi, { clients: 2, down: 70, up: 3 });
+assert.deepEqual(map.vpns.map(v => [v.key, v.online, v.total, v.down, v.up]), [['wireguard', 0, 1, 1, 2], ['xfrm', 1, 1, 50, 60]]);
+assert.deepEqual(mapNodes(devices, ifaces, ['wan']).wifi, { clients: null, down: 8, up: 7 }, 'without WED the Wi-Fi netdevs are counted');
+const later = mapNodes({ ...devices, wan: stats(3000, 100, { devtype: 'ethernet' }) }, ifaces, ['wan']);
+assert.deepEqual(mapRates(mapNodes(devices, ifaces, ['wan']), later, 2).internet, { down: 1000, up: 0 }, 'a counter that went back counts as idle');
+assert.equal(mapRates(null, later, 0).internet, null);
 console.log('PASS overview network model');

@@ -5,8 +5,8 @@ import { h } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { t, tn } from '../../core/i18n.js';
 import { can, ubus } from '../../core/ubus.js';
-import { badge, button, cardHead, datagrid, emptyState, healthBanner, mono, muted, rollbackBadge, spinner, statCard, statCards } from '../../core/ui.js';
-import { openDialog } from '../../core/modal.js';
+import { badge, cardHead, datagrid, emptyState, healthBanner, mono, muted, replyText, rollbackBadge, statCard, statCards } from '../../core/ui.js';
+import { actionDialog } from '../../core/action.js';
 import { copyValue } from '../../core/clipboard.js';
 import { pauseControl } from '../../core/controls.js';
 import { createSections } from '../../core/sections.js';
@@ -24,6 +24,7 @@ let shown = null;
 
 const ADVANCED = ['squid_conf', 'http_port_options', 'config_file', 'coredump_dir', 'mime_table', 'ssldb', 'ssldb_options'];
 const sectionOf = key => (ADVANCED.includes(key) ? 'advanced' : 'settings');
+let written = null;
 
 const editor = createEditor({
   // The firewall belongs to the save only while the redirect of transparent mode changes.
@@ -38,12 +39,14 @@ const editor = createEditor({
   extraFirst: (base, draft) => transparentPort(draft.squid_conf) != null,
   saveExtra: async (base, draft) => {
     const next = confStr(draft?.squid_conf);
-    const changed = confStr(base?.squid_conf) !== next;
+    // What the router has now: after a save that failed later, the text it already wrote. `base` stays as it was, so the
+    // redirect change is still pending.
+    const current = written?.base === base ? written.text : confStr(base?.squid_conf);
+    const changed = current !== next;
     if (changed) {
-      const r = await ubus('flab.squid', 'config_save', { content: next, base: confStr(base?.squid_conf) });
+      const r = await ubus('flab.squid', 'config_save', { content: next, base: current });
       if (!r?.ok) throw new Error(r?.error ? t(r.error) : t('Could not save squid.conf.'));
-      // Saved: a retry after a later failure starts from this text.
-      base.squid_conf = next;
+      written = { base, text: next };
       // Saved, but squid did not take it on reload.
       if (r.warning) return r.warning;
     }
@@ -55,9 +58,14 @@ const editor = createEditor({
       if ((await ubus('flab.squid', 'status')).listening?.includes(wanted)) return null;
       await new Promise(resolve => setTimeout(resolve, 1000));
     }
-    return port
-      ? t('Squid is not listening on port {port}, so the firewall redirect was not added. Check the system log.', { port })
-      : t('squid.conf was saved, but Squid is not listening on port {port}. Check the system log.', { port: wanted });
+    if (!port) return t('squid.conf was saved, but Squid is not listening on port {port}. Check the system log.', { port: wanted });
+    // A redirect that may already point at the previous port: put the previous file back, so web traffic keeps working.
+    if (changed) {
+      const undone = await ubus('flab.squid', 'config_save', { content: current, base: next });
+      written = null;
+      if (undone?.ok) return t('Squid did not listen on port {port}, so the previous squid.conf was put back. Check the system log.', { port });
+    }
+    return t('Squid is not listening on port {port}, so the firewall redirect was not added. Check the system log.', { port });
   },
   jump: key => {
     shown?.layout.jump(sectionOf(key));
@@ -123,18 +131,15 @@ function clientsPanel(ctx) {
 
 // Restart, after a confirmation: the one change that does not go through the pending-changes bell.
 function confirmRestart(reload) {
-  const dialog = openDialog({ title: t('Restart Squid'), body: h('p', { className: 'mb-0' }, t('Open connections through the proxy are cut and the request counts start again.')), footer: [] });
-  const cancel = button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
-  const run = button('Restart', 'arrow-clockwise', async () => {
-    dialog.setBody(h('div', {}, spinner(t('Restarting Squid…'))));
-    dialog.setFooter(cancel);
-    let reply;
-    try { reply = await ubus('flab.squid', 'restart'); } catch (e) { reply = { ok: false, error: e.message }; }
-    if (reply.ok) dialog.close();
-    else dialog.setBody(h('div', { className: 'text-danger' }, reply.error));
-    reload();
-  }, 'btn-primary');
-  dialog.setFooter([cancel, run]);
+  actionDialog({
+    title: t('Restart Squid'), body: h('p', { className: 'mb-0' }, t('Open connections through the proxy are cut and the request counts start again.')),
+    confirm: 'Restart', icon: 'arrow-clockwise',
+    run: async () => {
+      const reply = await ubus('flab.squid', 'restart');
+      return reply.ok ? { kind: 'ok', text: t('Squid restarted.') } : { kind: 'bad', text: replyText(reply, t('No answer from the router.')) };
+    },
+    onDone: reload,
+  });
 }
 
 export default {

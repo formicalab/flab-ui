@@ -213,7 +213,7 @@ const outcome = async () => { const n = page.locator('.set-bar .set-outcome.ok, 
 const refresh = async () => { await page.click('button:has-text("Refresh")'); await page.waitForTimeout(800); };
 const discard = async () => { await openBell(); await page.locator('.set-pending button:has-text("Discard edits")').first().click(); await page.waitForTimeout(600); };
 // The confirmation before a change to a default route.
-const confirmation = () => page.locator('dialog[open]:has-text("This change affects the default route")');
+const confirmation = () => page.locator('dialog[open]:has-text("This change can cut your connection")');
 // The routes of one family in the mock config, by target.
 const sectionOf = target => Object.entries(mock.cfg).find(([, s]) => s.target === target);
 
@@ -277,8 +277,9 @@ check(await accept().isDisabled() && await input('Target').evaluate(e => e.class
 await input('Target').fill('10.9.0.0/24');
 check(await accept().isEnabled() && !await pending(), 'a valid edit can be accepted; nothing is pending until it is');
 await page.keyboard.press('Escape');
+await page.locator('dialog.fl-dialog button:has-text("Discard")').click();
 await drawer().waitFor({ state: 'detached' });
-check(!await pending() && !/table-active/.test(await rOld.getAttribute('class')), 'Escape throws the edit away and unmarks the row');
+check(!await pending() && !/table-active/.test(await rOld.getAttribute('class')), 'discarding throws the edit away and unmarks the row');
 await openRoute('10.9.0.0/16');
 await input('Target').fill('10.9.0.0/24');
 await done();

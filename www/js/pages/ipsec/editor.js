@@ -316,6 +316,7 @@ function openSectionDrawer(ctx, kind, existing) {
     icon: icon('shield-lock', 20),
     body: h('div', { className: 'vstack gap-3' }, row('Section name', nameIn), ...fields, errEl),
     footer: [cancel, save],
+    guard: true,
     onClose: () => {
       if (ui.drawer === drawer) {
         ui.drawer = null;

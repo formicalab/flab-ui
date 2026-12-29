@@ -69,6 +69,7 @@ function openTaskDrawer(ctx, entries, existing) {
 
   taskState.activeId = existing?.id ?? null;
   const drawer = openDrawer({
+    guard: true,
     title: isNew ? t('Add scheduled task') : t('Edit scheduled task'),
     subtitle: t('Queued in pending changes until you click "Save and apply" in the top bar.'),
     icon: icon('clock', 20),

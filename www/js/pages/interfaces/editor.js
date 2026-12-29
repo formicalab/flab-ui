@@ -1,18 +1,17 @@
 // The editor of the Devices and Interfaces page: it edits /etc/config/network through one draft, so unsaved
 // edits survive a switch to another page and one Save applies them together. This module owns the editor (core/editpage.js), the load
-// of the data the page needs, the check after a save (which also looks at whether the interfaces that were up still are) and the
-// confirmation shown before a change that can cut the admin's connection. The editing panels are in panels.js, the rules in model.js.
+// of the data the page needs, the check after a save (which also looks at whether the interfaces that were up still are) and which
+// changes can cut the admin's connection. The editing panels are in panels.js, the rules in model.js.
 //
 // The config is read through the flab.network plugin (`config`), which leaves out the secrets (the PPPoE password): the browser never
 // receives one and the password field is write-only. A network change gets a longer rollback countdown than the default (the network
 // reloads, and the admin may have to reconnect), set per call, not globally.
-import { h, sleep } from '../../core/dom.js';
+import { sleep } from '../../core/dom.js';
 import { AuthError, can, optional, ubus } from '../../core/ubus.js';
-import { button, muted } from '../../core/ui.js';
+import { muted } from '../../core/ui.js';
 import { note } from '../../core/forms.js';
 import { createEditor } from '../../core/editpage.js';
-import { openDialog } from '../../core/modal.js';
-import { t, tn } from '../../core/i18n.js';
+import { t } from '../../core/i18n.js';
 import { loadWired } from '../network/shared.js';
 import { APPLY_SECONDS, CONFIG, SETTLE_MS, changesOf, checkApplied, downAfter, draftFrom, isDirty, plan, problems, readNetwork, risksOf } from './model.js';
 
@@ -41,28 +40,6 @@ async function readAfter() {
   }
 }
 
-// Asks before a change that can cut the admin's connection: lists the risks and what the router does about them, and resolves to whether
-// the admin wants to go on. A change without such risks is saved without a question.
-function confirmSave(base, draft) {
-  const risks = risksOf(base, draft, location.hostname);
-  if (!risks.length) return Promise.resolve(true);
-  return new Promise(resolve => {
-    let go = false;
-    const apply = button(t('Apply the change'), 'check2', () => { go = true; dialog.close(); }, 'btn-primary');
-    const cancel = button(t('Cancel'), 'x-lg', () => dialog.close());
-    const dialog = openDialog({
-      title: t('This change can cut your connection'),
-      subtitle: tn('{n} risk', '{n} risks', risks.length),
-      staticBackdrop: true,
-      body: h('div', { className: 'vstack gap-3' },
-        h('ul', { className: 'mb-0 ps-3' }, risks.map(r => h('li', { className: 'mb-2' }, r))),
-        h('p', { className: 'text-secondary small mb-0' }, t('The router applies the change and this page then checks that it can still read the configuration and that the interfaces that were up still are. If it cannot, or if you close the page, the router restores the previous configuration by itself after {seconds} seconds. Keep a second way to reach the router (a console or another port) while you do this.', { seconds: APPLY_SECONDS }))),
-      footer: [cancel, apply],
-      onClose: () => resolve(go),
-    });
-  });
-}
-
 // What the review's Show button does, set by the page (it opens the item in the drawer).
 let jumpHandler = null;
 // `fn(key)` gets the key of the change whose Show button was pressed.
@@ -76,8 +53,7 @@ export const editor = createEditor({
   verify: (base, draft, after) => checkApplied(after, draft, base),
   timeoutS: APPLY_SECONDS,
   settleMs: SETTLE_MS,
-  confirmSave,
-  jump: key => jumpHandler?.(key),
+  risks: (base, draft) => risksOf(base, draft, location.hostname),
 });
 
 // Loads the wired-network data the page shows plus the editable config, and how many changes are already staged in this session. The config

@@ -253,7 +253,16 @@ const bell = () => page.locator('a[aria-label^="Show pending changes"]');
 const openBell = async () => { if (await bell().getAttribute('aria-expanded') !== 'true') await bell().click(); };
 const closeBell = async () => { if (await bell().getAttribute('aria-expanded') === 'true') await bell().click(); };
 const saveBtn = () => page.locator('.set-pending button:has-text("Save and apply")').last();
-const save = async () => { await openBell(); await saveBtn().click(); await closeBell(); };
+// Saves, answering the question a risky change asks first; returns whether it asked.
+const save = async () => {
+  await openBell();
+  await saveBtn().click();
+  const apply = page.locator('dialog.fl-dialog[open] button:has-text("Apply the change")');
+  const asked = await apply.count() > 0;
+  if (asked) await apply.click();
+  await closeBell();
+  return asked;
+};
 const summaryText = async () => { await openBell(); const text = await page.locator('.set-bar-summary').last().innerText(); await closeBell(); return text; };
 const changesText = async () => { await openBell(); const text = await page.locator('.set-changes').last().innerText(); await closeBell(); return text; };
 const shot = async label => { if (shots) await page.screenshot({ path: path.join(shots, `wifiedit-${label.replace(/\W+/g, '-')}.png`), fullPage: true }); };
@@ -381,7 +390,7 @@ const changes = await changesText();
 check(/home: SSID: home → home-2g/.test(changes) && /home: Password: set \(hidden\) → new value \(hidden\)/.test(changes) && !changes.includes('a-new-passphrase'), 'the bell lists the change and says only that the password is replaced', changes);
 await shotOf(home, 'edit-network');
 mock.calls = [];
-await save();
+check(await save(), 'renaming a network with clients asks before applying');
 check(/^Saved/.test(await outcome()), 'saved');
 const ap2g = mock.secs.find(s => s.section === 'ap_2g');
 check(ap2g.values.ssid === 'home-2g' && ap2g.secrets.key === 'a-new-passphrase' && ap2g.values.network === 'lan' && ap2g.values.encryption === 'sae-mixed' && ap2g.values.ieee80211r === '1', 'the SSID and the password were written, everything else kept', JSON.stringify(ap2g));

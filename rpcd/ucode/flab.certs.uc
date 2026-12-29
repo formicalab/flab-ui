@@ -10,7 +10,7 @@
 
 'use strict';
 import { deferred } from 'flab.worker';
-import { as_list, command_result, one_line, uci_all, MONTHS } from 'flab.util';
+import { as_list, command_result, one_line, uci_all, MONTHS, cache_read, cache_write } from 'flab.util';
 
 import { open, lsdir, stat, realpath } from 'fs';
 
@@ -36,13 +36,8 @@ function parse_x509_time(text) {
 	return days * 86400 + (+m[3]) * 3600 + (+m[4]) * 60 + (+m[5]);
 }
 
-// Reads public metadata of one X.509 certificate via `openssl x509`; never reads private key files.
-function inspect_cert(path, used_by) {
-	if (!one_line(path) || !match(path, CERT_PATH_RE) || index(path, '..') >= 0 || match(path, /\.key$/i))
-		return null;
-	let st = stat(path);
-	if (!st || st.type != 'file')
-		return null;
+// The metadata of the certificate at `path` as `openssl x509` reports it, or null.
+function read_cert(path) {
 	let r = command_result(`openssl x509 -in '${path}' -noout -subject -issuer -dates -ext subjectAltName -text 2>/dev/null`, { timeout: 6, max_output: 65536 });
 	if (!r.ok || !r.output)
 		return null;
@@ -52,8 +47,6 @@ function inspect_cert(path, used_by) {
 	let nb = match(text, /notBefore=([^\n]+)/)?.[1] ?? '';
 	let na = match(text, /notAfter=([^\n]+)/)?.[1] ?? '';
 	let nb_t = parse_x509_time(nb), na_t = parse_x509_time(na);
-	let now = time();
-	let days_left = na_t != null ? int((na_t - now) / 86400) : null;
 	let sans = [];
 	let san_block = match(text, /X509v3 Subject Alternative Name:[^\n]*\n[ \t]*([^\n]+)/);
 	if (san_block) {
@@ -81,12 +74,30 @@ function inspect_cert(path, used_by) {
 		self_signed: trim(subj) != '' && trim(subj) == trim(iss),
 		not_before: nb_t,
 		not_after: na_t,
-		days_left,
-		expired: na_t != null && na_t <= now,
 		sans,
 		key_info: trim(key_info),
-		used_by,
 	};
+}
+
+// Reads public metadata of one X.509 certificate via `openssl x509`; never reads private key files. What openssl says is
+// kept in `cache` until the file changes; the days left are worked out on every call.
+function inspect_cert(path, used_by, cache) {
+	if (!one_line(path) || !match(path, CERT_PATH_RE) || index(path, '..') >= 0 || match(path, /\.key$/i))
+		return null;
+	let st = stat(path);
+	if (!st || st.type != 'file')
+		return null;
+	let key = `${st.mtime}:${st.ctime}:${st.size}:${st.inode}`;
+	if (cache.certs[path]?.key != key) {
+		let info = read_cert(path);
+		if (!info)
+			return null;
+		cache.certs[path] = { key, info };
+		cache.changed = true;
+	}
+	let info = cache.certs[path].info;
+	let na_t = info.not_after, now = time();
+	return { ...info, days_left: na_t != null ? int((na_t - now) / 86400) : null, expired: na_t != null && na_t <= now, used_by };
 }
 
 // The display name and option variable names of an acme.sh DNS API script, from the `*_info` text at its head:
@@ -198,15 +209,24 @@ function status() {
 		}
 	}
 
-	let dns_providers = [];
-	for (let f in sort(lsdir('/usr/lib/acme/client/dnsapi') ?? [])) {
-		let m = match(f, /^(dns_[A-Za-z0-9_-]+)\.sh$/);
-		if (m) push(dns_providers, read_dns_provider(`/usr/lib/acme/client/dnsapi/${f}`, m[1]));
+	// Reading the ~200 DNS API scripts takes a while; the list only changes with the package (the directory with it).
+	let cache = { ...cache_read('certs'), changed: false };
+	cache.certs ??= {};
+	let api_dir = '/usr/lib/acme/client/dnsapi';
+	let api_key = `${stat(api_dir)?.mtime}`;
+	if (cache.providers?.key != api_key) {
+		let found = [];
+		for (let f in sort(lsdir(api_dir) ?? [])) {
+			let m = match(f, /^(dns_[A-Za-z0-9_-]+)\.sh$/);
+			if (m) push(found, read_dns_provider(`${api_dir}/${f}`, m[1]));
+		}
+		cache.providers = { key: api_key, list: sort(found, (a, b) => {
+			let la = lc(a.name), lb = lc(b.name);
+			return la < lb ? -1 : la > lb ? 1 : (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+		}) };
+		cache.changed = true;
 	}
-	dns_providers = sort(dns_providers, (a, b) => {
-		let la = lc(a.name), lb = lc(b.name);
-		return la < lb ? -1 : la > lb ? 1 : (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-	});
+	let dns_providers = cache.providers.list;
 
 	// Discover usable cert/key pairs for the uhttpd TLS picker (never reading key contents).
 	let cert_pairs = [];
@@ -224,7 +244,7 @@ function status() {
 	let list = [];
 	let by_cert = {};
 	for (let real, meta in by_real) {
-		let info = inspect_cert(meta.path, meta.used_by);
+		let info = inspect_cert(meta.path, meta.used_by, cache);
 		if (!info) continue;
 		// Deduplicate identical cert copies (e.g. .crt, .fullchain.crt, fullchain.cer) by subject + expiry.
 		let key = `${info.subject}|${info.not_after ?? ''}`;
@@ -238,6 +258,8 @@ function status() {
 		}
 	}
 	list = sort(list, (a, b) => (a.days_left ?? 99999) - (b.days_left ?? 99999));
+	if (cache.changed)
+		cache_write('certs', { certs: cache.certs, providers: cache.providers });
 
 	return {
 		generated: time(),

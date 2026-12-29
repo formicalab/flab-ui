@@ -38,7 +38,8 @@ const spans = tokens => tokens.map(k => (TOKEN_CLASS[k.kind] ? h('span', { class
 async function runCheck(id) {
   const state = stateOf(id);
   const shown = state.shown;
-  if (!shown) return;
+  // The read-only view (no input) has nothing to check.
+  if (!shown?.input) return;
   if (state.busy) { shown.schedule(); return; }
   const text = shown.input.value;
   if (!shown.needsCheck(text)) return;
@@ -51,10 +52,13 @@ async function runCheck(id) {
     state.failure = { text, message: e.message };
   }
   state.busy = false;
-  state.shown.paint();
-  state.shown.onChecked?.();
+  // The page may show another editor, or the read-only view, by now.
+  const now = state.shown;
+  if (!now?.input) return;
+  now.paint();
+  now.onChecked?.();
   // Typing went on meanwhile.
-  if (state.shown.input.value !== text) state.shown.schedule();
+  if (now.input.value !== text) now.schedule();
 }
 
 // The list of what a check found, each line a button that goes there.

@@ -53,7 +53,7 @@ export function openItemDrawer({ data, canEdit, title, subtitle, isNew, keyPrefi
     validate();
   }
 
-  const shown = openDrawer({ title, subtitle, icon: icon('gear', 20), body: h('div', {}), footer: [errorsBox, cancel, save], onClose });
+  const shown = openDrawer({ title, subtitle, icon: icon('gear', 20), body: h('div', {}), footer: [errorsBox, cancel, save], guard: true, onClose });
   // The messages take a row of their own above the buttons.
   errorsBox.style.flex = '1 0 100%';
   render();

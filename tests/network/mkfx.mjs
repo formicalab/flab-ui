@@ -425,7 +425,7 @@ const scenarios = {
   'n-errors': fx => {
     fx.devices[B].statistics.rx_crc_errors = 5; fx.devices[B].statistics.rx_errors = 5;
     fx.raw[`ethtool_S_${B}.txt`] = 'NIC statistics:\n     tx_packets: 100\n     rx_crc_errors: 5\n     rx_pp_alloc_slow: 9\n';
-    fx.raw[`logread_e_${stem(B)}_.txt`] = `Wed Nov 11 09:00:01 2026 kern.info kernel: [1] mtk_soc_eth: ${B}: Link is Down\nWed Nov 11 09:00:05 2026 kern.info kernel: [2] mtk_soc_eth: ${B}: Link is Up - 1Gbps/Full\n`;
+    fx.raw['logread_l_1000.txt'] = `Wed Nov 11 09:00:01 2026 kern.info kernel: [1] mtk_soc_eth: ${B}: Link is Down\nWed Nov 11 09:00:05 2026 kern.info kernel: [2] mtk_soc_eth: ${B}: Link is Up - 1Gbps/Full\n`;
     return fx;
   },
 

@@ -28,8 +28,8 @@
 'use strict';
 import { deferred } from 'flab.worker';
 import { connect } from 'ubus';
-import { lsdir } from 'fs';
-import { run, station_bytes, ubus_call, uci_all, sysfs, safe_ifname, num, as_list, security_label, iw_channel_info } from 'flab.util';
+import { lsdir, stat } from 'fs';
+import { run, station_bytes, ubus_call, uci_all, sysfs, safe_ifname, num, as_list, security_label, iw_channel_info, cache_read, cache_write } from 'flab.util';
 // secret_option(name, 'wireless'): the WPA passphrase and WEP keys, the SAE password, the RADIUS, accounting and DAE secrets,
 // EAP identity and passwords, the WPS PIN and the 802.11r key-holder lists. Such options are never returned.
 import { secret_option, REDACTED } from 'flab.redact';
@@ -410,6 +410,31 @@ function interface_view(conn, s, wl_iface) {
 }
 //#endregion
 
+// What iw, iwinfo and hostapd say about the hardware and the build takes a few hundred ms to read for every radio and follows
+// the config and the driver, so it is kept for up to a minute (beacons heard can lift channel flags).
+function radio_cache() {
+	let key = `${int(time() / 60)}:${stat('/etc/config/wireless')?.mtime}`;
+	let cache = cache_read('radio');
+	return cache.key == key ? cache : { key };
+}
+
+// cache[kind][id], reading it with `read` the first time.
+function remember(cache, kind, id, read) {
+	cache[kind] ??= {};
+	if (cache[kind][id] == null) {
+		cache[kind][id] = read();
+		cache.changed = true;
+	}
+	return cache[kind][id];
+}
+
+function save_radio_cache(cache) {
+	if (!cache.changed)
+		return;
+	delete cache.changed;
+	cache_write('radio', cache);
+}
+
 // The phy of radio `r` (a wifi-device section) with netifd's state `st`: the phy of a running interface, else the one the
 // device path names (a radio that is down).
 function radio_phy(r, st, paths) {
@@ -427,6 +452,7 @@ function collect() {
 	let wl = ubus_call(conn, 'network.wireless', 'status') ?? {};
 	let paths = phy_paths();
 	let ifaces = sections_of(all, 'wifi-iface');
+	let cache = radio_cache();
 
 	let radios = [];
 	for (let r in sections_of(all, 'wifi-device')) {
@@ -457,7 +483,8 @@ function collect() {
 
 		let ranges = null;
 		if (phy && safe_ifname(phy)) {
-			let info = phy_info(phy);
+			// The index is new after a driver reload.
+			let info = remember(cache, 'phys', `${phy}:${sysfs(`/sys/class/ieee80211/${phy}/index`)}`, () => phy_info(phy));
 			ranges = radio_ranges(info, r);
 			// What the chip can do in this radio's band: the widest channel, streams, beamforming and the like, and what the phy supports as a whole.
 			let mine = filter(info.bands, (b) => b.band == radio.band)[0] ?? (length(info.bands) == 1 ? info.bands[0] : null);
@@ -473,7 +500,7 @@ function collect() {
 		if (live_if && safe_ifname(live_if)) {
 			radio.live = iw_channel_info(live_if);
 			radio.survey = survey(live_if, ranges);
-			radio.hardware = hardware(live_if);
+			radio.hardware = { ...remember(cache, 'ifaces', live_if, () => hardware(live_if)) };
 		}
 		// The device the phy sits on (driver, bus, ids) is known whether the radio is up or not.
 		let hw = radio.hardware ?? {};
@@ -488,6 +515,7 @@ function collect() {
 		push(radios, radio);
 	}
 
+	save_radio_cache(cache);
 	return { generated: time(), regdomain: regdomain(), radios };
 }
 
@@ -597,14 +625,14 @@ function config() {
 	let wl = ubus_call(conn, 'network.wireless', 'status') ?? {};
 	let paths = phy_paths();
 
-	let radios = [], country_if = null;
+	let radios = [], country_if = null, cache = radio_cache();
 	for (let r in sections_of(all, 'wifi-device')) {
 		let st = wl[r['.name']] ?? {};
 		let live_if = filter(map(st.interfaces ?? [], (i) => i.ifname), (n) => n != null)[0];
 		country_if ??= live_if;
 		let view = section_view(r);
 		view.phy = radio_phy(r, st, paths);
-		view.htmodes = radio_htmodes(r, view.phy, live_if);
+		view.htmodes = remember(cache, 'htmodes', `${r['.name']}:${view.phy}:${live_if}`, () => radio_htmodes(r, view.phy, live_if));
 		push(radios, view);
 	}
 
@@ -613,14 +641,17 @@ function config() {
 		if (s['.type'] != 'wifi-device' && s['.type'] != 'wifi-iface')
 			push(others, { section: s['.name'] ?? name, type: s['.type'] });
 
+	let countries = remember(cache, 'countries', country_if ?? '', () => country_list(country_if));
+	let features = remember(cache, 'features', 'hostapd', hostapd_features);
+	save_radio_cache(cache);
 	return {
 		generated: time(),
 		radios,
 		interfaces: map(sections_of(all, 'wifi-iface'), section_view),
 		others,
 		networks: network_list(),
-		countries: country_list(country_if),
-		features: hostapd_features(),
+		countries,
+		features,
 	};
 }
 //#endregion

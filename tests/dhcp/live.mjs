@@ -337,9 +337,13 @@ check(/Static lease flabn01/.test(await drawer().locator('.fl-drawer-title').inn
 check(await accept().isEnabled() && await drawer().locator('.set-note').count() === 0, 'the form holds the values of the lease and can be accepted as it is');
 await input('IPv4 address').fill('192.168.1.20');
 await page.keyboard.press('Escape');
+await page.locator('dialog.fl-dialog button:has-text("Keep editing")').click();
+check(await drawer().count() === 1 && await input('IPv4 address').inputValue() === '192.168.1.20', 'Escape asks first, and Keep editing keeps what was typed');
+await page.keyboard.press('Escape');
+await page.locator('dialog.fl-dialog button:has-text("Discard")').click();
 await drawer().waitFor({ state: 'detached' });
 await page.waitForTimeout(200);
-check(!/table-active/.test(await hostRow('flabn01').getAttribute('class')) && /No unsaved changes/.test(await openBell().then(summaryText)) && await clientOf('flabn01').innerText().then(t => /192\.168\.1\.2\b/.test(t)), 'Escape throws the edit away and unmarks the row; nothing is pending');
+check(!/table-active/.test(await hostRow('flabn01').getAttribute('class')) && /No unsaved changes/.test(await openBell().then(summaryText)) && await clientOf('flabn01').innerText().then(t => /192\.168\.1\.2\b/.test(t)), 'Discard throws the edit away and unmarks the row; nothing is pending');
 await openHost('homeassistant');
 check(await input('MAC address(es)').inputValue() === '02:F0:F4:50:6B:7D 02:F0:F4:50:6B:7E', 'two MACs of one static lease are shown in one box');
 await drawer().locator('.fl-drawer-foot button:has-text("Cancel")').click();

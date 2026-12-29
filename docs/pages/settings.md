@@ -49,7 +49,8 @@ Both use the shared editor ([Files as text](../frontend.md#files-as-text)): the 
   page cannot tell a harmless configuration from one that runs a command.
   **The settings write group includes restoring a backup, which can replace system files, so it is root-equivalent and should only
   be given to administrators.**
-  A separate confirmation explains that restore runs `sysupgrade -r` and reboots, with no automatic rollback. Backup
+  A separate confirmation explains that restore runs `sysupgrade -r` and reboots, with no automatic rollback; after it, as after
+  a reboot, the page waits for the router and reloads. Backup
   work files live only under `/var/run/flab-backup`, and successful download/cancel actions remove them.
 - **Review of the changes**: the pending changes (what changes from what to what, with Discard edits and Save and apply; flow in
   [Configuration changes](../architecture.md#configuration-changes)) are in the bell of the top row, which shows how many there are. The errors and

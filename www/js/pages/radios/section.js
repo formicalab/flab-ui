@@ -7,7 +7,7 @@ import { t, tn } from '../../core/i18n.js';
 import { airtimeBlock, bandColor, bandOf, channelStrip, hero, regulatoryNote, stateOf } from './parts.js';
 import { hardwareInfo, hardwareSummary } from './hardware.js';
 import { scanButton, spectrumSection } from './spectrum.js';
-import { doingText, powerError, powerMenu } from './power.js';
+import { doingText, powerMenu } from './power.js';
 import { MODE_BADGE } from '../wifi/editors.js';
 import { clientsLink } from '../connected/index.js';
 
@@ -34,7 +34,7 @@ function radioHead(r, info, canConfigure, selected, actions) {
   return cardHead({
     iconName: 'broadcast', tone: bandColor(r) ?? 'secondary', title: r.name,
     subtitle: [bandOf(r), hardwareSummary(r) || r.phy].filter(Boolean).join(' · '),
-    end: [canConfigure ? rollbackBadge(30) : null, badge(state[0], state[1]), powerError(r.name), problemBadge(info.findings), powerMenu(r, info, actions.redraw), scanButton(r, actions.redraw), settings],
+    end: [canConfigure ? rollbackBadge(30) : null, badge(state[0], state[1]), problemBadge(info.findings), powerMenu(r, info, actions.redraw), scanButton(r, actions.redraw), settings],
   });
 }
 

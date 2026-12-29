@@ -27,6 +27,8 @@ const editor = createEditor({
   },
   model: { draftFrom, changesOf, isDirty, problems, plan },
   verify: (base, draft, after) => checkApplied(base, draft, after),
+  // Every warning about VLANs is about who keeps reaching what, so they are confirmed first.
+  risks: (base, draft) => problems(base, draft).warnings,
 });
 
 // The shell's reload function, handed over by controls().

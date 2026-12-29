@@ -34,7 +34,7 @@ function qr(text, label) {
 // called when the panel closes, however it was closed. Returns the drawer.
 export function openClientDrawer(ctx, item, onClosed) {
   const plan = clientPlan(ctx.data, ctx.draft, item.id);
-  const drawer = openDrawer({ title: t('Add a client to {name}', { name: item.name }), subtitle: 'A phone, a laptop or any other WireGuard client', icon: icon('gear', 20), body: h('div', {}), footer: [], onClose: () => onClosed?.() });
+  const drawer = openDrawer({ title: t('Add a client to {name}', { name: item.name }), subtitle: 'A phone, a laptop or any other WireGuard client', icon: icon('gear', 20), body: h('div', {}), footer: [], guard: true, onClose: () => onClosed?.() });
   // Closes the panel.
   const close = () => drawer.close();
 

@@ -8,10 +8,9 @@ The Ethernet ports as hardware, to read and to change: a page of its own (`netwo
   a downshifted link (negotiated speed below what both ends support), link flaps and new errors since the browser page was loaded,
   an optical module alarm or a CPU link above 90% used. There is no "all healthy" banner: old error counters do not
   trigger a finding, so such a message would contradict the errors card and the rows.
-- **Ports** (`ports.js`): one table with a row per port, and nothing else. There is deliberately no wiring diagram and no
-  tile grid: how a SoC, its MACs, a switch chip and the PHYs are connected differs from board to board and cannot be drawn
-  correctly for all of them, and a tile per port would repeat what the table already says, so the page shows only what each
-  port reports. Rows follow the order `/etc/board.json` lists its ports (usually the order on the case) with each switch's
+- **Ports** (`ports.js`): a front panel, then one table with a row per port. The **front panel** draws each jack in the case order
+  (an SFP port as a cage) with its link LED, name, LAN/WAN role and speed; a click opens the port's settings (or shows its row).
+  Rows follow the order `/etc/board.json` lists its ports (usually the order on the case) with each switch's
   ports kept together; the SoC MAC that only feeds a switch (its conduit) comes last, labeled "CPU link". Each row has:
   - **Port**: a jack icon tinted by link state (green up, amber when downshifted, flapping, erroring since the page was
     opened or an optical alarm, gray without link: an unplugged port is normal, not red), the name, the LAN/WAN role from the

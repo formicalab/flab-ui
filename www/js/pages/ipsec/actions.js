@@ -3,9 +3,9 @@
 // command before running, displays the output in the same dialog, and triggers a page refresh.
 import { h } from '../../core/dom.js';
 import { t } from '../../core/i18n.js';
-import { AuthError, can, ubus } from '../../core/ubus.js';
-import { alert, button, mono, spinner } from '../../core/ui.js';
-import { openDialog } from '../../core/modal.js';
+import { can, ubus } from '../../core/ubus.js';
+import { button, mono, replyText } from '../../core/ui.js';
+import { actionDialog } from '../../core/action.js';
 
 // The tunnel actions: button label and icon, tooltip, the swanctl command shown before running, and what it does.
 const ACTIONS = {
@@ -42,32 +42,20 @@ function openActionDialog(action, target, subtitle, onReload) {
   const body = h('div', {},
     a.text.map(line => h('p', {}, t(line))),
     h('p', { className: 'text-secondary small mb-0' }, t('Command:'), ' ', mono(a.cmd(target))));
-  const cancel = button('Cancel', 'x-lg', () => dialog.close(), 'btn-outline-secondary');
-  const go = button(a.label, a.icon, () => perform(), a.danger ? 'btn-danger' : 'btn-primary');
-  const dialog = openDialog({ title: `${t(a.label)} ${target}?`, subtitle, body, footer: [cancel, go], staticBackdrop: true });
-
-  async function perform() {
-    go.disabled = true;
-    cancel.disabled = true;
-    dialog.setBody(h('p', { className: 'mb-0' }, spinner(t('Working')), ` ${t(a.label)} ${target}…`));
-    let reply = null, error = null;
-    try {
-      reply = await ubus('flab.ipsec', 'action', { action, target });
-    } catch (e) {
-      if (e instanceof AuthError) { dialog.close(); onReload?.(); return; }
-      error = e.message;
-    }
-    const ok = reply?.ok === true;
-    dialog.setBody(alert(ok ? 'success' : 'danger', ok ? 'check-circle' : 'x-circle',
-      ok ? t('{action}: done.', { action: t(a.label) }) : t('{action} failed.', { action: t(a.label) }),
-      h('div', {},
-        reply?.output ? h('pre', { className: 'font-monospace small text-body bg-body-secondary rounded p-2 mt-2 mb-0 overflow-auto', style: 'max-height: 22rem' }, reply.output) : null,
-        !ok ? h('div', { className: 'mt-2' }, error ?? (reply?.error ? t(reply.error) : t('No answer from the router.'))) : null),
-      null, { className: `cfg-check ${ok ? 'ok' : 'bad'} mb-0`, role: 'status' }));
-    dialog.setFooter(button('Close', 'x-lg', () => dialog.close(), 'btn-outline-secondary'));
-    onReload?.();
-    if (ok) setTimeout(() => onReload?.(), 1500);
-  }
+  actionDialog({
+    title: `${t(a.label)} ${target}?`, subtitle, body, confirm: a.label, icon: a.icon, danger: a.danger, id: 'ipsec-act',
+    onExpired: () => onReload?.(),
+    run: async () => {
+      const reply = await ubus('flab.ipsec', 'action', { action, target });
+      return reply?.ok === true
+        ? { kind: 'ok', text: t('{action}: done.', { action: t(a.label) }), output: reply.output }
+        : { kind: 'bad', text: `${t('{action} failed.', { action: t(a.label) })} ${replyText(reply, t('No answer from the router.'))}`, output: reply?.output };
+    },
+    onDone: result => {
+      onReload?.();
+      if (result.kind === 'ok') setTimeout(() => onReload?.(), 1500);
+    },
+  });
 }
 
 // Connection-level action buttons for the header card (Rekey IKE + Terminate when up, Initiate when down).

@@ -3,7 +3,7 @@
 
 'use strict';
 
-import { readfile, writefile } from 'fs';
+import { mkdir, readfile, rename, unlink, writefile } from 'fs';
 import { cursor } from 'uci';
 import { command_result as execute, stem } from 'flab.exec';
 import { secret_option } from 'flab.redact';
@@ -27,6 +27,31 @@ const FIXTURES = getenv('FLAB_FIXTURES');
 const RECORD = getenv('FLAB_RECORD');
 // Turns an "object method" string into the file-name stem used by ubus fixtures.
 const slug = (s) => replace(s, /[^A-Za-z0-9]+/g, '_');
+
+// Answers that are slow to get and change rarely are kept here (root only, emptied by a reboot). Test runs neither read nor
+// write it: fixtures must see every command.
+const CACHE_DIR = '/var/run/flab-cache';
+
+// The cached object `name`; {} when it is missing or unreadable.
+export function cache_read(name) {
+	let raw = FIXTURES || RECORD ? null : readfile(`${CACHE_DIR}/${name}.json`);
+	if (!raw)
+		return {};
+	try { return json(raw) ?? {}; } catch (e) { return {}; }
+};
+
+// Stores the object `name`, atomically, so concurrent worker forks never tear reads.
+export function cache_write(name, obj) {
+	if (FIXTURES || RECORD)
+		return;
+	mkdir(CACHE_DIR, 0700);
+	let pid = match(readfile('/proc/self/stat') ?? '', /^([0-9]+)/)?.[1] ?? `${time()}`;
+	let tmp = `${CACHE_DIR}/${name}.${pid}.tmp`;
+	if (writefile(tmp, sprintf('%J', obj))) {
+		if (!rename(tmp, `${CACHE_DIR}/${name}.json`))
+			unlink(tmp);
+	}
+};
 
 // Why a save is refused when the file is no longer the text the editor started from.
 export const STALE_FILE = 'The file changed on the router since it was opened. Discard your edits to load it, then make them again.';

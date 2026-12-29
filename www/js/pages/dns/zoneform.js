@@ -107,6 +107,7 @@ export function openZoneDrawer({ data, getDraft, key, onSave, onClose }) {
     icon: icon('gear', 20),
     body: h('div', {}),
     footer: [errorsBox, cancel, save],
+    guard: true,
     onClose,
   });
   // The errors take a row of their own above the buttons.

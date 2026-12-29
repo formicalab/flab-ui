@@ -133,10 +133,14 @@ edit stale config_save stale
 edit moved draft_check moved
 edit save config_save save
 cp save/checked.conf out-checked.json
+cp save/apply/run.conf out-run.json
 edit pending config_save again
 edit confirm config_confirm
 edit again config_save again
 edit rollback config_rollback
+edit third config_save again
+echo '# changed on the router' >> save/bird_conf.txt
+edit late config_confirm
 "@
     Copy-FromRouter -Router $Router -RemoteDir $remote -Pattern 'out-*.json' -Destination (Join-Path $work 'out')
     Get-ChildItem (Join-Path $work 'out') -Filter 'out-*.json' | Rename-Item -NewName { $_.Name -replace '^out-', '' }

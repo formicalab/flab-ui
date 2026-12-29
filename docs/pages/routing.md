@@ -199,10 +199,11 @@ Peers, filters, prefixes, IPsec tunnels and the kernel's routes are links, and *
   after `password` and `secret` with a numbered `"<redacted:N>"` and puts the real one back on save.
   - A login that may save it edits it while BIRD runs (else it is read only, with a **Check** button that runs
     `birdc configure check`). A changed text is checked when typing pauses (`flab.bgp draft_check`).
-  - **Save** (`config_save`) checks again, writes the file and applies it with `birdc configure timeout 90`. The page
-    waits for the sessions that were up to come back, then confirms (`config_confirm`); when some do not, it asks
-    whether to keep the change. Without a confirmation BIRD returns to the previous configuration and a detached job
-    puts the previous file back, also when the page was closed or lost the router.
+  - **Save** (`config_save`) checks again and has BIRD run a copy of the new text with `birdc configure "..." timeout 90`;
+    `/etc/bird.conf` stays as it was. The page waits for the sessions that were up to come back, then confirms
+    (`config_confirm`, which writes the file and has BIRD read it); when some do not, it asks whether to keep the change.
+    Without a confirmation, also when the page was closed or lost the router, BIRD returns to the previous configuration,
+    and after a reboot it reads the unchanged file.
 - **Daemon:** BIRD's version, router ID, uptime, table size and memory by pool.
 
 Each peer keeps one color (`pc-0..5`) across the whole tab; colors are assigned on first sight and never reshuffled when

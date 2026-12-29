@@ -19,7 +19,7 @@
 
 import { deferred } from 'flab.worker';
 import { chmod, mkdir, readfile, rename, rmdir, stat, unlink, writefile } from 'fs';
-import { run, command_result, num, one_line, key_of, STALE_FILE } from 'flab.util';
+import { run, command_result, num, one_line, key_of, file_changed, STALE_FILE } from 'flab.util';
 
 // Multipliers from the unit printed by `birdc show memory` to bytes (BIRD uses 1024-based units).
 const MEM_UNITS = { B: 1, kB: 1024, MB: 1048576, GB: 1073741824 };
@@ -34,7 +34,7 @@ const FIXTURES = getenv('FLAB_BGP_FIXTURES');
 const CONFIG_FILE = '/etc/bird.conf';
 // The most bytes of the configuration file that `config` returns and `config_save` accepts.
 const MAX_CONFIG = 262144;
-// The copy of the file before a change waiting to be confirmed, and how long BIRD waits for the confirmation (seconds).
+// Where a change waiting to be confirmed is kept, and how long BIRD waits for the confirmation (seconds).
 const APPLY_DIR = '/var/run/flab-bird';
 const CONFIRM_SECONDS = 90;
 // What `action` may do to one BGP protocol, as the birdc command that is run (the protocol name follows). `reload bgp in` asks the
@@ -727,6 +727,9 @@ function check() {
 	return { ok: r.ok && match(r.output, /Configuration OK/) != null, output: r.output };
 }
 
+// The relative includes of a text read from another directory, pointed at /etc.
+const from_etc = text => replace(text, /(^|\n)([ \t]*include[ \t]+")([^\/"][^"\n]*")/g, '$1$2/etc/$3');
+
 // `configure check` on `text` (secrets restored) in a private directory; relative includes are read from /etc as for the
 // real file. Returns { ok, output } with the temporary path replaced by the real one.
 function check_text(text) {
@@ -738,7 +741,7 @@ function check_text(text) {
 	let t = clock(true);
 	let dir = `/var/run/flab-bird-check-${t[0]}-${t[1]}`;
 	let file = `${dir}/bird.conf`;
-	if (!mkdir(dir, 0700) || !writefile(file, replace(text, /(^|\n)([ \t]*include[ \t]+")([^\/"][^"\n]*")/g, '$1$2/etc/$3')))
+	if (!mkdir(dir, 0700) || !writefile(file, from_etc(text)))
 		return { ok: false, output: 'Could not write temporary validation file.' };
 	chmod(file, 0600);
 	let r = birdc_result(`configure check '"${file}"'`);
@@ -785,40 +788,29 @@ function write_config(text) {
 	return true;
 }
 
-// Drops the copy kept for a change that is settled (it holds the secrets).
+// The files of a change waiting to be confirmed (they hold the secrets): the text BIRD runs from until then, the new text
+// as it will be written, the file as it was, and a token whose age tells whether the change is still waiting.
+const PENDING_FILES = [ 'run.conf', 'text', 'base', 'token' ];
 function settle() {
-	unlink(`${apply_dir()}/token`);
-	unlink(`${apply_dir()}/previous`);
+	for (let name in PENDING_FILES)
+		unlink(`${apply_dir()}/${name}`);
 }
 
-// Restores the configuration saved before the change and has BIRD read it. Returns whether the file is back.
-function put_back() {
-	let previous = readfile(`${apply_dir()}/previous`);
-	if (previous == null || !write_config(previous))
-		return false;
-	settle();
+// Has BIRD read /etc/bird.conf again, which also ends a pending timeout, and forgets the change.
+function revert() {
 	birdc_result('configure');
-	return true;
+	settle();
 }
 
-// A detached job that puts the previous file back when the change of `token` was not confirmed in time; BIRD itself
-// returns to the previous running configuration when its `configure timeout` runs out. `cat`, not `cp`, so that the file
-// keeps its permissions.
-function watchdog(token) {
-	if (FIXTURES)
-		return;
-	command_result(`(sleep ${CONFIRM_SECONDS + 3}; [ "$(cat ${APPLY_DIR}/token 2>/dev/null)" = '${token}' ] || exit 0; ` +
-		`cat ${APPLY_DIR}/previous >${CONFIG_FILE} && rm -f ${APPLY_DIR}/token ${APPLY_DIR}/previous && birdc configure) </dev/null >/dev/null 2>&1 &`);
-}
-
-// Whether a change is still waiting to be confirmed (the watchdog ends it after CONFIRM_SECONDS).
+// Whether a change is still waiting to be confirmed (BIRD undoes it after CONFIRM_SECONDS).
 function pending() {
 	let st = stat(`${apply_dir()}/token`);
 	return st != null && time() - st.mtime < CONFIRM_SECONDS + 10;
 }
 
-// The reply of `config_save`: checks { content } (made from { base }, the text `config` returned), writes it and applies it
-// with BIRD's timeout, so it is undone unless `config_confirm` follows. { ok, seconds } or { ok: false, error }.
+// The reply of `config_save`: checks { content } (made from { base }, the text `config` returned) and has BIRD run it from
+// a copy with its timeout, so it is undone unless `config_confirm` follows. /etc/bird.conf is not touched until then, so a
+// reboot also brings the previous configuration back. { ok, seconds } or { ok: false, error }.
 function config_save(request) {
 	if (pending())
 		return { ok: false, error: 'A change of the BIRD configuration is still waiting to be confirmed.' };
@@ -834,42 +826,57 @@ function config_save(request) {
 
 	let dir = apply_dir();
 	mkdir(dir, 0700);
+	settle();
+	let file = `${dir}/run.conf`;
 	let t = clock(true);
-	let token = `${t[0]}-${t[1]}`;
-	if (writefile(`${dir}/previous`, e.current) == null || !chmod(`${dir}/previous`, 0600) || writefile(`${dir}/token`, token) == null)
-		return { ok: false, error: 'Could not keep a copy of the current configuration.' };
-	if (!write_config(e.text)) {
-		unlink(`${dir}/token`);
-		return { ok: false, error: 'Could not replace the configuration file.' };
+	for (let name, text in { 'run.conf': from_etc(e.text), text: e.text, base: e.current, token: `${t[0]}-${t[1]}` }) {
+		if (writefile(`${dir}/${name}`, text) == null || !chmod(`${dir}/${name}`, 0600)) {
+			settle();
+			return { ok: false, error: 'Could not write a temporary copy of the configuration.' };
+		}
 	}
-	let r = birdc_result(`configure timeout ${CONFIRM_SECONDS}`);
+	let r = birdc_result(`configure '"${FIXTURES ? 'run.conf' : file}"' timeout ${CONFIRM_SECONDS}`);
 	if (!r.ok) {
-		put_back();
+		revert();
 		return { ok: false, error: r.output || 'BIRD did not take the configuration.' };
 	}
-	watchdog(token);
 	return { ok: true, seconds: CONFIRM_SECONDS };
 }
 
-// The reply of `config_confirm`: keeps the change of the last `config_save`.
+// The reply of `config_confirm`: keeps the change of the last `config_save` and writes it to /etc/bird.conf.
 function config_confirm() {
 	let gone = { ok: false, error: 'The router already put the previous configuration back.' };
 	if (!pending())
 		return gone;
-	let r = birdc_result('configure confirm');
-	if (!r.ok || match(r.output, /Nothing to do/)) {
-		put_back();
+	let dir = apply_dir();
+	let text = readfile(`${dir}/text`), base = readfile(`${dir}/base`);
+	if (text == null || base == null) {
+		revert();
 		return gone;
 	}
-	settle();
+	if (file_changed(config_file(), base)) {
+		revert();
+		return { ok: false, error: STALE_FILE };
+	}
+	let r = birdc_result('configure confirm');
+	if (!r.ok || match(r.output, /Nothing to do/)) {
+		revert();
+		return gone;
+	}
+	if (!write_config(text)) {
+		revert();
+		return { ok: false, error: 'Could not replace the configuration file.' };
+	}
+	// BIRD reads the file itself, so later `configure` commands and the page agree; nothing changes for the sessions.
+	revert();
 	return { ok: true };
 }
 
 // The reply of `config_rollback`: undoes the change of the last `config_save`.
 function config_rollback() {
-	if (!stat(`${apply_dir()}/token`))
-		return { ok: true };
-	return put_back() ? { ok: true } : { ok: false, error: 'Could not restore the previous configuration file.' };
+	if (stat(`${apply_dir()}/token`))
+		revert();
+	return { ok: true };
 }
 
 // A failed reply of `action`.

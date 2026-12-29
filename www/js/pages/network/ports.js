@@ -1,8 +1,8 @@
-// Physical ports: one table with a row per port (jack icon, link, traffic with a graph, errors, bridge, hardware, and the buttons). A port's Settings button
+// Physical ports: a drawing of the front panel, then one table with a row per port (jack icon, link, traffic with a graph, errors, bridge, hardware, and the buttons). A port's Settings button
 // opens the side panel (core/drawer.js, Tabler's offcanvas) with its device settings form. Ports are whatever the backend discovered; nothing is hard-coded,
 // and nothing is assumed about how they are wired. Exports portsPanel (the card and the panel, redrawn on every poll) and settingsFormOpen. Tabler's components
 // only (card, table, avatar, badges, buttons, Tabler sparklines); the `port-*`, `neg` and `cpu-link` classes are hooks for the tests.
-import { h } from '../../core/dom.js';
+import { h, svgEl } from '../../core/dom.js';
 import { icon } from '../../core/icons.js';
 import { badge, button, cardHead, muted, trend } from '../../core/ui.js';
 import { t, tn } from '../../core/i18n.js';
@@ -238,6 +238,35 @@ function row(p) {
   return rows;
 }
 
+// A jack as seen on the case: the RJ45 socket (or the SFP cage) with its link LED.
+function jack(p, cage) {
+  const state = portState(p);
+  const tone = { up: 'green', warn: 'yellow', down: 'secondary' }[state];
+  const led = svgEl('circle', { cx: 9, cy: 8, r: 3.5, style: `fill: var(--tblr-${state === 'down' ? 'border-color' : tone})` });
+  const hole = cage
+    ? svgEl('rect', { x: 8, y: 16, width: 40, height: 18, rx: 2 })
+    : svgEl('path', { d: 'M10 15 H46 V31 H38 V36 H18 V31 H10 Z' });
+  hole.setAttribute('style', state === 'down' ? 'fill: var(--tblr-border-color)' : `fill: var(--tblr-${tone}); opacity: .75`);
+  return svgEl('svg', { viewBox: '0 0 56 42', width: 56, height: 42, 'aria-hidden': 'true' },
+    svgEl('rect', { x: 1, y: 1, width: 54, height: 40, rx: 6, style: 'fill: var(--tblr-bg-surface); stroke: var(--tblr-border-color); stroke-width: 1.5' }),
+    led, hole);
+}
+
+// The ports drawn in the order of the case; a jack opens the port's settings, or else shows its row.
+function frontPanel(ports) {
+  return h('div', { className: 'port-front d-flex flex-wrap justify-content-center gap-3 px-3 py-3 border-bottom bg-surface-secondary' }, ports.map(p => {
+    const speed = p.carrier ? fmtSpeed(p.speed) : t('no link');
+    const role = roleOf(p);
+    return h('button', {
+      type: 'button', className: `btn btn-ghost-secondary flex-column px-2 py-1 ${panel.name === p.name ? 'active' : ''}`,
+      title: `${p.name}${role ? ` · ${role}` : ''} · ${speed}`, ariaLabel: `${p.name}: ${speed}`,
+      onclick: () => (editable(p) ? toggleDetails(p) : document.getElementById(`port-row-${p.name}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })),
+    }, jack(p, Boolean(p.sfp)),
+    h('span', { className: 'fw-semibold text-body small' }, p.name, role ? h('span', { className: 'text-secondary ms-1 fw-normal' }, role) : null),
+    h('span', { className: `small ${p.carrier ? 'text-body' : 'text-secondary'}` }, speed));
+  }));
+}
+
 // Column headings of the ports table; the breakdown row spans all of them.
 const HEAD = ['Port', 'Link', 'Throughput', 'Errors / drops', 'Bridge and VLANs', 'Hardware', ''];
 const COLS = HEAD.length;
@@ -257,6 +286,7 @@ function details(net) {
   return h('div', { className: 'card' },
     cardHead({ iconName: 'ethernet', title: t('Ports'), subtitle: rest.length ? tn('The last row is the internal CPU link to the switch, not a port.', 'The last rows are the internal CPU links to the switch, not a port.', rest.length) : null }),
     h('div', {},
+      ordered.length ? frontPanel(ordered) : null,
       lines.length || commonHw.length ? h('div', { className: 'px-3 py-2 border-bottom' }, lines.map(l => h('div', { className: `cpu-link small ${l.busy ? 'text-danger' : 'text-secondary'}` }, l.text)),
         commonHw.length ? h('div', { className: 'small text-secondary' }, t('Shared by several ports: {list}', { list: commonHw.join(' · ') })) : null) : null,
       h('div', { className: 'table-responsive' }, h('table', { className: 'table table-vcenter card-table table-hover port-table' },

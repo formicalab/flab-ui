@@ -93,6 +93,7 @@ export function openServiceDrawer({ data, getDraft, id, canEdit, onSave, onClose
     icon: icon('gear', 20),
     body: h('div', {}),
     footer: [errorsBox, cancel, save],
+    guard: true,
     onClose,
   });
   // The messages take a row of their own above the buttons.

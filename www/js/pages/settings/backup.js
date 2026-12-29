@@ -147,6 +147,32 @@ const SENSITIVE_SHOWN = 12;
 const sensitiveFiles = upload => h('pre', { className: 'small mb-0 overflow-auto border rounded bg-surface-secondary p-2', style: 'max-height: 10rem' },
   upload.sensitive.slice(0, SENSITIVE_SHOWN).join('\n') + (upload.sensitive.length > SENSITIVE_SHOWN ? `\n${t('… and {n} more', { n: upload.sensitive.length - SENSITIVE_SHOWN })}` : ''));
 
+// Waits for the router to restart and reloads the page: every 3 s it asks whether the router answers, and it reloads on the
+// first answer after one that did not come (or after two minutes, should the restart go unnoticed).
+function awaitRestart(title, text) {
+  let secs = 0, wentDown = false;
+  const statusLine = h('div', { className: 'text-secondary small' }, t('Waiting for the router to restart…'));
+  openDialog({
+    title,
+    body: h('div', { className: 'd-flex align-items-center gap-3' },
+      spinner(title),
+      h('div', {}, h('div', { className: 'fw-medium' }, text), statusLine)),
+    footer: [],
+    staticBackdrop: true,
+  });
+  const timer = setInterval(async () => {
+    secs += 3;
+    statusLine.textContent = t('Waiting for the router to respond ({secs} s)…', { secs });
+    let up = false;
+    try {
+      // Any answer means uhttpd is back; the JSON header matches ubus.js, for proxies that require it.
+      up = (await fetch('/ubus', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"jsonrpc":"2.0","id":1,"method":"list","params":[]}', signal: AbortSignal.timeout(2500) })).ok;
+    } catch { /* still restarting */ }
+    wentDown ||= !up;
+    if (up && (wentDown || secs >= 120)) { clearInterval(timer); location.reload(); }
+  }, 3000);
+}
+
 // Asks before restoring the checked upload, naming the sensitive files it replaces, then restores and reboots.
 function confirmRestore(rerender) {
   const upload = state.upload;
@@ -177,7 +203,9 @@ function confirmRestore(rerender) {
           const reply = await ubus('flab.backup', 'restore', { id: upload.id });
           if (!reply?.ok) throw new Error(replyText(reply, t('The restore was not scheduled.')));
           state.upload = null;
-          setMessage(rerender, 'ok', t('Configuration restore accepted. The router will restore the backup and reboot now; this page may disconnect.'));
+          state.busy = '';
+          rerender();
+          awaitRestart(t('Restoring and rebooting…'), t('Configuration restore accepted. The router restores the backup and reboots. If the backup changes the router\'s address, open the new one.'));
         } catch (err) {
           state.busy = '';
           setMessage(rerender, 'error', err.message);
@@ -232,7 +260,7 @@ export function backupPanel(rerender) {
         button('Restore and reboot…', 'arrow-counterclockwise', () => confirmRestore(rerender), 'btn-danger', { disabled: Boolean(state.busy) })),
     ] : null);
   const canReboot = can('flab.system', 'reboot');
-  // Asks first, then reboots and waits: from 12 s on, every 3 s checks whether the router answers again and reloads.
+  // Asks first, then reboots and waits for the router.
   const confirmReboot = () => {
     const cancel = button('Cancel', 'x-lg', () => dlg.close(), 'btn-outline-secondary');
     const go = button('Reboot now', 'power', async () => {
@@ -242,28 +270,8 @@ export function backupPanel(rerender) {
       try {
         const r = await ubus('flab.system', 'reboot', {});
         if (!r?.ok) throw new Error(replyText(r, t('Could not request reboot.')));
-        let secs = 0;
-        const statusLine = h('div', { className: 'text-secondary small' }, t('Waiting for the router to restart…'));
-        openDialog({
-          title: t('Rebooting router…'),
-          body: h('div', { className: 'd-flex align-items-center gap-3' },
-            spinner(t('Rebooting router')),
-            h('div', {},
-              h('div', { className: 'fw-medium' }, t('The router is restarting.')),
-              statusLine)),
-          footer: [],
-          staticBackdrop: true,
-        });
-        const timer = setInterval(async () => {
-          secs += 3;
-          statusLine.textContent = t('Waiting for the router to respond ({secs} s)…', { secs });
-          if (secs < 12) return;
-          try {
-            // Any answer means uhttpd is back; the JSON header matches ubus.js, for proxies that require it.
-            const res = await fetch('/ubus', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"jsonrpc":"2.0","id":1,"method":"list","params":[]}' });
-            if (res.ok) { clearInterval(timer); location.reload(); }
-          } catch { /* still rebooting */ }
-        }, 3000);
+        state.busy = '';
+        awaitRestart(t('Rebooting router…'), t('The router is restarting.'));
       } catch (err) {
         state.busy = '';
         setMessage(rerender, 'error', err.message);

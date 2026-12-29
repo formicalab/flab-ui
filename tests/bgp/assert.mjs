@@ -96,11 +96,12 @@ const saved = raw('expected_saved');
 const original = raw('stale_file');
 check(load('stale').ok === false && /changed on the router/.test(load('stale').error), 'a save made from an older text is refused', JSON.stringify(load('stale')));
 check(load('moved').ok === false && /placeholder/.test(load('moved').output), 'a placeholder anywhere but after password or secret is refused', JSON.stringify(load('moved')));
-check(load('save').ok === true && load('save').seconds === 90 && raw('save_file') === saved, 'a save writes the file with the secrets put back', raw('save_file'));
+check(load('save').ok === true && load('save').seconds === 90 && raw('save_file') === original && raw('run') === saved, 'a save has BIRD run a copy with the secrets put back, and leaves the file alone', raw('save_file'));
 check(raw('checked') === saved, 'and BIRD checks that very text first', raw('checked'));
 check(load('pending').ok === false && /waiting to be confirmed/.test(load('pending').error), 'no second change while one waits to be confirmed', JSON.stringify(load('pending')));
-check(load('confirm').ok === true, 'the change is confirmed', JSON.stringify(load('confirm')));
-check(load('again').ok === true && load('rollback').ok === true && raw('again_file') !== saved && raw('rollback_file') === saved, 'a rollback restores the file saved before', raw('rollback_file'));
+check(load('confirm').ok === true && raw('confirm_file') === saved, 'confirming writes the file', raw('confirm_file'));
+check(load('again').ok === true && load('rollback').ok === true && raw('again_file') === saved && raw('rollback_file') === saved, 'a rollback leaves the file as it was', raw('rollback_file'));
+check(load('late').ok === false && /changed on the router/.test(load('late').error) && raw('late_file').endsWith('# changed on the router\n'), 'a file changed while the change waited is not overwritten', JSON.stringify(load('late')));
 check(original !== saved, 'the refused saves left the file alone');
 
 console.log('== configuration check ==');

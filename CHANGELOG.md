@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.34 - 2026-12-29
+
+### A Home Network Map, Safer Saves, and the Same Behaviour on Every Page
+
+- **Overview:** a live map of the home network (Internet with its IPv4 and IPv6 addresses, the router, Ethernet, Wi-Fi and VPN tunnels) with moving dots for the traffic, a one-line health verdict, and the *System* card above the map.
+- **Ethernet ports:** the front panel is drawn, lit by link and speed; a jack opens the port's settings.
+- **Safer changes:**
+  - **BGP:** `bird.conf` is written only when you confirm; until then the router runs a copy, so a reboot brings back the old file.
+  - **Squid:** if the transparent port does not come up, the previous `squid.conf` is put back.
+  - Every change that can cut your access (firewall, interfaces, VLANs, routes, Wi-Fi) asks the same confirmation.
+- **Same behaviour everywhere:**
+  - A save's rollback countdown and result show in the bell on any page.
+  - Restart, stop, disconnect and power actions ask, show progress and report the result in one place.
+  - A refresh keeps the focused field, the scroll position and open menus, and side panels ask before discarding what you typed.
+  - A paused page says so when you come back to it, and unsaved edits stay in the bell.
+- **Lighter on the router:** network status, Wi-Fi status and settings, and certificates answer several times faster.
+- **Fixes:** checkboxes in the interface panels are no longer cut off; a settings restore waits for the router and reloads; a new stop icon for services; no sideways scrolling on a phone.
+
+After upgrading, sign out and in again so the Overview may read the traffic counters.
+
 ## 0.2.33 - 2026-12-29
 
 ### A New Squid Page, and Configuration Files You Can Edit

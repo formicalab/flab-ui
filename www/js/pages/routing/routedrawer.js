@@ -80,6 +80,7 @@ export function openRouteDrawer({ data, getDraft, family, key, canEdit, choices,
     icon: icon('gear', 20),
     body: h('div', {}),
     footer: [errorsBox, cancel, save],
+    guard: true,
     onClose,
   });
   // The messages take a row of their own above the buttons.

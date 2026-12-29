@@ -44,7 +44,8 @@ other content type to block cross-origin simple-POST requests.
   gives a period that is re-read before each poll) unless `page.isPaused()` is true. A poll is skipped while the previous one runs and
   while the tab is in the background. Only the newest request counts: a late or superseded reply is dropped, as is a poll reply that
   arrives after the page became paused (so a slow router cannot rebuild a form under the user); an explicit reload is always applied.
-  `page.teardown?.()` runs when the route is left or the user signs out.
+  `page.teardown?.()` runs when the route is left or the user signs out. A redraw keeps the focused control and the scroll position of
+  tables and lists, and a poll waits while a menu of the page is open.
 - Page code is loaded on demand after sign-in (successful imports are cached; stale navigation results are rejected).
 - An `AuthError` from the load path returns the user to the sign-in screen ("Session expired"); action handlers must trigger that
   path or show their own session error.
@@ -104,8 +105,8 @@ typing in a filter box is never interrupted.
   BigInt.
 - **`forms.js`, `fields.js`, `ops.js`, `editpage.js`**: what the editing pages share; see
   [Configuration changes](architecture.md#configuration-changes).
-- **`modal.js`, `drawer.js`**: `openDialog()` (native `<dialog>` in Bootstrap's modal markup) and `openDrawer()` (a side panel that
-  leaves the page usable, closed by Escape or a route change). `clipboard.js` copies values, `download.js` saves files, `qr.js`
+- **`modal.js`, `drawer.js`, `action.js`**: `openDialog()` (native `<dialog>` in Bootstrap's modal markup), `openDrawer()` (a side panel that
+  leaves the page usable, closed by Escape or a route change), and `actionDialog()` / `toast()` (see UI conventions). `clipboard.js` copies values, `download.js` saves files, `qr.js`
   draws QR codes.
 - **`backnav.js`**: history entries for views that do not change the route, so Back closes a drawer or returns from an in-page jump
   (`pushEntry(restore)`). Use it for every in-page move the user expects Back to undo.
@@ -148,6 +149,11 @@ This is the one place that says how shared UI looks and behaves.
   American English.
 - **Feedback and progress.** Tabler alerts (`alert()`) for status, `.table-responsive` for wide tables, `.progress` with
   `role="progressbar"` and ARIA values for measurable bars, `spinner()` for loading.
+- **Actions on the running router** (restart or stop a service or radio, cut a tunnel, disconnect a client) use `core/action.js`:
+  `actionDialog()` asks, shows progress and then the outcome in one dialog; an action that needs no question reports with `toast()`
+  in a corner. Saving the configuration is `core/editpage.js`: its rollback countdown and outcome also show in the bell, on any page.
+- **Risky saves** are confirmed with one dialog: an editor returns the reasons from `risks(base, draft)`.
+- **Side panels** that keep what is typed until their button is pressed pass `guard: true`, so × and Escape ask before discarding it.
 - **Icon vocabulary.** A concept uses the same icon on every page (names are the keys of `tools/icons.json`):
 
   | Concept | Icon |

@@ -1,4 +1,4 @@
-// The Ethernet ports page (route #network): the physical ports as hardware, to read and to change: stat cards, then a table with a row per port (link with its negotiation,
+// The Ethernet ports page (route #network): the physical ports as hardware, to read and to change: stat cards, then a drawing of the front panel and a table with a row per port (link with its negotiation,
 // traffic graph, errors, bridge and VLAN devices, hardware, cable test) and, in a side panel opened by the row's cogwheel or a click on the row, the port's own settings
 // (MTU, MAC address, link speed, flow control and the rest of the `device` section of /etc/config/network). The bridges, their VLAN tables and the layers built
 // on the ports are on the Devices and Interfaces page. Data comes from the flab.network plugin; everything is rediscovered on every poll and counters are

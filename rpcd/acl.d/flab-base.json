@@ -6,6 +6,7 @@
         "system": ["board", "info"],
         "flab.system": ["build", "modules", "storage"],
         "network.interface": ["dump"],
+        "network.device": ["status"],
         "service": ["list"],
         "session": ["access", "destroy"]
       }

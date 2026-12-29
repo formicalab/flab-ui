@@ -3,11 +3,11 @@
 // jumps to the part that explains it (and Back returns to the part that was open); nothing is shown twice.
 // System data comes from the standard system board/info calls. CPU counters come from the flab.system plugin and temperatures from flab.sensors;
 // both are optional here so that a missing plugin or ACL only hides its own section.
-import { onActivate, sleep } from '../../core/dom.js';
-import { ubus, optional } from '../../core/ubus.js';
-import { healthBanner, statCard, statCards } from '../../core/ui.js';
+import { h, onActivate, sleep } from '../../core/dom.js';
+import { can, ubus, optional } from '../../core/ubus.js';
+import { cardHead, healthBanner, statCard, statCards } from '../../core/ui.js';
 import { pauseControl } from '../../core/controls.js';
-import { createSections } from '../../core/sections.js';
+import { createSections, stickyBottom } from '../../core/sections.js';
 import { fmtBytes, fmtDur, fmtLoad } from '../../core/format.js';
 import { getLocale, t, tn } from '../../core/i18n.js';
 import { temperatureCard, temperatureSummary } from './temperatures.js';
@@ -17,9 +17,31 @@ import { systemCard } from './system.js';
 import { connectionSummary, internetCards } from './network.js';
 import { storageCards } from './storage.js';
 import { readOverviewNetwork } from './model.js';
+import { mapNodes, mapRates } from './netmap-model.js';
+import { networkMap } from './netmap.js';
+import { stationTotals } from '../../core/stations.js';
 
 // The section on show and pause flag, kept here so they survive the redraw on every poll.
-const state = { section: 'system', paused: false };
+const state = { section: 'network', paused: false };
+// The counters of the last poll (for the rates of the map), and the running totals of the Wi-Fi stations.
+let lastSample = null;
+const stationSums = new Map();
+
+// Reads the devices for the map (netifd; the stations' counters too when WED hides Wi-Fi traffic) and works out the rates
+// since the last poll. Null when the devices cannot be read.
+async function readMap(network, wanIfaces) {
+  const [devices, traffic] = await Promise.all([optional(ubus('network.device', 'status')), can('flab.traffic', 'status') ? optional(ubus('flab.traffic', 'status')) : null]);
+  if (!devices) return null;
+  const stations = traffic?.stations ?? null;
+  const nodes = mapNodes(devices, network?.interface ?? [], wanIfaces, {
+    stations: stations && stationTotals(stationSums, stations),
+    clients: stations && Object.values(stations).reduce((n, s) => n + Object.keys(s).length, 0),
+  });
+  const now = performance.now();
+  const rates = mapRates(lastSample?.nodes, nodes, lastSample ? (now - lastSample.at) / 1000 : 0);
+  lastSample = { at: now, nodes };
+  return { nodes, rates };
+}
 
 // The color of a share that fills up (memory, storage): green when healthy, amber from 75 %, red from 90 %.
 const fillTone = pct => pct >= 90 ? 'danger' : pct >= 75 ? 'warning' : 'success';
@@ -27,8 +49,8 @@ const fillTone = pct => pct >= 90 ? 'danger' : pct >= 75 ? 'warning' : 'success'
 // Memory in use: buffers and cache are not counted, like `free`.
 const usedMemory = mem => mem.total - mem.free - mem.buffered - mem.cached;
 
-// The row of stat cards, for the parts that are there, each a link to the section that explains it (`go(id)` opens it). Also returns
-// syncActive(id), which highlights the card of the section on show.
+// The row of stat cards, for the parts that are there; those with a section that explains them link to it (`go(id)` opens
+// it). Also returns syncActive(id), which highlights the card of the section on show, and the alerts for the verdict.
 function stats(d, go) {
   const { info, sensors, cpu, network, storage } = d;
   const mem = info.memory;
@@ -64,7 +86,7 @@ function stats(d, go) {
     }
   };
   const row = statCards(...[
-    jump(statCard(t('Uptime'), fmtDur(info.uptime), t('since {date}', { date: new Date(Date.now() - info.uptime * 1000).toLocaleDateString(getLocale()) }), { iconName: 'clock' }), 'system', t('the system')),
+    statCard(t('Uptime'), fmtDur(info.uptime), t('since {date}', { date: new Date(Date.now() - info.uptime * 1000).toLocaleDateString(getLocale()) }), { iconName: 'clock' }),
     jump(statCard(t('Internet'), net.text, net.note, { iconName: 'globe2', tone: net.tone, valueClass: colored(net.tone) }), 'network', t('the Internet connection')),
     jump(statCard(t('Load average'), fmtLoad(info.load), [t('1, 5, 15 min'), cpu ? tn('{n} core', '{n} cores', cpu.cores) : null].filter(Boolean).join(' · '),
       { iconName: 'cpu', tone: loadTone, valueClass: colored(loadTone) }), 'performance', t('the CPU usage')),
@@ -74,7 +96,14 @@ function stats(d, go) {
       { iconName: 'hdd-stack', tone: fillTone(rootfs.percent), valueClass: colored(fillTone(rootfs.percent)) }), 'storage', t('the storage')) : null,
   ].filter(Boolean));
   syncActive(state.section);
-  return { row, syncActive };
+  // What the cards colour as wrong, for the verdict.
+  const alerts = [];
+  if (!network.unavailable && !network.online) alerts.push({ level: 'bad', text: t('No Internet connection.') });
+  if (memPct >= 90) alerts.push({ level: 'warn', text: t('Memory is {pct}% used.', { pct: memPct }) });
+  if (rootfs?.percent >= 90) alerts.push({ level: 'warn', text: t('Storage on {mount} is {pct}% full.', { mount: rootfs.mount, pct: rootfs.percent }) });
+  if (temp?.tone === 'danger') alerts.push({ level: 'bad', text: t('The router is hot: {temp} ({note}).', { temp: temp.text, note: temp.note }) });
+  if (loadTone === 'danger') alerts.push({ level: 'warn', text: t('The CPU is overloaded (load {load}).', { load: fmtLoad(info.load) }) });
+  return { row, syncActive, alerts };
 }
 
 export default {
@@ -91,25 +120,25 @@ export default {
       optional(ubus('flab.ups', 'status'))]);
 
     let cpu = firstCpu;
-    if (cpu) {
-      record(cpu);
-      // Utilization needs two samples; on the first visit take the second one a moment later so the
-      // numbers appear immediately instead of after one refresh period.
-      if (!hasDelta()) {
-        await sleep(1000);
-        const again = await optional(ubus('flab.system', 'cpu'));
-        if (again) { record(again); cpu = again; }
-      }
+    if (cpu) record(cpu);
+    const overview = readOverviewNetwork(network);
+    let map = await readMap(network, overview.sources);
+    // Utilization and rates need two samples; on the first visit take the second ones a moment later so the numbers
+    // appear immediately instead of after one refresh period.
+    if ((cpu && !hasDelta()) || (map && !map.rates.internet)) {
+      await sleep(1000);
+      const again = cpu ? await optional(ubus('flab.system', 'cpu')) : null;
+      if (again) { record(again); cpu = again; }
+      if (map) map = await readMap(network, overview.sources);
     }
-    return { board, info, sensors, cpu, network: readOverviewNetwork(network), storage, certs, ups };
+    return { board, info, sensors, cpu, network: overview, storage, certs, ups, map };
   },
 
-  // The stat cards, the certificate and UPS alerts (when there are any) and the sections.
+  // The stat cards, the health verdict, the router itself, the home network map and the sections.
   view(data, rerender) {
     const { board, info, sensors, cpu, network, storage } = data;
     const mem = info.memory;
     const items = [
-      { id: 'system', title: t('System'), iconName: 'router', blurb: t('Model, build and kernel'), group: t('Router') },
       { id: 'network', title: t('Internet'), iconName: 'globe2', blurb: t('Addresses, DNS and delegation'), group: t('Router') },
       { id: 'performance', title: t('CPU and memory'), iconName: 'cpu', blurb: t('CPU usage, cores and memory'), group: t('Resources') },
       sensors ? { id: 'temperatures', title: t('Temperatures'), iconName: 'thermometer-half', blurb: t('Sensors and throttling'), group: t('Resources') } : null,
@@ -117,17 +146,21 @@ export default {
     ].filter(Boolean);
     let syncActive = () => {};
     const layout = createSections({ prefix: 'ov', label: 'Overview sections', items, current: state.section, onPick: id => { state.section = id; syncActive(id); } });
-    // A stat card opens the part that explains it via layout.jump() so Back returns cleanly to the part that was open.
-    const go = id => layout.jump(id);
+    // A stat card, or the map's Internet box, opens the part that explains it (layout.jump(), so that Back returns to the part
+    // that was open) and brings it into sight below the system card and the map.
+    const go = id => {
+      layout.jump(id);
+      requestAnimationFrame(() => window.scrollTo({ top: window.scrollY + layout.panels[id].getBoundingClientRect().top - stickyBottom() - 16, behavior: 'smooth' }));
+    };
     const statRow = stats(data, go);
     syncActive = statRow.syncActive;
-    layout.panelOf('system', systemCard(board, info));
     layout.panelOf('network', internetCards(network));
     layout.panelOf('performance', cpu ? cpuCard(cpu) : null, memoryCard(mem, usedMemory(mem), info.swap));
     if (sensors) layout.panelOf('temperatures', temperatureCard(sensors));
     layout.panelOf('storage', storageCards(storage));
-    // Certificates that expired or expire within 30 days, and UPS units that need attention.
-    const alerts = [];
+    // The verdict: the Internet, what runs out (memory, storage), heat and load, certificates that expired or expire within
+    // 30 days, and UPS units that need attention.
+    const alerts = [...statRow.alerts];
     for (const c of data.certs?.certs ?? []) {
       if (c.expired) alerts.push({ level: 'bad', text: t('TLS certificate {cn} has expired.', { cn: c.cn || c.path }) });
       else if (c.days_left != null && c.days_left <= 7) alerts.push({ level: 'bad', text: tn('TLS certificate {cn} expires in {n} day.', 'TLS certificate {cn} expires in {n} days.', c.days_left, { cn: c.cn || c.path }) });
@@ -141,6 +174,16 @@ export default {
       else if (st.includes('OB')) alerts.push({ level: 'warn', text: t('UPS {name} is running on battery ({charge}%).', { name: u.name, charge: u.battery_charge ?? '?' }) });
       else if (st.includes('OVER') || st.includes('RB') || st.includes('ALARM')) alerts.push({ level: 'bad', text: t('UPS {name} reports a hardware alert ({status}).', { name: u.name, status: u.status }) });
     }
-    return [statRow.row, alerts.length ? healthBanner(alerts) : null, layout.build()].filter(Boolean);
+    const health = alerts.some(a => a.level === 'bad') ? 'danger' : alerts.length ? 'warning' : 'success';
+    const map = data.map && h('div', { className: 'card' },
+      cardHead({ iconName: 'diagram-3', title: t('Home network'), subtitle: t('Live traffic; a box opens its page') }),
+      h('div', { className: 'card-body' }, networkMap({
+        ...data.map,
+        internet: { online: network.online, ipv4: network.ipv4?.address, ipv6: network.ipv6?.address },
+        router: { name: board.hostname, model: board.model },
+        health,
+        openInternet: () => go('network'),
+      }, globalThis.matchMedia?.('(max-width: 575.98px)').matches)));
+    return [statRow.row, healthBanner(alerts, t('Everything looks fine.')), systemCard(board, info), map, layout.build()].filter(Boolean);
   },
 };

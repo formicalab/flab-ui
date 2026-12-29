@@ -512,7 +512,7 @@ const appliedBefore = mock.applyArgs.length;
 await saveBtn().click();
 await page.waitForSelector('dialog.fl-dialog[open]');
 const dlg = await dialogText();
-check(/cut your connection/.test(dlg) && /restores the previous configuration by itself after 90 seconds/.test(dlg), 'the confirmation names the risk and the 90 second rollback', dlg);
+check(/cut your connection/.test(dlg) && /puts the previous configuration back by itself after 90 seconds/.test(dlg), 'the confirmation names the risk and the 90 second rollback', dlg);
 await page.click('dialog.fl-dialog button:has-text("Cancel")');
 await page.waitForTimeout(500);
 check(mock.applyArgs.length === appliedBefore && !mock.calls.includes('uci.set') && await bar().isVisible() && await input(card(), 'IPv4 addresses').inputValue() === '192.168.7.1', 'Cancel applies nothing and keeps the edit');

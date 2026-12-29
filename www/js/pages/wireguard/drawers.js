@@ -56,7 +56,7 @@ function openFormDrawer({ data, canEdit, title, subtitle, isNew, keyPrefix, tria
     validate();
   }
 
-  const drawer = openDrawer({ title, subtitle, icon: icon('gear', 20), body: h('div', {}), footer: [errorsBox, cancel, save], onClose: () => onClose?.() });
+  const drawer = openDrawer({ title, subtitle, icon: icon('gear', 20), body: h('div', {}), footer: [errorsBox, cancel, save], guard: true, onClose: () => onClose?.() });
   // The messages take a row of their own above the buttons.
   errorsBox.style.flex = '1 0 100%';
   render();

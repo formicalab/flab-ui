@@ -175,11 +175,11 @@ scenario('badcheck', d => {
   d['configure_check.txt'] = `${ready}Reading configuration from /etc/bird.conf\n/etc/bird.conf:12:5 syntax error, unexpected '}'\n`;
 });
 
-// --- editing: a copy of the file that config_save writes, with the arguments of each call
+// --- editing: BIRD runs a copy until the change is confirmed, then it is written to the file; with the arguments of each call
 scenario('save', d => {
   d['bird_conf.txt'] = CONF;
   d['configure_check.txt'] = `${ready}Reading configuration from /etc/bird.conf\nConfiguration OK\n`;
-  d['configure_timeout_90.txt'] = `${ready}Reconfigured\n`;
+  d['configure_run_conf_timeout_90.txt'] = `${ready}Reconfigured\n`;
   d['configure_confirm.txt'] = `${ready}Reconfiguration confirmed\n`;
   d['configure.txt'] = `${ready}Reconfigured\n`;
 });

@@ -40,6 +40,8 @@ export const editor = createEditor({
   readAfter: () => ubus('flab.radio', 'config'),
   model: { draftFrom, changesOf, isDirty, problems, plan },
   jump: key => hooks.jump(key),
+  // Changes that cut off Wi-Fi clients are confirmed first.
+  risks: (base, draft) => problems(base, draft).risks,
   verify: async (base, draft, after) => {
     checkApplied(base, draft, after);
     await waitForRadios(upTargets(base, draft, after));

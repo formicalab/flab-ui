@@ -6,15 +6,24 @@ import path from 'node:path';
 const store = new Map([['sid', 'test'], ['acls', JSON.stringify({ ubus: { '*': ['*'] } })]]);
 globalThis.sessionStorage = { getItem: k => store.get(k) ?? null };
 function element(tag) {
+  const listeners = {};
   return {
     tag, children: [],
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; },
     setAttribute() {},
     classList: { add() {}, remove() {}, toggle() {} },
+    querySelectorAll: () => [],
+    addEventListener(type, fn) { listeners[type] = fn; },
+    showModal() {},
+    close() { listeners.close?.(); },
+    remove() {},
   };
 }
-globalThis.document = { createElement: element, createElementNS: (_, tag) => element(tag), activeElement: null };
+globalThis.document = { createElement: element, createElementNS: (_, tag) => element(tag), activeElement: null, body: element('body') };
+// The confirmation dialogs opened so far, and a click on a button of the newest one.
+const dialogs = () => document.body.children.filter(n => n.tag === 'dialog');
+const answer = label => findButton(dialogs().at(-1), label).onclick();
 let signIns = 0;
 globalThis.location = { reload: () => { signIns++; } };
 globalThis.fetch = () => { throw new Error('Tests must not access the network'); };
@@ -73,37 +82,34 @@ function makeEditor(overrides = {}) {
 
 try {
   reset();
-  let approval = deferred(), confirmations = 0, otherConfirmations = 0;
-  const first = makeEditor({ confirmSave: () => { confirmations++; return approval.promise; } });
-  const other = makeEditor({ confirmSave: async () => { otherConfirmations++; return true; } });
+  const first = makeEditor({ risks: () => ['cuts you off'] });
+  const other = makeEditor({ risks: () => ['cuts you off'] });
   const pending = first.save();
   assert.equal(first.editor.state.busy, true, 'busy is acquired before awaiting the dialog');
   await first.save();
   await other.save();
   await first.discard();
-  assert.equal(confirmations, 1, 'a repeated save cannot open another confirmation');
-  assert.equal(otherConfirmations, 0, 'another editor cannot open a concurrent confirmation');
+  assert.equal(dialogs().length, 1, 'neither a repeated save nor another editor can open a second confirmation');
+  assert.match(text(dialogs()[0]), /cuts you off/, 'the dialog lists the risks');
   assert.equal(first.editor.state.draft.value, 'new', 'discard cannot clear a draft while its dialog is pending');
   assert.equal(first.reloads(), 0);
   assert.equal(calls.length, 0, 'no preflight or writes before approval');
-  approval.resolve(false);
+  answer('Cancel');
   await pending;
   assert.equal(first.editor.state.busy, false, 'cancelling releases the editor lock');
   assert.equal(first.editor.state.message, null);
   assert.equal(first.reloads(), 0, 'cancelling does not reload or discard the draft');
 
-  approval = deferred();
   const staging = deferred();
   uci.set = async (...args) => { calls.push(['set', ...args]); await staging.promise; };
   const approved = first.save();
-  approval.resolve(true);
+  answer('Apply the change');
   for (let i = 0; i < 10 && !calls.some(c => c[0] === 'set'); i++) await new Promise(setImmediate);
   assert.equal(calls.filter(c => c[0] === 'set').length, 1, 'the approved save has begun staging');
   await first.save();
   await first.discard();
   await other.save();
-  assert.equal(confirmations, 2, 'saving remains guarded after approval');
-  assert.equal(otherConfirmations, 0);
+  assert.equal(dialogs().length, 2, 'saving remains guarded after approval');
   assert.equal(first.reloads(), 0, 'discard stays guarded during staging');
   staging.resolve();
   await approved;
@@ -113,8 +119,10 @@ try {
   assert.equal(first.editor.state.base.value, 'new', 'reload refreshes the form after success');
   assert.equal(first.editor.state.draft.value, 'new');
   assert.equal(first.editor.dirty(), false);
-  await other.save();
-  assert.equal(otherConfirmations, 1, 'completion releases the cross-editor lock');
+  const next = other.save();
+  answer('Apply the change');
+  await next;
+  assert.equal(dialogs().length, 3, 'completion releases the cross-editor lock');
   assert.equal(other.editor.state.message.kind, 'ok');
   console.log('PASS  confirmation, save and discard are exclusive across editors and unlock after cancellation/success');
 
@@ -146,7 +154,7 @@ try {
   console.log('PASS  session-wide staging is visible, fails closed and only owned configs can be discarded');
 
   reset();
-  const expiredDialog = makeEditor({ confirmSave: async () => { throw new AuthError('Session expired'); } });
+  const expiredDialog = makeEditor({ risks: () => { throw new AuthError('Session expired'); } });
   await expiredDialog.save();
   assert.equal(signIns, 1, 'dialog AuthError triggers sign-in');
   assert.equal(expiredDialog.editor.state.busy, false, 'an expired session releases the dialog lock');

@@ -19,18 +19,36 @@
 //   afterSave   optional (base, draft) => boolean    true when the page took over the refresh (otherwise it reloads)
 //   timeoutS    optional seconds of the rollback countdown for this page's changes (default: core/uci.js APPLY_TIMEOUT_S)
 //   settleMs    optional milliseconds to wait after the apply before verifying (default: core/uci.js SETTLE_MS)
-//   confirmSave optional async (base, draft) => boolean    asks before the change is applied; false cancels the save
+//   risks       optional (base, draft) => [text]    what can cut the admin's connection; a non-empty list is confirmed first, the same way on every page
 //   jump        optional (key) => void    takes the user to what a change or an error of the review is about (the `key` of its entry); the review then has a Show button for it
 import { AuthError, can } from './ubus.js';
 import { button } from './ui.js';
+import { h } from './dom.js';
+import { openDialog } from './modal.js';
 import { note, reviewBanner } from './forms.js';
 import { stageOps } from './ops.js';
 import { APPLY_TIMEOUT_S, applyChange, uci } from './uci.js';
-import { t } from './i18n.js';
+import { t, tn } from './i18n.js';
 
 // True while any editor is saving or discarding. Shared by all editors of the page, because the session has one staging area: two saves at once
 // would apply each other's edits.
 let editorBusy = false;
+
+// The one question before a save that could cut the connection: resolves to whether to go on.
+const confirmRisks = (risks, seconds) => new Promise(resolve => {
+  let go = false;
+  const apply = button(t('Apply the change'), 'check2', () => { go = true; dialog.close(); }, 'btn-primary');
+  const dialog = openDialog({
+    title: t('This change can cut your connection'),
+    subtitle: tn('{n} risk', '{n} risks', risks.length),
+    staticBackdrop: true,
+    body: h('div', { className: 'vstack gap-3' },
+      h('ul', { className: 'mb-0 ps-3' }, risks.map(r => h('li', { className: 'mb-2' }, r))),
+      h('p', { className: 'text-secondary small mb-0' }, t('The router applies the change and this page checks that it can still reach it. If it cannot, or if you close the page, the router puts the previous configuration back by itself after {seconds} seconds. Keep a second way to reach the router while you do this.', { seconds }))),
+    footer: [button(t('Cancel'), 'x-lg', () => dialog.close()), apply],
+    onClose: () => resolve(go),
+  });
+});
 
 // Creates the editor for one page; see the description of `spec` above.
 export function createEditor(spec) {
@@ -107,12 +125,17 @@ export function createEditor(spec) {
   async function save() {
     return exclusive(async () => {
       const { base, draft } = state;
+      const announce = detail => globalThis.document?.dispatchEvent?.(new CustomEvent('flab:apply', { detail: { id: state, ...detail } }));
+      let announced = false;
       redraw();
       try {
-        // A page whose changes can cut its own connection asks first (it shows the risks and resolves to false on Cancel).
-        if (spec.confirmSave && !(await spec.confirmSave(base, draft))) return;
+        const risks = spec.risks?.(base, draft) ?? [];
+        if (risks.length && !(await confirmRisks(risks, resolveTimeout()))) return;
         const configs = configNames();
         const ops = model.plan(base, draft);
+        // Shown in the bell, whatever page is open, until it ends.
+        announce({ until: ops.length ? Date.now() + resolveTimeout() * 1000 : null });
+        announced = true;
         state.message = { kind: 'info', text: t('Applying the change…') };
         redraw();
         const extraFirst = Boolean(spec.saveExtra && spec.extraFirst?.(base, draft));
@@ -137,6 +160,7 @@ export function createEditor(spec) {
         if (e instanceof AuthError) return location.reload();
         state.message = { kind: 'bad', text: e.message };
       }
+      if (announced) announce({ done: true, result: state.message });
       if (!spec.afterSave?.(base, draft)) await reloadPage();
     });
   }
@@ -151,6 +175,9 @@ export function createEditor(spec) {
     attach(reload) {
       reloadPage = reload;
       bar = reviewBanner({ onSave: save, onDiscard: discardEdits, seconds: resolveTimeout });
+      // The bell tells editors apart by this, and counts a draft kept from an earlier visit at once.
+      bar.node.editorKey = state;
+      if (state.base && state.draft) renderBar(can('uci', 'set'));
       return bar.node;
     },
 

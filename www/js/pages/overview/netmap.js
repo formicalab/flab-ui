@@ -1,0 +1,105 @@
+// The home network map of the Overview: the Internet, the router and what hangs off it (Ethernet, Wi-Fi, VPNs), with the
+// live rate on every link. Dots move on a link while it carries traffic, the thicker the line the more; a box opens its page,
+// the Internet box the Internet part below. Narrow screens get the same map stacked top to bottom.
+import { svgEl } from '../../core/dom.js';
+import { packets } from '../../core/packets.js';
+import { fmtLine } from '../../core/format.js';
+import { t, tn } from '../../core/i18n.js';
+
+// Below this many bytes per second a direction is taken as idle (housekeeping chatter).
+const IDLE = 5000;
+
+const text = (x, y, content, { size = 11, weight = 400, anchor = 'middle', fill = 'var(--tblr-body-color)' } = {}) =>
+  svgEl('text', { x, y, 'font-size': size, 'font-weight': weight, 'text-anchor': anchor, style: `fill: ${fill}` }, content);
+const muted = 'var(--tblr-secondary-color)';
+
+// A node box with its title and the `lines` below it; `open` makes it a link. `rate` adds the live rate of its link as the last line.
+function node({ x, y, w, h: height }, tone, title, lines, open, rate = null) {
+  const rows = [
+    [title, { size: 13, weight: 700 }],
+    ...lines.map(line => [line, { size: 10.5, fill: muted }]),
+    ...(rate ? [[`↓ ${fmtLine(rate.down)}  ↑ ${fmtLine(rate.up)}`, { size: 10.5, weight: 600 }]] : []),
+  ];
+  // 17 units a line, the block centred in the box.
+  const first = y + height / 2 - (rows.length - 1) * 8.5 + 4;
+  const g = svgEl('g', {},
+    svgEl('rect', { x, y, width: w, height, rx: 10, 'stroke-width': 1.6, style: `fill: var(--tblr-bg-surface); stroke: var(--tblr-${tone})` }),
+    rows.map(([content, style], i) => text(x + w / 2, first + i * 17, content, style)));
+  if (open) {
+    Object.entries({ role: 'link', tabindex: 0, 'aria-label': `${title}: ${lines.join(', ')}`, style: 'cursor: pointer' }).forEach(([k, v]) => g.setAttribute(k, v));
+    g.addEventListener('click', open);
+    g.addEventListener('keydown', e => { if (e.key === 'Enter') open(); });
+  }
+  return g;
+}
+
+// Opens `page`, or null when the menu does not offer it.
+const pageLink = page => (document.querySelector(`a[href="#${page}"]`) ? () => { location.hash = `#${page}`; } : null);
+
+// A link drawn from the router's side of the traffic: `down` flows along the path, `up` against it (`back` is the reverse path).
+function link(d, back, rate, tone) {
+  const busy = rate ? rate.down + rate.up : 0;
+  const width = 1.5 + Math.min(4.5, Math.max(0, Math.log10(busy / 1000 + 1)));
+  const down = (rate?.down ?? 0) > IDLE, up = (rate?.up ?? 0) > IDLE;
+  return svgEl('g', { class: `text-${busy > IDLE ? tone : 'secondary'}` },
+    svgEl('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': width.toFixed(1), opacity: 0.35 }),
+    down && up ? packets(d, { both: true }) : down ? packets(d) : up ? packets(back) : []);
+}
+
+const rateText = (x, y, rate) => (rate
+  ? [text(x, y - 3, `↓ ${fmtLine(rate.down)}`, { size: 10.5, weight: 600 }), text(x, y + 11, `↑ ${fmtLine(rate.up)}`, { size: 10.5, fill: muted })]
+  : []);
+
+// `view`: { nodes, rates (mapRates), internet: { online, ipv4, ipv6 }, router: { name, model }, health: 'success' | 'warning' | 'danger',
+// openInternet() }.
+export function networkMap({ nodes, rates, internet, router, health, openInternet }, narrow) {
+  const right = [
+    nodes.ethernet && { key: 'ethernet', tone: 'primary', title: t('Ethernet'), sub: t('{n} of {total} ports linked', { n: nodes.ethernet.linked, total: nodes.ethernet.total }), page: 'network' },
+    nodes.wifi && { key: 'wifi', tone: 'info', title: 'Wi-Fi', sub: nodes.wifi.clients == null ? t('wireless networks') : tn('{n} device', '{n} devices', nodes.wifi.clients), page: 'radios' },
+    ...nodes.vpns.map(v => ({ key: v.key, tone: 'purple', title: v.label, sub: t('{n} of {total} tunnels up', { n: v.online, total: v.total }), page: v.key === 'xfrm' ? 'ipsec' : 'wireguard' })),
+  ].filter(Boolean);
+
+  const W = narrow ? 360 : 860;
+  // Boxes on the right are taller: they also show the rate of their link. The Internet box is wider, to hold an IPv6 address.
+  const BW = narrow ? 180 : 190, BH = 52, RH = 66, GAP = 14;
+  const isOnline = internet.online;
+  const addresses = [internet.ipv4, internet.ipv6].filter(Boolean);
+  const inetLines = !isOnline ? [t('Offline')] : addresses.length ? addresses : [t('Online')];
+  const IW = narrow ? 260 : 240, IH = inetLines.length > 1 ? RH : BH;
+  const rows = Math.max(right.length, 1);
+  const H = narrow ? IH + 70 + BH + 24 + rows * (RH + GAP) : Math.max(rows * (RH + GAP), 130) + 8;
+  const svg = svgEl('svg', {
+    viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': t('Home network map'), class: 'fl-netmap',
+    style: `width: 100%; max-width: ${narrow ? 26 : 60}rem; height: auto; display: block; margin: 0 auto`,
+  });
+  const inet = narrow ? { x: (W - IW) / 2, y: 4, w: IW, h: IH } : { x: 4, y: (H - IH) / 2, w: IW, h: IH };
+  const rt = narrow ? { x: (W - BW) / 2, y: inet.y + IH + 70, w: BW, h: BH } : { x: (W - BW) / 2, y: (H - BH) / 2, w: BW, h: BH };
+
+  // Internet to router: download flows from the Internet.
+  const wan = narrow
+    ? [`M${W / 2} ${inet.y + IH} L${W / 2} ${rt.y}`, `M${W / 2} ${rt.y} L${W / 2} ${inet.y + IH}`]
+    : [`M${inet.x + IW} ${H / 2} L${rt.x} ${H / 2}`, `M${rt.x} ${H / 2} L${inet.x + IW} ${H / 2}`];
+  svg.append(link(...wan, rates.internet, 'success'));
+  svg.append(...rateText(narrow ? W / 2 + 62 : (inet.x + IW + rt.x) / 2, narrow ? inet.y + IH + 35 : H / 2 - 24, rates.internet));
+
+  right.forEach((n, i) => {
+    let box, path, back;
+    if (narrow) {
+      box = { x: W - BW - 4, y: rt.y + BH + 24 + i * (RH + GAP), w: BW, h: RH };
+      const x = 30 + i * 14, y = box.y + RH / 2;
+      path = `M${rt.x} ${rt.y + BH / 2} C${x} ${rt.y + BH / 2}, ${x} ${y}, ${box.x} ${y}`;
+      back = `M${box.x} ${y} C${x} ${y}, ${x} ${rt.y + BH / 2}, ${rt.x} ${rt.y + BH / 2}`;
+    } else {
+      box = { x: W - BW - 4, y: (H - right.length * (RH + GAP) + GAP) / 2 + i * (RH + GAP), w: BW, h: RH };
+      const x0 = rt.x + BW, y0 = H / 2, x1 = box.x, y1 = box.y + RH / 2, mx = (x0 + x1) / 2;
+      path = `M${x0} ${y0} C${mx} ${y0}, ${mx} ${y1}, ${x1} ${y1}`;
+      back = `M${x1} ${y1} C${mx} ${y1}, ${mx} ${y0}, ${x0} ${y0}`;
+    }
+    svg.append(link(path, back, rates[n.key], n.tone), node(box, n.tone, n.title, [n.sub], pageLink(n.page), rates[n.key]));
+  });
+
+  svg.append(
+    node(inet, isOnline ? 'success' : 'danger', t('Internet'), inetLines, openInternet),
+    node(rt, health, router.name, [router.model], null));
+  return svg;
+}

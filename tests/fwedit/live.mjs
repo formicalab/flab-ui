@@ -677,14 +677,14 @@ mock.calls = [];
 await save();
 const confirm = page.locator('dialog.fl-dialog[open]');
 await confirm.waitFor();
-check(/may cut you off/.test(await confirm.innerText()) && /Lock-out risk/.test(await confirm.innerText()), 'saving asks first, listing the risks');
+check(/can cut your connection/.test(await confirm.innerText()) && /Lock-out risk/.test(await confirm.innerText()), 'saving asks first, listing the risks');
 await confirm.locator('button:has-text("Cancel")').click();
 await settle();
 check(!mock.calls.includes('uci.apply') && !(await clean()), 'Cancel applies nothing and keeps the edits');
 await save();
 await confirm.waitFor();
-await confirm.locator('button:has-text("Apply anyway")').click();
-check(/^Saved/.test(await outcome()) && mock.calls.includes('uci.apply') && ordered(mock.cfg).find(s => s.name === 'lan').input === 'DROP', 'Apply anyway goes ahead');
+await confirm.locator('button:has-text("Apply the change")').click();
+check(/^Saved/.test(await outcome()) && mock.calls.includes('uci.apply') && ordered(mock.cfg).find(s => s.name === 'lan').input === 'DROP', 'Apply the change goes ahead');
 // Back to accepting, then closing the input again with a rule that keeps HTTPS reachable.
 await row('Zones', /^lan/).locator('button[title="Settings of zone lan"]').click();
 await pickPolicy('Input policy', 'ACCEPT');

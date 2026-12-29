@@ -202,6 +202,7 @@ function openCertDrawer(ctx, existing, acme) {
 
   acmeState.active = existing?.name ?? null;
   const drawer = openDrawer({
+    guard: true,
     title: isNew ? t('Add ACME certificate profile') : t('Edit ACME profile {name}', { name: existing.name }),
     subtitle: t('Queued in pending changes until you click "Save and apply" in the top bar.'),
     icon: icon('shield-check', 20),

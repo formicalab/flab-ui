@@ -272,6 +272,8 @@ check(await page.getByRole('dialog').innerText().then(t => /replaces 2 system fi
 await page.getByRole('dialog').getByRole('button', { name: 'Restore and reboot' }).click();
 await page.waitForSelector('text=Configuration restore accepted');
 check(mock.backup.restored, 'restore is explicitly requested after confirmation');
+check(await page.getByRole('dialog').getByText(/Waiting for the router/).isVisible(), 'the page waits for the router to come back');
+await page.keyboard.press('Escape');
 check(mock.calls.includes('flab.backup.create') && mock.calls.includes('flab.backup.upload') && mock.calls.includes('flab.backup.inspect') && mock.calls.includes('flab.backup.restore'), 'all backup RPC methods are used');
 //#endregion
 

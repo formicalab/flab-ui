@@ -252,7 +252,13 @@ const bar = () => ({ isHidden: async () => await pendingBox().isHidden() && awai
 const saveBtn = () => {
   const button = pendingBox().locator('button:has-text("Save and apply")');
   const click = button.click.bind(button);
-  button.click = async options => { await openBell(); return click(options); };
+  // A risky change (every VLAN warning) asks first.
+  button.click = async options => {
+    await openBell();
+    await click(options);
+    const apply = page.locator('dialog.fl-dialog[open] button:has-text("Apply the change")');
+    if (await apply.count()) await apply.click();
+  };
   return button;
 };
 // The text of the review of pending changes.

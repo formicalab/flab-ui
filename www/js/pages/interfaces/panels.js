@@ -390,10 +390,10 @@ export function portSettings(ctx, name) {
   // of their own, one per line.
   const cols = 'col-12 col-sm-6';
   const isCheck = node => node.classList.contains('set-check');
-  // Text and number fields in columns, then the check boxes, one per line; each check box sits in a column of its own: a check box that is itself the column would size to its text.
+  // Text and number fields in columns, then the check boxes, one per line.
   const fieldsOf = controls => [
     controls.some(n => !isCheck(n)) ? fieldRows(controls.filter(n => !isCheck(n)), cols) : null,
-    controls.some(isCheck) ? h('div', { className: 'row g-3' }, controls.filter(isCheck).map(n => h('div', { className: 'col-12' }, n))) : null,
+    controls.some(isCheck) ? fieldRows(controls.filter(isCheck)) : null,
   ];
   // Every option is in the form: the common ones first, then the rest in their groups (packet handling, ...).
   const sec = section(null, d ? (d.isNew ? t('Device section (not saved yet)') : t('Device section')) : t('Defaults'), text, ...fieldsOf(settings.essential.map(control)));

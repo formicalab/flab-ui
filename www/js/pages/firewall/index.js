@@ -13,14 +13,13 @@
 // read the config back and check that nftables still has the ruleset loaded, confirm. The model is in edit.js (draft), validate.js, plan.js and
 // view.js; this file wires them to the cards. A login that may not read or write the config, or a reply of the plugin that does not match the config,
 // gets the read-only page.
-import { statCard, statCards, emptyState, healthBanner, button, cardHead } from '../../core/ui.js';
-import { h, sleep } from '../../core/dom.js';
+import { statCard, statCards, emptyState, healthBanner, cardHead } from '../../core/ui.js';
+import { sleep } from '../../core/dom.js';
 import { can, optional, ubus } from '../../core/ubus.js';
 import { pauseControl } from '../../core/controls.js';
 import { fmtNum } from '../../core/format.js';
 import { createEditor } from '../../core/editpage.js';
 import { createSections } from '../../core/sections.js';
-import { openDialog } from '../../core/modal.js';
 import { note } from '../../core/forms.js';
 import { uci } from '../../core/uci.js';
 import { t, tn } from '../../core/i18n.js';
@@ -72,24 +71,6 @@ async function readAfter() {
   return after;
 }
 
-// Asks before a save that could cut the administrator off: lists the risks and resolves to true only when the user insists.
-function confirmRisks(risks) {
-  return new Promise(resolve => {
-    let answer = false;
-    const apply = button('Apply anyway', 'check2', () => { answer = true; shown.close(); }, 'btn-primary');
-    const shown = openDialog({
-      title: t('This change may cut you off'),
-      subtitle: t('Review the warnings before the router applies it'),
-      body: h('div', {}, h('p', {}, t('The change you are about to save may stop this page from reaching the router:')),
-        h('ul', {}, risks.map(r => h('li', {}, r))),
-        h('p', { className: 'text-secondary' }, t('If this page cannot confirm the change within 30 seconds the router puts the previous configuration back by itself. Cancel to go on editing.'))),
-      footer: [button('Cancel', 'x-lg', () => shown.close()), apply],
-      staticBackdrop: true,
-      onClose: () => resolve(answer),
-    });
-  });
-}
-
 // The draft, the review in the bell, saving and discarding, shared with the other editing pages (core/editpage.js). The check after a save reads the
 // config and the live state again (readAfter), and a change that could cut the administrator off is confirmed first.
 const editor = createEditor({
@@ -97,10 +78,7 @@ const editor = createEditor({
   readAfter,
   model: { draftFrom, changesOf, isDirty, problems: (data, draft) => problems(data, draft, adminContext(data)), plan },
   verify: (base, draft, after) => checkApplied(base, draft, after),
-  confirmSave: async (base, draft) => {
-    const risks = lockoutWarnings(base, draft, adminContext(base));
-    return risks.length ? confirmRisks(risks) : true;
-  },
+  risks: (base, draft) => lockoutWarnings(base, draft, adminContext(base)),
   // The Show button of an error or a change in the review: puts the section on show; an option of an item opens in its side panel. A key is
   // `<list>:<id>[:<option>]` (a new item's id is `new:N`), `<list>:order`, or `defaults:<option>`.
   jump: key => {

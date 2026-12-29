@@ -198,7 +198,13 @@ const openBell = async () => { if (await bell().getAttribute('aria-expanded') !=
 const summaryText = async () => { await openBell(); return page.locator('.set-bar-summary').last().innerText(); };
 // The Save and apply button of the bell.
 const saveBtn = () => page.locator('.set-pending button:has-text("Save and apply")').last();
-const save = async () => { await openBell(); await saveBtn().click(); };
+const save = async () => {
+  await openBell();
+  await saveBtn().click();
+  // A risky change asks first.
+  const apply = page.locator('dialog.fl-dialog[open] button:has-text("Apply the change")');
+  if (await apply.count()) await apply.click();
+};
 // Throws the open edits away (the bell's Discard edits).
 const discard = async () => { await openBell(); await page.locator('.set-pending button:has-text("Discard edits")').last().click(); await page.waitForTimeout(600); };
 // Saves a full-page screenshot named after `label`, only when a screenshot directory is configured.

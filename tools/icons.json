@@ -16,6 +16,7 @@
   "search": "search",
   "pause-fill": "player-pause",
   "play-fill": "player-play",
+  "stop-fill": "player-stop",
   "shield-check": "shield-check",
   "shield-lock": "shield-lock",
   "shield-exclamation": "shield-exclamation",

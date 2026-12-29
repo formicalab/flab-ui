@@ -217,7 +217,7 @@ function fieldIssues(f, value, label) {
 const clients = n => tn('{n} client', '{n} clients', n);
 
 // Errors and warnings for the radios whose settings changed.
-function radioProblems(w, draft, errors, warnings) {
+function radioProblems(w, draft, errors, warnings, risks) {
   for (const r of w.radios) {
     const d = draft.radios[r.name];
     if (!d) continue;
@@ -230,6 +230,8 @@ function radioProblems(w, draft, errors, warnings) {
     const err = (key, text) => errors.push({ key: `${name}:${key}`, text: `${name}: ${text}` });
     // Records a warning prefixed with the radio's name.
     const warn = text => warnings.push(`${name}: ${text}`);
+    // A warning that clients, or the admin, are cut off.
+    const risk = text => { warn(text); risks.push(warnings.at(-1)); };
 
     for (const f of RADIO_FIELDS) {
       if (f.dynamic || !isShown(f, d, ctx) || !was(f.key)) continue;
@@ -265,6 +267,7 @@ function radioProblems(w, draft, errors, warnings) {
         warnings.push(channelChanged
           ? t('{name} carries the mesh interface {mesh}: the other mesh nodes must be moved to the same channel by hand, or they lose this node.', vars)
           : t('{name} carries the mesh interface {mesh}: the other mesh nodes must use the same channel width, or they lose this node.', vars));
+        risks.push(warnings.at(-1));
       }
     }
     if (modeChanged && r.band === '2g' && widthOf(d.htmode) >= 40) warn(t('a 40 MHz channel on 2.4 GHz covers most of the band and collides with every neighbor; 20 MHz is usually faster in a crowded place.'));
@@ -274,11 +277,11 @@ function radioProblems(w, draft, errors, warnings) {
       const connected = nets.reduce((n, i) => n + (i.clients ?? 0), 0);
       if (nets.length) {
         const list = nets.map(i => i.ssid ?? i.section).join(', ');
-        warn(t('this radio will be switched off: {networks} and {clients}. If you manage the router over Wi-Fi on this radio you lose access, and the router undoes the change by itself 30 seconds after the apply.', {
+        risk(t('this radio will be switched off: {networks} and {clients}. If you manage the router over Wi-Fi on this radio you lose access, and the router undoes the change by itself 30 seconds after the apply.', {
           networks: tn('its {n} network ({list}) stops', 'its {n} networks ({list}) stop', nets.length, { list }),
           clients: tn('{n} client loses the connection', '{n} clients lose the connection', connected),
         }));
-      } else warn(t('this radio will be switched off: nothing runs on it. If you manage the router over Wi-Fi on this radio you lose access, and the router undoes the change by itself 30 seconds after the apply.'));
+      } else risk(t('this radio will be switched off: nothing runs on it. If you manage the router over Wi-Fi on this radio you lose access, and the router undoes the change by itself 30 seconds after the apply.'));
     }
     if (was('country') && !errors.some(e => e.key === `${name}:country`)) warn(t('changing the country changes which channels and how much power are allowed. Check the channel and the power after saving; the radio moves if its channel is no longer allowed.'));
     if (was('txpower') && d.txpower && /^\d+$/.test(d.txpower)) {
@@ -321,7 +324,7 @@ function weakness(enc) {
 }
 
 // Errors and warnings for the wireless networks that were added or changed, and for the networks that share an SSID.
-function ifaceProblems(w, draft, errors, warnings) {
+function ifaceProblems(w, draft, errors, warnings, risks) {
   const touchedIds = new Set();
   const list = ifaceList(w, draft);
   for (const i of list) {
@@ -331,14 +334,16 @@ function ifaceProblems(w, draft, errors, warnings) {
     const err = (key, text) => errors.push({ key: `if:${i.id}:${key}`, text: `${title}: ${text}` });
     // Records a warning prefixed with the network's name.
     const warn = text => warnings.push(`${title}: ${text}`);
+    // A warning that clients, or the admin, are cut off.
+    const risk = text => { warn(text); risks.push(warnings.at(-1)); };
 
     if (i.removed) {
       const who = i.mode === 'mesh' || i.live?.clients ? whoLoses(w, i) : null;
       const vars = { who, over: overWhat(i.mode) };
       if (i.values.disabled !== '1') {
-        if (i.mode === 'mesh') warn(t('this mesh point is removed, which disconnects {who}. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars));
-        else if (who) warn(t('this network is removed, which disconnects {who}. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars));
-        else warn(t('this network is removed. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars));
+        if (i.mode === 'mesh') risk(t('this mesh point is removed, which disconnects {who}. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars));
+        else if (who) risk(t('this network is removed, which disconnects {who}. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars));
+        else risk(t('this network is removed. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars));
       }
       continue;
     }
@@ -422,7 +427,7 @@ function ifaceProblems(w, draft, errors, warnings) {
       const hit = keys.filter(k => DISRUPTIVE[k] && !(k === 'disabled' && !v.disabled) && !(k === 'hidden' && !v.hidden));
       if (hit.length) {
         const vars = { changes: hit.map(k => t(DISRUPTIVE[k])).join(', '), who: whoLoses(w, i), over: overWhat(i.mode) };
-        warn(mesh ? t('this change ({changes}) disconnects {who} connected now, and the other nodes must use the same settings to rejoin. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars)
+        risk(mesh ? t('this change ({changes}) disconnects {who} connected now, and the other nodes must use the same settings to rejoin. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars)
           : hit.includes('key') ? t('this change ({changes}) disconnects {who} connected now, and they must reconnect with the new password. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars)
             : t('this change ({changes}) disconnects {who} connected now, and they must reconnect. If you manage the router over this {over} you lose access, and the router undoes the change by itself 30 seconds after the apply.', vars));
       }
@@ -446,13 +451,14 @@ function ifaceProblems(w, draft, errors, warnings) {
 }
 
 // The errors that block Save (keyed by the control they belong to, the key `${radio}:${option}` for a radio and
-// `if:${id}:${option}` for a network) and the warnings that do not: { errors: [{ key, also?, index?, text }], warnings: [text] }.
+// `if:${id}:${option}` for a network), the warnings that do not, and among those the `risks` of cutting clients off:
+// { errors: [{ key, also?, index?, text }], warnings: [text], risks: [text] }.
 // Only what the draft changes is checked, so a configuration that is already odd does not block an unrelated edit.
 export function problems(w, draft) {
-  const errors = [], warnings = [];
-  radioProblems(w, draft, errors, warnings);
-  ifaceProblems(w, draft, errors, warnings);
-  return { errors, warnings };
+  const errors = [], warnings = [], risks = [];
+  radioProblems(w, draft, errors, warnings, risks);
+  ifaceProblems(w, draft, errors, warnings, risks);
+  return { errors, warnings, risks };
 }
 
 //#endregion

@@ -68,11 +68,14 @@ export function choiceButton(on, disabled, onclick, ...kids) {
 // The choice buttons in a grid: one column on a narrow screen and, by default, two from the small breakpoint on (`cols` is the class of each cell).
 export const choiceGrid = (buttons, label, cols = 'col-12 col-sm-6') => h('div', { className: 'row g-2', role: 'radiogroup', ...(label ? { ariaLabel: label } : {}) }, buttons.map(b => h('div', { className: cols }, b)));
 
-// The controls of a form as a row of columns (a field takes the whole width of a panel; `cols` gives a field of a wider form its share). A checkbox field
-// keeps the column's inset that css/app.css takes from it.
+// The controls of a form as a row of columns (a field takes the whole width of a panel; `cols` gives a field of a wider form its share). A check box
+// goes inside a column of its own: were it the column, the column's padding would replace the inset that holds the box, which then sticks out.
 export function fieldRows(controls, cols = 'col-12') {
-  for (const c of controls.flat()) c?.classList.add(...cols.split(' '), ...(c.classList.contains('set-check') ? ['ps-2'] : []));
-  return h('div', { className: 'row g-3' }, controls);
+  return h('div', { className: 'row g-3' }, controls.flat().map(c => {
+    if (c?.classList.contains('set-check')) return h('div', { className: cols }, c);
+    c?.classList.add(...cols.split(' '));
+    return c;
+  }));
 }
 
 // A list of "label, value" facts (a description list in Bootstrap's grid: the label beside the value, wrapping in a narrow panel): `rows` are

@@ -75,6 +75,9 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
 .rt-stop .avatar { --tblr-avatar-size: 3.5rem; }
 .rt-leg { height: 3.5rem; min-width: 2rem; }
 .rt-leg-svg { height: .625rem; overflow: visible; }
+/* The boxes of the home network map: the focus thickens the box instead of the browser's outline around it. */
+.fl-netmap [role="link"]:focus { outline: none; }
+.fl-netmap [role="link"]:focus-visible rect { stroke-width: 3; }
 .rt-prio { width: 5.5rem; }
 /* In-page links drawn as text, and the flash of the element a link leads to. */
 .btn.rt-link { min-height: 0; min-width: 0; line-height: inherit; font-size: inherit; box-shadow: none; vertical-align: baseline; }

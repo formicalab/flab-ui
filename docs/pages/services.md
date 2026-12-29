@@ -19,12 +19,12 @@ anything, so the init scripts do the work, as they do for `/etc/init.d/<name> re
   init script. **Start at boot** is a switch: on for a service that starts at boot, and flipping it runs the script's own
   `disable` or `enable` (which remove or add the `S<NN><name>` link in `/etc/rc.d`; the running service is not touched). The switch shows what the router has: it moves only when the call succeeded and the list was read again, and the risky ones ask first, like the buttons. The boot-sequence
   scripts (`boot`, `done`, `umount`) have none. While a call runs every button is disabled and the row says
-  "Restarting…"; afterwards the outcome is shown above the cards (green when the script exited 0, red with the
+  "Restarting…"; afterwards the outcome shows in a corner of the window (green when the script exited 0, red with the
   script's own output when it failed, dismissed with its × button) and the list is refreshed. A login that may not call
   `flab.services control` (`can()`) sees no buttons and an info alert; without the plugin the page is the read-only procd list.
 - **Confirmation** (`model.js`, `riskOf`): stopping or restarting `rpcd`, `uhttpd`, `network`, `dropbear`,
   `firewall`, `wpad`, `dnsmasq`, `odhcpd` or `log`, and disabling any of them at boot, first shows what will happen, in
-  plain words, with Confirm and Cancel; nothing is sent before Confirm. The notes that can lock the user out are red
+  plain words, in a dialog that then shows the progress and the outcome (`core/action.js`); nothing is sent before it is confirmed. The notes that can lock the user out are red
   (restarting `rpcd` signs everyone out, including the user; stopping `uhttpd` or `rpcd` cannot be undone from the page;
   stopping `network` or `wpad` can cut the connection; disabling `rpcd`, `uhttpd`, `network` or `firewall` does nothing
   now but locks the router out or leaves it unprotected after its next restart), the others yellow. Starting and enabling

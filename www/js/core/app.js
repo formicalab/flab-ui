@@ -184,12 +184,14 @@ function buildShell(menu) {
   const pendingText = h('div', { className: 'text-secondary' }, t('Nothing is pending.'));
   const draftHost = h('div', { className: 'vstack gap-3' });
   const otherDraftsHost = h('div', { className: 'vstack gap-2', hidden: true });
+  // A save in progress, and its outcome when it ended while another page was open.
+  const applyHost = h('div', { hidden: true });
   const bellLink = withAttrs(h('a', { className: 'nav-link px-0 position-relative', href: '#', role: 'button' }, icon('bell', 24), dot),
     { 'data-bs-toggle': 'dropdown', 'data-bs-auto-close': 'outside', 'aria-label': t('Show pending changes'), 'aria-expanded': 'false' });
   const bellMenu = h('div', { className: 'dropdown-menu dropdown-menu-arrow dropdown-menu-end dropdown-menu-card', style: 'width: min(28rem, calc(100vw - 1.5rem))' },
     h('div', { className: 'card' },
       h('div', { className: 'card-header' }, h('h2', { className: 'card-title' }, t('Configuration changes'))),
-      h('div', { className: 'card-body vstack gap-3', style: 'max-height: 70vh; overflow-y: auto' }, draftHost, otherDraftsHost, pendingText)));
+      h('div', { className: 'card-body vstack gap-3', style: 'max-height: 70vh; overflow-y: auto' }, applyHost, draftHost, otherDraftsHost, pendingText)));
   // Closes the bell's drop-down (after Save, Discard, a Show or Open button), also when Tabler's script made no instance for it.
   const closeBell = () => {
     const inst = globalThis.tabler?.Dropdown?.getInstance?.(bellLink);
@@ -200,17 +202,45 @@ function buildShell(menu) {
   };
   draftHost.addEventListener?.('flab:bell-close', closeBell);
   const bell = h('div', { className: 'nav-item dropdown' }, bellLink, bellMenu);
-  // The unsaved edits of the open page, unsaved drafts remembered on other visited routes, and changes staged in the session.
-  const bellState = { staged: 0, editors: [], routeId: null, routeLabel: '', byRoute: new Map() };
+  // The unsaved edits of the open page, unsaved drafts remembered from other visited pages (one per editor, which pages
+  // may share), changes staged in the session, and a save in progress or the outcome of one that ended while another page was
+  // open ({ id, routeId, label, until, result }).
+  const bellState = { staged: 0, editors: [], routeId: null, routeLabel: '', drafts: new Map(), apply: null };
+  let applyTimer = null;
+  const applySeconds = () => Math.max(0, Math.ceil((bellState.apply.until - Date.now()) / 1000));
+  const APPLY_TONES = { ok: ['success', 'check-circle'], warn: ['warning', 'exclamation-triangle'], bad: ['danger', 'x-circle'] };
+  const paintApply = () => {
+    const a = bellState.apply;
+    applyHost.hidden = !a;
+    if (!a) return applyHost.replaceChildren();
+    if (!a.result) {
+      return applyHost.replaceChildren(h('div', { className: 'd-flex align-items-start gap-2' }, spinner(), h('div', {},
+        h('div', { className: 'fw-semibold' }, t('Applying the changes of {page}…', { page: a.label })),
+        a.until ? h('div', { className: 'text-secondary small' }, t('Unless confirmed, the router puts the previous settings back in about {seconds} s.', { seconds: applySeconds() })) : null)));
+    }
+    const [kind, iconName] = APPLY_TONES[a.result.kind] ?? APPLY_TONES.bad;
+    applyHost.replaceChildren(alert(kind, iconName, a.label, a.result.text, [
+      button('Open', 'arrow-right', () => { closeBell(); location.hash = `#${a.routeId}`; }, 'btn-outline-secondary btn-sm'),
+      button('Dismiss', 'x-lg', () => { bellState.apply = null; paintBell(); }, 'btn-ghost-secondary btn-sm')]));
+  };
   // Redraws the bell's badge and its list of drafts from bellState.
   const paintBell = () => {
     const curCount = bellState.editors.reduce((n, e) => n + e.pendingState.count, 0);
     const curInvalid = bellState.editors.some(e => e.pendingState.invalid);
-    if (bellState.routeId) {
-      if (curCount > 0) bellState.byRoute.set(bellState.routeId, { id: bellState.routeId, label: bellState.routeLabel, count: curCount, invalid: curInvalid });
-      else bellState.byRoute.delete(bellState.routeId);
+    const current = new Set(bellState.editors.map(e => e.editorKey));
+    for (const e of bellState.editors) {
+      const { count, invalid } = e.pendingState;
+      if (count > 0) bellState.drafts.set(e.editorKey, { id: bellState.routeId, label: bellState.routeLabel, count, invalid });
+      else bellState.drafts.delete(e.editorKey);
     }
-    const others = [...bellState.byRoute.values()].filter(d => d.id !== bellState.routeId && d.count > 0);
+    const byPage = new Map();
+    for (const [key, d] of bellState.drafts) {
+      // A save in progress is not an unsaved draft.
+      if (current.has(key) || (bellState.apply && !bellState.apply.result && key === bellState.apply.id)) continue;
+      const seen = byPage.get(d.id);
+      byPage.set(d.id, seen ? { ...d, count: seen.count + d.count, invalid: seen.invalid || d.invalid } : d);
+    }
+    const others = [...byPage.values()];
     const count = curCount + others.reduce((n, d) => n + d.count, 0);
     const invalid = curInvalid || others.some(d => d.invalid);
     dot.hidden = !count && !bellState.staged;
@@ -231,10 +261,19 @@ function buildShell(menu) {
           d.invalid ? h('span', { className: 'text-danger ms-1' }, t('(with errors)')) : null),
         button('Open', 'arrow-right', () => { closeBell(); location.hash = `#${d.id}`; }, 'btn-outline-secondary btn-sm'))),
     ].filter(Boolean) : []));
-    pendingText.hidden = Boolean(count) && !bellState.staged;
+    pendingText.hidden = (Boolean(count) || Boolean(bellState.apply)) && !bellState.staged;
     pendingText.textContent = bellState.staged
       ? tn('{n} staged change in this session, not applied yet.', '{n} staged changes in this session, not applied yet.', bellState.staged)
       : t('Nothing is pending.');
+    // A save shows on the badge too: the seconds left while it runs, then whether it worked.
+    paintApply();
+    const a = bellState.apply;
+    if (!a) return;
+    dot.hidden = false;
+    const failed = a.result && a.result.kind !== 'ok';
+    dot.textContent = !a.result ? (a.until ? String(applySeconds()) : '…') : failed ? '!' : '✓';
+    dot.className = `badge ${!a.result ? 'bg-azure text-azure-fg' : failed ? 'bg-red text-red-fg' : 'bg-success text-success-fg'} position-absolute`;
+    dot.setAttribute('style', 'top: .1rem; right: -.35rem; font-size: .65rem; min-width: 1.1rem; padding: .1rem .3rem');
   };
 
   const userName = h('div', {}, 'root');
@@ -310,7 +349,8 @@ function buildShell(menu) {
   const title = h('h2', { className: 'page-title' });
   const actions = h('div', { className: 'btn-list' });
   // Beside the title: the tab strip of the page (and a control that switches the view), which stay where they are from tab to tab.
-  const views = h('div', { className: 'btn-list flex-nowrap align-items-center' });
+  // On a phone the controls beside the tabs wrap onto their own line.
+  const views = h('div', { className: 'btn-list flex-sm-nowrap align-items-center' });
   // Navigation, page header and active review/error banners stay pinned on tall screens; stat cards (.fl-summary) sit above
   // the page's cards inside main#content so they scroll naturally and leave more vertical room for tables and diagrams.
   const banner = h('div', { className: 'fl-banner pb-2' });
@@ -391,14 +431,31 @@ function buildShell(menu) {
       if (typeof document !== 'undefined') document.title = label ? `${label} · ${hostname.textContent}` : hostname.textContent;
     },
     // Unsaved edits on any visited page, for the warning before the tab is closed.
-    hasUnsaved: () => bellState.editors.some(e => e.pendingState.count > 0) || bellState.byRoute.size > 0,
+    hasUnsaved: () => bellState.editors.some(e => e.pendingState.count > 0) || bellState.drafts.size > 0,
     // The route the bell attributes the page's drafts to.
     setRoute: (id, label) => {
       bellState.routeId = id;
       bellState.routeLabel = label;
+      // The page shows its own outcome.
+      if (bellState.apply?.result && bellState.apply.routeId === id) bellState.apply = null;
     },
-    // Forgets the drafts remembered from other pages (on sign-out and session expiry).
-    clearDrafts: () => { bellState.byRoute.clear(); },
+    // A save started (`until`: when the router would revert it, or null) or ended (`result`), from core/editpage.js.
+    onApply: ({ id, until, result, done }) => {
+      if (!done) {
+        bellState.apply = { id, routeId: bellState.routeId, label: bellState.routeLabel, until, result: null };
+        clearInterval(applyTimer);
+        applyTimer = setInterval(paintBell, 1000);
+      } else {
+        if (bellState.apply?.id !== id) return;
+        clearInterval(applyTimer);
+        // Saved: the draft kept from that page is gone.
+        if (result?.kind === 'ok') bellState.drafts.delete(id);
+        bellState.apply = result && bellState.apply.routeId !== bellState.routeId ? { ...bellState.apply, result } : null;
+      }
+      paintBell();
+    },
+    // Forgets the drafts and saves remembered from other pages (on sign-out and session expiry).
+    clearDrafts: () => { clearInterval(applyTimer); bellState.drafts.clear(); bellState.apply = null; },
     setUser: () => { userName.textContent = sessionUser() ?? 'root'; userRole.textContent = can('uci', 'set') ? t('Administrator') : t('Read-only'); },
     // Uptime and load, and the pending-changes bell.
     setStatus: ({ info, pending }) => {
@@ -446,6 +503,14 @@ async function updateStatus() {
 
 // What goes into the page body: each node of a page in a full-width column of the card row.
 const columns = nodes => nodes.map(node => h('div', { className: 'col-12' }, node));
+
+// Where `el` sits under `root`, as child indexes (a redrawn page has its new node at the same place), and the node there.
+function pathOf(root, el) {
+  const path = [];
+  for (; el && el !== root; el = el.parentElement) path.unshift([...el.parentElement.children].indexOf(el));
+  return path;
+}
+const atPath = (root, path) => path.reduce((el, i) => el?.children[i], root);
 //#endregion
 
 // Per-route scroll positions so returning to a page via browser Back restores where the user was.
@@ -625,20 +690,29 @@ async function route() {
   function rerender() {
     if (!current() || !data) return;
     schedule();
-    // The redraw replaces every node, so the focused field (and the caret in it) is put back afterwards: a filter box keeps working while typing.
+    // The redraw replaces every node, so what the user was doing is carried over to the new nodes at the same place: the focused
+    // field (and the caret in it: a filter box keeps working while typing) and how far tables and lists were scrolled.
     const active = document.activeElement;
     const selection = active && typeof active.selectionStart === 'number'
       ? { start: active.selectionStart, end: active.selectionEnd, direction: active.selectionDirection }
       : null;
+    const activePath = results.contains?.(active) ? pathOf(results, active) : null;
+    const scrolled = [...(results.querySelectorAll?.('*') ?? [])].filter(el => el.scrollTop || el.scrollLeft)
+      .map(el => ({ path: pathOf(results, el), top: el.scrollTop, left: el.scrollLeft }));
     const nodes = [page.view(data, rerender)].flat(Infinity).filter(Boolean);
     const summaries = nodes.filter(node => node?.classList?.contains('fl-summary'));
     drawSummaries(summaries);
     disposeWidgets(results);
     results.replaceChildren(...columns(nodes.filter(node => !node?.classList?.contains('fl-summary'))));
-    if (active?.isConnected) {
-      active.focus({ preventScroll: true });
-      if (selection && typeof active.setSelectionRange === 'function')
-        active.setSelectionRange(selection.start, selection.end, selection.direction);
+    for (const { path, top, left } of scrolled) {
+      const el = atPath(results, path);
+      if (el) Object.assign(el, { scrollTop: top, scrollLeft: left });
+    }
+    const again = active?.isConnected ? active : activePath && atPath(results, activePath);
+    if (again && again.tagName === active.tagName) {
+      again.focus({ preventScroll: true });
+      if (selection && typeof again.setSelectionRange === 'function')
+        again.setSelectionRange(selection.start, selection.end, selection.direction);
     }
     if (!restoredScroll) {
       restoredScroll = true;
@@ -667,7 +741,7 @@ async function route() {
     try {
       const fresh = await page.load();
       if (!current() || n !== requests) return;
-      if (polled && page.isPaused?.()) return;
+      if (polled && (page.isPaused?.() || results.querySelector?.('.dropdown-menu.show'))) return;
       data = fresh;
       ui.pollError.replaceChildren();
       ctl.update?.(data);
@@ -825,6 +899,7 @@ export function start() {
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { refresh?.(); checkSession(); } });
   document.addEventListener('keydown', onShortcut);
+  document.addEventListener('flab:apply', e => shell?.onApply(e.detail));
   // The skip link moves the focus to the page content. Following its #content hash would be read as a route (and open Overview).
   document.querySelector?.('.skip-link')?.addEventListener('click', e => {
     e.preventDefault();

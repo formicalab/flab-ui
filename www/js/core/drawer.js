@@ -14,9 +14,11 @@
 //   body             a node (setBody replaces it and keeps the scroll position)
 //   footer           a node or a list of nodes, always visible below the body (setFooter replaces them; empty hides the footer)
 //   onClose          called once, however the drawer was closed (button, Escape, close(), a route change, another drawer replacing it)
+//   guard            true for a form kept in the panel until its button: × and Escape then ask before discarding what was typed
 import { h, disposeWidgets } from './dom.js';
 import { dropEntry, pushEntry, retargetEntry } from './backnav.js';
-import { closeButton, tr } from './ui.js';
+import { button, closeButton, tr } from './ui.js';
+import { openDialog } from './modal.js';
 import { t } from './i18n.js';
 
 // How many drawers were opened, to give each title a unique id for aria-labelledby.
@@ -55,7 +57,7 @@ function followPinned(el) {
 }
 
 // Opens the drawer (see the header for the shape) and returns its handle.
-export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}) {
+export function openDrawer({ title, subtitle, icon, body, footer, onClose, guard = false } = {}) {
   // A drawer that replaces another takes over its history entry and the opener element to return focus to on close.
   const inherited = current?.entry ?? null;
   const opener = current?.opener ?? (typeof document !== 'undefined' ? document.activeElement : null);
@@ -65,7 +67,19 @@ export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}
   const subNode = h('div', { className: 'text-secondary small fl-drawer-sub' }, tr(subtitle ?? ''));
   const bodyBox = h('div', { className: 'offcanvas-body overflow-x-hidden text-break fl-drawer-body' }, body);
   const footBox = h('div', { className: 'd-flex flex-wrap align-items-center gap-2 px-4 py-2 border-top bg-surface fl-drawer-foot' }, footerNodes(footer));
-  const closeBtn = closeButton(() => handle.close(), 'Close', { title: t('Close (Esc)') });
+  // A guarded panel (one that keeps what is typed to itself until its button is pressed) asks before the × or Escape throws
+  // it away; the footer's buttons are explicit choices.
+  let touched = false;
+  if (guard) for (const type of ['input', 'change']) bodyBox.addEventListener(type, () => { touched = true; });
+  const dismiss = () => {
+    if (!touched) return handle.close();
+    const dialog = openDialog({
+      title: t('Discard what you typed?'),
+      body: h('p', { className: 'mb-0' }, t('What was typed or made in this panel is lost when it closes.')),
+      footer: [button(t('Keep editing'), null, () => dialog.close()), button(t('Discard'), 'x-lg', () => { dialog.close(); handle.close(); }, 'btn-danger')],
+    });
+  };
+  const closeBtn = closeButton(dismiss, 'Close', { title: t('Close (Esc)') });
   icon?.classList.add('flex-shrink-0', 'mt-1', 'text-primary');
   const el = h('aside', { className: 'offcanvas offcanvas-end fl-drawer', tabIndex: -1 },
     h('div', { className: 'offcanvas-header align-items-start gap-2 border-bottom fl-drawer-head' }, icon ?? null, h('div', { className: 'flex-fill min-w-0 text-break fl-drawer-titles' }, titleNode, subNode), closeBtn),
@@ -79,7 +93,8 @@ export function openDrawer({ title, subtitle, icon, body, footer, onClose } = {}
 
   let alive = true;
   // Escape closes the drawer, unless something above it (a dialog, a menu) is dealing with the key.
-  const onKey = e => { if (closesOnKey(e, Boolean(document.querySelector('dialog[open]')))) handle.close(); };
+  // preventDefault: the same key press would otherwise also cancel the question it opens.
+  const onKey = e => { if (closesOnKey(e, Boolean(document.querySelector('dialog[open]')))) { e.preventDefault(); dismiss(); } };
   // The route changed: the drawer belongs to the page that opened it.
   const onRoute = () => teardown({ fromRoute: true });
   document.addEventListener('keydown', onKey);
