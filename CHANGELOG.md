@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.37 - 2026-12-30
+
+### A Clearer Overview, and Routers on 5G
+
+- **Overview:** a new home network map in the style of the Routing page, showing:
+  - **The Internet:** live download and upload, addresses, delegated prefix, gateway and DNS.
+  - **Other connections**, **local networks** with Wi-Fi, and **VPN tunnels**, built from whatever interfaces the router has.
+  - Live rates appear as placeholders until measured, so the page shows about a second sooner.
+- **Cellular modems:**
+  - The Internet card shows the operator, technology (such as 5G · LTE) and signal, with ModemManager or netifd's QMI protocol.
+  - Behind carrier-grade or other NAT, it shows the public address the Internet sees, looked up by the router from cloudflare.com.
+  - The Traffic page counts the modem's network device, and *Devices and Interfaces* no longer lists the modem as a missing device.
+- **Traffic:**
+  - Back returns to the view you came from in the connection details.
+  - Destinations show their reverse DNS names.
+- **Fixes:**
+  - The Overview shows the number of Wi-Fi devices on routers without WED.
+  - OpenVPN, Tailscale, GRE and other tunnels are listed as tunnels, not as local networks.
+
+After upgrading, sign out and in again to see the modem details and public address.
+
 ## 0.2.36 - 2026-12-29
 
 ### Wi-Fi Details at a Glance, and Port Actions in One Place
