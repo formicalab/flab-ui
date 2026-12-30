@@ -49,7 +49,7 @@ $plugin = Join-Path $root 'rpcd\ucode\flab.radio.uc'
 $libs = Join-Path $root 'rpcd\lib\flab'
 $work = Join-Path ([IO.Path]::GetTempPath()) 'flab-wifiedit-test'
 $remote = '/tmp/flab-wifiedit-test'
-$scenarios = 'main', 'basic', 'nohostapd', 'empty'
+$scenarios = 'main', 'basic', 'nohostapd', 'empty', 'mlo'
 
 #region Helpers
 function Invoke-Remote {

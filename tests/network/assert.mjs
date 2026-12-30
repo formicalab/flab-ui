@@ -46,7 +46,7 @@ check(base.ports.filter(p => p.role === 'switch').map(p => p.name).join() === [.
 check(base.ports.every(p => typeof p.carrier === 'boolean' && p.stats && typeof p.stats.rx_bytes === 'number'), 'every port has link state and counters');
 check(base.ports.every(p => !p.downshifted), 'no link is downshifted');
 check(base.bridges.length === 1 && bridge && same(bridge.members.map(m => m.name), expect.members), 'one bridge with the configured members', JSON.stringify(bridge?.members.map(m => m.name)));
-check(bridge.members.every(m => m.kind === (/^phy/.test(m.name) ? 'wifi' : 'ethernet')), 'members classified as Ethernet or Wi-Fi');
+check(bridge.members.every(m => m.kind === (/^(phy|ap-mld)/.test(m.name) ? 'wifi' : 'ethernet')), 'members classified as Ethernet or Wi-Fi');
 check(bridge.members.filter(m => m.kind === 'wifi').every(m => /^phy\d+$/.test(m.phy)), 'Wi-Fi members know their phy');
 check(bridge.members.every(m => m.macs === (expect.learned[m.name] ?? 0) && m.local_macs === 2), 'learned and local MACs per member parsed from the forwarding table', JSON.stringify(bridge.members.map(m => [m.name, m.macs, m.local_macs])));
 check(bridge.macs === sum(expect.learned), 'bridge total of learned MACs', String(bridge.macs));

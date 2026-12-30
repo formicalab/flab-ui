@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.2.38 - 2026-12-30
+
+### Wi-Fi 7 Multi-Link (MLO)
+
+- **Wi-Fi radios:**
+  - A multi-link (MLO) network is one row with a badge for each radio, listed under all of them.
+  - Its **Status** tab shows each link's channel, width, BSSID and clients. A client on several links is counted once.
+- **Editing MLO networks:**
+  - Access points have a **Multi-link (MLO)** switch and a choice of radios.
+  - **Add network** has a **Multi-link (MLO) access point** entry on routers with two Wi-Fi 7 radios of one chip.
+  - Setups that cannot work are refused: a single radio, a mode older than Wi-Fi 7, or no suitable encryption.
+- **Connected devices:** an MLO client is listed once, with every radio it uses. **Move to** is not offered for it, since the device chooses its own links.
+- **Interfaces and Overview:** an MLO network appears once, and its traffic is counted on the Overview.
+- **Fixes:**
+  - The default SAE password derivation was described as hunting-and-pecking; OpenWrt chooses it for each band.
+
+After upgrading, reload the page.
+
 ## 0.2.37 - 2026-12-30
 
 ### A Clearer Overview, and Routers on 5G

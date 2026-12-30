@@ -33,7 +33,8 @@ export function recordRadios(hw) {
       tracker.record(airKey(r), { active: r.survey.active, busy: r.survey.busy, rx: r.survey.rx, tx: r.survey.tx });
     }
     for (const i of r.interfaces) {
-      if (!i.ifname) continue;
+      // A multi-link network is listed under each of its radios but is one interface: it is recorded once.
+      if (!i.ifname || seen.has(`if:${i.ifname}`)) continue;
       seen.add(`if:${i.ifname}`);
       tracker.record(`if:${i.ifname}`, totals[i.ifname] ?? { rx: i.rx_bytes, tx: i.tx_bytes });
     }

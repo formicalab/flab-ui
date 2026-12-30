@@ -7,7 +7,8 @@
 import { isTunnel, placementOf, protoDeviceOf, protoText } from '../../core/netifd.js';
 import { UPSTREAM_PROTOS } from './model.js';
 
-const WIFI = /^(phy\d|wlan)/;
+// Wireless netdevs: per radio (phy0.0-ap0, wlan0) and multi-link (ap-mld0, sta-mld0).
+const WIFI = /^(phy\d|wlan|(ap|sta)-mld)/;
 
 // An address with its prefix length, without link-local ones.
 const addresses = list => (list ?? []).filter(a => !/^fe80:/i.test(a.address)).map(a => `${a.address}/${a.mask}`);

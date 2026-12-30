@@ -12,6 +12,9 @@ export const CMD = {
   htmodes: ifname => `iwinfo ${ifname} htmodelist 2>/dev/null`,
   countries: ifname => `iwinfo ${ifname} countrylist 2>/dev/null`,
   hostapd: 'if hostapd -v 2>&1 | grep -q "hostapd v"; then echo present; for f in eap sae owe 11r wps; do hostapd -v$f >/dev/null 2>&1 && echo $f; done; fi',
+  devInfo: ifname => `iw dev ${ifname} info 2>/dev/null`,
+  linkStatus: (ifname, link) => `hostapd_cli -i ${ifname} -l ${link} status 2>/dev/null`,
+  linkStations: (ifname, link) => `hostapd_cli -i ${ifname} -l ${link} all_sta 2>/dev/null`,
 };
 
 // Every secret planted in the fake router's config (one canary per option that holds one): none may appear in any reply, and the

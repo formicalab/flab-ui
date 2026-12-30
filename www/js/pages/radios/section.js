@@ -38,15 +38,16 @@ function radioHead(r, info, canConfigure, selected, actions) {
   });
 }
 
-// One network of the list under the figures: the name and mode, how it is protected, whether it runs and who is connected; the row and the cogwheel open its panel.
+// One network of the list under the figures: the name and mode, how it is protected, whether it runs and who is connected on this radio; the row and the cogwheel open
+// its panel. A multi-link network is in the list of each of its radios.
 function networkItem(row, radio, actions, selected) {
-  const clients = row.i.live?.up && row.mode === 'ap' ? row.i.live.clients ?? 0 : null;
+  const clients = row.i.live?.up && row.mode === 'ap' ? row.i.live.byRadio?.[radio.name]?.clients ?? row.i.live.clients ?? 0 : null;
   const gearLabel = t('Settings of {name}', { name: row.title });
   const gear = button('', 'gear', () => actions.open(row.id), 'btn-icon btn-ghost-secondary net-set-btn', { title: gearLabel, ariaLabel: gearLabel, ariaExpanded: String(selected) });
-  return h('div', { className: `list-group-item d-flex flex-wrap align-items-center gap-2 rd-net${selected ? ' active' : ''}`, id: `rd-net-${row.id}`, style: 'cursor: pointer',
+  return h('div', { className: `list-group-item d-flex flex-wrap align-items-center gap-2 rd-net${selected ? ' active' : ''}`, id: row.radios.length > 1 ? `rd-net-${radio.name}-${row.id}` : `rd-net-${row.id}`, style: 'cursor: pointer',
     onclick: e => { if (!e.target.closest('button, a')) actions.open(row.id); } },
   h('div', { className: `flex-fill min-w-0${row.i.removed ? ' opacity-50 text-decoration-line-through' : ''}` }, h('strong', { className: 'text-break' }, row.title),
-    h('div', { className: 'text-secondary small' }, t(MODE_BADGE[row.mode] ?? row.mode))),
+    h('div', { className: 'text-secondary small' }, t(MODE_BADGE[row.mode] ?? row.mode), row.mlo ? ` · MLO · ${row.radios.join(' + ')}` : '')),
   badge(row.security, row.open ? 'danger' : SECURITY_KIND(row.security)), badge(row.state[0], row.state[1]),
   clients != null ? clientsLink(radio.name, row.i.live.ifname, tn('{n} client', '{n} clients', clients), 'badge bg-secondary-lt text-decoration-none text-nowrap', t('Show the devices connected to {name} in Devices and Interfaces', { name: row.title })) : null,
   gear);
@@ -55,7 +56,7 @@ function networkItem(row, radio, actions, selected) {
 // The card of the radio `r` (an entry of the page's radios): `info` is { findings, networks, clients }, `rows` the networks of every radio (table.js), `selected` marks the radio whose
 // panel is open and `selectedNet` the network whose panel is open. `actions` is { open(radioName), openNet(id), redraw() }. `canConfigure` is whether the settings can be edited.
 export function radioCard(r, info, rows, reg, { canConfigure, selected, selectedNet, actions }) {
-  const mine = rows.filter(x => x.radio === r.name);
+  const mine = rows.filter(x => x.radios.includes(r.name));
   const findings = info.findings.length ? healthBanner(info.findings) : null;
   return h('div', { className: `card rd-card rd-radio${selected ? ' border-primary' : ''}`, id: `radio-card-${r.name}` },
     radioHead(r, info, canConfigure, selected, actions),

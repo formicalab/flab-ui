@@ -112,7 +112,43 @@ function scenario(name, { features, radios }) {
   }
 }
 
+// A multi-link (MLO) access point on a 5 and a 6 GHz radio of one chip: two stations, one of them only on the 6 GHz link.
+function mloScenario() {
+  const dir = path.join(root, 'mlo');
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const put = (cmd, text) => fs.writeFileSync(path.join(dir, slug(cmd)), text);
+  const putJson = (file, value) => fs.writeFileSync(path.join(dir, file), JSON.stringify(value));
+  putJson('uci_wireless.json', { values: {
+    radio1: sec('wifi-device', 'radio1', 0, { type: 'mac80211', band: '5g', channel: '36', htmode: 'EHT160' }),
+    radio2: sec('wifi-device', 'radio2', 1, { type: 'mac80211', band: '6g', channel: '37', htmode: 'EHT320' }),
+    ap_mlo: sec('wifi-iface', 'ap_mlo', 2, { device: ['radio1', 'radio2'], mlo: '1', mode: 'ap', ssid: 'fast', encryption: 'sae', network: 'lan', key: SECRETS.key }),
+  } });
+  putJson('uci_network.json', { values: NETWORK });
+  const wl = { section: 'ap_mlo', ifname: 'ap-mld0', config: { ssid: 'fast', mlo: true, key: SECRETS.key } };
+  putJson('network_wireless_status.json', { radio1: { up: true, interfaces: [wl] }, radio2: { up: true, interfaces: [wl] } });
+  putJson('files.json', { '/sys/class/net/ap-mld0/phy80211/name': 'phy0\n' });
+  putJson('hostapd_ap_mld0_get_status.json', { status: 'ENABLED', bssid: '02:00:00:00:00:01' });
+  putJson('hostapd_ap_mld0_get_clients.json', { clients: { '02:aa:00:00:00:01': {}, '02:aa:00:00:00:02': {} } });
+  put(CMD.devInfo('ap-mld0'), `Interface ap-mld0
+\taddr 02:00:00:00:00:00
+\tssid fast
+\tMLD with links:
+\t - link ID  1 link addr 02:00:00:00:00:01
+\t   channel 36 (5180 MHz), width: 160 MHz, center1: 5250 MHz
+\t   txpower 23.00 dBm
+\t - link ID  2 link addr 02:00:00:00:00:02
+\t   channel 37 (6135 MHz), width: 320 MHz, center1: 6105 MHz
+\t   txpower 23.00 dBm
+`);
+  put(CMD.linkStatus('ap-mld0', 1), 'state=ENABLED\nfreq=5180\n');
+  put(CMD.linkStatus('ap-mld0', 2), 'state=ENABLED\nfreq=6135\n');
+  put(CMD.linkStations('ap-mld0', 1), '02:aa:00:00:00:01\nflags=[AUTH][ASSOC]\n');
+  put(CMD.linkStations('ap-mld0', 2), '02:aa:00:00:00:01\nflags=[AUTH][ASSOC]\n02:aa:00:00:00:02\nflags=[AUTH][ASSOC]\n');
+}
+
 fs.mkdirSync(root, { recursive: true });
+mloScenario();
 scenario('main', { features: { eap: true, sae: true, owe: true, '11r': true, wps: true }, radios: true });
 scenario('basic', { features: { eap: false, sae: true, owe: false, '11r': false, wps: false }, radios: true });
 scenario('nohostapd', { features: null, radios: true });

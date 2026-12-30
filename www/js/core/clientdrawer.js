@@ -96,9 +96,11 @@ function connBadges(e) {
 function wifiTargets(radios, radio, iface) {
   if (!radios || !iface?.ssid) return [];
   const out = [];
+  // A multi-link (MLO) client chooses its links itself, and an MLO network is not a steering target.
+  if (iface.mlo) return out;
   for (const r of radios) {
     if (r.name === radio.name) continue;
-    const match = (r.interfaces ?? []).find(i => i.ssid === iface.ssid && i.ifname);
+    const match = (r.interfaces ?? []).find(i => i.ssid === iface.ssid && i.ifname && !i.mlo);
     if (match) out.push({ radio: r.name, band: r.band ?? r.name, ifname: match.ifname });
   }
   return out;
@@ -233,7 +235,7 @@ export function openClientDrawer({ mac = null, ip = null, ips = [], name = null,
       const sum = c.rating && ratingSum(c.rating);
       const guideLink = linkButton('Wi-Fi guide', () => openWifiGuide(wifi.scoring));
       sections.push(part('Wi-Fi link & security', grid([
-        ['Network', w.iface.ssid || w.iface.ifname, `${w.radio.name} · ch ${w.radio.channel ?? '?'}${w.radio.htmode ? ` · ${w.radio.htmode}` : ''}`],
+        ['Network', w.iface.ssid || w.iface.ifname, w.client.links?.length > 1 ? `${w.client.links.join(' + ')} · MLO` : `${w.radio.name} · ch ${w.radio.channel ?? '?'}${w.radio.htmode ? ` · ${w.radio.htmode}` : ''}`],
         ['Interface', h('span', { className: 'font-monospace' }, w.iface.ifname)],
         ['Signal', c.signal != null ? badge(`${c.signal} dBm`, SIGNAL_KIND(c.signal)) : '–'],
         ['Standard & width', [wifiStandardName(c.standard, w.radio.band), c.width ? `${c.width} MHz` : null].filter(Boolean).join(' · ') || null],

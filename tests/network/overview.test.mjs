@@ -102,7 +102,7 @@ const devices = {
   wan: stats(1000, 200, { devtype: 'ethernet', carrier: true }), 'wan.1036': stats(1, 1, { devtype: 'vlan', parent: 'wan' }),
   eth1: stats(9e9, 9e9, { devtype: 'ethernet' }), lan2: stats(30, 400, { devtype: 'dsa', conduit: 'eth1', carrier: true }),
   lan3: stats(0, 0, { devtype: 'dsa', conduit: 'eth1', carrier: false }), 'br-lan': stats(5, 5, { devtype: 'bridge' }),
-  'phy0.0-ap0': stats(7, 8), 'pppoe-wan': stats(2, 2), xfrm0: stats(50, 60), wg0: stats(1, 2),
+  'phy0.0-ap0': stats(7, 8), 'ap-mld0': stats(10, 20), 'pppoe-wan': stats(2, 2), xfrm0: stats(50, 60), wg0: stats(1, 2),
 };
 const ifaces = [{ interface: 'wan', up: true, proto: 'pppoe', device: 'wan.1036', l3_device: 'pppoe-wan' },
   { interface: 'xfrm0', up: true, proto: 'xfrm', l3_device: 'xfrm0' }, { interface: 'wg0', up: false, proto: 'wireguard', l3_device: 'wg0' }];
@@ -110,7 +110,7 @@ const map = mapNodes(devices, ifaces, ['wan'], { stations: { 'phy0.0-ap0': { rx:
 assert.deepEqual(map.internet, { ports: ['wan'], down: 1000, up: 200 });
 assert.deepEqual(map.wifi, { clients: 2, down: 70, up: 3 });
 assert.deepEqual(Object.entries(map.tunnels).map(([name, v]) => [name, v.down, v.up]), [['xfrm0', 50, 60], ['wg0', 1, 2]]);
-assert.deepEqual(mapNodes(devices, ifaces, ['wan']).wifi, { clients: null, down: 8, up: 7 }, 'without WED the Wi-Fi netdevs are counted');
+assert.deepEqual(mapNodes(devices, ifaces, ['wan']).wifi, { clients: null, down: 28, up: 17 }, 'without WED the Wi-Fi netdevs are counted, a multi-link (MLO) one too');
 const later = mapNodes({ ...devices, wan: stats(3000, 100, { devtype: 'ethernet' }) }, ifaces, ['wan']);
 assert.deepEqual(mapRates(mapNodes(devices, ifaces, ['wan']), later, 2).internet, { down: 1000, up: 0 }, 'a counter that went back counts as idle');
 assert.equal(mapRates(null, later, 0).internet, null);

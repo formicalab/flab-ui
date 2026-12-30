@@ -84,17 +84,20 @@ export function buildBoard(data, edit = null) {
     portsGroup.items.push(item);
   }
   // One group per radio: the radio is an item of its own (`group.radio`, its interfaces are its `children`) and its Wi-Fi and mesh interfaces are the items.
+  // A multi-link (MLO) interface is reported by each of its radios: its item is in the first one's group, and a child of every one.
   for (const r of radios) {
     const group = { id: `rg:${r.name}`, title: r.name, band: r.band ?? null, up: Boolean(r.up), enabled: r.enabled !== false, items: [], radio: null };
     groups.set(group.id, group);
+    const shared = [];
     for (const w of r.interfaces ?? []) {
       const name = w.ifname ?? w.section;
-      const item = add({ id: `wifi:${name}`, kind: w.mode === 'mesh' ? 'mesh' : 'wifi', lane: 'ports', devName: w.ifname ?? null, name, mode: w.mode, ssid: w.ssid ?? null, radio: r.name, band: r.band ?? null,
+      if (w.mlo && items.has(`wifi:${name}`)) { shared.push(`wifi:${name}`); continue; }
+      const item = add({ id: `wifi:${name}`, kind: w.mode === 'mesh' ? 'mesh' : 'wifi', lane: 'ports', devName: w.ifname ?? null, name, mode: w.mode, ssid: w.ssid ?? null, radio: w.mlo ? w.mlo.radios.join(' + ') : r.name, mlo: Boolean(w.mlo), band: r.band ?? null,
         up: Boolean(w.up && r.up), enabled: w.enabled !== false, running: Boolean(w.ifname), networks: w.networks ?? [] });
       group.items.push(item);
     }
     group.radio = add({ id: `radio:${r.name}`, kind: 'radio', lane: 'ports', devName: null, name: r.name, radio: r.name, band: r.band ?? null, phy: r.phy ?? null, hw: r.hardware?.hardware ? [r.hardware.hardware] : [],
-      up: Boolean(r.up), enabled: r.enabled !== false, networks: [], children: group.items.map(i => i.id) });
+      up: Boolean(r.up), enabled: r.enabled !== false, networks: [], children: [...group.items.map(i => i.id), ...shared] });
   }
   //#endregion
 
@@ -277,7 +280,8 @@ export function buildBoard(data, edit = null) {
   for (const w of items.values()) {
     if ((w.kind === 'wifi' || w.kind === 'mesh') && !used.has(w.id)) board.findings.push({ level: 'warn', text: w.radio ? t('Wireless interface {name} (radio {radio}) is not attached to any network interface.', { name: w.name, radio: w.radio }) : t('Wireless interface {name} is not attached to any network interface.', { name: w.name }) });
   }
-  const wl = radios.flatMap(r => r.interfaces ?? []);
+  // A multi-link interface is listed under each of its radios: it counts once.
+  const wl = [...new Map(radios.flatMap(r => r.interfaces ?? []).map((w, n) => [w.mlo ? w.section : n, w])).values()];
   const mesh = wl.filter(w => w.mode === 'mesh').length;
   board.stats = {
     interfacesUp: ifaces.filter(i => i.up).length, interfaces: ifaces.length,

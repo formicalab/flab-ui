@@ -76,6 +76,7 @@ function confirm(r, action, info, redraw) {
       h('p', {}, action === 'stop'
         ? t('{name} stops transmitting. Its {what} go off the air: clients are disconnected until you start the radio again.', { name: r.name, what })
         : t('{name} stops and starts again, which takes about ten to twenty seconds. Its {what} are disconnected and then reconnect.', { name: r.name, what })),
+      info.mlo?.length ? h('p', {}, t('The multi-link network {networks} also runs on other radios: its clients may be interrupted there too.', { networks: info.mlo.join(', ') })) : null,
       h('p', { className: 'text-secondary mb-0' }, action === 'stop'
         ? t('The configuration is not changed, so the radio also comes back at the next reboot. If you are connected to this router over Wi-Fi on this radio, you lose the connection.')
         : t('The configuration is not changed. If you are connected to this router over Wi-Fi on this radio, the connection drops for a moment.'))),

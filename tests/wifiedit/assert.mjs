@@ -66,6 +66,14 @@ const st = main.status;
 check(Object.keys(st).sort().join() === 'generated,radios,regdomain' && st.radios.map(r => r.name).join() === 'radio0,radio1,radio2' && st.radios[0].interfaces.length === 3 && st.radios[0].interfaces[0].encryption === 'psk2' && st.radios[1].enabled === false, 'the status method still reports the radios and their interfaces', j({ keys: Object.keys(st), ifaces: st.radios[0].interfaces.length }));
 check(st.radios.every(r => r.interfaces.every(i => !('key' in i) && !('maclist' in i) && !('maclist' in (i.macfilter ?? {})))), 'the status method still reports a MAC filter only as its policy and entry count', j(st.radios[0].interfaces[0].macfilter));
 
+console.log('\n== a multi-link (MLO) network ==');
+const mlo = load('mlo').status;
+const links = mlo.radios.map(r => r.interfaces[0]);
+check(mlo.radios.map(r => r.interfaces.map(i => i.section).join()).join('|') === 'ap_mlo|ap_mlo', 'the network is on both of its radios', j(mlo.radios.map(r => r.interfaces)));
+check(links[0].link_id === 1 && links[0].bssid === '02:00:00:00:00:01' && links[0].clients === 1 && links[1].link_id === 2 && links[1].clients === 2 && links[1].mlo.clients === 2, 'each radio gets its link, BSSID and stations, and the total of the network', j(links));
+check(mlo.radios[0].live.channel === 36 && mlo.radios[0].live.width === 160 && mlo.radios[1].live.channel === 37 && mlo.radios[1].live.width === 320, 'each radio\'s live channel is that of its link', j(mlo.radios.map(r => r.live)));
+check(!j(load('mlo')).includes('CANARY'), 'no secret appears in the replies');
+
 const real = path.join(dir, 'real.json');
 if (fs.existsSync(real)) {
   console.log('\n== the real router (read only) ==');

@@ -13,19 +13,37 @@ import { meshBadges, meshLive } from './mesh.js';
 import { wpsControls } from './wps.js';
 import { clientsLink } from '../connected/index.js';
 
+// The radio of the live view of a multi-link network (`i`, with `byRadio`) that carries the link `id`.
+const radioOfLink = (i, id) => Object.entries(i.byRadio ?? {}).find(([, v]) => v.link_id === id)?.[0];
+
+// The links of a multi-link (MLO) network: radio, channel and width, BSSID and the clients on each.
+function linkTable(i) {
+  return h('div', {}, h('div', { className: 'subheader mb-2' }, t('Links')),
+    h('div', { className: 'table-responsive' }, h('table', { className: 'table table-sm table-vcenter mb-0 rd-links' },
+      h('thead', {}, h('tr', {}, ['Radio', 'Channel', 'BSSID', 'Clients'].map(col => h('th', {}, t(col))))),
+      h('tbody', {}, i.mlo.links.map(l => h('tr', {},
+        h('td', {}, radioOfLink(i, l.link_id) ?? l.band ?? '?', l.status && l.status !== 'ENABLED' ? [' ', badge(l.status, 'warning')] : null),
+        h('td', { className: 'text-nowrap' }, l.channel != null ? `${l.channel} · ${l.width} MHz` : '–'),
+        h('td', {}, mono(l.bssid)),
+        h('td', {}, fmtNum(l.clients ?? 0))))))));
+}
+
 // What an access point or a client network (`i`, an interface of the radio's status) is doing now: its interface, BSSID, the traffic now and the totals. The rates come from the byte counters the page records on every poll.
-// With `stations` (WED) the interface's own totals miss offloaded traffic, so the connected clients' are shown.
+// With `stations` (WED) the interface's own totals miss offloaded traffic, so the connected clients' are shown. A multi-link network has one BSSID per link, listed in its
+// links table, and its traffic covers all of them.
 function networkLive(i) {
   const k = `if:${i.ifname}`;
   const rx = latest(tracker.rates(k, 'rx')), tx = latest(tracker.rates(k, 'tx'));
   const [rxTotal, txTotal] = i.stations ? stationBytes(i.stations) : [i.rx_bytes, i.tx_bytes];
+  const links = i.mlo?.links?.length ? linkTable(i) : null;
   const facts = [
     i.ifname ? ['Interface', mono(i.ifname)] : null,
-    i.bssid ? ['BSSID', mono(i.bssid)] : null,
+    i.bssid && !links ? ['BSSID', mono(i.bssid)] : null,
     i.ifname ? ['Traffic now', h('span', {}, icon('arrow-down', 12), fmtLine(rx), ' ', icon('arrow-up', 12), fmtLine(tx))] : null,
     rxTotal != null ? [i.stations ? 'Total of connected clients' : 'Total', `↓ ${fmtBytes(rxTotal)} ↑ ${fmtBytes(txTotal)}`] : null,
   ].filter(Boolean);
-  return facts.length ? datagrid(facts) : null;
+  const grid = facts.length ? datagrid(facts) : null;
+  return links ? h('div', { className: 'vstack gap-3' }, grid, links) : grid;
 }
 
 // The summary badges of an access point or a client network: the clients connected, a BSS state other than enabled (a DFS availability check) and, for an
@@ -33,10 +51,11 @@ function networkLive(i) {
 function networkBadges(i, redraw, radio) {
   if (!i?.up) return [];
   const clients = tn('{n} client', '{n} clients', i.clients ?? 0, { n: fmtNum(i.clients ?? 0) });
+  const status = i.mlo ? i.mlo.links?.find(l => l.status && l.status !== 'ENABLED')?.status : i.bss_status;
   return [
-    // The count is a link to the Connected devices view of Devices and Interfaces, filtered to this network.
-    i.mode === 'ap' ? clientsLink(radio, i.ifname, clients, 'badge bg-secondary-lt text-decoration-none', t('Show the devices connected to this network in Devices and Interfaces')) : null,
-    i.bss_status && i.bss_status !== 'ENABLED' ? badge(i.bss_status, 'warning', i.bss_status === 'DFS' ? 'Radar channel availability check: clients cannot connect yet' : '') : null,
+    // The count is a link to the Connected devices view of Devices and Interfaces, filtered to this network (on every radio for a multi-link one).
+    i.mode === 'ap' ? clientsLink(i.mlo ? null : radio, i.ifname, clients, 'badge bg-secondary-lt text-decoration-none', t('Show the devices connected to this network in Devices and Interfaces')) : null,
+    status && status !== 'ENABLED' ? badge(status, 'warning', status === 'DFS' ? 'Radar channel availability check: clients cannot connect yet' : '') : null,
     ...wpsControls(i, redraw).badges,
   ].filter(Boolean);
 }

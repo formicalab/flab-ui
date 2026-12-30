@@ -59,7 +59,7 @@ function portCard(item) {
 // The chip of a Wi-Fi or mesh interface inside its radio: a small card that links to the Wi-Fi radios page, where it is configured.
 function wifiChip(item) {
   const href = '#radios';
-  const what = [item.kind === 'mesh' ? 'mesh' : item.mode, item.ssid && item.ssid !== item.name ? item.name : null].filter(Boolean).join(' · ');
+  const what = [item.kind === 'mesh' ? 'mesh' : item.mode, item.mlo ? `MLO ${item.radio}` : null, item.ssid && item.ssid !== item.name ? item.name : null].filter(Boolean).join(' · ');
   const title = [item.radio ? t('{name} on {radio}', { name: item.name, radio: item.radio }) : t('{name} on a radio', { name: item.name }), item.enabled === false ? t('disabled') : null, t('opens the Wi-Fi radios page')].filter(Boolean).join(' · ');
   return h('a', { className: 'nb-chip nb-card card card-sm bg-surface-secondary', href, title },
     h('div', { className: 'card-body p-2 d-flex align-items-start gap-2' },

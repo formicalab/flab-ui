@@ -7,11 +7,11 @@
 //   canEdit    whether the controls may be used     inputs    receives each control under its error key (see problems())
 //   touched()  called after every edit              redraw()  redraws the page (after a change that adds or removes controls)
 import { h } from '../../core/dom.js';
-import { badge, button, muted, wifiStandardName } from '../../core/ui.js';
+import { badge, button, muted, wifiStandardName, BAND_LABEL } from '../../core/ui.js';
 import { t } from '../../core/i18n.js';
 import { fieldRow } from '../../core/forms.js';
 import { ENCRYPTIONS, IFACE_FIELDS, IFACE_GROUPS, RADIO_FIELDS, RADIO_GROUPS } from './schema.js';
-import { encryptionOffered, ifaceCtx, ifaceTitle, isShown, radioCtx, removeIface, restoreIface } from './model.js';
+import { encryptionOffered, ifaceCtx, ifaceTitle, inRadioOrder, isShown, mloRadios, radioCtx, removeIface, restoreIface, setMlo } from './model.js';
 
 //#region State and helpers
 
@@ -20,7 +20,7 @@ const tabState = new Map();
 
 // The options whose value changes which other controls are shown or what a control offers, so changing one redraws the page.
 const RADIO_REDRAWS = new Set(['htmode', 'disabled']);
-const IFACE_REDRAWS = new Set(['encryption', 'ieee80211r', 'macfilter', 'eap_type', 'time_advertisement']);
+const IFACE_REDRAWS = new Set(['encryption', 'ieee80211r', 'macfilter', 'eap_type', 'time_advertisement', 'mlo']);
 
 // The controls in their columns of a row (a wide one, such as a text area or a list of check boxes, takes the whole row); `extra` is a node shown full width under them.
 const columns = (controls, extra = null) => h('div', { className: 'row g-3' },
@@ -74,12 +74,13 @@ function ifaceField(w, i, v, f) {
   return f;
 }
 
-// Connects the control of one field to the draft values, under the error key `id`.
-function control(edit, f, id, values, off, redraws) {
+// Connects the control of one field to the draft values, under the error key `id`. `write` stores a new value when it is more than
+// an assignment.
+function control(edit, f, id, values, off, redraws, write = v => { values[f.key] = v; }) {
   return fieldRow(f, {
     id,
     get: () => values[f.key],
-    set: v => { values[f.key] = v; if (redraws.has(f.key)) queueMicrotask(() => edit.redraw()); },
+    set: v => { write(v); if (redraws.has(f.key)) queueMicrotask(() => edit.redraw()); },
     disabled: !edit.canEdit || off,
     touched: edit.touched,
     redraw: edit.redraw,
@@ -107,6 +108,26 @@ function networkControl(edit, f, id, values, off) {
   const row = h('div', { className: 'wf-nets form-control h-auto d-flex flex-wrap gap-2 gap-md-3' }, boxes.length ? boxes : muted('The router has no network interfaces.'));
   edit.inputs[id] = row;
   return h('div', { className: 'set-field wide' }, h('label', { className: 'form-label' }, t(f.label)), row, f.hint ? h('div', { className: 'text-secondary small set-hint' }, t(f.hint)) : null);
+}
+
+// The check boxes of the radios a multi-link (MLO) network spans: the Wi-Fi 7 radios of one chip can be picked. A client network
+// only shows them.
+function radiosControl(edit, i, id, v, off) {
+  const possible = mloRadios(edit.wifi);
+  const boxes = edit.wifi.radios.map(r => {
+    const on = v.radios.includes(r.name);
+    const box = h('input', { className: 'form-check-input float-none m-0', type: 'checkbox', checked: on, disabled: !edit.canEdit || off || i.mode !== 'ap' || (!on && !possible.includes(r.name)),
+      onchange: e => {
+        v.radios = inRadioOrder(edit.wifi, e.target.checked ? [...v.radios, r.name] : v.radios.filter(n => n !== r.name));
+        edit.touched();
+        edit.redraw();
+      } });
+    return h('label', { className: 'form-check wf-radio d-flex align-items-center gap-2 m-0 p-0' }, box, h('span', {}, `${r.name} · ${BAND_LABEL[r.band] ?? r.band ?? '?'}`));
+  });
+  const row = h('div', { className: 'wf-radios form-control h-auto d-flex flex-wrap gap-2 gap-md-3' }, boxes);
+  edit.inputs[id] = row;
+  return h('div', { className: 'set-field wide' }, h('label', { className: 'form-label' }, t('Radios')), row,
+    h('div', { className: 'text-secondary small set-hint' }, t('The links of the network. 5 and 6 GHz carry the most; adding 2.4 GHz mainly adds range.')));
 }
 
 // The pane of one group of options: its legend and the controls; `extra` is a node shown full width under the controls.
@@ -192,9 +213,15 @@ export function ifacePanel(i, edit, live) {
   for (const g of IFACE_GROUPS) {
     const fields = IFACE_FIELDS.filter(f => f.group === g.id && isShown(f, v, ctx));
     if (!fields.length) continue;
-    const controls = fields.map(f => (f.key === 'network'
-      ? networkControl(edit, ifaceField(w, i, v, f), `if:${i.id}:network`, v, off)
-      : control(edit, ifaceField(w, i, v, f), `if:${i.id}:${f.key}`, v, off, IFACE_REDRAWS)));
+    const controls = fields.map(f => {
+      if (f.key === 'network') return networkControl(edit, ifaceField(w, i, v, f), `if:${i.id}:network`, v, off);
+      const write = f.key === 'mlo' ? on => setMlo(w, v, on, i.radios?.[0]) : undefined;
+      return control(edit, ifaceField(w, i, v, f), `if:${i.id}:${f.key}`, v, off, IFACE_REDRAWS, write);
+    });
+    if (g.id === 'basic' && v.mlo) {
+      const at = fields.findIndex(f => f.key === 'mlo');
+      controls.splice(at < 0 ? controls.length : at + 1, 0, radiosControl(edit, i, `if:${i.id}:radios`, v, off));
+    }
     panes.push({ key: g.id, title: IFACE_TABS[g.id] ?? g.title, node: groupPane(g, controls) });
   }
   if (live?.body && !off) panes.push({ key: 'status', title: 'Status', node: live.body });

@@ -285,7 +285,8 @@ const rows = await page.locator('tr[id^="net-row-"]').count();
 check(rows >= 1 && await page.locator('tr[id^="net-row-"] .net-set-btn').count() === rows, 'every wireless network of the router has a row with a cogwheel, on the same page', String(rows));
 check(await page.locator('.dropdown-toggle:has-text("Add network")').count() === 1, 'there is one Add network menu');
 await page.locator('.dropdown-toggle:has-text("Add network")').click();
-check(await page.locator('.dropdown-toggle:has-text("Add network") + .dropdown-menu .dropdown-item').count() === cards * 3, 'each radio can take an access point, a client network or a mesh point');
+// The multi-link entry, offered when the router has two Wi-Fi 7 radios of one chip, is apart from the per-radio ones.
+check(await page.locator('.dropdown-toggle:has-text("Add network") + .dropdown-menu .dropdown-item').filter({ hasNotText: 'MLO' }).count() === cards * 3, 'each radio can take an access point, a client network or a mesh point');
 await page.keyboard.press('Escape');
 const ssids = [], placeholders = [], values = [];
 let hints = [];

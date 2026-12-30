@@ -21,7 +21,7 @@ import { deferred } from 'flab.worker';
 import { cursor } from 'uci';
 import { connect } from 'ubus';
 import { readfile } from 'fs';
-import { run, safe_ifname, normalize_mac, security_label, dhcpv6_by_mac, odhcpd_leases, as_list } from 'flab.util';
+import { run, safe_ifname, normalize_mac, security_label, dhcpv6_by_mac, odhcpd_leases, as_list, iw_mld_links, freq_band } from 'flab.util';
 
 // IEEE 802.11 AKM suite selectors (OUI-type as hostapd prints them) -> short authentication names.
 const AKM_NAMES = {
@@ -63,14 +63,14 @@ const SCORING = {
 };
 
 // Parse `hostapd_cli all_sta` into { mac: { key: value } }; the AKM, cipher, SAE group and
-// PMF fields are not exposed by ubus get_clients.
-function hostapd_all_sta(ifname) {
+// PMF fields are not exposed by ubus get_clients. `link` asks one link of a multi-link (MLO) interface.
+function hostapd_all_sta(ifname, link) {
 	let result = {};
 	if (!safe_ifname(ifname))
 		return result;
 
 	let current = null;
-	for (let line in split(run('hostapd_cli -i ' + ifname + ' all_sta 2>/dev/null'), '\n')) {
+	for (let line in split(run('hostapd_cli -i ' + ifname + (link != null ? ' -l ' + +link : '') + ' all_sta 2>/dev/null'), '\n')) {
 		let mac = match(line, /^([0-9a-fA-F:]{17})$/);
 		if (mac) {
 			current = {};
@@ -371,6 +371,49 @@ function ip_hosts() {
 	return map;
 }
 
+// The clients of a multi-link (MLO) interface spanning the radios `devices` (`bands` maps a radio to its band), each once, as
+// { radio: [client] }. A client is listed under the radio of the link it associated on and carries the radios of all its links
+// in `links`: hostapd lists a client that uses several links on every one of them, and a single-link device on the link it joined.
+function mld_clients(ubus, ifname, devices, bands, security, net) {
+	let radio_of = {}, ids = [];
+	for (let l in iw_mld_links(ifname)) {
+		let radio = filter(devices, (d) => bands[d] == freq_band(l.freq))[0];
+		if (radio != null) {
+			radio_of[l.link_id] = radio;
+			push(ids, l.link_id);
+		}
+	}
+
+	let hc_all = {};
+	for (let m, c in ubus.call('hostapd.' + ifname, 'get_clients')?.clients ?? {})
+		hc_all[lc(m)] = c;
+	let hs_all = {}, on = {};
+	for (let id in ids)
+		for (let mac, sta in hostapd_all_sta(ifname, id)) {
+			hs_all[mac] ??= sta;
+			on[mac] ??= [];
+			push(on[mac], id);
+		}
+	let iw_all = iw_stations(ifname);
+
+	let macs = {};
+	for (let m in hc_all) macs[m] = true;
+	for (let m in hs_all) macs[m] = true;
+	for (let m in iw_all) macs[m] = true;
+
+	let out = {};
+	for (let mac in sort(keys(macs))) {
+		let hc = hc_all[mac];
+		let links = length(hc?.links) ? map(hc.links, (l) => l.link_id) : on[mac] ?? [];
+		let home = radio_of[hc?.assoc_link_id ?? links[0]] ?? devices[0];
+		let client = build_client(mac, security, hc, hs_all[mac], iw_all[mac], net);
+		client.links = filter(map(links, (id) => radio_of[id]), (r) => r != null);
+		out[home] ??= [];
+		push(out[home], client);
+	}
+	return out;
+}
+
 // Builds the flab.wifi clients reply: for every enabled radio and interface, the union of the clients seen
 // by hostapd (ubus and all_sta) and iw, keyed by MAC.
 function collect() {
@@ -396,7 +439,11 @@ function collect() {
 		hosts: ip_hosts(),
 	};
 
-	let radios = [];
+	let radios = [], bands = {}, mld = {};
+	uci.foreach('wireless', 'wifi-device', (r) => {
+		if (r.disabled != '1')
+			bands[r['.name']] = r.band ?? wl[r['.name']]?.config?.band;
+	});
 
 	uci.foreach('wireless', 'wifi-device', (r) => {
 		if (r.disabled == '1')
@@ -412,7 +459,8 @@ function collect() {
 		};
 
 		uci.foreach('wireless', 'wifi-iface', (s) => {
-			if (s.device != name || s.disabled == '1')
+			let devices = as_list(s.device);
+			if (index(devices, name) < 0 || s.disabled == '1')
 				return;
 
 			// Match the netifd interface by section, or by SSID as a fallback; the UCI ifname is the last resort.
@@ -434,7 +482,13 @@ function collect() {
 				clients: [],
 			};
 
-			if (ifname && safe_ifname(ifname)) {
+			if (s.mlo == '1')
+				iface.mlo = { radios: devices };
+
+			if (ifname && safe_ifname(ifname) && iface.mlo) {
+				mld[ifname] ??= mld_clients(ubus, ifname, filter(devices, (d) => bands[d] != null), bands, iface.security, net);
+				iface.clients = mld[ifname][name] ?? [];
+			} else if (ifname && safe_ifname(ifname)) {
 				let hc_all = ubus.call('hostapd.' + ifname, 'get_clients')?.clients ?? {};
 				let hs_all = hostapd_all_sta(ifname);
 				let iw_all = iw_stations(ifname);
@@ -526,9 +580,11 @@ function steer(request) {
 	for (let radio, st in wl)
 		for (let i in st.interfaces ?? [])
 			if ((i.config?.mode ?? 'ap') == 'ap' && (i.ifname == name || i.ifname == target))
-				found[i.ifname] = { radio, ssid: i.config?.ssid };
+				found[i.ifname] = { radio, ssid: i.config?.ssid, mlo: i.config?.mlo };
 	if (!found[name] || !found[target])
 		return fail('Both must be running access points.');
+	if (found[name].mlo || found[target].mlo)
+		return fail('Multi-link (MLO) networks are not steered: the device chooses its links itself.');
 	if (found[name].radio == found[target].radio || found[name].ssid != found[target].ssid)
 		return fail('The target must be the same network on another radio.');
 	let clients = conn.call('hostapd.' + name, 'get_clients')?.clients ?? {};

@@ -96,8 +96,8 @@ function panelContent(radios, rows, edit, ctx, reg) {
   const row = rows.find(x => x.id === panel.id);
   if (!row) return null;
   const live = liveOf(row.i, ctx, () => edit.redraw());
-  const radio = radios.find(x => x.name === row.radio);
-  const subtitle = [t(MODE_BADGE[row.mode] ?? row.mode), row.radio, radio ? bandOf(radio) : null].filter(Boolean).join(' · ');
+  const bands = row.radios.map(name => radios.find(x => x.name === name)).filter(Boolean).map(bandOf);
+  const subtitle = [t(MODE_BADGE[row.mode] ?? row.mode), row.mlo ? 'MLO' : null, row.radios.join(' + '), bands.join(' + ') || null].filter(Boolean).join(' · ');
   if (!edit.wifi.editable) return { title: row.title, subtitle, body: live?.body ?? muted('Nothing is known about this network.'), footer: [] };
   return { title: row.title, subtitle, ...ifacePanel(row.i, edit, live) };
 }
@@ -175,16 +175,20 @@ export default {
     const actions = {
       redraw: () => edit.redraw(),
       open: id => toggle('net', id),
-      add: (radio, mode) => { ui.section = 'networks'; panel.kind = 'net'; panel.id = addIface(data.wifi, edit.draft, radio, mode); edit.touched(); edit.redraw(); },
+      add: (radio, mode, mlo) => { ui.section = 'networks'; panel.kind = 'net'; panel.id = addIface(data.wifi, edit.draft, radio, mode, mlo); edit.touched(); edit.redraw(); },
     };
     const radioActions = { redraw: actions.redraw, open: name => toggle('radio', name), openNet: actions.open };
     const infoOf = new Map(radios.map(r => [r.name, {
       findings: [...findings(r, data.hw.regdomain), ...radioMeshFindings(r, ctx)],
-      networks: rows.filter(x => x.radio === r.name).length,
+      networks: rows.filter(x => x.radios.includes(r.name)).length,
       clients: r.interfaces.reduce((n, i) => n + (i.clients ?? 0), 0),
+      mlo: r.interfaces.filter(i => i.mlo && i.up).map(i => i.ssid ?? i.section),
     }]));
     const issues = radios.flatMap(r => infoOf.get(r.name).findings.filter(f => f.level !== 'info').map(f => ({ ...f, radio: r.name })));
-    const clients = radios.reduce((n, r) => n + infoOf.get(r.name).clients, 0);
+    // A client of a multi-link network is on several radios but counted once.
+    const interfaces = radios.flatMap(r => r.interfaces);
+    const mloClients = new Map(interfaces.filter(i => i.mlo).map(i => [i.section, i.mlo.clients ?? 0]));
+    const clients = interfaces.filter(i => !i.mlo).reduce((n, i) => n + (i.clients ?? 0), 0) + [...mloClients.values()].reduce((n, c) => n + c, 0);
 
     const items = [
       ...radios.map(r => ({ id: `radio-${r.name}`, title: `${r.name} · ${bandOf(r)}`, iconName: 'broadcast', blurb: radioBlurb(r, infoOf.get(r.name)), group: 'Radios' })),

@@ -364,6 +364,38 @@ export function iw_channel_info(ifname) {
 	return out;
 };
 
+// The band of a frequency in MHz: '2g', '5g' or '6g'; null without one.
+export function freq_band(freq) {
+	return freq == null ? null : freq < 3000 ? '2g' : freq < 5925 ? '5g' : '6g';
+};
+
+// The links of a multi-link (MLO) access point, from the "MLD with links" blocks of `iw dev <if> info`:
+// [{ link_id, bssid, channel, freq, width, center, txpower }] in link order (channel data only for the links iw reports it
+// for); empty for a single-link interface. The interface name must already have passed safe_ifname().
+export function iw_mld_links(ifname) {
+	let links = [], link = null;
+	for (let line in split(run(`iw dev ${ifname} info 2>/dev/null`), '\n')) {
+		let m = match(line, /link ID +([0-9]+) link addr ([0-9a-fA-F:]{17})/);
+		if (m) {
+			link = { link_id: +m[1], bssid: lc(m[2]) };
+			push(links, link);
+			continue;
+		}
+		if (!link)
+			continue;
+		m = match(line, /channel ([0-9]+) \(([0-9]+) MHz\), width: ([0-9]+) MHz(, center1: ([0-9]+) MHz)?/);
+		if (m) {
+			link.channel = +m[1];
+			link.freq = +m[2];
+			link.width = +m[3];
+			link.center = num(m[5]);
+		}
+		if ((m = match(line, /txpower ([0-9.]+) dBm/)))
+			link.txpower = +m[1];
+	}
+	return links;
+};
+
 // Human label for a UCI wireless `encryption` value. Order matters: the more specific patterns
 // (psk2+psk3, psk-mixed) are tested before the substrings they contain (psk2, psk). An unrecognized
 // value is returned unchanged.

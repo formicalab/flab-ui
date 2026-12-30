@@ -389,5 +389,37 @@ check(s.keyError('12345678') === null && s.keyError('1234567') !== null && s.ssi
 check(ENC_ALL(), 'every encryption the page offers is known to encryptionInfo');
 function ENC_ALL() { return s.ENCRYPTIONS.every(x => e(x.value).kind !== 'other' && (e(x.value).needs ?? null) === (x.needs ?? null)); }
 
+console.log('\n== multi-link (MLO) ==');
+// A router whose 5 and 6 GHz radios are Wi-Fi 7 radios of one chip, with an MLO network the status reports under both.
+const EHT = (name, band, extra = {}) => ({ name, band, phy: 'phy0', enabled: true, up: true, config: { channel: band === '5g' ? '36' : '37', htmode: band === '5g' ? 'EHT160' : 'EHT320' }, channels: [], interfaces: [], ...extra });
+const mloView = (band, clients) => ({ section: 'ap_mlo', ifname: 'ap-mld0', mode: 'ap', ssid: 'fast', enabled: true, up: true, clients, mlo: { radios: ['radio1', 'radio2'], links: [], clients: 3 } });
+const MLO_STATUS = () => ({ radios: [EHT('radio1', '5g', { interfaces: [mloView('5g', 3)] }), EHT('radio2', '6g', { interfaces: [mloView('6g', 2)] })] });
+const mloCfg = (values = {}) => ({
+  radios: [
+    sec('radio1', { band: '5g', channel: '36', htmode: 'EHT160' }, {}, { type: 'wifi-device', htmodes: { source: 'iwinfo', modes: ['HE80', 'EHT80', 'EHT160'] } }),
+    sec('radio2', { band: '6g', channel: '37', htmode: 'EHT320' }, {}, { type: 'wifi-device', htmodes: { source: 'iwinfo', modes: ['HE80', 'EHT160', 'EHT320'] } }),
+  ],
+  interfaces: [sec('ap_mlo', { device: ['radio1', 'radio2'], mlo: '1', mode: 'ap', ssid: 'fast', encryption: 'sae', ieee80211w: '2', network: 'lan', ...values }, { key: true })],
+  others: [], networks: [{ name: 'lan' }], countries: [], features: { sae: true },
+});
+const mw = m.readWifi(MLO_STATUS(), mloCfg());
+check(j(mw.ifaces[0].radios) === '["radio1","radio2"]' && mw.ifaces[0].live.clients === 3 && mw.ifaces[0].live.byRadio.radio2.clients === 2, 'an MLO network has all its radios; its live view has the total of clients and each radio\'s', j(mw.ifaces[0].live));
+check(!m.plan(mw, m.draftFrom(mw)).length && !m.problems(mw, m.draftFrom(mw)).errors.length, 'an untouched MLO network changes nothing and has no error');
+let md = draftOf(mw, x => { m.setMlo(mw, x.ifaces.ap_mlo, false, 'radio1'); });
+check(j(m.plan(mw, md)) === j([{ op: 'set', config: 'wireless', section: 'ap_mlo', values: { device: 'radio1' } }, { op: 'delete', config: 'wireless', section: 'ap_mlo', options: ['mlo'] }]), 'turning MLO off keeps one radio and deletes the option', j(m.plan(mw, md)));
+md = draftOf(mw); const added = m.addIface(mw, md, null, 'ap', true); md.ifaces[added].ssid = 'second'; md.ifaces[added].key = 'long-enough-pw';
+const addOp = m.plan(mw, md).find(o => o.op === 'add');
+check(j(addOp.values.device) === '["radio1","radio2"]' && addOp.values.mlo === '1' && addOp.values.encryption === 'sae' && addOp.values.ieee80211w === '2' && !m.problems(mw, md).errors.length, 'a new MLO network spans the 5 and 6 GHz radios with WPA3', j(addOp));
+md = draftOf(mw, x => { x.ifaces.ap_mlo.radios = ['radio1']; });
+check(m.problems(mw, md).errors.some(e => e.key === 'if:ap_mlo:radios' && /at least two radios/.test(e.text)), 'MLO on a single radio is an error');
+md = draftOf(mw, x => { x.radios.radio1.htmode = 'HE80'; });
+check(m.problems(mw, md).errors.some(e => e.key === 'radio1:htmode' && /Wi-Fi 7/.test(e.text)), 'a radio of an MLO network cannot leave Wi-Fi 7');
+md = draftOf(mw, x => { x.ifaces.ap_mlo.encryption = ''; });
+check(m.problems(mw, md).errors.some(e => e.key === 'if:ap_mlo:encryption' && /multi-link/.test(e.text)), 'an open MLO network is an error');
+md = draftOf(mw, x => { x.ifaces.ap_mlo.ssid = 'faster'; });
+let mloMsg = null;
+try { m.checkApplied(mw, md, mloCfg({ ssid: 'faster', device: 'radio1' })); } catch (e) { mloMsg = e.message; }
+check(/radio or mode was not saved/.test(mloMsg ?? ''), 'a radio list that was not kept is reported', String(mloMsg));
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nall Wi-Fi editing model checks passed');
 process.exit(failed ? 1 : 0);

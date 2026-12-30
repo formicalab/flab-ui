@@ -61,13 +61,18 @@ let redraw = () => {};
 
 //#region Devices
 
-// Every connected device as one list: { kind: 'wifi' | 'wired', key, name, ... }. A Wi-Fi client carries its radio and its network (`iface`); mesh points and their peers are on the
-// Wi-Fi radios page.
+// Every connected device as one list: { kind: 'wifi' | 'wired', key, name, ... }. A Wi-Fi client carries its radio, its network (`iface`) and `radios`, the
+// radios it is connected on (several for a multi-link client); mesh points and their peers are on the Wi-Fi radios page.
 function devicesOf(data) {
   const out = [];
-  for (const r of data.clients?.radios ?? [])
+  const all = data.clients?.radios ?? [];
+  const byName = new Map(all.map(r => [r.name, r]));
+  for (const r of all)
     for (const i of r.interfaces.filter(x => x.mode !== 'mesh'))
-      for (const c of i.clients) out.push({ ...c, kind: 'wifi', key: `wifi:${c.mac}`, radio: r, iface: i });
+      for (const c of i.clients) {
+        const radios = c.links?.length > 1 ? c.links.map(n => byName.get(n)).filter(Boolean) : [r];
+        out.push({ ...c, kind: 'wifi', key: `wifi:${c.mac}`, radio: r, radios, mlo: radios.length > 1, iface: i });
+      }
   for (const w of data.wired?.clients ?? []) out.push({ ...w, kind: 'wired', key: `wired:${w.mac}` });
   for (const d of out) { d.name = d.hostname || t('Unknown device'); d.ipv6_prefixes ??= []; }
   return out;
@@ -78,9 +83,10 @@ function shown(d) {
   if (state.iface && d.iface?.ifname !== state.iface) return false;
   if (state.radio === 'wired' && d.kind !== 'wired') return false;
   if (state.radio === 'wifi' && d.kind !== 'wifi') return false;
-  if (!['all', 'wired', 'wifi'].includes(state.radio) && d.radio?.name !== state.radio) return false;
+  if (!['all', 'wired', 'wifi'].includes(state.radio) && !d.radios?.some(r => r.name === state.radio)) return false;
   if (!state.q) return true;
-  const hay = [d.name, d.mac, d.ipv4, ...d.ipv6, ...d.ipv6_prefixes, d.port, d.bridge, d.iface?.ssid, d.radio?.name, BAND_LABEL[d.radio?.band], d.radio?.band, d.security, d.akm, d.cipher, d.standard, wifiGeneration(d.standard, d.radio?.band)].filter(Boolean).join(' ').toLowerCase();
+  const hay = [d.name, d.mac, d.ipv4, ...d.ipv6, ...d.ipv6_prefixes, d.port, d.bridge, d.iface?.ssid, ...(d.radios ?? []).flatMap(r => [r.name, BAND_LABEL[r.band], r.band]), d.mlo ? 'mlo' : null,
+    d.security, d.akm, d.cipher, d.standard, wifiGeneration(d.standard, d.radio?.band)].filter(Boolean).join(' ').toLowerCase();
   return state.q.toLowerCase().split(/\s+/).every(t => hay.includes(t));
 }
 
@@ -101,7 +107,7 @@ const COLS = [
     d.ipv6.length || d.ipv6_prefixes.length ? h('div', { className: 'text-secondary small', title: [...d.ipv6, ...d.ipv6_prefixes].join('\n') },
       [d.ipv6.length ? `${d.ipv6.length} IPv6` : null, d.ipv6_prefixes.length ? tn('{n} prefix', '{n} prefixes', d.ipv6_prefixes.length) : null].filter(Boolean).join(' · ')) : null) },
   { key: 'via', label: 'Connected through', sort: d => (d.kind === 'wifi' ? `1 ${d.radio.name}` : `0 ${d.port}`), cell: d => (d.kind === 'wifi'
-    ? h('div', {}, bandBadge(d.radio), h('div', { className: 'text-secondary small text-truncate', style: 'max-width: 14rem' }, `${d.iface.ssid || t('hidden network')} · ch ${d.radio.channel ?? '?'}`))
+    ? h('div', {}, h('div', { className: 'd-flex flex-wrap gap-1' }, d.radios.map(bandBadge)), h('div', { className: 'text-secondary small text-truncate', style: 'max-width: 14rem' }, `${d.iface.ssid || t('hidden network')} · ${d.mlo ? 'MLO' : `ch ${d.radio.channel ?? '?'}`}`))
     : h('div', {}, h('span', { className: 'badge bg-secondary-lt text-uppercase' }, d.port), h('div', { className: 'text-secondary small' }, d.bridge ?? ''))) },
   { key: 'link', label: 'Link', sort: d => (d.kind === 'wifi' ? d.signal ?? -999 : -1000), cell: d => (d.kind === 'wifi'
     ? h('div', { className: 'num' }, signalMeter(d.signal), h('div', { className: 'text-secondary small text-nowrap' }, [wifiStandardName(d.standard, d.radio.band), d.width ? `${d.width} MHz` : null].filter(Boolean).join(' · ') || t('unknown')),
@@ -201,7 +207,9 @@ export const connected = {
     const signals = wifi.map(d => d.signal).filter(s => s != null);
     const avg = signals.length ? Math.round(signals.reduce((a, b) => a + b, 0) / signals.length) : null;
     const wpa3 = wifi.filter(d => /WPA3|OWE/.test(d.security)).length;
-    const perBand = (all ?? []).map(r => t('{n} on {band}', { n: wifi.filter(d => d.radio.name === r.name).length, band: BAND_LABEL[r.band] ?? r.band ?? r.name })).join(' · ');
+    const mlo = wifi.filter(d => d.mlo).length;
+    const perBand = [...(all ?? []).map(r => t('{n} on {band}', { n: wifi.filter(d => !d.mlo && d.radio.name === r.name).length, band: BAND_LABEL[r.band] ?? r.band ?? r.name })),
+      mlo ? t('{n} on MLO', { n: mlo }) : null].filter(Boolean).join(' · ');
     const summary = statCards(
       statCard('Connected devices', devices.length, t('{wifi} wireless · {wired} Ethernet', { wifi: wifi.length, wired: wired.length }), { iconName: 'laptop', tone: 'primary' }),
       statCard('Wi-Fi', wifi.length, perBand || 'no radio', { iconName: 'wifi', tone: 'azure' }),

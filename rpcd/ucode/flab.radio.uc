@@ -29,7 +29,7 @@
 import { deferred } from 'flab.worker';
 import { connect } from 'ubus';
 import { lsdir, stat } from 'fs';
-import { run, station_bytes, ubus_call, uci_all, sysfs, safe_ifname, num, as_list, security_label, iw_channel_info, cache_read, cache_write } from 'flab.util';
+import { run, station_bytes, ubus_call, uci_all, sysfs, safe_ifname, num, as_list, security_label, iw_channel_info, iw_mld_links, freq_band, cache_read, cache_write } from 'flab.util';
 // secret_option(name, 'wireless'): the WPA passphrase and WEP keys, the SAE password, the RADIUS, accounting and DAE secrets,
 // EAP identity and passwords, the WPS PIN and the 802.11r key-holder lists. Such options are never returned.
 import { secret_option, REDACTED } from 'flab.redact';
@@ -375,10 +375,37 @@ function regdomain() {
 
 //#region Interfaces
 
-// JSON view of one wifi-iface section `s`, joined with netifd's entry `wl_iface` (null when the interface
+// The links of the multi-link (MLO) interface `ifname`, each with its band, the state hostapd reports for it and how many
+// stations are on it (hostapd lists a station that uses several links on each of them).
+function mld_links(ifname) {
+	return map(iw_mld_links(ifname), (link) => {
+		let cli = `hostapd_cli -i ${ifname} -l ${link.link_id}`;
+		link.band = freq_band(link.freq);
+		link.status = match(run(cli + ' status 2>/dev/null'), /(^|\n)state=([A-Z_0-9]+)/)?.[2];
+		link.clients = length(filter(split(run(cli + ' all_sta 2>/dev/null'), '\n'), (line) => match(line, /^[0-9a-fA-F:]{17}$/) != null));
+		return link;
+	});
+}
+
+// Narrows the view of an MLO interface to the link on the radio of `band`: its BSSID, state and clients. The traffic counters
+// cover the whole interface; `mlo.clients` is the number of stations on all links. `links` caches mld_links() by interface.
+function mlo_view(view, ifname, band, links) {
+	links[ifname] ??= mld_links(ifname);
+	view.mlo.links = links[ifname];
+	view.mlo.clients = view.clients;
+	let mine = filter(links[ifname], (l) => l.band == band)[0];
+	if (!mine)
+		return;
+	view.link_id = mine.link_id;
+	view.bssid = mine.bssid;
+	view.bss_status = mine.status ?? view.bss_status;
+	view.clients = mine.clients;
+}
+
+// JSON view of one wifi-iface section `s` on the radio of `band`, joined with netifd's entry `wl_iface` (null when the interface
 // is not up) and hostapd's live status. Only whitelisted options are copied; the MAC filter list is reduced
 // to its entry count and no keys are included.
-function interface_view(conn, s, wl_iface) {
+function interface_view(conn, s, wl_iface, band, links) {
 	let ifname = wl_iface?.ifname;
 	let mode = s.mode ?? 'ap';
 	let view = {
@@ -395,6 +422,9 @@ function interface_view(conn, s, wl_iface) {
 		// Whether netifd brought the interface up (an enabled interface without an ifname is not running).
 		up: ifname != null,
 	};
+	// A multi-link (MLO) network is one interface on several radios.
+	if (flag(s, 'mlo'))
+		view.mlo = { radios: as_list(s.device), links: [] };
 
 	if (ifname && safe_ifname(ifname)) {
 		let hs = ubus_call(conn, 'hostapd.' + ifname, 'get_status');
@@ -405,6 +435,8 @@ function interface_view(conn, s, wl_iface) {
 		view.stations = clients != null ? station_bytes(clients) : null;
 		view.rx_bytes = num(sysfs(`/sys/class/net/${ifname}/statistics/rx_bytes`));
 		view.tx_bytes = num(sysfs(`/sys/class/net/${ifname}/statistics/tx_bytes`));
+		if (view.mlo)
+			mlo_view(view, ifname, band, links);
 	}
 	return view;
 }
@@ -435,6 +467,13 @@ function save_radio_cache(cache) {
 	cache_write('radio', cache);
 }
 
+// The running interface of a radio that iw and iwinfo are asked through, from netifd's state `st`: one of this radio alone when
+// there is one, since an MLO interface reports no single channel.
+function radio_ifname(st) {
+	let up = filter(st.interfaces ?? [], (i) => i.ifname != null && safe_ifname(i.ifname));
+	return (filter(up, (i) => !i.config?.mlo)[0] ?? up[0])?.ifname;
+}
+
 // The phy of radio `r` (a wifi-device section) with netifd's state `st`: the phy of a running interface, else the one the
 // device path names (a radio that is down).
 function radio_phy(r, st, paths) {
@@ -454,7 +493,7 @@ function collect() {
 	let ifaces = sections_of(all, 'wifi-iface');
 	let cache = radio_cache();
 
-	let radios = [];
+	let radios = [], links = {};
 	for (let r in sections_of(all, 'wifi-device')) {
 		let name = r['.name'];
 		let st = wl[name] ?? {};
@@ -462,10 +501,10 @@ function collect() {
 
 		let views = [];
 		for (let s in ifaces) {
-			if (s.device != name)
+			if (index(as_list(s.device), name) < 0)
 				continue;
 			let match_iface = filter(st.interfaces ?? [], (i) => i.section == s['.name'])[0];
-			push(views, interface_view(conn, s, match_iface));
+			push(views, interface_view(conn, s, match_iface, r.band, links));
 		}
 
 		let radio = {
@@ -495,10 +534,14 @@ function collect() {
 			radio.caps = { ...(mine?.caps ?? {}), modes: info.modes, limits: info.limits };
 		}
 
-		// Live values come from the first interface that is actually up.
-		let live_if = filter(views, (v) => v.ifname != null)[0]?.ifname;
+		// Live values come from the first interface that is actually up, one of this radio alone when there is one: an MLO
+		// interface reports a channel per link.
+		let up = filter(views, (v) => v.ifname != null);
+		let first = filter(up, (v) => !v.mlo)[0] ?? up[0];
+		let live_if = first?.ifname;
 		if (live_if && safe_ifname(live_if)) {
-			radio.live = iw_channel_info(live_if);
+			let link = first.mlo ? filter(first.mlo.links, (l) => l.link_id == first.link_id)[0] : null;
+			radio.live = first.mlo ? (link ? { channel: link.channel, freq: link.freq, width: link.width, center: link.center, txpower: link.txpower } : {}) : iw_channel_info(live_if);
 			radio.survey = survey(live_if, ranges);
 			radio.hardware = { ...remember(cache, 'ifaces', live_if, () => hardware(live_if)) };
 		}
@@ -628,7 +671,7 @@ function config() {
 	let radios = [], country_if = null, cache = radio_cache();
 	for (let r in sections_of(all, 'wifi-device')) {
 		let st = wl[r['.name']] ?? {};
-		let live_if = filter(map(st.interfaces ?? [], (i) => i.ifname), (n) => n != null)[0];
+		let live_if = radio_ifname(st);
 		country_if ??= live_if;
 		let view = section_view(r);
 		view.phy = radio_phy(r, st, paths);
@@ -868,7 +911,7 @@ function scan(request) {
 		return fail('That is not a radio of the wireless configuration.');
 	let conn = connect();
 	let st = (ubus_call(conn, 'network.wireless', 'status', { device: name }) ?? {})[name] ?? {};
-	let ifname = filter(st.interfaces ?? [], (i) => i.ifname != null && safe_ifname(i.ifname))[0]?.ifname;
+	let ifname = radio_ifname(st);
 	if (!ifname)
 		return fail('The radio has no running interface to scan with.');
 	let raw = run('iw dev ' + ifname + ' scan ap-force 2>/dev/null');
