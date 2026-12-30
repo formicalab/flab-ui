@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
-import { readOverviewNetwork } from '../../www/js/pages/overview/model.js';
-import { mapNodes, mapRates } from '../../www/js/pages/overview/netmap-model.js';
+import { internetUplinks, readOverviewNetwork } from '../../www/js/pages/overview/model.js';
+import { generations, interfaceRows, mapNodes, mapRates } from '../../www/js/pages/overview/netmap-model.js';
 
 const dump = {
   interface: [
@@ -40,6 +40,14 @@ assert.deepEqual(result.sources, ['wan', 'wan6']);
 assert.deepEqual(result.dns4, ['9.9.9.9']);
 assert.deepEqual(result.dns6, ['2001:4860:4860::8888']);
 assert.deepEqual(result.inactiveDns4, []);
+// The provider links, those with a default route first.
+assert.deepEqual(result.uplinks.map(u => [u.name, u.prefixes.length]), [['wan', 0], ['wan6', 1]]);
+// A second provider connection without a default route (voice) belongs to the provider, a tunnel and a local network do not.
+const extra = readOverviewNetwork({ interface: [...dump.interface,
+  { interface: 'voip', up: true, proto: 'pppoe', 'ipv4-address': [{ address: '10.1.2.3', mask: 32 }] },
+  { interface: 'wg0', up: true, proto: 'wireguard', 'ipv4-address': [{ address: '10.9.0.1', mask: 24 }] },
+  { interface: 'guest', up: true, proto: 'static', 'ipv4-address': [{ address: '192.168.9.1', mask: 24 }] }] });
+assert.deepEqual(extra.uplinks.map(u => u.name), ['wan', 'wan6', 'voip']);
 assert.equal(readOverviewNetwork({ interface: [{ interface: 'wan', up: true, route: [] }] }).state, 'Offline');
 
 // No connectivity at all: only a LAN, no default route anywhere.
@@ -88,7 +96,7 @@ assert.ok(baseAcl.flab.read.ubus.system.includes('board') && baseAcl.flab.read.u
   'base ACL grants the system data used by Overview');
 assert.ok(baseAcl.flab.read.ubus['flab.system'].includes('storage'),
   'base ACL grants the storage data used by Overview');
-// The home network map: physical ports for the Internet and Ethernet, stations for Wi-Fi under WED, tunnels per kind.
+// The home network map: physical ports for the Internet, stations for Wi-Fi under WED, each tunnel on its own.
 const stats = (rx, tx, more = {}) => ({ statistics: { rx_bytes: rx, tx_bytes: tx }, present: true, ...more });
 const devices = {
   wan: stats(1000, 200, { devtype: 'ethernet', carrier: true }), 'wan.1036': stats(1, 1, { devtype: 'vlan', parent: 'wan' }),
@@ -100,11 +108,32 @@ const ifaces = [{ interface: 'wan', up: true, proto: 'pppoe', device: 'wan.1036'
   { interface: 'xfrm0', up: true, proto: 'xfrm', l3_device: 'xfrm0' }, { interface: 'wg0', up: false, proto: 'wireguard', l3_device: 'wg0' }];
 const map = mapNodes(devices, ifaces, ['wan'], { stations: { 'phy0.0-ap0': { rx: 3, tx: 70 } }, clients: 2 });
 assert.deepEqual(map.internet, { ports: ['wan'], down: 1000, up: 200 });
-assert.deepEqual(map.ethernet, { linked: 1, total: 2, down: 400, up: 30 });
 assert.deepEqual(map.wifi, { clients: 2, down: 70, up: 3 });
-assert.deepEqual(map.vpns.map(v => [v.key, v.online, v.total, v.down, v.up]), [['wireguard', 0, 1, 1, 2], ['xfrm', 1, 1, 50, 60]]);
+assert.deepEqual(Object.entries(map.tunnels).map(([name, v]) => [name, v.down, v.up]), [['xfrm0', 50, 60], ['wg0', 1, 2]]);
 assert.deepEqual(mapNodes(devices, ifaces, ['wan']).wifi, { clients: null, down: 8, up: 7 }, 'without WED the Wi-Fi netdevs are counted');
 const later = mapNodes({ ...devices, wan: stats(3000, 100, { devtype: 'ethernet' }) }, ifaces, ['wan']);
 assert.deepEqual(mapRates(mapNodes(devices, ifaces, ['wan']), later, 2).internet, { down: 1000, up: 0 }, 'a counter that went back counts as idle');
 assert.equal(mapRates(null, later, 0).internet, null);
+
+// The interfaces panel: every logical interface but loopback, by name, on what it sits and with its own addresses.
+const rows = interfaceRows([
+  { interface: 'xfrm10', up: false, pending: true, proto: 'xfrm' }, { interface: 'loopback', up: true, proto: 'static' },
+  { interface: 'xfrm2', up: true, proto: 'xfrm' }, { interface: 'wan', up: true, proto: 'pppoe' },
+  { interface: 'lan', up: true, proto: 'static', device: 'br-lan', l3_device: 'br-lan', 'ipv4-address': [{ address: '192.168.1.1', mask: 24 }],
+    'ipv6-address': [{ address: 'fe80::1', mask: 64 }], 'ipv6-prefix-assignment': [{ address: '2a01::', mask: 60, 'local-address': { address: '2a01::1', mask: 60 } }] },
+], { xfrm2: 'wan' });
+assert.deepEqual(rows.map(r => [r.name, r.up, r.pending, r.tunnel]), [['lan', true, false, false], ['wan', true, false, false], ['xfrm2', true, false, true], ['xfrm10', false, true, true]]);
+assert.deepEqual([rows[0].v4, rows[0].v6, rows[0].delegated], [['192.168.1.1/24'], [], ['2a01::1/60']]);
+assert.match(rows[0].on, /br-lan/);
+assert.match(rows[2].on, /wan/);
+
+// Other routers: unmanaged VPN devices and GRE are tunnels, and a tunnel holding the default route leaves the provider's connection as the Internet one.
+const vpn = [{ interface: 'wan', up: true, proto: 'dhcp', 'ipv4-address': [{ address: '203.0.113.8', mask: 24 }], route: [{ target: '0.0.0.0', mask: 0, nexthop: '203.0.113.1', metric: 10 }] },
+  { interface: 'wg0', up: true, proto: 'wireguard', 'ipv4-address': [{ address: '10.2.0.2', mask: 32 }], route: [{ target: '0.0.0.0', mask: 0 }] },
+  { interface: 'ovpn', up: true, proto: 'none', device: 'tun0' }, { interface: 'gre1', up: true, proto: 'gre' }, { interface: 'iot', up: true, proto: 'none', device: 'br-iot' }];
+assert.deepEqual(interfaceRows(vpn).filter(r => r.tunnel).map(r => r.name), ['gre1', 'ovpn', 'wg0']);
+const tunnelled = readOverviewNetwork({ interface: vpn });
+assert.deepEqual([tunnelled.sources, internetUplinks(tunnelled).map(u => u.name)], [['wg0'], ['wan']]);
+assert.equal(generations(['lte', '5gnr']), '5G · LTE');
+assert.equal(generations(['hspa-plus', 'umts', 'foo']), '3G · FOO');
 console.log('PASS overview network model');

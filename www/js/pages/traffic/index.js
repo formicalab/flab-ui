@@ -15,12 +15,12 @@
 import { optional, ubus } from '../../core/ubus.js';
 import { pauseControl, searchControl, selectControl, tabsControl } from '../../core/controls.js';
 import { loadWired } from '../network/shared.js';
-import { liveView, recordStations } from './live.js';
+import { liveView, recordModems, recordStations } from './live.js';
 import { connectionsView } from './connections.js';
 import { offloadView } from './offload.js';
 import { usageView } from './usage.js';
 import { loadSettings, settingsEditor, settingsView } from './settings.js';
-import { filterError, periodOptions, protocolOptions } from './model.js';
+import { deviceRows, filterError, periodOptions, protocolOptions } from './model.js';
 
 // The tabs' view state.
 const state = {
@@ -37,6 +37,9 @@ const state = {
   // Set by the command-bar controls: filter the connection table to one host (the top lists call it).
   pick: () => {},
 };
+
+// The tabs in the order of the strip; the router offers only some of them.
+const TABS = { live: 'Live', connections: 'Connections', offload: 'Hardware offload', usage: 'Usage', settings: 'Settings' };
 
 // How old the last answer of a tab may be before a poll asks the router again (Live always does).
 const MIN_AGE = { connections: 10000, offload: 5000, usage: 30000, settings: 10000 };
@@ -79,9 +82,10 @@ async function load() {
   const force = forced;
   forced = false;
   if (state.tab === 'live') {
-    const [wired, status] = await Promise.all([loadWired(), optional(ubus('flab.traffic', 'status'))]);
+    const [wired, status, devices] = await Promise.all([loadWired(), optional(ubus('flab.traffic', 'status')), optional(ubus('network.device', 'status'))]);
     recordStations(status?.stations);
-    return { tab: 'live', wired, status };
+    recordModems(deviceRows(wired.net, wired.ifs, devices));
+    return { tab: 'live', wired, status, devices };
   }
   const key = state.tab === 'connections' ? JSON.stringify([state.q, state.proto, state.scope, state.sort, state.limit]) : state.tab === 'usage' ? state.period : state.tab;
   const hit = cache.get(state.tab);
@@ -111,7 +115,8 @@ export default {
     // Shows the controls of the open tab and hides the others.
     const show = () => { for (const [tab, list] of Object.entries(nodes)) list.forEach(n => { n.hidden = state.tab !== tab; }); };
     const tabs = tabsControl(state, 'tab', () => { state.all = false; state.hall = false; show(); reload(); });
-    tabs.setOptions([['live', 'Live']]);
+    // Until the first answer says what the router has, the strip holds Live and the open tab, so returning to the page keeps that tab.
+    tabs.setOptions(Object.entries(TABS).filter(([tab]) => tab === 'live' || tab === state.tab));
 
     // A filter that changes what the router must compute waits for a pause in typing (`later`), then asks again; a
     // selector asks at once (`again`). A new request starts at the first rows.
@@ -149,12 +154,8 @@ export default {
       // Offers the tabs the router supports and fills the selectors from the last answer.
       update(data) {
         const status = data.status;
-        const options = [['live', 'Live']];
-        if (status && status.conntrack !== false) options.push(['connections', 'Connections']);
-        if (status?.offload) options.push(['offload', 'Hardware offload']);
-        if (status?.nlbw) options.push(['usage', 'Usage']);
-        if (status) options.push(['settings', 'Settings']);
-        tabs.setOptions(options);
+        const offered = { live: true, connections: status && status.conntrack !== false, offload: status?.offload, usage: status?.nlbw, settings: status };
+        tabs.setOptions(Object.entries(TABS).filter(([tab]) => offered[tab]));
         if (data.tab === 'connections' && data.conn?.ok) proto.setOptions(protocolOptions(data.conn.aggregates));
         if (data.tab === 'usage' && data.periods?.running) period.setOptions(periodOptions(data.periods.periods, data.periods.current));
         show();

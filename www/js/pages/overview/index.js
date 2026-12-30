@@ -14,12 +14,13 @@ import { temperatureCard, temperatureSummary } from './temperatures.js';
 import { cpuCard, record, hasDelta } from './cpu.js';
 import { memoryCard } from './memory.js';
 import { systemCard } from './system.js';
-import { connectionSummary, internetCards } from './network.js';
+import { connectionSummary } from './network.js';
 import { storageCards } from './storage.js';
-import { readOverviewNetwork } from './model.js';
-import { mapNodes, mapRates } from './netmap-model.js';
+import { internetUplinks, readOverviewNetwork } from './model.js';
+import { mapNodes, mapRates, interfaceRows } from './netmap-model.js';
 import { networkMap } from './netmap.js';
 import { stationTotals } from '../../core/stations.js';
+import { isModem } from '../../core/netifd.js';
 
 // The section on show and pause flag, kept here so they survive the redraw on every poll.
 const state = { section: 'network', paused: false };
@@ -35,12 +36,38 @@ async function readMap(network, wanIfaces) {
   const stations = traffic?.stations ?? null;
   const nodes = mapNodes(devices, network?.interface ?? [], wanIfaces, {
     stations: stations && stationTotals(stationSums, stations),
-    clients: stations && Object.values(stations).reduce((n, s) => n + Object.keys(s).length, 0),
+    clients: traffic?.wifi_clients ?? (stations && Object.values(stations).reduce((n, s) => n + Object.keys(s).length, 0)),
   });
   const now = performance.now();
   const rates = mapRates(lastSample?.nodes, nodes, lastSample ? (now - lastSample.at) / 1000 : 0);
   lastSample = { at: now, nodes };
   return { nodes, rates };
+}
+
+// What the modems and the outside world say, from the last answers: asked after each draw, so neither slows the page.
+let provider = { modems: [], publicAddress: undefined };
+
+// Asks for the modem details when an interface is one, and for the public address when the WAN's own is not public. True when anything changed.
+async function askProvider({ dump, network }) {
+  const before = JSON.stringify(provider);
+  const hasModem = (dump?.interface ?? []).some(i => isModem(i.proto));
+  const natted = network.ipv4?.private && !network.upstream ? network.ipv4.address : null;
+  const [modems, reply] = await Promise.all([
+    hasModem && can('flab.system', 'modem') ? optional(ubus('flab.system', 'modem')) : null,
+    natted && can('flab.system', 'public_address') ? optional(ubus('flab.system', 'public_address', { wan: natted })) : null]);
+  provider = { modems: modems?.modems ?? [], publicAddress: natted ? reply?.address ?? null : undefined };
+  return JSON.stringify(provider) !== before;
+}
+
+// The interfaces whose ports carry the Internet traffic.
+const internetNames = network => internetUplinks(network).map(u => u.name);
+
+// The second sample of a first visit, a second after the first, into the data already on show.
+async function sampleAgain(data) {
+  await sleep(1000);
+  const cpu = data.cpu ? await optional(ubus('flab.system', 'cpu')) : null;
+  if (cpu) { record(cpu); data.cpu = cpu; }
+  if (data.map) data.map = await readMap(data.dump, internetNames(data.network)) ?? data.map;
 }
 
 // The color of a share that fills up (memory, storage): green when healthy, amber from 75 %, red from 90 %.
@@ -113,29 +140,27 @@ export default {
 
   // One round of calls. The flab.* calls are optional so the standard system data still renders without them.
   load: async () => {
-    const [board, info, sensors, firstCpu, network, storage, certs, ups] = await Promise.all([
+    const [board, info, sensors, cpu, network, storage, certs, ups, wired] = await Promise.all([
       ubus('system', 'board'), ubus('system', 'info'), optional(ubus('flab.sensors', 'status')),
       optional(ubus('flab.system', 'cpu')), optional(ubus('network.interface', 'dump')),
       optional(ubus('flab.system', 'storage')), optional(ubus('flab.certs', 'status')),
-      optional(ubus('flab.ups', 'status'))]);
+      optional(ubus('flab.ups', 'status')),
+      // Only for what the tunnels run over; without the network module the map says less about them.
+      can('flab.network', 'status') ? optional(ubus('flab.network', 'status')) : null]);
 
-    let cpu = firstCpu;
     if (cpu) record(cpu);
     const overview = readOverviewNetwork(network);
-    let map = await readMap(network, overview.sources);
-    // Utilization and rates need two samples; on the first visit take the second ones a moment later so the numbers
-    // appear immediately instead of after one refresh period.
-    if ((cpu && !hasDelta()) || (map && !map.rates.internet)) {
-      await sleep(1000);
-      const again = cpu ? await optional(ubus('flab.system', 'cpu')) : null;
-      if (again) { record(again); cpu = again; }
-      if (map) map = await readMap(network, overview.sources);
-    }
-    return { board, info, sensors, cpu, network: overview, storage, certs, ups, map };
+    const map = await readMap(network, internetNames(overview));
+    return { board, info, sensors, cpu, network: overview, dump: network, interfaces: interfaceRows(network?.interface ?? [], wired?.tunlinks), storage, certs, ups, map };
   },
 
   // The stat cards, the health verdict, the router itself, the home network map and the sections.
   view(data, rerender) {
+    // CPU usage and the map's rates need two samples. The first visit is drawn with them pending and takes the second ones a moment later, so the page does
+    // not wait for them.
+    if (!data.resampled && ((data.cpu && !hasDelta()) || (data.map && !data.map.rates.internet)))
+      data.resampled = sampleAgain(data).then(rerender, () => {});
+    if (!data.asked) data.asked = askProvider(data).then(changed => { if (changed) rerender(); }, () => {});
     const { board, info, sensors, cpu, network, storage } = data;
     const mem = info.memory;
     const items = [
@@ -175,18 +200,20 @@ export default {
       else if (st.includes('OVER') || st.includes('RB') || st.includes('ALARM')) alerts.push({ level: 'bad', text: t('UPS {name} reports a hardware alert ({status}).', { name: u.name, status: u.status }) });
     }
     const health = alerts.some(a => a.level === 'bad') ? 'danger' : alerts.length ? 'warning' : 'success';
-    // The home network: the map, then the Internet connection in detail, which the map's Internet box scrolls to.
-    const details = h('div', { className: 'ov-internet vstack gap-3' }, internetCards(network));
-    const map = data.map && h('div', { className: 'card' },
-      cardHead({ iconName: 'diagram-3', title: t('Home network'), subtitle: t('Live traffic; a box opens its page') }),
+    // The home network map: what the provider sent, the router and its other interfaces. Without the devices there is no Wi-Fi box.
+    const map = h('div', { className: 'card' },
+      cardHead({ iconName: 'diagram-3', title: t('Home network'), subtitle: t('Live traffic; names open their pages, addresses can be copied') }),
       h('div', { className: 'card-body' }, networkMap({
-        ...data.map,
-        internet: { online: network.online, ipv4: network.ipv4?.address, ipv6: network.ipv6?.address, uplink: network.ipv4 ?? network.ipv6 },
-        router: { name: board.hostname, model: board.model, prefix: network.prefix && `${network.prefix.address}/${network.prefix.mask}` },
+        nodes: data.map?.nodes ?? { wifi: null },
+        rates: data.map?.rates ?? {},
+        network,
+        interfaces: data.interfaces,
+        router: { name: board.hostname, model: board.model },
         health,
-        openInternet: () => scrollTo(details),
-      }, globalThis.matchMedia?.('(max-width: 575.98px)').matches)));
-    layout.panelOf('network', map, details);
+        measuring: Boolean(data.map && !data.map.rates.internet),
+        provider,
+      })));
+    layout.panelOf('network', map);
     return [statRow.row, healthBanner(alerts, t('Everything looks fine.')), systemCard(board, info), layout.build()];
   },
 };

@@ -32,7 +32,7 @@ Each plugin is `rpcd/ucode/flab.<name>.uc` and serves the object `flab.<name>`. 
 | `traffic` | `status`; `connections`; `offload`; `usage_periods`; `usage`; `nlbwmon_paths` | procfs conntrack, PPE/WED debugfs, uci firewall, ubus `network.wireless` and `hostapd.<if>` (station counters with WED), `nlbw`, lease, host and neighbor files; see [Traffic](pages/traffic.md#the-plugin) |
 | `dns` | `status`; `files`; `files_check` (`unbound-checkconf` on a copy in `/var/run`); `save_status`; `draft_check` and `file_save` (`files`, write) | procd, `unbound-control`, generated Unbound config, the user's files in `/etc/unbound`, `ubus dnsmasq metrics`, uci unbound and dhcp, `netstat`; `file_save` restarts Unbound and restores the files if it does not start; see [DNS](pages/dns.md#the-plugin) |
 | `sensors` | `status` | sysfs thermal zones and cooling devices, hwmon temperatures and fans |
-| `system` | `cpu`; `build`; `modules`; `storage`; `access_config`; `ssh_keys_save`; `tasks`; `cron_save`; `startup_check` (`content`; `sh -n`, saves nothing), `startup_save`; `password_set`; `reboot`; `ntp_sync`; `access`; `signin`, `signin_failed` | procfs, block and flash data, `/www/flab` file list, dropbear and uhttpd settings, root crontab and `rc.local`, the system log. The saves of a file take `base`, the text the editor started from, and refuse when the file changed since |
+| `system` | `cpu`; `build`; `modules`; `storage`; `modem`; `public_address` (`wan`); `access_config`; `ssh_keys_save`; `tasks`; `cron_save`; `startup_check` (`content`; `sh -n`, saves nothing), `startup_save`; `password_set`; `reboot`; `ntp_sync`; `access`; `signin`, `signin_failed` | procfs, block and flash data, `/www/flab` file list, dropbear and uhttpd settings, root crontab and `rc.local`, the system log. The saves of a file take `base`, the text the editor started from, and refuse when the file changed since. `modem` asks `mmcli` (ModemManager) or `uqmi` (netifd's `qmi` protocol) for the operator, technology and signal, never identifiers; `public_address` asks `cloudflare.com/cdn-cgi/trace` and caches the answer for ten minutes |
 | `backup` | `create`, `download`, `begin`, `upload`, `inspect`, `restore`, `cancel` | `sysupgrade`, `gzip`, `tar`. Backup files live under `/var/run/flab-backup` (root only, expiring); see [System settings](pages/settings.md) |
 | `certs` | `status`; `renew`, `abort` (write) | public certificate fields (`openssl x509`), uci uhttpd and acme (credential names only), `/etc/init.d/acme` |
 | `ddns` | `status`; `log` (`section`); `control` (`section`, `check`/`force`, write) | uci ddns and network, procd, the updater's run files and logs, provider files; passwords and tokens never returned; see [Dynamic DNS](pages/ddns.md) |
@@ -46,7 +46,7 @@ Each plugin is `rpcd/ucode/flab.<name>.uc` and serves the object `flab.<name>`. 
 ## ACL fragments
 
 Each plugin has a fragment `rpcd/acl.d/flab-<name>.json` listing its read and write methods; `flab-base.json` grants the shared calls (`system board`
-and `info`, `flab.system build`/`modules`/`storage`, `network.interface dump`, `service list`, `session`). Pages that edit through rpcd's own
+and `info`, `flab.system build`/`modules`/`storage`/`modem`/`public_address`, `network.interface dump`, `service list`, `session`). Pages that edit through rpcd's own
 `uci` object also need the `uci` methods (`get`/`changes` under read; `set`, `add`, `delete`, `revert`, `apply`, `confirm`, `rollback` under write) on
 their configs only:
 

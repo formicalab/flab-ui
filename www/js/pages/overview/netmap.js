@@ -1,113 +1,192 @@
-// The home network map of the Overview: the Internet, the router and what hangs off it (Ethernet, Wi-Fi, VPNs), with the
-// live rate on every link. Dots move on a link while it carries traffic, the thicker the line the more; a box opens its page,
-// the Internet box the Internet details below. Narrow screens get the same map stacked top to bottom.
-import { svgEl } from '../../core/dom.js';
-import { packets } from '../../core/packets.js';
-import { fmtDur, fmtLine, truncate } from '../../core/format.js';
+// The home network map of the Overview, drawn like the Routing page's map (core/fan.js): the router at the left and a card per part of the network at the right,
+// the Internet first and largest. It shows connections and interfaces (state, addresses, traffic); where destinations go is the Routing page's.
+import { h } from '../../core/dom.js';
+import { icon } from '../../core/icons.js';
+import { fanCard, fanHub, fanMap } from '../../core/fan.js';
+import { copyValue } from '../../core/clipboard.js';
+import { badge, datagridItem } from '../../core/ui.js';
+import { fmtDur, fmtLine } from '../../core/format.js';
+import { isModem, protoText } from '../../core/netifd.js';
 import { t, tn } from '../../core/i18n.js';
+import { internetUplinks } from './model.js';
+import { generations } from './netmap-model.js';
 
 // Below this many bytes per second a direction is taken as idle (housekeeping chatter).
 const IDLE = 5000;
 
-const text = (x, y, content, { size = 11, weight = 400, anchor = 'middle', fill = 'var(--tblr-body-color)' } = {}) =>
-  svgEl('text', { x, y, 'font-size': size, 'font-weight': weight, 'text-anchor': anchor, style: `fill: ${fill}` }, content);
-const muted = 'var(--tblr-secondary-color)';
+// Carrier-grade NAT (RFC 6598): a mobile or fibre provider's address shared with other customers.
+const isCarrierNat = address => {
+  const [a, b] = String(address).split('.').map(Number);
+  return a === 100 && b >= 64 && b <= 127;
+};
 
-// A node box with its title and the `lines` below it; `open` makes it a link. `rate` adds the live rate of its link as the last line.
-function node({ x, y, w, h: height }, tone, title, lines, open, rate = null) {
-  const rows = [
-    [title, { size: 13, weight: 700 }],
-    ...lines.map(line => [line, { size: 10.5, fill: muted }]),
-    ...(rate ? [[`↓ ${fmtLine(rate.down)}  ↑ ${fmtLine(rate.up)}`, { size: 10.5, weight: 600 }]] : []),
-  ];
-  // 17 units a line, the block centred in the box.
-  const first = y + height / 2 - (rows.length - 1) * 8.5 + 4;
-  const g = svgEl('g', {},
-    svgEl('rect', { x, y, width: w, height, rx: 10, 'stroke-width': 1.6, style: `fill: var(--tblr-bg-surface); stroke: var(--tblr-${tone})` }),
-    rows.map(([content, style], i) => text(x + w / 2, first + i * 17, content, style)));
-  if (open) {
-    Object.entries({ role: 'link', tabindex: 0, 'aria-label': `${title}: ${lines.join(', ')}`, style: 'cursor: pointer' }).forEach(([k, v]) => g.setAttribute(k, v));
-    g.addEventListener('click', open);
-    g.addEventListener('keydown', e => { if (e.key === 'Enter') open(); });
-  }
-  return g;
-}
+const rateText = rate => `↓ ${fmtLine(rate.down)}  ↑ ${fmtLine(rate.up)}`;
+const muted = (...content) => h('div', { className: 'small text-secondary' }, content);
+// Tabler's placeholder for a figure still being measured, as wide as the figure.
+const pending = width => h('span', { className: 'placeholder-glow d-block' }, h('span', { className: 'placeholder rounded', style: `width: ${width}` }));
 
-// Opens `page`, or null when the menu does not offer it.
-const pageLink = page => (document.querySelector(`a[href="#${page}"]`) ? () => { location.hash = `#${page}`; } : null);
-
-// A link drawn from the router's side of the traffic: `down` flows along the path, `up` against it (`back` is the reverse path).
-function link(d, back, rate, tone) {
-  const busy = rate ? rate.down + rate.up : 0;
-  const width = 1.5 + Math.min(4.5, Math.max(0, Math.log10(busy / 1000 + 1)));
+// Packets on a card's line and its width, from its traffic. `downIn`: download comes from the card into the router (Internet, tunnels), not out to it (Wi-Fi).
+function traffic(rate, downIn) {
   const down = (rate?.down ?? 0) > IDLE, up = (rate?.up ?? 0) > IDLE;
-  return svgEl('g', { class: `text-${busy > IDLE ? tone : 'secondary'}` },
-    svgEl('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': width.toFixed(1), opacity: 0.35 }),
-    down && up ? packets(d, { both: true }) : down ? packets(d) : up ? packets(back) : []);
+  const flow = down && up ? 'both' : down ? (downIn ? 'in' : 'out') : up ? (downIn ? 'out' : 'in') : null;
+  return { flow, width: 1.5 + Math.min(4, Math.max(0, Math.log10(((rate?.down ?? 0) + (rate?.up ?? 0)) / 1000 + 1))) };
 }
 
-const rateText = (x, y, rate) => (rate
-  ? [text(x, y - 3, `↓ ${fmtLine(rate.down)}`, { size: 10.5, weight: 600 }), text(x, y + 11, `↑ ${fmtLine(rate.up)}`, { size: 10.5, fill: muted })]
-  : []);
+// A link to `page` when the menu offers it, else just the text.
+const pageLink = (page, content) => (document.querySelector(`a[href="#${page}"]`) ? h('a', { href: `#${page}` }, content) : content);
 
-// `view`: { nodes, rates (mapRates), internet: { online, ipv4, ipv6, uplink: { name, proto, uptime } | null },
-// router: { name, model, prefix: the delegated IPv6 prefix | null }, health: 'success' | 'warning' | 'danger', openInternet() }.
-export function networkMap({ nodes, rates, internet, router, health, openInternet }, narrow) {
-  const right = [
-    nodes.ethernet && { key: 'ethernet', tone: 'primary', title: t('Ethernet'), sub: t('{n} of {total} ports linked', { n: nodes.ethernet.linked, total: nodes.ethernet.total }), page: 'network' },
-    nodes.wifi && { key: 'wifi', tone: 'info', title: 'Wi-Fi', sub: nodes.wifi.clients == null ? t('wireless networks') : tn('{n} device', '{n} devices', nodes.wifi.clients), page: 'radios' },
-    ...nodes.vpns.map(v => ({ key: v.key, tone: 'purple', title: v.label, sub: t('{n} of {total} tunnels up', { n: v.online, total: v.total }), page: v.key === 'xfrm' ? 'ipsec' : 'wireguard' })),
+// An address with its prefix length; a single IPv4 host address (/32) reads without it.
+const cidr = a => (a.mask == null || (a.mask === 32 && !a.address.includes(':')) ? a.address : `${a.address}/${a.mask}`);
+const values = list => (list.length ? h('div', {}, list.map(v => h('div', {}, copyValue(v)))) : null);
+
+// One connection or interface inside a card: a dot for its state, name and protocol, then what it sits on, its addresses and whatever else.
+function entry({ name, proto, up = true, pending = false, on = null, addresses = [], extra = null, page = 'interfaces' }) {
+  const el = h('div', { className: 'fl-netmap-entry' },
+    h('div', { className: 'd-flex align-items-center gap-2' },
+      h('span', { className: `status-dot bg-${up ? 'green' : pending ? 'yellow' : 'red'}` }),
+      h('span', { className: 'fw-bold' }, pageLink(page, name)),
+      proto ? h('span', { className: 'small text-secondary' }, proto) : null,
+      up ? null : badge(pending ? t('pending') : t('down'), pending ? 'warning' : 'danger')),
+    on ? muted(on) : null,
+    addresses.map(a => h('div', { className: 'small' }, copyValue(a))),
+    extra);
+  el.dataset.iface = name;
+  return el;
+}
+const entries = list => h('div', { className: 'fl-netmap-body d-flex flex-wrap align-items-start column-gap-4 row-gap-3' }, list);
+
+// The DNS servers the Internet connections brought, or the received but inactive ones, marked as such.
+function dnsFact(uplinks) {
+  const active = [...new Set(uplinks.flatMap(u => u.dns))];
+  if (active.length) return values(active);
+  const unused = [...new Set(uplinks.flatMap(u => u.inactiveDns))];
+  if (unused.length) return h('div', { title: t('Received but inactive: netifd is using another DNS data source.') }, values(unused), muted(t('not used')));
+  return uplinks.some(u => u.route4 || u.route6) ? muted(t('not received from provider')) : null;
+}
+
+// The facts side by side, each as wide as its longest line: a fact that does not fit moves to the next line whole, and an address breaks only on a screen
+// narrower than itself.
+const facts = rows => h('div', { className: 'd-flex flex-wrap column-gap-4 row-gap-3 my-2' }, rows.map(([title, content]) => datagridItem(title, content)));
+
+// The modem of an interface: the one that names it, or the only one for an interface whose protocol drives a modem.
+const modemOf = (modems, u) => modems.find(m => m.interface === u.name) ?? (modems.length === 1 && isModem(u.proto) ? modems[0] : null);
+
+// The mobile network a modem is on: the operator, the technology and the signal (a percentage from ModemManager, else the power uqmi reports).
+function modemInfo(m) {
+  const signal = m.signal != null ? t('signal {pct}%', { pct: m.signal }) : m.rsrp != null ? `RSRP ${m.rsrp} dBm` : m.rssi != null ? `RSSI ${m.rssi} dBm` : null;
+  const registration = m.registration === 'home' || m.registration === 'registered' ? null : m.registration;
+  return h('div', m.model ? { title: m.model } : {},
+    h('div', {}, m.operator ?? t('Unknown'), registration ? h('span', { className: 'ms-2' }, badge(registration === 'roaming' ? t('roaming') : registration, 'warning')) : null),
+    muted([generations(m.technologies), signal].filter(Boolean).join(' · ')));
+}
+
+// Behind carrier-grade or other NAT, the address the Internet sees (the router asked for it).
+function publicFact(address) {
+  if (address === undefined) return pending('8rem');
+  return address ? h('div', {}, copyValue(address), muted(t('as seen by cloudflare.com'))) : muted(t('not available'));
+}
+
+// What the provider sent over the connections that carry the default routes, and what did not come.
+function internetFacts(network, uplinks, { modems, publicAddress }, natted) {
+  if (network.unavailable)
+    return [muted(t('Connection data is unavailable')), facts([['IPv4', t('Not reported')], ['IPv6', t('Not reported')]]), muted(t('Delegation data is unavailable.'))];
+  const ipv4 = uplinks.flatMap(u => u.ipv4.map(cidr));
+  const noAddress = !ipv4.length && uplinks.some(u => u.route4);
+  const prefixes = network.prefixes.length ? h('div', {}, network.prefixes.map(p => h('div', {},
+    copyValue(`${p.address}/${p.mask}`),
+    p.valid ? muted(t('valid {dur}', { dur: fmtDur(p.valid) })) : null,
+    p.assigned.length ? null : muted(t('Not delegated to any network'))))) : null;
+  const gateways = [...new Set(uplinks.flatMap(u => [u.route4?.gateway, u.route6?.gateway]).filter(g => g && g !== '0.0.0.0' && g !== '::'))];
+  const missing = [
+    network.ipv4 ? null : t('No {label} default route', { label: 'IPv4' }),
+    network.ipv6 ? null : t('No {label} default route', { label: 'IPv6' }),
+    network.prefixes.length || network.upstream ? null : t('No IPv6 prefix is delegated'),
   ].filter(Boolean);
+  return [
+    facts([
+      [t('Mobile network'), uplinks.map(u => modemOf(modems, u)).filter(Boolean).map(modemInfo)[0] ?? null],
+      [t('Public address'), natted ? publicFact(publicAddress) : null],
+      ['IPv4', noAddress ? h('span', { className: 'text-warning' }, t('no address')) : values(ipv4)],
+      ['IPv6', values(uplinks.flatMap(u => u.ipv6.map(a => `${a.address}/${a.mask}`)))],
+      [t('Delegated prefix'), prefixes],
+      [t('Gateway'), values(gateways)],
+      ['DNS', dnsFact(uplinks)],
+    ]),
+    missing.length ? muted(missing.join(' · ')) : null,
+  ];
+}
 
-  const isOnline = internet.online;
-  const addresses = [internet.ipv4, internet.ipv6].filter(Boolean);
-  const { uplink } = internet;
-  const inetLines = !isOnline ? [t('Offline')] : [
-    ...(addresses.length ? addresses : [t('Online')]),
-    uplink && [uplink.name, uplink.proto, uplink.uptime != null ? t('up {dur}', { dur: fmtDur(uplink.uptime) }) : null].filter(Boolean).join(' · '),
-  ].filter(Boolean);
-  const routerLines = [router.model, router.prefix && truncate(router.prefix, 32)].filter(Boolean);
-  // A box fits its title and its lines, 17 units each.
-  const heightOf = (lines, min) => Math.max(min, (lines.length + 1) * 17 + 12);
-
-  const W = narrow ? 360 : 800;
-  // Boxes on the right also show the rate of their link. The Internet box is the widest, to hold an IPv6 address.
-  const BW = 180, RH = 60, GAP = 8;
-  const IW = narrow ? 260 : 230, IH = heightOf(inetLines, 46), rtH = heightOf(routerLines, 46);
-  const rows = Math.max(right.length, 1);
-  const H = narrow ? IH + 56 + rtH + 20 + rows * (RH + GAP) : Math.max(rows * (RH + GAP), IH, rtH) + 8;
-  const svg = svgEl('svg', {
-    viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': t('Home network map'), class: 'fl-netmap',
-    style: `width: 100%; max-width: ${narrow ? 22 : 50}rem; height: auto; display: block; margin: 0 auto`,
+// The Internet card: the connections that carry the traffic to it, the traffic in large figures and what the provider sent. A default route held by a tunnel
+// (a VPN for all traffic) is named in a badge.
+function internetCard(network, uplinks, rate, measuring, provider) {
+  const tone = network.unavailable ? 'secondary' : network.online ? 'primary' : 'danger';
+  const names = uplinks.length ? uplinks.map(u => u.name) : network.sources;
+  const tunnelled = network.sources.filter(n => !network.uplinks.some(u => u.name === n));
+  const protos = [...new Set(uplinks.map(u => protoText(u.proto)))].join(' + ');
+  const uptime = uplinks.find(u => u.uptime != null)?.uptime;
+  const figure = (label, value) => h('div', {}, muted(label), h('div', { className: 'h2 mb-0 text-nowrap' }, value));
+  // The WAN's own address is not public: behind carrier-grade NAT, or another router or modem.
+  const natted = Boolean(network.ipv4?.private && !network.upstream);
+  return fanCard({
+    cls: 'fl-netmap-internet', color: tone, tint: network.online || network.unavailable ? '' : ' bg-danger-lt', iconName: 'globe2',
+    heading: network.upstream ? t('Upstream router') : t('The internet'),
+    name: names.length ? names.map((n, i) => [i ? ' + ' : null, pageLink('interfaces', n)]) : t('Offline'),
+    note: [protos, uptime != null ? t('up {dur}', { dur: fmtDur(uptime) }) : null].filter(Boolean).join(' · '),
+    badges: [network.unavailable ? badge(t('Unknown'), 'secondary') : network.online ? badge(t('Connected'), 'success') : badge(t('Offline'), 'danger'),
+      tunnelled.length ? badge(t('Default route via {name}', { name: tunnelled.join(' + ') }), 'info') : null,
+      network.ipv4?.private && !network.upstream && !tunnelled.includes(network.ipv4.name)
+        ? badge(isCarrierNat(network.ipv4.address) ? t('carrier-grade NAT') : t('private address'), 'warning') : null],
+    body: h('div', { className: 'fl-netmap-body' },
+      rate || measuring ? h('div', { className: 'd-flex flex-wrap column-gap-4 mb-2' },
+        figure(t('Download'), rate ? fmtLine(rate.down) : pending('6rem')), figure(t('Upload'), rate ? fmtLine(rate.up) : pending('6rem'))) : null,
+      internetFacts(network, uplinks, provider, natted)),
   });
-  const inet = narrow ? { x: (W - IW) / 2, y: 4, w: IW, h: IH } : { x: 4, y: (H - IH) / 2, w: IW, h: IH };
-  const rt = narrow ? { x: (W - BW) / 2, y: inet.y + IH + 56, w: BW, h: rtH } : { x: (W - BW) / 2, y: (H - rtH) / 2, w: BW, h: rtH };
+}
 
-  // Internet to router: download flows from the Internet.
-  const wan = narrow
-    ? [`M${W / 2} ${inet.y + IH} L${W / 2} ${rt.y}`, `M${W / 2} ${rt.y} L${W / 2} ${inet.y + IH}`]
-    : [`M${inet.x + IW} ${H / 2} L${rt.x} ${H / 2}`, `M${rt.x} ${H / 2} L${inet.x + IW} ${H / 2}`];
-  svg.append(link(...wan, rates.internet, 'success'));
-  svg.append(...rateText(narrow ? W / 2 + 62 : (inet.x + IW + rt.x) / 2, narrow ? inet.y + IH + 28 : H / 2 - 24, rates.internet));
+// `view`: { nodes, rates (mapRates), network (readOverviewNetwork), interfaces (interfaceRows), router: { name, model }, health: 'success' | 'warning' | 'danger',
+// measuring: the rates wait for a second sample; provider: { modems (flab.system modem), publicAddress (undefined until asked) } }.
+export function networkMap({ nodes, rates, network, interfaces, router, health, measuring = false, provider = { modems: [] } }) {
+  const rateLine = rate => (rate ? muted(rateText(rate)) : measuring ? pending('9rem') : null);
+  const main = internetUplinks(network);
+  const others = network.uplinks.filter(u => !main.includes(u));
+  const covered = new Set(network.uplinks.map(u => u.name));
+  const rest = interfaces.filter(i => !covered.has(i.name));
+  const item = i => entry({ name: i.name, proto: i.proto, up: i.up, pending: i.pending, on: i.on, addresses: [...i.v4, ...i.v6, ...i.delegated],
+    extra: i.tunnel ? rateLine(rates.tunnels?.[i.name]) : null });
 
-  right.forEach((n, i) => {
-    let box, path, back;
-    if (narrow) {
-      box = { x: W - BW - 4, y: rt.y + rtH + 20 + i * (RH + GAP), w: BW, h: RH };
-      const x = 30 + i * 14, y = box.y + RH / 2, y0 = rt.y + rtH / 2;
-      path = `M${rt.x} ${y0} C${x} ${y0}, ${x} ${y}, ${box.x} ${y}`;
-      back = `M${box.x} ${y} C${x} ${y}, ${x} ${y0}, ${rt.x} ${y0}`;
-    } else {
-      box = { x: W - BW - 4, y: (H - right.length * (RH + GAP) + GAP) / 2 + i * (RH + GAP), w: BW, h: RH };
-      const x0 = rt.x + BW, y0 = H / 2, x1 = box.x, y1 = box.y + RH / 2, mx = (x0 + x1) / 2;
-      path = `M${x0} ${y0} C${mx} ${y0}, ${mx} ${y1}, ${x1} ${y1}`;
-      back = `M${x1} ${y1} C${mx} ${y1}, ${mx} ${y0}, ${x0} ${y0}`;
-    }
-    svg.append(link(path, back, rates[n.key], n.tone), node(box, n.tone, n.title, [n.sub], pageLink(n.page), rates[n.key]));
-  });
+  const online = network.online || network.unavailable;
+  const rows = [{ card: internetCard(network, main, rates.internet, measuring, provider), color: online ? 'primary' : 'danger', dead: !online, ...traffic(rates.internet, true) }];
 
-  svg.append(
-    node(inet, isOnline ? 'success' : 'danger', t('Internet'), inetLines, openInternet),
-    node(rt, health, router.name, routerLines, null));
-  return svg;
+  // Connections besides the ones of the default routes (a voice line, say), and provider connections that are down.
+  const extra = [...others.map(u => entry({
+    name: u.name, proto: [protoText(u.proto), u.uptime != null ? t('up {dur}', { dur: fmtDur(u.uptime) }) : null].filter(Boolean).join(' · '),
+    addresses: [...u.ipv4.map(cidr), ...u.ipv6.map(a => `${a.address}/${a.mask}`)],
+    extra: [modemOf(provider.modems, u) ? modemInfo(modemOf(provider.modems, u)) : null,
+      u.dns.length || u.inactiveDns.length ? muted(`DNS ${(u.dns.length ? u.dns : u.inactiveDns).join(', ')}${u.dns.length ? '' : ` (${t('not used')})`}`) : null],
+  })), ...rest.filter(i => i.upstream && !i.tunnel).map(item)];
+  if (extra.length)
+    rows.push({ card: fanCard({ color: 'purple', iconName: 'arrow-left-right', heading: t('Other connections'), name: tn('{n} connection', '{n} connections', extra.length), body: entries(extra) }), color: 'purple' });
+
+  const local = rest.filter(i => !i.tunnel && !i.upstream);
+  const clients = nodes.wifi?.clients;
+  const wifi = nodes.wifi && entry({ name: 'Wi-Fi', page: 'radios', on: clients == null ? t('wireless networks') : tn('{n} device', '{n} devices', clients),
+    extra: rateLine(rates.wifi) });
+  if (local.length || wifi)
+    rows.push({ card: fanCard({ color: 'green', iconName: 'network', heading: t('Local networks'), name: local.length ? local.map(i => i.name).join(' + ') : 'Wi-Fi',
+      body: entries([...local.map(item), wifi]) }), color: 'green', ...traffic(rates.wifi, false) });
+
+  const tunnels = rest.filter(i => i.tunnel);
+  if (tunnels.length) {
+    const sum = tunnels.map(i => rates.tunnels?.[i.name]).filter(Boolean).reduce((s, r) => ({ down: s.down + r.down, up: s.up + r.up }), { down: 0, up: 0 });
+    rows.push({ card: fanCard({ color: 'cyan', iconName: 'shield-lock', heading: t('VPN tunnels'), name: t('{n} of {total} up', { n: tunnels.filter(i => i.up).length, total: tunnels.length }),
+      body: entries(tunnels.map(item)) }), color: 'cyan', ...traffic(sum, true) });
+  }
+
+  const hub = fanHub(health === 'success' ? 'primary' : health,
+    icon('router', 56, 'text-primary'),
+    h('div', { className: 'fw-bold fs-2 text-break' }, router.name),
+    router.model ? muted(router.model) : null);
+  const map = fanMap(hub, rows);
+  map.classList.add('fl-netmap');
+  return map;
 }

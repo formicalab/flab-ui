@@ -29,12 +29,23 @@ export function recordStations(stations) {
   stationRates.keep(Object.keys(totals));
 }
 
-// The rate of a row: from its stations when it is a Wi-Fi interface with them, else from its own counters.
+// A modem's network device is not in flab.network, whose tracker forgets what it does not list: it has its own.
+const modemRates = createTracker();
+
+// Feeds the counters of the modem rows of one poll into their tracker; call it once per poll.
+export function recordModems(rows) {
+  const modems = rows.filter(r => r.kind === 'modem');
+  for (const r of modems) modemRates.record(r.name, { rx: r.rxBytes, tx: r.txBytes });
+  modemRates.keep(modems.map(r => r.name));
+}
+
+// The rate of a row: from its stations when it is a Wi-Fi interface with them, a modem's from its own tracker, else from its own counters.
 function rowRate(rows) {
-  const stationRows = new Set(rows.filter(r => r.clients != null).map(r => r.name));
+  const own = new Map(rows.filter(r => r.clients != null || r.kind === 'modem').map(r => [r.name, r.kind === 'modem' ? modemRates : stationRates]));
   return name => {
-    if (!stationRows.has(name)) return traffic(name);
-    const rx = stationRates.rates(name, 'rx'), tx = stationRates.rates(name, 'tx');
+    const tracker = own.get(name);
+    if (!tracker) return traffic(name);
+    const rx = tracker.rates(name, 'rx'), tx = tracker.rates(name, 'tx');
     return { rx, tx, rxNow: latest(rx), txNow: latest(tx) };
   };
 }
@@ -145,9 +156,9 @@ function interfaceTable(rows, wanSet, offload, rateOf, state, rerender) {
 }
 
 // The nodes of the Live tab for one poll: `wired` is { net, ifs } from loadWired(), `status` the flab.traffic status
-// (null when the plugin is not installed).
-export function liveView({ wired, status }, state, rerender) {
-  const rows = withStations(deviceRows(wired.net, wired.ifs), status?.stations);
+// (null when the plugin is not installed) and `devices` netifd's device status (for a modem's counters).
+export function liveView({ wired, status, devices }, state, rerender) {
+  const rows = withStations(deviceRows(wired.net, wired.ifs, devices), status?.stations);
   const wan = wanLinks(wired.ifs, rows);
   const wanSet = new Set(wan.flatMap(w => [w.row, w.counters]).filter(Boolean));
   const rateOf = rowRate(rows);

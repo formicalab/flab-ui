@@ -52,7 +52,7 @@ Design principles:
 - **No secrets leave the router.** Plugins whitelist fields; key material is never forwarded, and log lines
   that look like secrets are redacted.
 - **On-demand lookups only.** The **Client 360°** drawer (`core/clientdrawer.js`) resolves OUI vendors (`api.maclookup.app` / `api.macvendors.com`)
-  and peer names (reverse DNS) only when a client is opened; device lists never trigger external lookups.
+  and peer names (reverse DNS) only when a client is opened, and **Traffic → Connections** looks up the names of the addresses on show (the table's first 100 rows, the busiest destinations); device lists never trigger external lookups.
 
 ## Repository layout
 
@@ -91,8 +91,10 @@ flab-ui/
         dom.js               h() and svgEl() builders, byId(), sleep(), onEnter(), onActivate(), disposeWidgets()
         format.js, ip.js, rates.js, prefs.js, i18n.js, theme.js, icons.js, login.js, freshness.js, download.js, clipboard.js, qr.js
         stations.js          Wi-Fi traffic from the stations' byte counters (WED)
+        netifd.js            How netifd's interfaces read (protocol, device they sit on), for Devices and Interfaces and the Overview map
         wifiguide.js         The Wi-Fi guide dialog: generations, security terms and how the client score is computed
         packets.js, path.js  Moving packet dots; a packet's path drawn as stops and lines
+        fan.js               The fan-out map of the Routing page and the Overview: a hub, a card per row and the lines between them
       pages/
         index.js             Page registry and page contract (read this first)
         <page>/index.js      One folder per page; pure logic in *model.js files, views and editors beside them.

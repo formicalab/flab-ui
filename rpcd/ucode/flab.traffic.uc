@@ -342,10 +342,15 @@ function wifi_stations() {
 
 // The reply of `status`: what exists on this router. `offload_hw`: hardware flow offloading or WED forwards traffic past
 // the CPU, so software devices (VLAN, bridge, Wi-Fi) do not count it; with WED, `stations` has the Wi-Fi counters that do.
+// `wifi_clients` is the number of stations connected to the access points.
 function status() {
 	let ct = conntrack_info();
 	let fw = fw4_offload();
 	let wed = wed_status();
+	let stations = wifi_stations();
+	let wifi_clients = 0;
+	for (let _, list in stations)
+		wifi_clients += length(list);
 	return {
 		generated: time(),
 		conntrack: ct.count != null,
@@ -356,7 +361,8 @@ function status() {
 		nlbwmon_running: nlbwmon_running(),
 		offload: length(debugfs_dirs(/^ppe[0-9]+$/)) > 0 || length(debugfs_dirs(/^wed[0-9]+$/)) > 0 || wed.supported || fw.sw,
 		offload_hw: fw.hw || wed.enabled,
-		stations: wed.enabled ? wifi_stations() : null,
+		stations: wed.enabled ? stations : null,
+		wifi_clients,
 	};
 }
 

@@ -91,6 +91,18 @@ test('returning to a previous page with orphaned in-page entries skips them in o
   assert.equal(at, 0);
 });
 
+test('an entry made after returning to a page with orphaned entries is restored by Back', async () => {
+  const log = [];
+  user.visit('#firewall');
+  pushEntry(() => {});
+  user.visit('#dns');
+  user.back();
+  pushEntry(() => log.push('restore'));
+  await settle();
+  user.back();
+  assert.deepEqual(log, ['restore']);
+});
+
 test('stepBack uses fallback when no live entry is on top', () => {
   let fellBack = false;
   stepBack(() => { fellBack = true; });

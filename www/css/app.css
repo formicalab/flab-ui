@@ -69,11 +69,12 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
   .fl-sections-nav { top: 12.25rem; max-height: calc(100vh - 13.25rem); }
 }
 
-/* Routing page. The traffic map: exits in equal rows, so the stretched connectors meet each card's middle. */
-.rt-router { width: min(100%, 12rem); }
-.rt-map-links { width: 6rem; min-height: 6rem; }
-@media (min-width: 992px) { .rt-exits { grid-auto-rows: 1fr; } }
-.rt-exit-name { flex: 0 1 12rem; }
+/* The fan-out maps (core/fan.js). */
+.fl-fan-hub { width: min(100%, 12rem); }
+.fl-fan-links { width: 6rem; min-height: 6rem; }
+.fl-fan-name { flex: 0 1 12rem; }
+/* Routing page: exits in equal rows. */
+@media (min-width: 992px) { .rt-map .fl-fan-rows { grid-auto-rows: 1fr; } }
 .rt-exit-dests { flex-basis: 16rem !important; }
 /* `ip` text keeps its line breaks and still wraps. */
 .rt-prewrap { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -82,9 +83,9 @@ div.is-invalid { outline: 1px solid var(--tblr-danger); }
 .rt-stop .avatar { --tblr-avatar-size: 3.5rem; }
 .rt-leg { height: 3.5rem; min-width: 2rem; }
 .rt-leg-svg { height: .625rem; overflow: visible; }
-/* The boxes of the home network map: the focus thickens the box instead of the browser's outline around it. */
-.fl-netmap [role="link"]:focus { outline: none; }
-.fl-netmap [role="link"]:focus-visible rect { stroke-width: 3; }
+/* The home network map of the Overview: the entries of a card side by side, beside its name when there is room. */
+.fl-netmap-entry { min-width: 10rem; }
+.fl-netmap-body { flex: 1 1 24rem; min-width: 0; }
 .rt-prio { width: 5.5rem; }
 /* In-page links drawn as text, and the flash of the element a link leads to. */
 .btn.rt-link { min-height: 0; min-width: 0; line-height: inherit; font-size: inherit; box-shadow: none; vertical-align: baseline; }

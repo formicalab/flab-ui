@@ -14,20 +14,7 @@
 import { deviceList, ifaceList } from './model.js';
 import { hwSummary } from '../network/util.js';
 import { t } from '../../core/i18n.js';
-
-// Description of the device a netifd protocol creates under its interface, by protocol name.
-const PROTO_DEVICE = {
-  pppoe: 'PPPoE session', pppoa: 'PPPoA session', wireguard: 'WireGuard tunnel', xfrm: 'IPsec (XFRM) interface',
-  gre: 'GRE tunnel', gretap: 'GRE tunnel', vti: 'VTI tunnel', vxlan: 'VXLAN', '6in4': '6in4 tunnel', '6to4': '6to4 tunnel',
-  '6rd': '6rd tunnel', openvpn: 'OpenVPN tunnel', l2tp: 'L2TP session', pptp: 'PPTP session', wwan: 'Mobile broadband', qmi: 'Mobile broadband',
-};
-
-// The short name of a protocol for a badge: the ones the editor offers, then the others by what they are; an unknown protocol is shown by its id.
-const PROTO_SHORT = {
-  static: 'static', dhcp: 'DHCP', dhcpv6: 'DHCPv6', pppoe: 'PPPoE', none: 'unmanaged', wireguard: 'WireGuard', xfrm: 'IPsec XFRM', ppp: 'PPP', pppoa: 'PPPoA', '3g': '3G', qmi: 'QMI',
-  ncm: 'NCM', mbim: 'MBIM', wwan: 'mobile', gre: 'GRE', gretap: 'GRE tap', grev6: 'GRE v6', vti: 'VTI', vxlan: 'VXLAN', '6in4': '6in4', '6to4': '6to4', '6rd': '6rd', dslite: 'DS-Lite',
-  l2tp: 'L2TP', pptp: 'PPTP', relay: 'relay', hnet: 'HNCP', map: 'MAP', openvpn: 'OpenVPN', batadv: 'batman-adv', bonding: 'bonding',
-};
+import { isModem, placementOf, protoDeviceOf, protoText } from '../../core/netifd.js';
 
 // The order the kinds of device take in the devices lane.
 const DEVICE_ORDER = { bridge: 0, vlan: 1, other: 2, unknown: 3 };
@@ -181,9 +168,6 @@ export function buildBoard(data, edit = null) {
 
   //#region Interfaces
   const byIface = new Map();
-  // Devices an interface's protocol creates (pppoe-wan, wg0), by the interface that owns them.
-  const owner = new Map();
-  for (const i of ifs) if (i.l3_device && i.l3_device !== i.device) owner.set(i.l3_device, i.interface);
   const liveOf = new Map(ifs.map(i => [i.interface, i]));
   const rows = [];
   if (edit) {
@@ -197,14 +181,11 @@ export function buildBoard(data, edit = null) {
     // A section with no `proto` is ignored by netifd and its device stays down; the board says so.
     const noProto = Boolean(r.section) && !r.removed && !r.proto;
     const proto = r.proto || live?.proto || '';
-    const deviceName = r.device || live?.device || '';
-    // The device a protocol created under this interface (pppoe-wan), or the one it shares with the interface that owns it.
-    let protoDevice = null;
-    if (live?.l3_device && live.l3_device !== live.device) protoDevice = { name: live.l3_device, label: PROTO_DEVICE[proto] ? t(PROTO_DEVICE[proto]) : null, shared: false };
-    else if (live?.l3_device && owner.has(live.l3_device)) { const label = PROTO_DEVICE[liveOf.get(owner.get(live.l3_device))?.proto]; protoDevice = { name: live.l3_device, label: label ? t(label) : null, shared: true }; }
+    // A modem's `device` option names the modem, not a network device; its network device is the one the protocol made.
+    const deviceName = isModem(proto) ? '' : r.device || live?.device || '';
     const item = add({
       id: `if:${r.id}`, kind: 'interface', lane: 'interfaces', devName: null, name: r.name || t('New network'), section: r.section, isNew: r.isNew, removed: r.removed, editable: r.editable,
-      proto, noProto, protoText: PROTO_SHORT[proto] ? t(PROTO_SHORT[proto]) : (proto || t('no protocol')), device: deviceName, deviceText: null, over: null, protoDevice, live,
+      proto, noProto, protoText: protoText(proto), device: deviceName, deviceText: null, over: null, protoDevice: protoDeviceOf(live, proto, ifs), live,
       up: Boolean(live?.up), pending: Boolean(live?.pending), running: Boolean(live), uptime: live?.uptime ?? null,
       v4: addressesOf(live, 'ipv4-address'), v6: addressesOf(live, 'ipv6-address'), gateway: gatewayOf(live), dns: live?.['dns-server'] ?? [],
       routes: (live?.route ?? []).filter(x => !isDefaultRoute(x)).map(routeText),
@@ -214,24 +195,11 @@ export function buildBoard(data, edit = null) {
   }
   // Where each interface connects: a device, another interface's device (`@name`, or a protocol device another interface owns) or the interface a tunnel runs over.
   for (const item of [...items.values()].filter(i => i.kind === 'interface')) {
-    const name = item.device;
-    if (name.startsWith('@')) {
-      item.over = name.slice(1);
-      item.deviceText = t('on the {kind} of {name}', { kind: t(PROTO_DEVICE[liveOf.get(item.over)?.proto] ?? 'device'), name: item.over });
-      link(byIface.get(item.over), item.id, 'rides');
-    } else if (name && owner.has(name)) {
-      item.over = owner.get(name);
-      const label = PROTO_DEVICE[liveOf.get(item.over)?.proto];
-      item.deviceText = t('on the {kind} of {name}', { kind: t(label ?? 'device'), name: item.over });
-      link(byIface.get(item.over), item.id, 'rides');
-    } else if (name) {
-      item.deviceText = t('on {device}', { device: name });
-      link(resolve(name), item.id);
-    } else if (tunlinks[item.name] && byIface.has(tunlinks[item.name])) {
-      item.over = tunlinks[item.name];
-      item.deviceText = t('runs over {name}', { name: item.over });
-      link(byIface.get(item.over), item.id, 'tunlink');
-    }
+    const place = placementOf(item.name, item.device, ifs, tunlinks);
+    item.over = place.over;
+    item.deviceText = place.text;
+    if (place.kind === 'device') link(resolve(item.device), item.id);
+    else if (place.kind) link(byIface.get(place.over), item.id, place.kind);
   }
   // A Wi-Fi interface that is configured but not running has no name yet: its `network` option says which interface it will join, which in
   // a bridge means joining the bridge.
@@ -315,7 +283,7 @@ export function buildBoard(data, edit = null) {
     interfacesUp: ifaces.filter(i => i.up).length, interfaces: ifaces.length,
     bridges: (net.bridges ?? []).length, vlans: (net.vlans ?? []).length,
     protocolDevices: ifaces.filter(i => i.protoDevice && !i.protoDevice.shared).length,
-    tunnels: ifaces.filter(i => !i.device).length,
+    tunnels: ifaces.filter(i => !i.device && !isModem(i.proto)).length,
     radiosUp: radios.filter(r => r.up).length, radios: radios.length,
     wireless: wl.length, mesh,
     ports: portsGroup.items.length, portsUp: portsGroup.items.filter(p => p.up).length,

@@ -3,7 +3,9 @@
 import { h, onActivate } from '../../core/dom.js';
 import { badge, button, cardHead, healthBanner, muted, replyText, statCard, statCards } from '../../core/ui.js';
 import { openClientDrawer } from '../../core/clientdrawer.js';
+import { ubus, optional, can } from '../../core/ubus.js';
 import { createSections } from '../../core/sections.js';
+import { pushEntry } from '../../core/backnav.js';
 import { legend } from '../../core/forms.js';
 import { fmtBytes, fmtNum } from '../../core/format.js';
 import { t } from '../../core/i18n.js';
@@ -15,6 +17,21 @@ import { moreFooter } from './parts.js';
 
 // The most entries drawn before "Show all".
 const ROW_LIMIT = 100;
+
+// Reverse-DNS names of addresses the router has no name for, address to name ('' when there is none), looked up while their table or list is on show. Kept across
+// redraws, so each address is asked once. Batches of 5: the plugin gives a slow resolver 5 seconds a call; each batch that finds a name redraws.
+const resolved = new Map();
+async function lookupNames(addrs, rerender) {
+  if (!can('flab.network', 'rdns')) return;
+  const missing = addrs.filter(a => !resolved.has(a));
+  for (const a of missing) resolved.set(a, '');
+  for (let i = 0; i < missing.length; i += 5) {
+    const reply = await optional(ubus('flab.network', 'rdns', { ips: missing.slice(i, i + 5) }));
+    const found = Object.entries(reply?.names ?? {});
+    for (const [addr, name] of found) resolved.set(addr, name);
+    if (found.length) rerender();
+  }
+}
 
 // The summary cards of the table.
 function summary(data) {
@@ -37,6 +54,11 @@ function summary(data) {
     statCard(t('Busiest source'), top ? hostName(data.names, top.addr) : '–', top ? t('{n} connections', { n: fmtNum(top.connections) }) : t('nothing tracked'), { iconName: 'laptop' }));
 }
 
+// A host as its name, bold, over its address; the address alone when it has no name.
+const hostLabel = (name, address) => (name
+  ? h('div', { className: 'min-w-0 text-break' }, h('strong', {}, name), h('div', { className: 'font-monospace text-secondary' }, address))
+  : h('span', { className: 'font-monospace' }, address));
+
 // One small list of hosts for a top-hosts card: the host (name above its address), its connections and, when the
 // router keeps byte counters, its traffic. A click filters the table to that host.
 function hostList(caption, list, names, acct, pick) {
@@ -44,7 +66,7 @@ function hostList(caption, list, names, acct, pick) {
     const inspect = t('Inspect {name}', { name: names[x.addr] ?? x.addr });
     return h('tr', { className: 'cursor-pointer', tabIndex: 0, title: t('Show only this host'), onclick: () => pick(x.addr), onkeydown: onActivate(() => pick(x.addr)) },
       h('td', {}, h('div', { className: 'd-flex align-items-center justify-content-between gap-2' },
-        names[x.addr] ? h('div', {}, h('strong', {}, names[x.addr]), h('div', { className: 'font-monospace text-secondary' }, x.addr)) : h('span', { className: 'font-monospace' }, x.addr),
+        hostLabel(names[x.addr], x.addr),
         button('', 'laptop', e => { e.stopPropagation(); openClientDrawer({ ip: x.addr, name: names[x.addr] }); }, 'btn-icon btn-ghost-secondary btn-sm', { title: inspect, ariaLabel: inspect }))),
       h('td', { className: 'text-end text-nowrap' }, fmtNum(x.connections), x.unreplied ? h('div', {}, badge(t('{n} unanswered', { n: fmtNum(x.unreplied) }), 'warning')) : null),
       acct ? h('td', { className: 'text-end text-nowrap' }, fmtBytes(x.bytes)) : null);
@@ -68,12 +90,12 @@ function topCard(title, lists, data, pick) {
         acct ? hostList(t('By traffic'), lists.by_bytes, data.names, acct, pick) : null)));
 }
 
-// The original-direction cell of an entry: both endpoints with their ports, and below them the names the router knows.
+// The original-direction cell of an entry: source → destination, each as its name over its address and port (see hostLabel).
 function flowCell(e, names) {
-  const named = names[e.src] || names[e.dst];
-  return h('div', {},
-    h('div', { className: 'font-monospace' }, `${endpoint(e.src, e.sport)} → ${endpoint(e.dst, e.dport)}`),
-    named ? h('div', { className: 'text-secondary small' }, `${names[e.src] ?? e.src} → ${names[e.dst] ?? e.dst}`) : null);
+  return h('div', { className: 'd-flex align-items-start gap-2' },
+    hostLabel(names[e.src], endpoint(e.src, e.sport)),
+    h('span', { className: 'text-secondary' }, '→'),
+    hostLabel(names[e.dst], endpoint(e.dst, e.dport)));
 }
 
 // The translated cell: which kind of NAT changed the entry and what the other side sees.
@@ -123,19 +145,40 @@ export function connectionsView(data, state, rerender, pick) {
   if (!data.ok) return [healthBanner([{ level: 'bad', text: replyText(data, data.error) }], '')];
   const findings = connectionFindings(data);
   if (!data.available) return [healthBanner(findings, '')];
-  // A click on a host in the top lists filters the table to it, so the table is the section to show.
-  const pickHost = addr => { state.csec = 'table'; pick(addr); };
+  // A click on a host in the top lists filters the table to it, so the table is the section to show. Back returns to that list, without the filter.
+  const pickHost = addr => {
+    const from = { csec: state.csec, q: state.q };
+    const y = window.scrollY;
+    pushEntry(() => {
+      state.csec = from.csec;
+      pick(from.q);
+      requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'instant' }));
+    });
+    state.csec = 'table';
+    pick(addr);
+  };
+  // Addresses the router does not know get their name from reverse DNS, the router's own names first. The lists and the table ask for their own while they are on show:
+  // the destinations list for its hosts, the table for both ends of its first ROW_LIMIT rows (not the rows "Show all" adds).
+  const destinations = data.aggregates.destinations;
+  const onShow = {
+    table: () => data.entries.slice(0, ROW_LIMIT).flatMap(e => [e.src, e.dst]),
+    destinations: () => [...destinations.by_connections, ...destinations.by_bytes].map(x => x.addr),
+  };
+  const lookUp = section => onShow[section] && lookupNames([...new Set(onShow[section]())].filter(a => !data.names[a]), rerender);
+  const named = { ...data, names: { ...Object.fromEntries([...resolved].filter(([, name]) => name)), ...data.names } };
   const layout = createSections({
-    prefix: 'cn', label: 'Connection sections', current: state.csec, onPick: id => { state.csec = id; },
+    prefix: 'cn', label: 'Connection sections', current: state.csec,
+    onPick: id => { state.csec = id; lookUp(id); },
     items: [
       { id: 'table', title: 'Connections', iconName: 'list-ul', blurb: t('{n} matching', { n: fmtNum(data.matched) }), group: 'Table' },
       { id: 'sources', title: 'Busiest sources', iconName: 'arrow-up', blurb: 'Who opens connections', group: 'Hosts' },
       { id: 'destinations', title: 'Busiest destinations', iconName: 'arrow-down', blurb: 'Who is contacted', group: 'Hosts' },
     ],
   });
-  layout.panelOf('table', entriesCard(data, state, rerender));
+  layout.panelOf('table', entriesCard(named, state, rerender));
   layout.panelOf('sources', topCard('Busiest sources', data.aggregates.sources, data, pickHost));
-  layout.panelOf('destinations', topCard('Busiest destinations', data.aggregates.destinations, data, pickHost));
+  layout.panelOf('destinations', topCard('Busiest destinations', destinations, named, pickHost));
+  lookUp(state.csec ?? 'table');
   return [
     summary(data),
     healthBanner(findings, 'The connection table is healthy.'),

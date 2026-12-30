@@ -13,26 +13,44 @@ A click on a card opens the section that explains it (Home network, CPU and memo
 
 Under the stat cards the **health verdict** says "Everything looks fine", or lists what needs attention: no Internet connection, memory or storage 90 % full, a hot sensor, an overloaded CPU, a TLS certificate that expired or expires within 30 days (from `flab.certs status`), or a UPS that is on battery, low, in alarm or counting down to shutdown (from `flab.ups`).
 
-**Home network map** (`netmap.js`, `netmap-model.js`): the Internet (with the WAN's IPv4 and IPv6 addresses, and the uplink's name, protocol and uptime), the router (with the delegated IPv6 prefix), and what hangs off it (Ethernet with linked ports,
-Wi-Fi with connected devices, WireGuard and IPsec tunnels up), each link with its live rate; dots move on a link while it carries more
-than 5 kB/s in a direction, and the line thickens with the rate. A box opens its page; the Internet box scrolls to the Internet details below the map. Rates come from netifd's
-`network.device status` (granted by the base ACL): the Internet and Ethernet count the physical ports, which include offloaded
-traffic; Wi-Fi counts the stations from `flab.traffic status` with WED, else the Wi-Fi interfaces. Narrow screens stack the map.
+**Home network map** (`netmap.js`, `netmap-model.js`, `model.js`), drawn like the Routing page's map (`core/fan.js`): the router at the left and a card per part
+of the network at the right. It shows connections and interfaces (state, addresses, traffic); where destinations go is the Routing page's.
+- The **router** box: its icon, name and model, framed in amber or red with the health verdict.
+- **The internet** (**Upstream router** behind another router), first and largest: the connections that carry the default routes (such as `wan` and `wan6`), their
+  protocols and uptime, a connected or offline verdict, the live download and upload, then the IPv4 and IPv6 addresses, delegated global prefix and its lifetime,
+  gateways and DNS servers (received but not used ones are marked). What is missing is said below. Inactive, loopback and unique-local prefixes are not
+  presented as provider connectivity. When a tunnel holds a default route (a VPN for all traffic), the card stays on the provider's connections and names the
+  tunnel in a badge.
+- **Other connections** (only when there are some): interfaces with an upstream protocol (PPPoE, DHCP, DHCPv6, mobile, ...) besides the default ones, such as a
+  voice connection or a second Internet line, with their addresses and DNS; one that is down is here too, in red.
+- **Local networks**: the other interfaces (not tunnels), with what each sits on and its addresses including its own in each delegated prefix, and **Wi-Fi** with
+  the number of connected devices. Wired ports have no entry; the Ethernet page shows them.
+- **VPN tunnels**: WireGuard, IPsec XFRM, GRE, VTI, VXLAN, IPv6-over-IPv4 and other tunnel protocols, and unmanaged interfaces on a `tun`, `tap`, `wg`,
+  `tailscale` or ZeroTier device (`core/netifd.js`), how many are up and each one's traffic. What an XFRM interface runs over comes from `flab.network status`,
+  when the network module is there.
+
+Nothing depends on interface names or a particular router: cards and entries follow what netifd reports. A statically addressed WAN that is down has no default
+route left to tell it from a local network, so it appears under Local networks.
+
+Every interface name links to its page (Devices and Interfaces; Wi-Fi to the radios), and addresses have a copy button. The line of a card moves dots while it
+carries more than 5 kB/s in a direction and thickens with the rate: the Internet, Wi-Fi on the local networks, and the tunnels. "Connected" means an active global
+WAN address and default route; it is a routing-state verdict, not an external probe. Rates come from netifd's `network.device status` (granted by the base ACL):
+the Internet counts the physical ports (or the modem's network device), which include offloaded traffic; Wi-Fi counts the stations from `flab.traffic status` with
+WED, else the Wi-Fi interfaces; the number of connected devices is its `wifi_clients`. A carrier-grade NAT address (100.64.0.0/10) is called so.
+For an interface on a cellular modem, `flab.system modem` adds the **mobile network**: operator, technology (such as 5G · LTE) and signal. When the WAN's own
+address is not public (carrier-grade NAT, or behind another router or modem), `flab.system public_address` adds the **public address** the Internet sees, asked
+by the router of `cloudflare.com` (the browser would report its own network's). Both are asked after the page is drawn.
+Without the devices there is no Wi-Fi entry. Narrow screens stack the cards without the lines.
+
+Rates and CPU usage need two samples: the page is drawn with the first, the figures shown as placeholders, and drawn again about a second later.
 
 **System card** (`system.js`): the model, host name and release in the card header, then the build (the revision; the tooltip has the description and the build time), kernel, processor, target, board name, build date and when the router started.
 
 **Sections** (the one on show is kept across the refresh):
-- **Home network** (group Router): the map, then the *Internet connectivity* card and the *IPv6 delegation* card.
+- **Home network** (group Router): the map.
 - **CPU and memory** (group Resources): the *CPU usage* card (the busy share of all cores now, its history, breakdown and per-core bars) and the *Memory* card.
 - **Temperatures** (group Resources, when `flab.sensors` answers): the *Temperatures* card.
 - **Storage** (group Resources): one card per physical disk and a *Mount points* card.
-
-The Internet connectivity card reads `network.interface dump`. It reports IPv4 and IPv6 independently from active default routes:
-the primary WAN name, protocol, address, gateway, interface uptime and DNS servers. "Connected" means an active global WAN address and
-default route; it is a routing-state verdict, not an external probe. The IPv6 delegation card shows a global delegated
-prefix and every prefix assignment reported for LAN interfaces. Inactive, loopback and unique-local prefixes are
-not presented as provider connectivity; behind an upstream router there is nothing to delegate and the card is left out.
-
 `flab.system storage` reads the mounted-filesystem table without depending on a feature package. The Storage section also describes each physical disk (vendor, model, capacity, manufacture date,
 firmware, the device's own wear estimate and end-of-life state, bytes written and read since boot, erase unit and the
 partition map, each partition with the mount points it holds) and shows each

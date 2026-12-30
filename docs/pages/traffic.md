@@ -15,8 +15,9 @@ Reads `flab.network status` and netifd's interface dump, the same calls and the 
 connection count, the offload state and the Wi-Fi station counters (optional: without the plugin the tab still works and is
 the only one).
 - **Interfaces** (`model.deviceRows`): every device `flab.network` reports, once each: Ethernet ports, the CPU conduit of a
-  switch, bridges, their members (wired, Wi-Fi with the SSID, VLAN) and VLAN devices. They come from the router on every
-  poll, with the logical interface names (`wan`, `lan`) from the interface dump. A PPPoE or tunnel device that
+  switch, bridges, their members (wired, Wi-Fi with the SSID, VLAN) and VLAN devices, and a cellular modem's network device
+  (`wwan0` of a ModemManager, QMI, MBIM or NCM interface), with netifd's `network.device status` counters. They come from the
+  router on every poll, with the logical interface names (`wan`, `lan`) from the interface dump. A PPPoE or tunnel device that
   `flab.network` does not list (`pppoe-wan`, `wg0`, `xfrm0`) has no row of its own; a PPPoE WAN is carried by the VLAN or port it
   runs on, which is listed.
 - **WAN**: the interfaces that are up and have a default route (IPv4 or IPv6); a router without one falls back to an interface
@@ -47,10 +48,12 @@ The connection tracking table (`flab.traffic connections`).
   100 or more connections and at least 40% of the analyzed table, or 3000 of them; unanswered connections (50 or more and a
   quarter of the table, or 20 or more from one host); packet and byte counters switched off (`nf_conntrack_acct=0`).
 - **Busiest sources and destinations** (two sections): the ten hosts with the most connections and the ten with the most traffic, by original
-  source and destination address, with the host name where the router knows one and the number of unanswered connections. A
-  click on a host filters the table to it and shows the table section.
-- **Table**: one row per tracked connection: family and protocol (ICMP types are named), the original endpoints with
-  their ports (IPv6 in brackets and compressed) and the host names below, the **translated** tuple when NAT changed it, the
+  source and destination address, with the host name where the router knows one and the number of unanswered connections. Addresses
+  the router has no name for are looked up in reverse DNS (`flab.network rdns`, batches of 5, cached on the router; each address once per visit): the destinations while
+  their list is on show, both ends of the table's first 100 rows while the table is. A click on a host filters the table to it and shows the table section; Back returns to
+  the list, without the filter. The filter itself matches the router's names, not the reverse-DNS ones.
+- **Table**: one row per tracked connection: family and protocol (ICMP types are named), the original endpoints, source → destination, each with its name (the router's or
+  reverse DNS) over its address and port (IPv6 in brackets and compressed), the **translated** tuple when NAT changed it, the
   state badges, the remaining life and the packets and bytes of both directions (↑ the original direction, ↓ the replies). SNAT is
   the masquerade of the LAN behind the WAN address (the source becomes the WAN address and port) and DNAT a port forward
   (the destination becomes the inside host and port); the badge's tooltip says so. A TCP row shows its state, a UDP flow without

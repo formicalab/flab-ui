@@ -1,4 +1,5 @@
 // Pure interpretation of network.interface dump for the Overview page.
+import { isTunnel } from '../../core/netifd.js';
 
 // Whether an IPv6 address is globally routable (not unspecified/loopback, link-local or unique local).
 const isGlobalV6 = address => {
@@ -75,6 +76,39 @@ function prefixStatus(ifaces) {
   return unique.sort((a, b) => a.mask - b.mask || a.source.localeCompare(b.source));
 }
 
+// Protocols whose address comes from the other end of the link (a provider or an upstream router).
+export const UPSTREAM_PROTOS = ['pppoe', 'pptp', 'l2tp', 'ppp', 'dhcp', 'dhcpv6', 'qmi', 'mbim', 'ncm', '3g', 'modemmanager', 'wwan'];
+const isLoopback = i => ['loopback', 'lo'].includes(i.interface);
+
+// The links to the provider (or the upstream router): every interface that holds a default route or gets its address from the other end, those with a default route first.
+// Tunnels are neither an uplink nor a local network.
+function uplinksOf(ifaces, prefixes) {
+  return ifaces
+    .filter(i => i.up && !isLoopback(i) && !isTunnel(i) && (routeOf(i, 4) || routeOf(i, 6) || UPSTREAM_PROTOS.includes(i.proto)))
+    .map(i => ({
+      name: i.interface,
+      proto: i.proto,
+      uptime: i.uptime,
+      route4: routeOf(i, 4),
+      route6: routeOf(i, 6),
+      ipv4: (i['ipv4-address'] ?? []).map(a => ({ address: a.address, mask: a.mask })),
+      ipv6: (i['ipv6-address'] ?? []).filter(a => isGlobalV6(a.address)).map(a => ({ address: a.address, mask: a.mask })),
+      prefixes: prefixes.filter(p => p.source === i.interface),
+      dns: i['dns-server'] ?? [],
+      inactiveDns: i.inactive?.['dns-server'] ?? [],
+    }))
+    .filter(u => u.route4 || u.route6 || u.ipv4.length || u.ipv6.length || u.prefixes.length)
+    .sort((a, b) => Boolean(b.route4 || b.route6) - Boolean(a.route4 || a.route6) || a.name.localeCompare(b.name));
+}
+
+// The uplinks that carry the traffic to the Internet: those of the default routes; when a tunnel holds one, also those with a default route of their own (the
+// provider's, under the tunnel); all of them when none is found.
+export function internetUplinks({ uplinks, sources }) {
+  const tunnelled = sources.some(n => !uplinks.some(u => u.name === n));
+  const main = uplinks.filter(u => sources.includes(u.name) || (tunnelled && (u.route4 || u.route6)));
+  return main.length ? main : uplinks;
+}
+
 // What the Overview shows about the Internet connection, from a network.interface dump (null when the call failed).
 export function readOverviewNetwork(dump) {
   // No dump at all (call failed or not permitted) is not the same as "no WAN": say so instead of claiming Offline.
@@ -83,6 +117,7 @@ export function readOverviewNetwork(dump) {
   const ipv4 = wanOf(ifaces, 4);
   const ipv6 = wanOf(ifaces, 6);
   const prefixes = prefixStatus(ifaces);
+  const uplinks = uplinksOf(ifaces, prefixes);
   const sources = [...new Set([ipv4, ipv6].filter(Boolean).map(w => w.name))];
   const online = Boolean(ipv4?.address || ipv6?.address);
 
@@ -98,6 +133,7 @@ export function readOverviewNetwork(dump) {
     // Every prefix a provider delegated (one per DHCPv6-PD interface, often just one); `prefix` is the first.
     prefixes,
     prefix: prefixes[0] ?? null,
+    uplinks,
     sources,
     dns4: ipv4?.dns ?? [],
     inactiveDns4: ipv4?.inactiveDns ?? [],

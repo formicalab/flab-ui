@@ -29,7 +29,7 @@ export function pushEntry(restore) {
     if (lastRoute !== route) { entries.length = 0; lastRoute = route; deadDepth = history.state?.flDepth ?? 0; }
     const depth = (history.state?.flDepth ?? 0) + 1;
     history.pushState({ ...history.state, flEntry: id, flDepth: depth }, '', location.href);
-    entries.push({ id, route, restore });
+    entries.push({ id, route, depth, restore });
   });
   return id;
 }
@@ -80,7 +80,6 @@ if (typeof addEventListener === 'function') {
       deadDepth = e.state?.flDepth ?? 0;
       return;
     }
-    const now = e.state?.flEntry ?? null;
     const nowDepth = e.state?.flDepth ?? 0;
     // Stepping back past orphaned in-page entries from an earlier visit to this route: skip straight to the real previous page.
     if (!entries.length && deadDepth > 0 && nowDepth < deadDepth) {
@@ -90,8 +89,8 @@ if (typeof addEventListener === 'function') {
       else history.back();
       return;
     }
-    // An entry that is not in the list was already left (Forward to it): nothing to restore.
-    if (now !== null && !entries.some(en => en.id === now)) return;
-    while (entries.length && entries.at(-1).id !== now) entries.pop().restore();
+    // Every entry made deeper than where the browser now is has been left: restore them, newest first. Forward lands deeper, so it restores nothing. The depth, not the
+    // id, decides, because the browser may land on an orphaned entry of an earlier visit, whose id is in no list.
+    while (entries.length && entries.at(-1).depth > nowDepth) entries.pop().restore();
   });
 }

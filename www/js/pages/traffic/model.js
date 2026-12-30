@@ -13,6 +13,7 @@
 import { fmtBytes, fmtNum, fmtSpan } from '../../core/format.js';
 import { t, tn } from '../../core/i18n.js';
 import { stationBytes } from '../../core/stations.js';
+import { isModem } from '../../core/netifd.js';
 
 //#region Thresholds
 
@@ -62,10 +63,11 @@ function logicalNames(ifs) {
 }
 
 // Every network device the router reports (flab.network status), once each: Ethernet ports, the CPU conduit of a
-// switch, bridges, their members (wired, Wi-Fi, VLAN) and VLAN devices, as
-// { name, kind: port | conduit | bridge | vlan | wifi | other, up, carrier, speed, rxBytes, txBytes, bridge, parent,
+// switch, bridges, their members (wired, Wi-Fi, VLAN) and VLAN devices, and the network device of a cellular modem
+// (from netifd's `network.device status`, `devices`), as
+// { name, kind: port | conduit | modem | bridge | vlan | wifi | other, up, carrier, speed, rxBytes, txBytes, bridge, parent,
 //   ssid, logical }. Ports come first so a port that is also a bridge member keeps its own entry.
-export function deviceRows(net, ifs) {
+export function deviceRows(net, ifs, devices = null) {
   const names = logicalNames(ifs);
   const rows = new Map();
   // Adds a device row of the given kind unless that device is already listed.
@@ -82,6 +84,11 @@ export function deviceRows(net, ifs) {
     for (const m of b.members ?? []) add(m, { ethernet: 'port', wifi: 'wifi', vlan: 'vlan' }[m.kind] ?? 'other', { bridge: b.name, ssid: m.ssid ?? null });
   }
   for (const v of net?.vlans ?? []) add(v, 'vlan', { parent: v.parent });
+  // A modem's network device is neither a port nor a bridge: without this its traffic, the Internet's, would be missing.
+  for (const i of ifs ?? []) {
+    const d = isModem(i.proto) && devices?.[i.l3_device];
+    if (d) add({ name: i.l3_device, up: d.up, carrier: d.carrier, speed: null, stats: d.statistics }, 'modem');
+  }
   return [...rows.values()];
 }
 
@@ -99,12 +106,12 @@ export function withStations(rows, stations) {
 
 // The kinds whose traffic is counted in the totals: a bridge, a VLAN device and the CPU conduit carry what their
 // ports already carry.
-const LEAF = new Set(['port', 'wifi', 'other']);
+const LEAF = new Set(['port', 'modem', 'wifi', 'other']);
 // True for rows whose traffic counts toward the totals.
 export const isLeaf = row => LEAF.has(row.kind);
 
 // How rows are ordered: the WAN first, then ports, Wi-Fi, other members, VLANs, bridges and the CPU conduit.
-const RANK = { port: 1, wifi: 2, other: 3, vlan: 4, bridge: 5, conduit: 6 };
+const RANK = { port: 1, modem: 1, wifi: 2, other: 3, vlan: 4, bridge: 5, conduit: 6 };
 
 // The rows in display order (stable, so a row never jumps with the traffic); `wan` is the set of row names that
 // are a WAN device.
@@ -184,6 +191,7 @@ export function utilization(row, rate) {
 export function kindLabel(row) {
   switch (row.kind) {
     case 'port': return t('Ethernet port');
+    case 'modem': return t('Modem');
     case 'conduit': return t('CPU port');
     case 'bridge': return t('Bridge');
     case 'vlan': return row.parent ? t('VLAN on {parent}', { parent: row.parent }) : 'VLAN';

@@ -47,7 +47,7 @@ const DUMP = { interface: [
 const mock = {
   status: clone(load('rich-status')), periods: clone(load('rich-periods')), ticks: 0, extraPorts: 0,
   noPlugin: false, patchConn: null, connFixed: null, usageFixed: null, usageError: null,
-  calls: { network: 0, status: 0, connections: [], periods: 0, usage: [] }, writes: [],
+  calls: { network: 0, status: 0, connections: [], periods: 0, usage: [], rdns: [] }, writes: [],
 };
 
 // A network device as flab.network reports it, with counters that have grown `mock.ticks` times.
@@ -89,6 +89,7 @@ function answer(body) {
   const ok = data => ({ jsonrpc: '2.0', id: body.id, result: [0, data] });
   if (obj === 'uci' && ['set', 'add', 'delete', 'apply', 'commit'].includes(method)) { mock.writes.push(`${obj}.${method}`); return { jsonrpc: '2.0', id: body.id, result: [6] }; }
   if (obj === 'flab.network' && method === 'status') { mock.calls.network++; return ok(netStatus()); }
+  if (obj === 'flab.network' && method === 'rdns') { mock.calls.rdns.push(args.ips); return ok({ ok: true, names: Object.fromEntries(args.ips.map(a => [a, `ptr-${a}`])) }); }
   if (obj === 'network.interface' && method === 'dump') return ok(DUMP);
   if (obj === 'flab.traffic') {
     if (mock.noPlugin) return { jsonrpc: '2.0', id: body.id, result: [6] };
@@ -262,11 +263,11 @@ check(!(await selectOf('Current period').isVisible()), 'the Usage controls are h
 console.log('\n== the entries ==');
 check(await connRows().count() === 70, 'all 70 entries are listed', String(await connRows().count()));
 let rows = await texts(connRows());
-check(/^v4 UDP 192\.168\.1\.10:50000 → 142\.250\.180\.14:443/.test(rows[0]) && rows[0].includes('laptop → 142.250.180.14') && rows[0].includes('SNAT') && rows[0].includes('source becomes 203.0.113.9:50000') && rows[0].includes('assured') && rows[0].includes('2m 59s') && rows[0].includes('29.3 KiB ↑ · 878.9 KiB ↓') && rows[0].includes('30 ↑ · 700 ↓ packets'), 'the largest connection first, with names, SNAT, state, time left and sizes', rows[0]);
+check(/^v4 UDP laptop 192\.168\.1\.10:50000 → (ptr-\S+ )?142\.250\.180\.14:443/.test(rows[0]) && rows[0].includes('SNAT') && rows[0].includes('source becomes 203.0.113.9:50000') && rows[0].includes('assured') && rows[0].includes('2m 59s') && rows[0].includes('29.3 KiB ↑ · 878.9 KiB ↓') && rows[0].includes('30 ↑ · 700 ↓ packets'), 'the largest connection first, each end with its name over its address, SNAT, state, time left and sizes', rows[0]);
 const dnat = rows.find(r => r.includes('198.51.100.99:60000'));
 check(dnat.includes('DNAT') && dnat.includes('destination becomes 192.168.1.20:80') && dnat.includes('ESTABLISHED'), 'a port forward shows the translated destination', dnat);
-check(rows.some(r => r.includes('[2001:db8:1::10]:52000 → [2606:4700:4700::1111]:443') && r.includes('v6')) && rows.some(r => r.includes('[2001:db8:0:1::2]:4000')) && rows.some(r => r.includes('[2001:db8::1:0:0:1]:4002')) && rows.some(r => r.includes('[fe80::639e:1bc5:db9e:45b2]:546')), 'IPv6 endpoints are bracketed and compressed');
-check(rows.some(r => r.includes('ICMP echo request') && r.includes('192.168.1.10 → 1.1.1.1')) && rows.some(r => r.includes('ICMPV6 router advertisement')) && rows.some(r => r.startsWith('v4 GRE')), 'ICMP types and other protocols');
+check(rows.some(r => /\[2001:db8:1::10\]:52000 → (ptr-\S+ )?\[2606:4700:4700::1111\]:443/.test(r) && r.includes('v6')) && rows.some(r => r.includes('[2001:db8:0:1::2]:4000')) && rows.some(r => r.includes('[2001:db8::1:0:0:1]:4002')) && rows.some(r => r.includes('[fe80::639e:1bc5:db9e:45b2]:546')), 'IPv6 endpoints are bracketed and compressed');
+check(rows.some(r => r.includes('ICMP echo request') && /192\.168\.1\.10 → (\S+ )?1\.1\.1\.1/.test(r)) && rows.some(r => r.includes('ICMPV6 router advertisement')) && rows.some(r => r.startsWith('v4 GRE')), 'ICMP types and other protocols');
 const offload = rows.find(r => r.includes('192.168.1.10:52000'));
 check(offload.includes('offloaded') && offload.includes('replied'), 'an offloaded flow says so and has no countdown', offload);
 const nocount = rows.find(r => r.includes('192.168.1.14:51500'));
@@ -279,6 +280,8 @@ const cardHead = async title => (await cardOf(title).first().locator('.card-head
 check(/Connections 70 shown of 70 matching · most traffic first/.test(await cardHead('Connections')), 'the header counts the entries and says how they are ordered', await cardHead('Connections'));
 
 console.log('\n== the busiest hosts ==');
+const unnamedDst = rd.entries.slice(0, 100).find(e => !rd.names[e.dst])?.dst;
+check(unnamedDst !== undefined && await page.locator(`.tr-conns strong:text-is("ptr-${unnamedDst}")`).count() > 0, 'the table names the addresses the router does not know from reverse DNS', unnamedDst ?? 'every destination is named');
 check((await page.locator('.cn-tab').allInnerTexts()).map(x => x.replace(/\s+/g, ' ').trim().split(' ')[0]).join() === 'Connections,Busiest,Busiest' && (await page.locator('.cn-panel:not([hidden])').getAttribute('id')) === 'cn-panel-table', 'the table and the two lists of busiest hosts are sections at the left, the table on show');
 await page.locator('#cn-tab-sources').click();
 check((await page.locator('.cn-panel:not([hidden])').getAttribute('id')) === 'cn-panel-sources', 'a section is picked from the list');
@@ -295,6 +298,22 @@ check((await page.locator('.cn-panel:not([hidden])').getAttribute('id')) === 'cn
 check(await connFilter().inputValue() === '192.168.1.50' && j(lastConn()) === j({ q: '192.168.1.50', limit: 300, sort: 'bytes', proto: 'all', scope: 'all' }) && mock.calls.connections.length === callsBefore + 1, 'a click on a host filters the table to it', j(lastConn()));
 check(await connRows().count() === load('rich-q-nas').entries.length, 'the table shows that host\'s connections', String(await connRows().count()));
 await shot('connections');
+await page.goBack();
+await page.waitForTimeout(900);
+check((await page.locator('.cn-panel:not([hidden])').getAttribute('id')) === 'cn-panel-sources' && await connFilter().inputValue() === '' && lastConn().q === '', 'Back returns to the list the host was picked from, without the filter', `${await connFilter().inputValue()} ${j(lastConn())}`);
+await page.evaluate(() => { location.hash = '#overview'; });
+await page.waitForTimeout(900);
+await page.goBack();
+await page.waitForSelector('.cn-tab');
+await page.waitForTimeout(900);
+check(await activeTab() === 'Connections' && (await page.locator('.cn-panel:not([hidden])').getAttribute('id')) === 'cn-panel-sources', 'returning to the page keeps the open tab and section', await activeTab());
+await page.locator('#cn-tab-destinations').click();
+await page.waitForTimeout(900);
+const destinations = [...rd.aggregates.destinations.by_connections, ...rd.aggregates.destinations.by_bytes];
+const unnamed = [...new Set(destinations.map(x => x.addr))].filter(a => !rd.names[a]);
+const asked = mock.calls.rdns.flat();
+check(unnamed.length > 0 && unnamed.every(a => asked.includes(a)) && new Set(asked).size === asked.length && (await cardOf('Busiest destinations').innerText()).includes(`ptr-${unnamed[0]}`), 'destinations the router has no name for are looked up in reverse DNS, each address once', j(mock.calls.rdns));
+await page.locator('#cn-tab-table').click();
 
 console.log('\n== the controls ==');
 await connFilter().fill('');
@@ -327,12 +346,13 @@ await selectOf('Most traffic first').selectOption({ label: 'Most packets first' 
 await page.waitForTimeout(800);
 // The text an entry's first line shows: its endpoints, as the page writes them.
 const endpointOf = (addr, port) => (port == null ? addr : addr.includes(':') ? `[${addr}]:${port}` : `${addr}:${port}`);
-// The text an entry's first line shows for the flow: source endpoint, arrow, destination endpoint.
-const flowOf = e => `${endpointOf(e.src, e.sport)} → ${endpointOf(e.dst, e.dport)}`;
-check(lastConn().sort === 'packets' && (await texts(connRows()))[0].includes(flowOf(load('rich-sort-packets').entries[0])) && /most packets first/.test(await cardHead('Connections')) && load('rich-sort-packets').entries[0].packets[0] + load('rich-sort-packets').entries[0].packets[1] >= load('rich-default').entries.map(e => e.packets ? e.packets[0] + e.packets[1] : 0).reduce((a, b) => Math.max(a, b), 0), 'sorted by packets: the entry with the most packets first', j(lastConn()));
+// A flow as a row reads it: source endpoint, arrow, destination endpoint, each with its name (when it has one) before it.
+const flowOf = e => new RegExp(`${esc(endpointOf(e.src, e.sport))} → (\\S+ )?${esc(endpointOf(e.dst, e.dport))}`);
+const esc = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+check(lastConn().sort === 'packets' && flowOf(load('rich-sort-packets').entries[0]).test((await texts(connRows()))[0]) && /most packets first/.test(await cardHead('Connections')) && load('rich-sort-packets').entries[0].packets[0] + load('rich-sort-packets').entries[0].packets[1] >= load('rich-default').entries.map(e => e.packets ? e.packets[0] + e.packets[1] : 0).reduce((a, b) => Math.max(a, b), 0), 'sorted by packets: the entry with the most packets first', j(lastConn()));
 await selectOf('Most packets first').selectOption({ label: 'Longest timeout first' });
 await page.waitForTimeout(800);
-check(lastConn().sort === 'timeout' && (await texts(connRows()))[0].includes(flowOf(load('rich-sort-timeout').entries[0])) && (await texts(connRows()))[0].includes('4d 23h') && /longest remaining life first/.test(await cardHead('Connections')), 'sorted by timeout: the longest-lived first', (await texts(connRows()))[0]);
+check(lastConn().sort === 'timeout' && flowOf(load('rich-sort-timeout').entries[0]).test((await texts(connRows()))[0]) && (await texts(connRows()))[0].includes('4d 23h') && /longest remaining life first/.test(await cardHead('Connections')), 'sorted by timeout: the longest-lived first', (await texts(connRows()))[0]);
 await selectOf('Longest timeout first').selectOption('bytes');
 await selectOf('300 rows').selectOption({ label: '1,000 rows' });
 await page.waitForTimeout(800);

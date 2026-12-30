@@ -5,6 +5,8 @@
 //   ubus call flab.system build  identifier and file list of the installed web files (browser cache refresh)
 //   ubus call flab.system modules installed optional frontend module manifests
 //   ubus call flab.system storage disks, flash and mounted filesystems (the Overview page)
+//   ubus call flab.system modem   what each cellular modem is connected to (the Overview page)
+//   ubus call flab.system public_address '{"wan":"100.64.0.1"}'  the router's address as the Internet sees it (the Overview page, behind NAT)
 //   ubus call flab.system ntp_sync
 //   ubus call flab.system access   who is signed in to the web UI, and the recent web and SSH sign-ins and failures (the Logs page)
 //   ubus call flab.system signin '{"user":"root"}'         the sign-in page reports a successful sign-in, which is written to the system log
@@ -18,7 +20,7 @@
 
 'use strict';
 import { deferred } from 'flab.worker';
-import { as_list, command_result, invalid, one_line, uci_all, file_changed, MONTHS, STALE_FILE } from 'flab.util';
+import { as_list, cache_read, cache_write, command_result, invalid, one_line, uci_all, file_changed, MONTHS, STALE_FILE } from 'flab.util';
 
 import { mkdir, popen, readfile, writefile, lsdir, stat, chmod, readlink, rename, unlink } from 'fs';
 import { openlog, syslog, LOG_PID, LOG_AUTHPRIV, LOG_NOTICE, LOG_WARNING } from 'log';
@@ -153,6 +155,92 @@ function ntp_sync() {
 	if (!result.ok)
 		return { ok: false, error: trim(result.output) || 'The NTP service could not be restarted.' };
 	return { ok: true };
+}
+
+// Cellular modems, as whatever drives them sees them: ModemManager (mmcli), or uqmi for interfaces of netifd's qmi protocol. Only what the Overview shows
+// (the network, the technology, the signal and the model): no IMEI, SIM or phone number.
+function json_of(cmd, seconds) {
+	let result = command_result(cmd, { timeout: seconds });
+	if (!result.ok)
+		return null;
+	try { return json(result.output); } catch (e) { return null; }
+}
+
+// A value of mmcli, which writes "--" for what it does not know.
+const known = (v) => type(v) == 'string' && v != '' && v != '--' ? v : null;
+
+function mm_modems(ifaces) {
+	let out = [];
+	for (let path in json_of('mmcli -L -J 2>/dev/null', 5)?.['modem-list'] ?? []) {
+		if (!match(path, /^\/org\/freedesktop\/ModemManager1\/Modem\/[0-9]+$/))
+			continue;
+		let modem = json_of(`mmcli -J -m ${path} 2>/dev/null`, 5)?.modem;
+		if (!modem)
+			continue;
+		let generic = modem.generic ?? {}, network = modem['3gpp'] ?? {};
+		let iface = filter(ifaces, (i) => i.proto == 'modemmanager' && (i.device == generic.device || i.device == generic.physdev))[0];
+		let signal = known(generic['signal-quality']?.value);
+		push(out, {
+			interface: iface?.name ?? null,
+			model: join(' ', filter([known(generic.manufacturer), known(generic.model)], (v) => v != null)) || null,
+			operator: known(network['operator-name']),
+			registration: known(network['registration-state']),
+			technologies: filter(as_list(generic['access-technologies']), (v) => known(v) != null),
+			signal: signal != null ? +signal : null,
+		});
+	}
+	return out;
+}
+
+function qmi_modems(ifaces) {
+	let out = [];
+	for (let i in ifaces) {
+		if (i.proto != 'qmi' || !match(i.device ?? '', /^\/dev\/cdc-wdm[0-9]+$/))
+			continue;
+		let signals = json_of(`uqmi -s -d ${i.device} --get-signal-info 2>/dev/null`, 4);
+		let serving = json_of(`uqmi -s -d ${i.device} --get-serving-system 2>/dev/null`, 4);
+		if (signals == null && serving == null)
+			continue;
+		// One object per radio technology in use; 5G non-standalone reports LTE and NR.
+		signals = filter(as_list(signals), (s) => type(s) == 'object');
+		let strongest = filter(signals, (s) => s.rsrp != null)[0] ?? signals[0];
+		push(out, {
+			interface: i.name,
+			model: null,
+			operator: serving?.plmn_description ?? null,
+			registration: serving?.roaming ? 'roaming' : serving?.registration ?? null,
+			technologies: filter(map(signals, (s) => s.type), (v) => v != null),
+			signal: null,
+			rsrp: strongest?.rsrp ?? null,
+			rssi: strongest?.rssi ?? null,
+		});
+	}
+	return out;
+}
+
+// The `modem` method.
+function modem() {
+	let ifaces = [];
+	for (let name, section in uci_all('network'))
+		if (section['.type'] == 'interface')
+			push(ifaces, { name, proto: section.proto, device: section.device });
+	return { modems: [...mm_modems(ifaces), ...qmi_modems(ifaces)] };
+}
+
+// The `public_address` method: the router's address as the Internet sees it, for a WAN behind carrier-grade or other NAT, asked of Cloudflare's trace
+// page. Cached for ten minutes (a failure for one); `wan`, the WAN's own address, is part of the cache key, so a new connection asks again.
+function public_address(request) {
+	let wan = `${request?.args?.wan ?? ''}`;
+	if (!match(wan, /^([0-9]{1,3}\.){3}[0-9]{1,3}$/))
+		wan = '';
+	let cached = cache_read('public_address');
+	if (cached.wan == wan && time() - (cached.at ?? 0) < (cached.address ? 600 : 60))
+		return { address: cached.address, at: cached.at };
+	let result = command_result('uclient-fetch -4 -q -T 5 -O - https://cloudflare.com/cdn-cgi/trace 2>/dev/null', { timeout: 8 });
+	let found = result.ok ? match(result.output, /(^|\n)ip=(([0-9]{1,3}\.){3}[0-9]{1,3})(\r?\n|$)/) : null;
+	let reply = { address: found?.[2] ?? null, at: time() };
+	cache_write('public_address', { wan, ...reply });
+	return reply;
 }
 
 // JEDEC manufacturer ids seen on eMMC parts.
@@ -914,6 +1002,9 @@ return deferred({
 		ntp_sync: { write: true, call: ntp_sync },
 		// Disks, flash and mounted filesystems.
 		storage: { call: storage },
+		// Cellular modems, and the public address of a router behind NAT.
+		modem: { call: modem },
+		public_address: { args: { wan: '' }, call: public_address },
 		// Web sessions and recent web and SSH sign-ins.
 		access: { call: access },
 		// Sign-in reports written to the system log.

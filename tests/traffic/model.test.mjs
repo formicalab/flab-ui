@@ -49,6 +49,10 @@ check(m.wanLinks([{ interface: 'wan', up: true, device: 'eth2.2', l3_device: 'et
 check(m.wanLinks([{ interface: 'wan', up: true, l3_device: 'eth0', device: 'eth0' }], rows)[0].row === 'eth0', 'without a default route an interface called wan counts, and a tracked L3 device is preferred');
 check(m.wanLinks(ifs.slice(0, 2), rows).length === 0, 'no WAN when nothing has a default route');
 check(m.wanLinks([{ interface: 'wwan', up: true, l3_device: 'wwan0', device: 'wwan0', route: [{ target: '0.0.0.0', mask: 0 }] }], rows)[0].row === null, 'a WAN whose device is not tracked has no row');
+const modemIfs = [{ interface: 'mm0', up: true, proto: 'modemmanager', l3_device: 'wwan0', route: [{ target: '0.0.0.0', mask: 0 }] }];
+const modemRows = m.deviceRows(net, modemIfs, { wwan0: { up: true, carrier: true, statistics: { rx_bytes: 7, tx_bytes: 9 } } });
+const modemRow = modemRows.find(r => r.name === 'wwan0');
+check(m.wanLinks(modemIfs, modemRows)[0].counters === 'wwan0' && modemRow?.kind === 'modem' && modemRow.rxBytes === 7 && m.isLeaf(modemRow), 'a cellular modem gets a row of its own with netifd\'s counters, counted as the WAN', j(modemRow));
 check(m.wanLinks([{ interface: 'a', up: true, l3_device: 'eth0', route: [{ target: '0.0.0.0', mask: 0 }] }, { interface: 'b', up: true, l3_device: 'eth1', route: [{ target: '::', mask: 0 }] }], rows).length === 2, 'two WANs on two devices are both listed');
 const wanSet = new Set(['eth1.1036']);
 check(m.orderRows(rows, wanSet).map(r => r.name).join() === 'eth1.1036,eth0,eth1,eth10,lan1,phy0-ap0,tap0,eth1.20,br-lan,eth2'.replace('eth1.20,br-lan', 'eth1.20,br-lan'), 'order: the WAN, ports (natural order: eth10 after eth1), Wi-Fi, other, VLANs, bridges, the conduit', m.orderRows(rows, wanSet).map(r => r.name).join());

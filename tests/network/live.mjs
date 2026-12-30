@@ -165,12 +165,14 @@ check(/Connected/.test(await statCard('Internet').textContent()) && /Via /.test(
 check(/\d+\.\d\d · \d+\.\d\d · \d+\.\d\d/.test(await statText('Load average')) && /\d+% used/.test(await statText('Memory')) && /[\d.]+ (GiB|MiB) of/i.test(await statText('Free storage')) && /\d+\.\d °C/.test(await statText('Temperature')) && /\d+h \d+m/.test(await statText('Uptime')), 'the cards hold the live figures', (await page.locator('.tile').allInnerTexts()).join(' | '));
 check(/Load \d+\.\d\d · \d+\.\d\d · \d+\.\d\d/.test(await page.locator('header.navbar').innerText()), 'the header shows the load averages like uptime', await page.locator('header.navbar').innerText());
 check((await page.locator('.ov-tab').evaluateAll(els => els.map(e => e.id))).join() === 'ov-tab-network,ov-tab-performance,ov-tab-temperatures,ov-tab-storage', 'the parts of the router are Tabler\'s settings layout: home network, CPU and memory, temperatures, storage');
-check(/Kernel/i.test(await text('.ov-system')) && await before('.ov-system', '.fl-netmap') && await shown('network') && !(await shown('performance')) && await page.locator('#ov-panel-network .fl-netmap').count() === 1 && await before('.fl-netmap', '.ov-internet'), 'the router itself is above the parts, and the first one, on show, holds the map with the Internet details under it', await text('.ov-system'));
-const detailsTop = () => page.locator('.ov-internet').evaluate(el => el.getBoundingClientRect().top);
-const topBefore = await detailsTop();
-await page.locator('.fl-netmap [role="link"]:has-text("Internet")').click();
-await page.realWait(1500);
-check(await detailsTop() < topBefore - 100, 'the Internet box of the map scrolls down to the Internet details', `${topBefore} -> ${await detailsTop()}`);
+check(/Kernel/i.test(await text('.ov-system')) && await before('.ov-system', '.fl-netmap') && await shown('network') && !(await shown('performance')) && await page.locator('#ov-panel-network .fl-netmap').count() === 1, 'the router itself is above the parts, and the first one, on show, holds the map', await text('.ov-system'));
+const mapText = await page.locator('.fl-netmap').textContent();
+check(/IPv4/.test(mapText) && /DNS/.test(mapText) && await page.locator('.fl-netmap .fl-copy').count() >= 1 && await page.locator('.ov-internet').count() === 0, 'the map holds the Internet details, with addresses to copy, and there are no separate cards', mapText);
+await page.locator('.fl-netmap-internet a[href="#interfaces"]').first().click();
+await page.waitForTimeout(800);
+check((await page.evaluate(() => location.hash)) === '#interfaces', 'an interface name on the map opens Devices and Interfaces');
+await page.goBack();
+await page.waitForSelector('.fl-netmap');
 await page.click('#ov-tab-performance');
 await statCard('Internet').click();
 check(await shown('network') && !(await shown('performance')), 'the Internet stat card opens the home network part');
@@ -195,14 +197,14 @@ check(await page.locator('#ov-panel-temperatures .sparkline').count() >= 1 && /t
     route: [{ target: '::', mask: 0, nexthop: 'fe80::1', metric: 512 }], 'dns-server': ['2001:4860:4860::8888'] };
   const withPrefix = assigned => ({ ...wan6, 'ipv6-prefix': [{ address: '2a01:200::', mask: 56, valid: 3600, assigned }] });
   const scenarios = [
-    ['no Internet at all', { interface: [lan] }, /Offline/, /No WAN default route is installed/, /no IPv4 connection/, /no IPv6 connection/, /No IPv6 prefix is delegated/],
-    ['IPv4 only, no IPv6', { interface: [lan, wan] }, /Connected/, /up 2h 5m/, /No IPv6 default route/, /9\.9\.9\.9/, /no IPv6 connection/, /No IPv6 prefix is delegated/],
+    ['no Internet at all', { interface: [lan] }, /Offline/, /No WAN default route is installed/, /No IPv4 default route/, /No IPv6 default route/, /No IPv6 prefix is delegated/],
+    ['IPv4 only, no IPv6', { interface: [lan, wan] }, /Connected/, /up 2h 5m/, /No IPv6 default route/, /9\.9\.9\.9/, /No IPv6 prefix is delegated/],
     ['IPv6 without a delegated prefix', { interface: [lan, wan, wan6] }, /Connected/, /2a01:100::1\/64/, /No IPv6 prefix is delegated/],
     ['a repeater behind the main router', { interface: [{ interface: 'loopback', up: true }, { interface: 'lan', up: true, proto: 'static', l3_device: 'br-lan', 'ipv4-address': [{ address: '192.168.1.127', mask: 24 }],
       route: [{ target: '0.0.0.0', mask: 0, nexthop: '192.168.1.1' }], 'dns-server': ['192.168.1.1'], 'ipv6-address': [], 'ipv6-prefix': [] }] },
       /Upstream router/, /Default route via 192\.168\.1\.1 on lan/, /static/, /192\.168\.1\.127\/24/],
-    ['a prefix delegated to no LAN', { interface: [lan, wan, withPrefix({})] }, /Provider prefix/, /2a01:200::\/56/, /None: no part of this prefix is delegated/],
-    ['a prefix delegated to a LAN', { interface: [lan, wan, withPrefix({ lan: { address: '2a01:200::', mask: 60 } })] }, /Delegated to lan/, /2a01:200::\/60/],
+    ['a prefix delegated to no LAN', { interface: [lan, wan, withPrefix({})] }, /Delegated prefix/, /2a01:200::\/56/, /Not delegated to any network/],
+    ['a prefix delegated to a LAN', { interface: [{ ...lan, 'ipv6-prefix-assignment': [{ address: '2a01:200::', mask: 60, 'local-address': { address: '2a01:200::1', mask: 60 } }] }, wan, withPrefix({ lan: { address: '2a01:200::', mask: 60 } })] }, /lan\s*static.*2a01:200::1\/60/],
     ['a private WAN address behind a modem', { interface: [lan, { ...wan, 'ipv4-address': [{ address: '192.168.100.2', mask: 24 }] }] }, /Connected/, /192\.168\.100\.2\/24/, /private address/],
     ['a WAN route without an address', { interface: [lan, { ...wan, 'ipv4-address': [] }] }, /Offline/, /wan has no usable address/, /no address/],
     ['the interface dump being refused', null, /Unknown/, /Connection data is unavailable/, /Delegation data is unavailable/, /Not reported/],
@@ -218,13 +220,15 @@ check(await page.locator('#ov-panel-temperatures .sparkline').count() >= 1 && /t
     check(missing.length === 0 && errors.length === before,
       `Overview says it plainly when there is ${name}`, `${missing.join(' ')} | ${errors.slice(before).join(' | ')} | ${body.replace(/\s+/g, ' ')}`);
     if (name.startsWith('a repeater'))
-      check(!/received|IPv6 delegation|provider/i.test(body), 'a repeater behind the main router claims no provider, no received address and no delegation', body.replace(/\s+/g, ' '));
+      check(!/received|Prefix|Internet provider|The internet/i.test(body), 'a repeater behind the main router claims no provider, no received address and no delegation', body.replace(/\s+/g, ' '));
     if (name.startsWith('IPv6 without')) {
-      const box = await page.locator('.fl-netmap [role="link"]:has-text("Internet")').textContent();
-      check(/203\.0\.113\.8.*2a01:100::1.*wan · pppoe · up 2h 5m/.test(box), 'the Internet box of the map shows both addresses and the uplink', box);
+      const box = await page.locator('.fl-netmap-internet').textContent();
+      check(/wan \+ wan6PPPoE \+ DHCPv6 · up 2h 5m.*203\.0\.113\.8.*2a01:100::1\/64/.test(box), 'the Internet card of the map holds the connections of the default routes and what came over them', box);
+      const entries = (await page.locator('.fl-netmap-entry').evaluateAll(els => els.map(e => e.dataset.iface))).filter(n => n !== 'Wi-Fi');
+      check(entries.join() === 'lan', 'the map lists the interfaces of the dump the Internet card does not already hold, one entry each', entries.join());
     }
     if (name.startsWith('a prefix delegated to a LAN'))
-      check(/2a01:200::\/56/.test(await page.locator('.fl-netmap').textContent()), 'the router box of the map shows the delegated prefix');
+      check(/2a01:200::\/56/.test(await page.locator('.fl-netmap-internet').textContent()), 'the Internet card of the map shows the delegated prefix');
     if (name.startsWith('no Internet'))
       check(/danger|bg-danger-lt/.test(await statCard('Internet').locator('.avatar').getAttribute('class')), 'an Internet card without a connection is red');
   }
