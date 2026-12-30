@@ -84,20 +84,20 @@ export function buildBoard(data, edit = null) {
     portsGroup.items.push(item);
   }
   // One group per radio: the radio is an item of its own (`group.radio`, its interfaces are its `children`) and its Wi-Fi and mesh interfaces are the items.
-  // A multi-link (MLO) interface is reported by each of its radios: its item is in the first one's group, and a child of every one.
+  // A multi-link (MLO) interface is reported by each of its radios but is one item: it is in the first one's `items` and in the others' `shared`, and a
+  // child of every one, so each radio shows it.
   for (const r of radios) {
-    const group = { id: `rg:${r.name}`, title: r.name, band: r.band ?? null, up: Boolean(r.up), enabled: r.enabled !== false, items: [], radio: null };
+    const group = { id: `rg:${r.name}`, title: r.name, band: r.band ?? null, up: Boolean(r.up), enabled: r.enabled !== false, items: [], shared: [], radio: null };
     groups.set(group.id, group);
-    const shared = [];
     for (const w of r.interfaces ?? []) {
       const name = w.ifname ?? w.section;
-      if (w.mlo && items.has(`wifi:${name}`)) { shared.push(`wifi:${name}`); continue; }
+      if (w.mlo && items.has(`wifi:${name}`)) { group.shared.push(items.get(`wifi:${name}`)); continue; }
       const item = add({ id: `wifi:${name}`, kind: w.mode === 'mesh' ? 'mesh' : 'wifi', lane: 'ports', devName: w.ifname ?? null, name, mode: w.mode, ssid: w.ssid ?? null, radio: w.mlo ? w.mlo.radios.join(' + ') : r.name, mlo: Boolean(w.mlo), band: r.band ?? null,
         up: Boolean(w.up && r.up), enabled: w.enabled !== false, running: Boolean(w.ifname), networks: w.networks ?? [] });
       group.items.push(item);
     }
     group.radio = add({ id: `radio:${r.name}`, kind: 'radio', lane: 'ports', devName: null, name: r.name, radio: r.name, band: r.band ?? null, phy: r.phy ?? null, hw: r.hardware?.hardware ? [r.hardware.hardware] : [],
-      up: Boolean(r.up), enabled: r.enabled !== false, networks: [], children: [...group.items.map(i => i.id), ...shared] });
+      up: Boolean(r.up), enabled: r.enabled !== false, networks: [], children: [...group.items, ...group.shared].map(i => i.id) });
   }
   //#endregion
 

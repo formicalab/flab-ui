@@ -236,21 +236,27 @@ export function boardView({ board, selected = null, onOpen, actions = null, view
     return el;
   };
   // A chip (Wi-Fi) is a link: it takes part in the highlighting like a card. Leaving it for its radio highlights the radio again.
+  // A multi-link interface has a chip in each of its radios: the further ones are `mirrors`, highlighted and connected like the first.
+  const mirrors = [];
   const chip = (item, parent = null) => {
     const el = wifiChip(item);
     el.dataset.id = item.id;
-    els.set(item.id, el);
+    if (els.has(item.id)) mirrors.push([item.id, el]); else els.set(item.id, el);
     el.addEventListener('mouseenter', () => { hovered = item.id; paint(); });
     el.addEventListener('mouseleave', () => { hovered = parent; paint(); });
     return el;
   };
+  // Every element of an item: its card, and the further chips of a multi-link interface.
+  const elsOf = id => [els.get(id), ...mirrors.filter(([m]) => m === id).map(([, el]) => el)].filter(Boolean);
+  // The chips of the radio group `g`, by name.
+  const radioChips = g => [...g.items, ...(g.shared ?? [])].sort((a, b) => a.name.localeCompare(b.name)).map(i => chip(i, g.radio.id));
 
   // A lane: a column of the board (the four stack below the xl breakpoint). The outer lanes have no padding on the board's edge.
   const lane = (name, edge, head, body) => h('section', { className: `nb-lane nb-lane-${name} col-12 col-xl-3 d-flex flex-column gap-3${edge}` }, head, h('div', { className: 'vstack gap-2' }, body));
 
   // Lane 1: the Ethernet ports, then the radios, each a container of its Wi-Fi interfaces.
   const groups = board.lanes.ports.map(g => (g.radio
-    ? h('div', { className: 'nb-group vstack gap-2' }, card(g.radio, 'radio', radioCard(g.radio, g.items.map(i => chip(i, g.radio.id)))))
+    ? h('div', { className: 'nb-group vstack gap-2' }, card(g.radio, 'radio', radioCard(g.radio, radioChips(g))))
     : h('div', { className: 'nb-group vstack gap-2' },
       h('div', { className: 'd-flex flex-wrap align-items-baseline gap-1 column-gap-2' }, h('strong', {}, t(g.title)), g.band ? h('span', { className: 'text-secondary small' }, bandText(g.band)) : null,
         g.up === false ? h('span', { className: 'text-secondary small' }, t('down')) : null, g.enabled === false ? badge(t('disabled')) : null),
@@ -288,7 +294,7 @@ export function boardView({ board, selected = null, onOpen, actions = null, view
     root.classList.toggle('nb-focus', Boolean(rel));
     // A radio is related when it or one of its interfaces is.
     const isRel = id => Boolean(rel?.ids.has(id) || board.items.get(id)?.children?.some(c => rel?.ids.has(c)));
-    for (const [id, el] of els) {
+    for (const [id, el] of [...els, ...mirrors]) {
       const item = board.items.get(id);
       const on = isRel(id), sel = id === chosen;
       const parent = el.parentElement.closest('.nb-card')?.dataset.id;
@@ -321,9 +327,8 @@ export function boardView({ board, selected = null, onOpen, actions = null, view
     const box = root.getBoundingClientRect();
     svg.setAttribute('width', String(box.width));
     svg.setAttribute('height', String(box.height));
-    for (const e of board.edges) {
-      const a = els.get(e.from), b = els.get(e.to);
-      if (!a || !b || a.closest('.d-none') || b.closest('.d-none')) continue;
+    for (const e of board.edges) for (const a of elsOf(e.from)) for (const b of elsOf(e.to)) {
+      if (a.closest('.d-none') || b.closest('.d-none')) continue;
       const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
       let d, p1, p2;
       if (rb.left > ra.right - 4) {

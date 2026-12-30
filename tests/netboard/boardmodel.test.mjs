@@ -232,6 +232,18 @@ test('every radio is an item of its own, with its interfaces as children, and is
   assert.ok(radio.items.every(i => rel.ids.has(i.id)) && rel.ids.has('dev:name:br-lan'));
 });
 
+test('a multi-link (MLO) interface is one item that each of its radios shows', () => {
+  const mlo = { ifname: 'ap-mld0', section: 'ap_mlo', mode: 'ap', ssid: 'fast', enabled: true, up: true, mlo: { radios: ['radio1', 'radio2'] }, networks: ['lan'] };
+  const { net, ifs } = runtime();
+  net.bridges[0].members.push({ name: 'ap-mld0', kind: 'wifi', carrier: true });
+  const board = buildBoard({ net, ifs, radios: [{ name: 'radio1', up: true, interfaces: [clone(mlo)] }, { name: 'radio2', up: true, interfaces: [clone(mlo)] }] });
+  const [first, second] = ['radio1', 'radio2'].map(n => board.lanes.ports.find(g => g.title === n));
+  assert.deepEqual([first.items.map(i => i.id), second.items.map(i => i.id), second.shared.map(i => i.id)], [['wifi:ap-mld0'], [], ['wifi:ap-mld0']]);
+  assert.ok(second.radio.children.includes('wifi:ap-mld0') && related(board, 'radio:radio2').ids.has('dev:name:br-lan'));
+  assert.equal(board.edges.filter(e => e.from === 'wifi:ap-mld0').length, 1);
+  assert.equal(board.stats.wireless, 1);
+});
+
 test('a configured Wi-Fi interface that is not running joins the bridge of the network named in its config', () => {
   assert.ok(edgeOf(wb, 'wifi:g0', 'dev:name:br-lan'));
   assert.equal(wb.items.get('wifi:g0').running, false);

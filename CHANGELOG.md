@@ -12,7 +12,7 @@
   - **Add network** has a **Multi-link (MLO) access point** entry on routers with two Wi-Fi 7 radios of one chip.
   - Setups that cannot work are refused: a single radio, a mode older than Wi-Fi 7, or no suitable encryption.
 - **Connected devices:** an MLO client is listed once, with every radio it uses. **Move to** is not offered for it, since the device chooses its own links.
-- **Interfaces and Overview:** an MLO network appears once, and its traffic is counted on the Overview.
+- **Interfaces and Overview:** an MLO network is drawn in each of its radios on the board, is counted once, and its traffic is counted on the Overview.
 - **Fixes:**
   - The default SAE password derivation was described as hunting-and-pecking; OpenWrt chooses it for each band.
 
